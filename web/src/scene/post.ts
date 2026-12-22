@@ -217,7 +217,8 @@ export class Post {
     this.gl.render(this.scene, this.cam);
   }
 
-  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  /** To the canvas, or to `out` of the same size. */
+  render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, out: THREE.WebGLRenderTarget | null = null): void {
     const gl = this.gl;
     const s = this.settings;
     gl.setRenderTarget(this.main);
@@ -286,7 +287,7 @@ export class Post {
     F['uTime']!.value = this.time;
     F['uVig']!.value = this.vignette;
     (F['uRange']!.value as THREE.Vector2).set(...this.range);
-    this.pass(this.mats.final, null);
+    this.pass(this.mats.final, out);
     gl.autoClear = auto;
     gl.shadowMap.autoUpdate = shadowAuto;
   }

@@ -128,7 +128,7 @@ describe('playing the recording', () => {
     await started;
     const s = view.state();
     expect(s).toMatchObject({ source: 'recording', label: 'Recording of a native run', playing: true, interactive: false, problem: null });
-    expect(s.recording!.chapters).toEqual([{ label: 'Kernel', ns: 50n * MS }, { label: 'Home screen', ns: 200n * MS }]);
+    expect(s.recording!.chapters).toEqual([{ label: 'Kernel', ns: 50n * MS }, { label: 'UI', ns: 200n * MS }]);
     expect(s.recording!.endNs).toBe(250n * MS);
     expect(view.framebuffer()![0]).toBe(9);
   });

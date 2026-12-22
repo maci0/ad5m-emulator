@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Shared eMMC geometry, GPT, and U-Boot environment helpers for AD5M Pro.
 
 Sources:

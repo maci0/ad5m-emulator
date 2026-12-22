@@ -119,7 +119,7 @@ export interface TraceChunkIndex {
 
 export const DEPOSITION_FILE = 'deposition.bin.gz';
 
-export const CHAPTER_IDS = ['kernel', 'start-screen', 'home', 'print'] as const;
+export const CHAPTER_IDS = ['power', 'kernel', 'home', 'homing', 'heating', 'first-layer', 'last-layer', 'done'] as const;
 export type ChapterId = (typeof CHAPTER_IDS)[number];
 
 export interface TraceChapter {

@@ -17,18 +17,18 @@ manifest. Anything else stops the run unless --allow-local is given.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterator
 import csv
-from dataclasses import dataclass, field
 import fnmatch
 import gzip
 import hashlib
 import io
 import json
 import mmap
-from pathlib import Path
 import sys
 import tarfile
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import BinaryIO
 
 import build_disk

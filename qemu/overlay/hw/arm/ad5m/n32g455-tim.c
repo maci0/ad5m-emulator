@@ -8,6 +8,17 @@
  * Users: ff_tim4_init() in ff_loadcell_tvoc.c (100 kHz tick on TIM4) and
  * gpio_pwm_setup() in ff_spi_i2c_pwm.c. Layout: TIM_Module in the SDK.
  *
+ * burst-us=N (default 0, off) saves host time: a timer that only makes update
+ * interrupts wakes the CPU once in N us and then delivers the interrupts of
+ * that time one after the other. Cost: an interrupt comes up to N us late, and
+ * the handler runs back to back, which holds up the main loop and handlers of
+ * lower priority. The step timer of Klipper is one of them: the stock firmware
+ * gives TIM4 priority 0 and SysTick 0x20. So the burst makes way for SysTick.
+ * The counter register stays exact. With the stock
+ * firmware the 100 kHz tick only drives ff_swtimer_check(): every 200 ms the
+ * mainboard polls the air sensor and sends a pending load cell tare, every
+ * 100 ms the eboard may turn its LED off. These come up to N us late.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
@@ -16,8 +27,10 @@
 #include "qemu/module.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/registerfields.h"
 #include "migration/vmstate.h"
+#include "target/arm/cpu.h"
 #include "n32g455.h"
 
 REG32(CTRL1, 0x00)
@@ -25,6 +38,8 @@ REG32(CTRL1, 0x00)
     FIELD(CTRL1, UPDIS, 1, 1)
     FIELD(CTRL1, UPRS, 2, 1)
     FIELD(CTRL1, ONEPM, 3, 1)
+REG32(CTRL2, 0x04)
+REG32(SMCTRL, 0x08)
 REG32(DINTEN, 0x0c)
 REG32(STS, 0x10)
     FIELD(STS, UDITF, 0, 1)
@@ -78,12 +93,54 @@ static void n32_tim_update_irq(N32TimState *s)
 }
 
 /*
+ * Update events delivered together, 1 = each on its own. Only for a timer whose
+ * update interrupt is its only effect: no compare channel, trigger output,
+ * slave mode or DMA request, nor a one-shot.
+ */
+static uint64_t n32_tim_burst(N32TimState *s)
+{
+    if (!s->burst_us || s->regs[R_DINTEN] != R_STS_UDITF_MASK ||
+        s->regs[R_CCEN] || s->regs[R_CCMOD1] || s->regs[R_CCMOD2] ||
+        s->regs[R_CTRL2] || s->regs[R_SMCTRL] ||
+        FIELD_EX32(s->regs[R_CTRL1], CTRL1, ONEPM)) {
+        return 1;
+    }
+    return MAX(muldiv64(s->burst_us, clock_get_hz(s->clk), 1000000) /
+               n32_tim_period(s), 1);
+}
+
+static int64_t n32_tim_period_ns(N32TimState *s)
+{
+    return muldiv64_round_up(n32_tim_period(s), NANOSECONDS_PER_SECOND,
+                             clock_get_hz(s->clk));
+}
+
+/* SysTick is due within a period, pending or active. */
+static bool n32_tim_make_way(N32TimState *s)
+{
+    const VecInfo *v = &s->nvic->vectors[ARMV7M_EXCP_SYSTICK];
+
+    return v->pending || v->active ||
+           (s->core->counting && s->core->expire_ns -
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) < n32_tim_period_ns(s));
+}
+
+static void n32_tim_flag_owed(N32TimState *s)
+{
+    if (s->owed && !(s->regs[R_STS] & R_STS_UDITF_MASK)) {
+        s->owed--;
+        s->regs[R_STS] |= R_STS_UDITF_MASK;
+    }
+}
+
+/*
  * Latch update events that have passed. Several missed ones raise the flag
- * once, as when a real handler is late.
+ * once, as when a real handler is late. In a burst each one raises it, up to
+ * two bursts: a handler blocked for longer loses events on the board, too.
  */
 static void n32_tim_sync(N32TimState *s)
 {
-    uint64_t n;
+    uint64_t n, burst;
 
     if (!n32_tim_running(s) || !clock_get_hz(s->clk)) {
         return;
@@ -92,10 +149,15 @@ static void n32_tim_sync(N32TimState *s)
     if (n <= s->updates) {
         return;
     }
-    s->updates = n;
     if (!FIELD_EX32(s->regs[R_CTRL1], CTRL1, UPDIS)) {
-        s->regs[R_STS] |= R_STS_UDITF_MASK;
+        burst = n32_tim_burst(s);
+        if (burst > 1) {
+            s->owed = MIN(s->owed + n - s->updates, 2 * burst);
+        } else {
+            s->regs[R_STS] |= R_STS_UDITF_MASK;
+        }
     }
+    s->updates = n;
     if (FIELD_EX32(s->regs[R_CTRL1], CTRL1, ONEPM)) {
         s->regs[R_CTRL1] &= ~R_CTRL1_CNTEN_MASK;
         s->stopped_cnt = 0;
@@ -106,15 +168,22 @@ static void n32_tim_sync(N32TimState *s)
 static void n32_tim_rearm(N32TimState *s)
 {
     uint32_t hz = clock_get_hz(s->clk);
+    int64_t next;
 
     if (!n32_tim_running(s) || !hz ||
         !FIELD_EX32(s->regs[R_DINTEN], STS, UDITF)) {
         timer_del(s->timer);
         return;
     }
-    timer_mod(s->timer, s->start_ns +
-              muldiv64_round_up((s->updates + 1) * n32_tim_period(s),
-                                NANOSECONDS_PER_SECOND, hz));
+    next = s->start_ns + muldiv64_round_up((s->updates + n32_tim_burst(s)) *
+                                           n32_tim_period(s),
+                                           NANOSECONDS_PER_SECOND, hz);
+    if (s->owed && n32_tim_make_way(s)) {
+        /* Singly, with gaps as on the board, but twice as often. */
+        next = MIN(next, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                         n32_tim_period_ns(s) / 2);
+    }
+    timer_mod(s->timer, next);
 }
 
 static void n32_tim_expire(void *opaque)
@@ -122,6 +191,7 @@ static void n32_tim_expire(void *opaque)
     N32TimState *s = opaque;
 
     n32_tim_sync(s);
+    n32_tim_flag_owed(s);
     n32_tim_rearm(s);
     n32_tim_update_irq(s);
 }
@@ -282,10 +352,20 @@ static void n32_tim_write(void *opaque, hwaddr addr, uint64_t val64,
     switch (addr) {
     case A_STS:
         s->regs[R_STS] &= val;
+        if (s->owed) {
+            if (n32_tim_make_way(s)) {
+                n32_tim_rearm(s);
+            } else {
+                n32_tim_flag_owed(s);
+            }
+        }
         n32_tim_update_irq(s);
         return;
     case A_DINTEN:
         s->regs[R_DINTEN] = val;
+        if (!FIELD_EX32(val, STS, UDITF)) {
+            s->owed = 0;                /* the flag stands for all of them */
+        }
         break;
     case A_EVTGEN:
         if (FIELD_EX32(val, EVTGEN, UDGN)) {
@@ -317,7 +397,9 @@ static void n32_tim_write(void *opaque, hwaddr addr, uint64_t val64,
     default:
         s->regs[addr / 4] = val;
         n32_tim_refresh_pwm(s);
-        return;
+        if (!s->burst_us) {
+            return;
+        }
     }
     n32_tim_rearm(s);
     n32_tim_update_irq(s);
@@ -354,6 +436,7 @@ static void n32_tim_reset(DeviceState *dev)
     s->start_ns = 0;
     s->updates = 0;
     s->stopped_cnt = 0;
+    s->owed = 0;
     timer_del(s->timer);
     n32_tim_update_irq(s);
     n32_tim_refresh_pwm(s);
@@ -383,8 +466,8 @@ static void n32_tim_finalize(Object *obj)
 
 static const VMStateDescription n32_tim_vmstate = {
     .name = TYPE_N32_TIM,
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .fields = (const VMStateField[]) {
         VMSTATE_CLOCK(clk, N32TimState),
         VMSTATE_TIMER_PTR(timer, N32TimState),
@@ -392,8 +475,13 @@ static const VMStateDescription n32_tim_vmstate = {
         VMSTATE_INT64(start_ns, N32TimState),
         VMSTATE_UINT64(updates, N32TimState),
         VMSTATE_UINT32(stopped_cnt, N32TimState),
+        VMSTATE_UINT32(owed, N32TimState),
         VMSTATE_END_OF_LIST()
     }
+};
+
+static const Property n32_tim_properties[] = {
+    DEFINE_PROP_UINT32("burst-us", N32TimState, burst_us, 0),
 };
 
 static void n32_tim_class_init(ObjectClass *klass, const void *data)
@@ -401,6 +489,7 @@ static void n32_tim_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->vmsd = &n32_tim_vmstate;
+    device_class_set_props(dc, n32_tim_properties);
     device_class_set_legacy_reset(dc, n32_tim_reset);
 }
 

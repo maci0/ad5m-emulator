@@ -30,7 +30,7 @@ async function openIsolated(page: Page, path: string): Promise<void> {
   await page.waitForLoadState('load');
 }
 
-for (const path of ['./', './panels.html']) {
+for (const path of ['./', './panels.html', './licences.html']) {
   test(`${path} loads without console errors or requests outside the base path`, async ({ page, baseURL }) => {
     if (path === './') test.setTimeout(SCENE_TIMEOUT);
     const problems = watch(page, baseURL!);
@@ -85,12 +85,11 @@ for (const [name, region] of [
   });
 }
 
-test('memory map shows access heat', async ({ page }) => {
+test('the memory map counts accesses', async ({ page }) => {
   await openIsolated(page, './panels.html');
   const map = page.getByRole('region', { name: 'Memory Map', exact: true });
-  const heat = () => map.evaluate((el) =>
-    [...el.querySelectorAll<HTMLElement>('button div')].filter((d) => parseFloat(d.style.width) > 0).length);
-  await expect.poll(heat).toBeGreaterThan(0);
+  // Blocks with accesses in the last second or so.
+  await expect.poll(async () => Number(await map.getAttribute('data-active'))).toBeGreaterThan(0);
 });
 
 test('a fault toggle reaches the backend', async ({ page }) => {
@@ -128,6 +127,76 @@ test('the way to a live machine says that there is none yet', async ({ page }) =
   await expect(open).toBeFocused();
 });
 
+test('a block of the memory map is shown in the printer', async ({ page }) => {
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Instruments' }).click();
+  await page.getByRole('tab', { name: 'Memory map' }).click();
+  const map = page.getByRole('region', { name: 'Memory Map', exact: true });
+  await map.getByLabel('Go to a block').selectOption('0:67239936');
+  await expect(map.getByRole('heading', { name: 'SMHC0 EMMC (T113-S3)' })).toBeVisible();
+  await expect(map.getByText('0x04020000 to')).toBeVisible();
+  await map.getByRole('button', { name: 'Show in 3D' }).click();
+  await expect(page.getByRole('button', { name: 'Electronics' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a fault set in the instruments is named beside the picture', async ({ page, baseURL }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  const problems = watch(page, baseURL!);
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  const notes = page.getByRole('list', { name: 'Faults and notes' });
+  await expect(notes).toBeHidden();
+  await page.getByRole('button', { name: 'Instruments' }).click();
+  await page.getByRole('tab', { name: 'Faults' }).click();
+  await page.getByLabel(/Bed detach/).check();
+  await page.getByLabel(/Filament present/).uncheck();
+  await expect(notes.getByText('Print loose on the plate.')).toBeVisible();
+  await expect(notes.getByText('No filament at the sensor. The simulated run prints on regardless.')).toBeVisible();
+  await page.getByLabel(/Bed detach/).uncheck();
+  await expect(notes.getByRole('listitem')).toHaveCount(1);
+  expect(problems).toEqual([]);
+});
+
+test('an earlier layer can be looked at, and sound starts and stops', async ({ page, baseURL }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  const problems = watch(page, baseURL!);
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  const layer = page.getByRole('slider', { name: 'Layer' });
+  await expect.poll(async () => Number(await layer.getAttribute('max'))).toBeGreaterThan(3);
+  await layer.fill('2');
+  await expect(page.getByText('Looking back at layer 3.')).toBeVisible();
+  await expect(layer).toHaveAttribute('aria-valuetext', /^layer 3 of/);
+  await layer.press('End');
+  await expect(page.getByText('Looking back at layer')).toBeHidden();
+  const sound = page.getByRole('button', { name: 'Sound' });
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+  await sound.click();
+  await expect(sound).toHaveAttribute('aria-pressed', 'true');
+  await sound.click();
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+  expect(problems).toEqual([]);
+});
+
+// The headless browser has no graphics card, so this is the software picture.
+test('without a graphics card a click is handled within a second', async ({ page }) => {
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await expect(page.getByText('The picture is simplified')).toBeVisible();
+  await page.evaluate(() => {
+    const waits: number[] = [];
+    Object.assign(window, { waits });
+    // An event's time stamp is when the browser received the input.
+    document.addEventListener('click', (e) => waits.push(performance.now() - e.timeStamp), true);
+  });
+  const room = page.getByRole('button', { name: 'Room lights' });
+  for (let i = 0; i < 6; i++) await room.click({ timeout: 2000, delay: 40 });
+  const waits = await page.evaluate(() => (window as unknown as { waits: number[] }).waits);
+  expect(waits).toHaveLength(6);
+  expect(Math.max(...waits)).toBeLessThan(1000);
+});
+
 test('mouse and keyboard touch the display in panel pixels', async ({ page }) => {
   // Software rendering is slow; the view is small and there at once.
   await page.setViewportSize({ width: 480, height: 640 });
@@ -157,6 +226,77 @@ test('mouse and keyboard touch the display in panel pixels', async ({ page }) =>
   await expect(view).toHaveAttribute('data-touch', `${x! + 16},${y},up`);
 });
 
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+
+  test('one finger turns the view, two fingers zoom and move it, a tap picks a part', async ({ page }) => {
+    test.setTimeout(SCENE_TIMEOUT);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openIsolated(page, './');
+    await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+    const view = page.locator('#view');
+    const camera = async () => {
+      const [turn, , distance, ...target] = (await view.getAttribute('data-camera'))!.split(',').map(Number);
+      return { turn: turn!, distance: distance!, target };
+    };
+    await expect(view).toHaveAttribute('data-camera', /\d/);
+    const box = (await view.boundingBox())!;
+    // Below the display, which takes touches for itself.
+    const [cx, cy] = [box.x + box.width / 2, box.y + box.height * 0.7];
+    const client = await page.context().newCDPSession(page);
+    type Finger = [x: number, y: number];
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', fingers: Finger[]) =>
+      client.send('Input.dispatchTouchEvent', { type, touchPoints: fingers.map(([x, y], id) => ({ x, y, id })) });
+    const gesture = async (from: Finger[], to: Finger[]) => {
+      await send('touchStart', from);
+      for (let i = 1; i <= 6; i++) await send('touchMove', from.map(([x, y], f) => [x + ((to[f]![0] - x) * i) / 6, y + ((to[f]![1] - y) * i) / 6] as Finger));
+      await send('touchEnd', []);
+    };
+
+    const start = await camera();
+    await gesture([[cx - 60, cy]], [[cx + 60, cy]]);
+    await expect.poll(async () => Math.abs((await camera()).turn - start.turn)).toBeGreaterThan(10);
+    expect((await camera()).distance).toBeCloseTo(start.distance, 0);
+    await expect(page.getByRole('button', { name: 'Printer', exact: true })).toHaveAttribute('aria-pressed', 'false');
+
+    const turned = await camera();
+    await gesture([[cx - 30, cy], [cx + 30, cy]], [[cx - 110, cy], [cx + 110, cy]]);
+    await expect.poll(async () => (await camera()).distance).toBeLessThan(turned.distance * 0.7);
+
+    const near = await camera();
+    await gesture([[cx - 40, cy], [cx + 40, cy]], [[cx - 40, cy - 80], [cx + 40, cy - 80]]);
+    await expect.poll(async () => Math.hypot(...(await camera()).target.map((v, i) => v - near.target[i]!))).toBeGreaterThan(20);
+    expect((await camera()).turn).toBeCloseTo(near.turn, 0);
+
+    // The page itself neither scrolled nor zoomed.
+    expect(await page.evaluate(() => [window.scrollX, window.scrollY, window.visualViewport!.scale])).toEqual([0, 0, 1]);
+
+    // Chromium makes no click of a tap within about 150 ms of a gesture, on any page.
+    await page.waitForTimeout(400);
+    await page.getByRole('button', { name: 'Electronics' }).tap();
+    await expect(page.getByRole('button', { name: 'Electronics' })).toHaveAttribute('aria-pressed', 'true');
+    // 9 px beside the eMMC, which is 12 px wide here; the finger slips by 6 px.
+    const [mx, my] = [box.x + box.width * 0.35 + 9, box.y + box.height * 0.46];
+    await expect(async () => {
+      await gesture([[mx, my]], [[mx + 6, my]]);
+      await expect(page.getByRole('button', { name: /^eMMC storage/ })).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 12_000 });
+  });
+});
+
 test.fixme('the machine boots in the browser (G7)', async () => {
   // Waits for feat/wasm: web/src/twin/wasm-backend.ts and the WASM build.
+});
+
+test('the licence page shows every licence text and fits a phone', async ({ page }) => {
+  await openIsolated(page, './licences.html');
+  const row = page.locator('tbody').getByRole('link', { name: 'busybox', exact: true });
+  await row.click();
+  const part = page.locator('#pack-busybox');
+  await expect(part).toBeInViewport();
+  await part.getByText('LICENSE', { exact: true }).last().click();
+  await expect(part.locator('details[open] pre')).toContainText('GNU GENERAL PUBLIC LICENSE');
+  await expect(page.locator('.intro').getByText('based in part on the work of the Independent JPEG Group')).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });

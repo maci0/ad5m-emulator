@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Device tree of the emulator's own U-Boot for the AD5M: eMMC pins, screen,
+ * backlight and their clocks. Linux gets sunxi.dtb from p1, not this file.
+ *
+ * Paths and property names are those the U-Boot drivers look up:
+ * drivers/mmc/host, drivers/clk/sunxi, drivers/video/sunxi/disp2/disp,
+ * drivers/pwm/sunxi_pwm.c.
+ * Addresses: T113-S3 user manual, memory map. Panel: 800x480 behind one LVDS
+ * link on PD0 to PD9, 33 MHz over 928 x 525 clocks, backlight on PWM7 at PD22;
+ * seen in the PIO and TCON registers of a running printer image.
+ */
+/dts-v1/;
+
+/ {
+	model = "AD5M emulator";
+	compatible = "allwinner,sun8iw20p1";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	aliases {
+		disp = &disp;
+		lcd0 = &lcd0;
+		pwm = &pwm;
+		pwm7 = &pwm7;
+	};
+
+	clocks {
+		compatible = "allwinner,clk-init";
+
+		periph0: pll_periph0 {
+			#clock-cells = <0>;
+			compatible = "allwinner,pll-clock";
+			lock-mode = "new";
+			clock-output-names = "pll_periph0";
+		};
+		periph0x2: pll_periph0x2 {
+			#clock-cells = <0>;
+			compatible = "allwinner,fixed-factor-clock";
+			clocks = <&periph0>;
+			clock-mult = <2>;
+			clock-div = <1>;
+			clock-output-names = "pll_periph0x2";
+		};
+		video0x4: pll_video0x4 {
+			#clock-cells = <0>;
+			compatible = "allwinner,pll-clock";
+			lock-mode = "new";
+			clock-output-names = "pll_video0x4";
+		};
+		video1x4: pll_video1x4 {
+			#clock-cells = <0>;
+			compatible = "allwinner,pll-clock";
+			lock-mode = "new";
+			clock-output-names = "pll_video1x4";
+		};
+		de: de {
+			#clock-cells = <0>;
+			compatible = "allwinner,periph-clock";
+			clock-output-names = "de";
+			assigned-clocks = <&de>;
+			assigned-clock-parents = <&periph0x2>;
+			assigned-clock-rates = <300000000>;
+		};
+		dpss_top: dpss_top {
+			#clock-cells = <0>;
+			compatible = "allwinner,periph-clock";
+			clock-output-names = "dpss_top";
+		};
+		tcon_lcd: tcon_lcd {
+			#clock-cells = <0>;
+			compatible = "allwinner,periph-clock";
+			clock-output-names = "tcon_lcd";
+			assigned-clocks = <&tcon_lcd>;
+			assigned-clock-parents = <&video0x4>;
+		};
+		tcon_tv: tcon_tv {
+			#clock-cells = <0>;
+			compatible = "allwinner,periph-clock";
+			clock-output-names = "tcon_tv";
+			assigned-clocks = <&tcon_tv>;
+			assigned-clock-parents = <&video1x4>;
+		};
+		lvds: lvds {
+			#clock-cells = <0>;
+			compatible = "allwinner,periph-clock";
+			clock-output-names = "lvds";
+		};
+		dsi: mipi_host0 {
+			#clock-cells = <0>;
+			compatible = "allwinner,periph-clock";
+			clock-output-names = "mipi_host0";
+			assigned-clocks = <&dsi>;
+			assigned-clock-parents = <&periph0>;
+			assigned-clock-rates = <150000000>;
+		};
+	};
+
+	gic: interrupt-controller@3021000 {
+		compatible = "arm,cortex-a7-gic";
+		#interrupt-cells = <3>;
+		interrupt-controller;
+		reg = <0x0 0x03021000 0x0 0x1000>, <0x0 0x03022000 0x0 0x2000>;
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		pinctrl@2000000 {
+			sdc0_pins: sdc0 {
+				allwinner,pins = "PF0", "PF1", "PF2",
+						 "PF3", "PF4", "PF5";
+				allwinner,function = "sdc0";
+				allwinner,muxsel = <2>;
+				allwinner,drive = <3>;
+				allwinner,pull = <1>;
+			};
+			lvds0_pins: lvds0 {
+				allwinner,pins = "PD0", "PD1", "PD2", "PD3",
+						 "PD4", "PD5", "PD6", "PD7",
+						 "PD8", "PD9";
+				allwinner,function = "lvds0";
+				allwinner,muxsel = <3>;
+				allwinner,drive = <3>;
+				allwinner,pull = <0>;
+			};
+			pwm7_pins: pwm7 {
+				allwinner,pins = "PD22";
+				allwinner,function = "pwm7";
+				allwinner,muxsel = <5>;
+				allwinner,drive = <1>;
+				allwinner,pull = <0>;
+			};
+		};
+
+		card0_boot_para {
+			card_line = <4>;
+			pinctrl-0 = <&sdc0_pins>;
+		};
+
+		disp: disp@5000000 {
+			compatible = "allwinner,sunxi-disp";
+			/* DE, display top, TCON LCD, TCON TV, DSI */
+			reg = <0x0 0x05000000 0x0 0x400000>,
+			      <0x0 0x05460000 0x0 0x1000>,
+			      <0x0 0x05461000 0x0 0x1000>,
+			      <0x0 0x05470000 0x0 0x1000>,
+			      <0x0 0x05450000 0x0 0x2000>;
+			/* SPI: TCON LCD, TCON TV, DSI */
+			interrupts = <0 90 4>, <0 91 4>, <0 92 4>;
+			interrupt-parent = <&gic>;
+			clocks = <&de>, <&dpss_top>, <&tcon_lcd>, <&tcon_tv>,
+				 <&lvds>, <&dsi>;
+			status = "okay";
+			boot_disp = <0>;
+			disp_init_enable = <1>;
+			disp_mode = <0>;
+			screen0_output_type = <1>;	/* LCD */
+			screen0_output_mode = <4>;
+			dev0_output_type = <1>;
+			dev0_output_mode = <4>;
+			dev0_screen_id = <0>;
+			dev0_do_hpd = <0>;
+			def_output_dev = <0>;
+			fb0_format = <0>;		/* ARGB8888 */
+			fb0_width = <800>;
+			fb0_height = <480>;
+		};
+
+		lcd0: lcd0@5461000 {
+			compatible = "allwinner,sunxi-lcd0";
+			reg = <0x0 0x05461000 0x0 0x1000>;
+			status = "okay";
+			lcd_used = <1>;
+			lcd_driver_name = "default_lcd";
+			pinctrl-0 = <&lvds0_pins>;
+			lcd_if = <3>;			/* LVDS, one link, 8 bit */
+			lcd_lvds_if = <0>;
+			lcd_lvds_colordepth = <0>;
+			lcd_lvds_mode = <0>;
+			lcd_x = <800>;
+			lcd_y = <480>;
+			lcd_dclk_freq = <33>;
+			lcd_frm = <1>;			/* dither to 18 bit */
+			lcd_hbp = <88>;
+			lcd_ht = <928>;
+			lcd_hspw = <48>;
+			lcd_vbp = <35>;
+			lcd_vt = <525>;
+			lcd_vspw = <3>;
+			lcd_backlight = <50>;
+			lcd_pwm_used = <1>;
+			lcd_pwm_ch = <7>;
+			lcd_pwm_freq = <50000>;
+			lcd_pwm_pol = <1>;
+		};
+
+		pwm: pwm@2000c00 {
+			#pwm-cells = <3>;
+			compatible = "allwinner,sunxi-pwm";
+			reg = <0x0 0x02000c00 0x0 0x400>;
+			pwm-number = <8>;
+			pwm-base = <0>;
+			sunxi-pwms = <&pwm7>, <&pwm7>, <&pwm7>, <&pwm7>,
+				     <&pwm7>, <&pwm7>, <&pwm7>, <&pwm7>;
+		};
+
+		pwm7: pwm7@2000c17 {
+			compatible = "allwinner,sunxi-pwm7";
+			reg = <0x0 0x02000c17 0x0 0x4>;
+			reg_base = <0x02000c00>;
+			pinctrl-0 = <&pwm7_pins>;
+		};
+	};
+};

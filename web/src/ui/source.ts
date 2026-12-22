@@ -71,7 +71,7 @@ export class SourceBar {
       this.held = false;
       void this.view.seek(from + BigInt(Math.round(Number(this.slider.value) * 1e9)));
     });
-    this.chapters.className = 'row';
+    this.chapters.className = 'row chapters';
     transport.append(this.playing, this.slider, this.time, this.chapters);
 
     // The live machine is not part of this build yet; the picker says so.

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
+import { plain, usePlain, whitePixel } from './plain';
 import type { DetailKind } from './textures';
 
 /** Uniforms shared by every patched material. */
@@ -143,7 +144,8 @@ const SPECS: Record<string, SurfaceSpec> = {
 export const SURFACE_NAMES: readonly string[] = Object.keys(SPECS);
 
 export interface SurfaceTextures {
-  detail: Record<DetailKind, THREE.Texture>;
+  /** Empty for the simplified picture. */
+  detail: Partial<Record<DetailKind, THREE.Texture>>;
   /** Enclosure occlusion by surface group: how open a point is within 90 mm. */
   ao: Map<string, THREE.Texture>;
   /** Same atlas as `ao` body: how much of the room a point sees. */
@@ -276,13 +278,6 @@ export type Surface = THREE.MeshStandardMaterial & {
   spec: SurfaceSpec;
 };
 
-let white: THREE.DataTexture | null = null;
-function whitePixel(): THREE.DataTexture {
-  white ??= new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
-  white.needsUpdate = true;
-  return white;
-}
-
 /** Build one surface. `ao` selects the baked occlusion atlas. */
 export function makeSurface(name: string, tex: SurfaceTextures, ao: string | null, override: Partial<SurfaceSpec> = {}): Surface {
   const base = SPECS[name];
@@ -321,11 +316,12 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
     sh.uniforms['tSky'] = { value: tex.sky };
     // Only the enclosure atlas has a sky map.
     sh.uniforms['uOutside'] = { value: s.inside || ao !== 'body' ? 0 : 1 };
-    sh.uniforms['tDetail'] = { value: tex.detail[s.kind ?? 'polish'] };
+    sh.uniforms['tDetail'] = { value: tex.detail[s.kind ?? 'polish'] ?? null };
     sh.uniforms['uDS'] = { value: new THREE.Vector4(1 / (s.tile ?? 14), s.kind ? (s.bump ?? 0.3) * 1.6 : 0, s.roughVar ?? 0, 0) };
     sh.uniforms['uThread'] = { value: s.thread ?? 0 };
     sh.uniforms['uSmudge'] = shared.uSmudge;
     sh.uniforms['uSM'] = { value: new THREE.Vector2(s.smudge ?? 0, s.dust ?? 0) };
+    if (plain.on) return usePlain(sh);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', VERT_PARS).replace('#include <begin_vertex>', VERT_MAIN);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', FRAG_PARS)
@@ -336,6 +332,6 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
       .replace('#include <opaque_fragment>', FRAG_OUT)
       .replace('#include <premultiplied_alpha_fragment>', '');
   };
-  m.customProgramCacheKey = () => `surface:${flags.join(',')}`;
+  m.customProgramCacheKey = () => `${plain.on ? 'plain' : 'surface'}:${flags.join(',')}`;
   return m;
 }

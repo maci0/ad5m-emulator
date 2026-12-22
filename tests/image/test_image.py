@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -14,15 +12,18 @@ import tarfile
 import tempfile
 import unittest
 import zlib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "image"))
 
-import build_disk  # noqa: E402
-import component_list  # noqa: E402
-import geometry as geo  # noqa: E402
-import make_recipe  # noqa: E402
-import verify_recipe  # noqa: E402
+import build_disk
+import component_list
+import geometry as geo
+import licence_data
+import make_recipe
+import verify_recipe
 
 FSTAB = "/dev/root / ext2 rw 0 1\nproc /proc proc defaults 0 0\ntmpfs /dev/shm tmpfs mode=0777 0 0\ntmpfs /tmp tmpfs mode=1777 0 0\n"
 MANIFEST = (
@@ -143,6 +144,42 @@ class TestComponentList(unittest.TestCase):
             component_list.duties("x", "Proprietary", [])
         with self.assertRaisesRegex(ValueError, "no rule"):
             component_list.duties("x", "MIT", ["thing (Unknown)"])
+
+
+class TestLicenceData(unittest.TestCase):
+    def test_copyright_lines(self) -> None:
+        text = """/*
+ * Copyright (c) 1989, 1993
+ *\tThe Regents of the University of California.  All rights reserved.
+ * The above copyright notice and this 2001 text are not a holder.
+ Everyone is permitted. Copyright (C) 1989, 1991 Free Software Foundation, Inc.
+ Section 11 of the WIPO copyright treaty adopted on 20 December 1996, or
+ notice of copyright, i.e., "Copyright (c) 2001,
+ 2002 Some Foundation; All Rights Reserved" are kept
+ */"""
+        self.assertEqual(
+            licence_data.notices(text),
+            ["Copyright (c) 1989, 1993 The Regents of the University of California", "Copyright (c) 2001, 2002 Some Foundation"],
+        )
+        # In a named source file the foundation can be the holder.
+        self.assertIn("Copyright (C) 1989, 1991 Free Software Foundation, Inc.", licence_data.notices(text, None))
+
+    def test_text_is_cut_and_never_empty(self) -> None:
+        text = "code\nfirst line\nsecond\nlast line\ncode\n"
+        self.assertEqual(licence_data.cut(text, {"from": "first", "to": "last"}, "x"), "first line\nsecond\nlast line\n")
+        with self.assertRaisesRegex(ValueError, "cannot find"):
+            licence_data.cut(text, {"from": "last", "to": "first"}, "x")
+        with self.assertRaisesRegex(ValueError, "too short"):
+            licence_data.Builder([]).text("LICENSE", "\n")
+
+    def test_archive_is_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a.tar").write_bytes(b"x")
+            builder = licence_data.Builder([Path(tmp)])
+            with self.assertRaisesRegex(ValueError, "expected"):
+                builder.archive({"url": "https://example.org/a.tar", "sha256": "0" * 64})
+            with self.assertRaisesRegex(ValueError, "not found"):
+                builder.archive({"url": "https://example.org/b.tar", "sha256": "0" * 64})
 
 
 class TestBuildAndRecipe(unittest.TestCase):
@@ -420,9 +457,11 @@ class TestFinishedImage(unittest.TestCase):
             self.assertNotIn(data[-64:], raw, name)
 
     def test_unlisted_file_is_refused(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(make_recipe.NotPublishable, "rootfs:/bin/su"):
-                make_recipe.make_recipe(self.disk, self.ota, Path(tmp) / "o")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            self.assertRaisesRegex(make_recipe.NotPublishable, "rootfs:/bin/su"),
+        ):
+            make_recipe.make_recipe(self.disk, self.ota, Path(tmp) / "o")
 
     def test_verifier_accepts_the_disk_and_finds_changes(self) -> None:
         _, bad, _ = verify_recipe.verify(self.disk, self.out, self.ota, jobs=2)

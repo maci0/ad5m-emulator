@@ -18,13 +18,13 @@ import { ReplayBackend } from '../../web/src/twin/replay.ts';
 import type { TraceManifest } from '../../web/src/twin/trace-records.ts';
 import { decodeFrame, encodeFrame, FrameType } from './protocol.ts';
 
-/** Leaf values by path. timeRatio depends on the wall clock and is not in the trace. */
+/** Leaf values by path. timeRatio depends on the wall clock, and the player counts its own pictures. */
 export function fields(s: TwinSnapshot): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const walk = (v: unknown, path: string) => {
     if (typeof v === 'object' && v !== null) {
       for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k);
-    } else if (path !== 'timeRatio') out[path] = v;
+    } else if (path !== 'timeRatio' && path !== 'fbSeq') out[path] = v;
   };
   walk(s, '');
   return out;

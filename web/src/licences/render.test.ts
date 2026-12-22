@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type LicenceData, load, render, unlisted } from "./render";
+
+const root = join(import.meta.dir, "../..");
+const none = { release: null, packs: [], sources: [] };
+let top = "";
+let dir = "";
+let data: LicenceData;
+beforeAll(() => {
+  top = mkdtempSync(join(tmpdir(), "ad5m-licences-"));
+});
+afterAll(() => rmSync(top, { recursive: true, force: true }));
+beforeEach(() => {
+  dir = mkdtempSync(join(top, "d-"));
+  cpSync(join(import.meta.dir, "texts"), join(dir, "texts"), { recursive: true });
+  data = JSON.parse(readFileSync(join(import.meta.dir, "data.json"), "utf8")) as LicenceData;
+});
+const reload = () => {
+  writeFileSync(join(dir, "data.json"), JSON.stringify(data));
+  return load(dir, root);
+};
+const part = (name: string) => data.components.find((c) => c.name === name)!;
+
+test("every component is on the page with all its texts", () => {
+  const { texts } = reload();
+  const html = render(data, texts, none);
+  for (const c of data.components) expect(html).toContain(`<h3>${c.name} <span>${c.version}</span></h3>`);
+  expect(html.split("<details>").length - 1).toBe(data.components.reduce((n, c) => n + c.texts.length, 0));
+  expect(html).toContain("The FreeType Project (www.freetype.org)");
+  expect(html).toContain("Independent JPEG Group.");
+  expect(html).toContain("SIL OPEN FONT LICENSE Version 1.1");
+  const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
+  for (const [, to] of html.matchAll(/href="#([^"]+)"/g)) expect(ids.has(to!)).toBe(true);
+  // No markup from a text.
+  expect(html).not.toMatch(/<(?!\/?(?:section|h[23]|span|dl|dt|dd|ul|li|p|a|table|thead|tbody|tr|th|td|details|summary|pre|code)\b)/);
+});
+
+test("a missing, empty or left over text stops the build", () => {
+  const file = part("three.js").texts[0]!.file;
+  const text = readFileSync(join(dir, "texts", file), "utf8");
+  rmSync(join(dir, "texts", file));
+  expect(reload).toThrow(`page three.js: licence text LICENSE (${file}) is missing`);
+  writeFileSync(join(dir, "texts", file), "\n");
+  expect(reload).toThrow("licence text LICENSE is empty");
+  writeFileSync(join(dir, "texts", file), text);
+  writeFileSync(join(dir, "texts", "extra.txt"), text);
+  expect(reload).toThrow("texts/extra.txt belongs to no component");
+});
+
+test("a component without text, copyright or the installed version stops the build", () => {
+  part("glib").texts = [];
+  part("busybox").copyright = [];
+  part("three.js").version = "0.1.0";
+  expect(reload).toThrow(/busybox: no copyright line[\s\S]*glib: no licence text[\s\S]*three\.js: installed .*, listed 0\.1\.0/);
+});
+
+test("code of an unlisted package is found", () => {
+  const at = (path: string) => `/x/web/node_modules/${path}`;
+  expect(unlisted(["/x/web/src/main.ts", at("three/src/Three.js"), at("@xterm/xterm/lib/xterm.mjs?v=1"), "\0vite/preload-helper.js", "\0rolldown/runtime.js"], data)).toEqual([]);
+  expect(unlisted([at("three/examples/jsm/libs/meshopt_decoder.module.js")], data)).toEqual([]);
+  expect(unlisted([at("three/examples/jsm/libs/fflate.module.js"), at("@a/b/c.js"), "\0other/helper.js"], data)).toEqual([
+    "three/examples/jsm/libs/fflate.module.js", "@a/b", "other/helper.js",
+  ]);
+});
+
+test("a published release is linked next to the origin", () => {
+  const { texts } = reload();
+  const sources = ["glib-2.84.0.tar.xz", "qemu-11.2.0.tar.xz"].map((name) => ({ name, size: 1, sha256: "0".repeat(64) }));
+  const html = render(data, texts, { release: "packs-1", packs: [], sources });
+  expect(html).toContain('<a href="https://github.com/maci0/ad5m-emulator/releases/download/packs-1/glib-2.84.0.tar.xz">our copy</a>');
+  expect(html.match(/It is not part of this site yet/g)).toHaveLength(1);
+  expect(render(data, texts, none).match(/It is not part of this site yet/g)).toHaveLength(2);
+});

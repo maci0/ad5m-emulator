@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
+import { followPlain } from './plain';
 
 type Draw = (c: CanvasRenderingContext2D, w: number, h: number) => void;
 
@@ -22,7 +23,7 @@ function decal(wMm: number, hMm: number, pxPerMm: number, draw: Draw, rough = 0.
   const tex = canvasTexture(Math.round(wMm * pxPerMm), Math.round(hMm * pxPerMm), draw);
   const m = new THREE.Mesh(
     new THREE.PlaneGeometry(wMm, hMm),
-    new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: rough, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false }),
+    followPlain(new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: rough, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false })),
   );
   m.receiveShadow = true;
   m.renderOrder = 2;

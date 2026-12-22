@@ -5,11 +5,14 @@
 // part of the expected path, so what is left is an error of the machine.
 //
 // Usage: bun tools/verify/compare-motion.ts --gcode FILE --config FILE...
-//        (--trace DIR | --deposits FILE) [--tol-mm 0.02]
+//        (--trace DIR | --deposits FILE) [--mesh PROFILE] [--z-offset=MM]
+//        [--tol-mm 0.02]
 //        [--tol-origin-mm 0.05] [--tol-ms 5] [--tol-e-mm 0.003]
 //        [--json OUT.json]
 //
 //   --config    Klipper config files; a later one overrides an earlier one
+//   --mesh      bed mesh profile in those files that the print used
+//   --z-offset  SET_GCODE_OFFSET Z= at the start of the print
 //   --deposits  raw Ad5mDepRecord structs, from klippy-print.py
 //
 // Every record is compared, travels too. Its place on the expected path is
@@ -25,6 +28,7 @@ import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { depositionRecords } from '../../web/src/twin/deposition-file.ts';
 import { AD5M_DEP_RECORD_SIZE, Ad5mDepFlag, Ad5mDepRecordLayout as Dep } from '../../web/src/twin/layout.gen.ts';
+import { parseMesh } from './bed-mesh.ts';
 import { parseManifest } from '../../web/src/twin/trace-records.ts';
 import { stripGxHeader } from './compare-path.ts';
 import { expectedMotion, type MachineLimits, type Motion, type Move, mzv, parseConfig, parseMotion, planSpeeds, type Timed } from './motion-model.ts';
@@ -363,12 +367,12 @@ export function compareMotion(gcode: string, limits: MachineLimits, all: readonl
 }
 
 if (import.meta.main) {
-  const usage = 'Usage: compare-motion.ts --gcode FILE --config FILE... (--trace DIR | --deposits FILE) [--tol-mm 0.02] [--tol-origin-mm 0.05] [--tol-ms 5] [--tol-e-mm 0.003] [--json OUT]';
+  const usage = 'Usage: compare-motion.ts --gcode FILE --config FILE... (--trace DIR | --deposits FILE) [--mesh PROFILE] [--z-offset MM] [--tol-mm 0.02] [--tol-origin-mm 0.05] [--tol-ms 5] [--tol-e-mm 0.003] [--json OUT]';
   try {
     const { values: v } = parseArgs({
       options: {
         gcode: { type: 'string' }, config: { type: 'string', multiple: true }, trace: { type: 'string' }, deposits: { type: 'string' },
-        'tol-mm': { type: 'string', default: '0.02' }, 'tol-origin-mm': { type: 'string', default: '0.05' }, 'tol-ms': { type: 'string', default: '5' }, 'tol-e-mm': { type: 'string', default: '0.003' }, json: { type: 'string' },
+        'tol-mm': { type: 'string', default: '0.02' }, 'tol-origin-mm': { type: 'string', default: '0.05' }, 'tol-ms': { type: 'string', default: '5' }, 'tol-e-mm': { type: 'string', default: '0.003' }, mesh: { type: 'string' }, 'z-offset': { type: 'string', default: '0' }, json: { type: 'string' },
       },
     });
     const tol = { mm: Number(v['tol-mm']), originMm: Number(v['tol-origin-mm']), ms: Number(v['tol-ms']), eMm: Number(v['tol-e-mm']) };
@@ -381,7 +385,11 @@ if (import.meta.main) {
     } else raw = readFileSync(v.deposits!);
     const records = readDeposits(raw);
     if (records.length === 0) throw new Error('there are no deposition records');
-    const report = compareMotion(stripGxHeader(readFileSync(v.gcode)), parseConfig(v.config.map((p) => readFileSync(p, 'utf8'))), records, tol);
+    const config = v.config.map((p) => readFileSync(p, 'utf8'));
+    const zOffset = Number(v['z-offset']);
+    if (!Number.isFinite(zOffset)) throw new Error(usage);
+    const limits = { ...parseConfig(config), zOffset, mesh: v.mesh === undefined ? null : parseMesh(config, v.mesh) };
+    const report = compareMotion(stripGxHeader(readFileSync(v.gcode)), limits, records, tol);
     const text = JSON.stringify(report, null, 2);
     if (v.json) writeFileSync(v.json, text);
     else console.log(text);

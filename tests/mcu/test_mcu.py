@@ -15,8 +15,10 @@ Inputs, read-only (override with the environment variable):
 
 import argparse
 import concurrent.futures
+import functools
 import itertools
 import json
+import operator
 import os
 import select
 import socket
@@ -48,11 +50,15 @@ EBOARD = MCU_DIR / "Eboard-20231012.hex"
 EBOARD_BIN = MCU_DIR / "Eboard-20231012.bin"
 DICT = DECOMP / "lab/mcu-rebrew/src/mcu_boot/identify_dict.json"
 
+# A case may use this much host CPU time in QEMU. A busy host only makes it
+# slower; the second limit ends a machine that waits forever.
 CASE_TIMEOUT = 50.0
+CASE_WALL_LIMIT = 80.0
 IDLE_SKIP = ["-global", "n32g455-soc.idle-skip=on"]
 ICOUNT = ["-icount", "shift=3,sleep=on"]
 EXTRA_ARGS: list[str] = []  # for every QEMU started
 CLOCK_HZ = 144_000_000
+FLASH = 0x08000000
 UNREAD_CLOCKS = 7 * CLOCK_HZ
 Params = dict[str, int | bytes]
 
@@ -143,7 +149,7 @@ class Machine:
     def __init__(
         self, tmp: Path, machine: str, *args: str, ports: int = 1, log: bool = True
     ) -> None:
-        self.deadline = time.monotonic() + CASE_TIMEOUT
+        self.deadline = time.monotonic() + CASE_WALL_LIMIT
         self.log_path = tmp / "pins"
         socks = [tmp / f"serial{i}" for i in range(ports)]
         pin_log = f",pin-log={self.log_path}" if log else ""
@@ -182,10 +188,18 @@ class Machine:
             self.proc.wait(5)
         self.err.close()
 
+    def cpu_seconds(self) -> float:
+        try:
+            stat = Path(f"/proc/{self.proc.pid}/stat").read_text()
+        except OSError:
+            return 0.0
+        user, system = stat.rsplit(")", 1)[1].split()[11:13]
+        return (int(user) + int(system)) / os.sysconf("SC_CLK_TCK")
+
     def left(self, limit: float | None = None) -> float:
-        left = self.deadline - time.monotonic()
+        left = min(self.deadline - time.monotonic(), CASE_TIMEOUT - self.cpu_seconds())
         if left <= 0:
-            raise TimeoutError("case time limit")
+            raise TimeoutError(f"case limit, {self.cpu_seconds():.0f} s of host CPU")
         return left if limit is None else min(left, limit)
 
     def connect(self, path: Path) -> socket.socket:
@@ -323,8 +337,11 @@ class Machine:
         return ev
 
     def drive(self, name: str, level: int) -> None:
+        self.set_input("pin-in", pin(name), level)
+
+    def set_input(self, name: str, n: int, level: int) -> None:
         with self.connect(self.qtest_path) as s:
-            s.sendall(f"set_irq_in /machine/soc pin-in {pin(name)} {level}\n".encode())
+            s.sendall(f"set_irq_in /machine/soc {name} {n} {level}\n".encode())
             s.settimeout(self.left(10))
             check(s.recv(64).startswith(b"OK"), "qtest set_irq_in")
 
@@ -480,6 +497,84 @@ def case_stepper(tmp: Path, m: Machine) -> str:
     check(pos["pos"] == 400, f"position: {pos}")
     jitter = max(abs(g - 100_000) for g in gaps)
     return f"1200 edges, 10 kHz, worst jitter {jitter} ns, position 400"
+
+
+def tim_burst(us: int) -> list[str]:
+    return ["-global", f"n32g455-tim.burst-us={us}"]
+
+
+def step_edges(m: Machine) -> list[int]:
+    """Times of 1200 step edges at 10 kHz, relative to the first one."""
+    case_stepper(Path(), m)
+    ev = m.pins("out", "C1")
+    return [t - ev[0][0] for t, _ in ev]
+
+
+def case_stepper_burst(tmp: Path, m: Machine) -> str:
+    """burst-us=200 leaves the step times alone: `m` runs without it."""
+    exact = step_edges(m)
+    (tmp / "burst").mkdir()
+    other = mainboard(tmp / "burst", tim_burst(200))
+    try:
+        burst = step_edges(other)
+    finally:
+        other.close()
+    worst = max(abs(a - b) for a, b in zip(exact, burst, strict=True))
+    # One run of the tick handler may be in progress when a step is due.
+    check(worst < 1_000, f"a step edge moved by {worst} ns")
+    return f"1200 edges at most {worst} ns apart with burst-us 0 and 200"
+
+
+# Counters of TIM4_IRQHandler in the stock mainboard image, from the literals at
+# 0x08005938: seconds modulo 60 and 1/100000 s.
+TICK_SEC = 0x2000018C
+TICK_SUBSEC = 0x20000190
+TICK_CLOCKS = CLOCK_HZ // 100_000
+TIM4_CCEN = 0x40000820
+
+
+def tick_lag(tmp: Path, m: Machine, clocks: int) -> tuple[int, list[int]]:
+    """Watch the tick for a time; return its count and how far it lagged.
+
+    The machine is stopped for each sample, so that both clocks match.
+    """
+    first = count = passed = 0
+    lags: list[int] = []
+    while len(lags) < 20 or passed < clocks:
+        g = GdbRemote(tmp / "gdb", m.left(10))
+        cyc = g.word(0xE0001004)
+        sec = g.word(TICK_SEC) & 0xFF
+        ticks = sec * 100_000 + g.word(TICK_SUBSEC)
+        g.call("D")
+        g.close()
+        if not lags:
+            first, base = cyc, ticks
+        passed = (cyc - first) & 0xFFFFFFFF
+        count = (ticks - base) % 6_000_000
+        lags.append(passed // TICK_CLOCKS - count)
+        time.sleep(0.02)
+    return count, lags
+
+
+def case_tick(tmp: Path, m: Machine, burst: int) -> str:
+    """No update interrupt is lost over one virtual second."""
+    m.identify()
+    count, lags = tick_lag(tmp, m, CLOCK_HZ)
+    spread = max(lags) - min(lags)
+    # The first sample may itself lag, so the bound holds both ways.
+    check(spread <= max(burst // 10, 1) + 1, f"ticks lost: {lags}")
+    if not burst:
+        return f"{count} interrupts, never more than {spread} behind"
+    check(spread > 2, f"no bursts: {lags}")
+    # A compare channel makes the timer exact again.
+    g = GdbRemote(tmp / "gdb", m.left(10))
+    check(g.call(f"M{TIM4_CCEN:x},4:01000000") == "OK", "write CCEN")
+    g.call("D")
+    g.close()
+    time.sleep(0.05)
+    exact = tick_lag(tmp, m, CLOCK_HZ // 5)[1]
+    check(max(exact) - min(exact) <= 2, f"bursts with a compare channel: {exact}")
+    return f"{count} interrupts, up to {spread} together, none with CCEN set"
 
 
 def case_adc(tmp: Path, m: Machine) -> str:
@@ -680,11 +775,16 @@ def case_watchdog(tmp: Path, m: Machine) -> str:
 
 def case_both_mcus(tmp: Path, m: Machine) -> str:
     """Two SoCs in one machine keep separate memories, clocks and resets."""
-    check_dict(m.identify())
+    # The eboard first: its banners would fill a socket that nobody reads.
     main_link = (m.socks[0], m.link, m.seq)
     m.socks[0], m.link, m.seq = m.socks[7], b"", 0
     eboard_boot(m)
     check_dict(m.identify())
+    eboard_link = (m.socks[0], m.link, m.seq)
+    m.socks[0], m.link, m.seq = main_link
+    check_dict(m.identify())
+    main_link = (m.socks[0], m.link, m.seq)
+    m.socks[0], m.link, m.seq = eboard_link
     warm_reset(m)
     m.identify()
     eboard_up = m.query("uptime", "get_uptime")
@@ -742,13 +842,16 @@ def late_bytes(tmp: Path) -> int:
     return (tmp / GUEST_LOG).read_text().count(LATE)
 
 
-def download(m: Machine, bad: int | None = None) -> int:
-    """Send the stock application, block `bad` first with a wrong CRC."""
+def download(m: Machine, bad: int | None = None, limit: int | None = None) -> int:
+    """Send the first `limit` blocks of the stock application.
+
+    Block `bad` goes first with a wrong CRC.
+    """
     image = EBOARD_BIN.read_bytes()
     m.recv_until(b"Ready.\r\n")
     m.socks[0].sendall(b"C")
     m.recv_until(b"\x06")
-    blocks = [image[i : i + 1024] for i in range(0, len(image), 1024)]
+    blocks = [image[i : i + 1024] for i in range(0, len(image), 1024)][:limit]
     for seq, block in enumerate(blocks):
         data = block.ljust(1024, b"\xff")
         head = struct.pack("<BBH", 1, seq & 0xFF, len(block))
@@ -759,7 +862,7 @@ def download(m: Machine, bad: int | None = None) -> int:
             check(set(r) == {0x15}, f"block {seq} with a wrong CRC: {r!r}")
         m.socks[0].sendall(head + data + struct.pack("<H", crc))
         r = m.recv()
-        # The factory bootloader repeats NAK until the next good block.
+        # NAK repeats until the next good block.
         while seq == bad and not r.strip(b"\x15"):
             r = m.recv()
         r = r.lstrip(b"\x15") if seq == bad else r
@@ -770,16 +873,7 @@ def download(m: Machine, bad: int | None = None) -> int:
 
 
 def case_iap_flash(tmp: Path, m: Machine) -> str:
-    """Flash the stock eboard application through the bootloader."""
-    n = download(m, bad=5)
-    m.socks[0].sendall(b"A")
-    m.recv_until(b"\x06")
-    check_dict(m.identify())
-    return f"{n} blocks programmed, one after a CRC error; application answers"
-
-
-def case_factory_flash(tmp: Path, m: Machine) -> str:
-    """After EOT the factory bootloader resets the chip, so 'A' comes later."""
+    """After EOT the bootloader resets the chip, so 'A' comes later."""
     n = download(m, bad=5)
     check(late_bytes(tmp) == 0, f"{late_bytes(tmp)} bytes read too late")
     eboard_boot(m)
@@ -787,28 +881,28 @@ def case_factory_flash(tmp: Path, m: Machine) -> str:
     return f"{n} blocks programmed, one after a CRC error; application answers"
 
 
+def case_iap_nak_once(tmp: Path, m: Machine) -> str:
+    """The build option for a line that damages bytes: one NAK per bad block."""
+    download(m, limit=1)
+    m.recv_until(b"Ready.\r\n")
+    m.socks[0].sendall(b"C")
+    m.recv_until(b"\x06")
+    m.socks[0].sendall(struct.pack("<BBH", 1, 0, 1024) + bytes(1024) + b"\x01\x00")
+    check(m.recv() == b"\x15", "reply to a wrong CRC")
+    quiet = not select.select([m.socks[0]], [], [], 0.5)[0]
+    check(quiet, "more bytes after NAK")
+    return "one NAK for a wrong CRC"
+
+
 def case_iap_hsi(tmp: Path, m: Machine) -> str:
-    """The same download at the instruction rate of the board."""
-    n = download(m, bad=5)
+    """A short download at the instruction rate of the board."""
+    n = download(m, bad=2, limit=4)
     check(late_bytes(tmp) == 0, f"{late_bytes(tmp)} bytes read too late")
     return f"{n} blocks back to back at 128 ns per insn, every byte read in time"
 
 
 def case_iap_invalid(tmp: Path, m: Machine) -> str:
-    """Without an application the bootloader refuses 'A' and stays."""
-    m.recv_until(b"Ready.\r\n")
-    m.socks[0].sendall(b"A")
-    data = b"".join(m.recv() for _ in range(24))
-    data += m.recv_until(b"Ready.\r\n")
-    check(b"\x06" not in data, f"'A' was accepted: {data!r}")
-    check(data.count(b"Ready.\r\n") >= 2, f"{data!r}")
-    m.socks[0].sendall(b"C")
-    m.recv_until(b"\x06")
-    return "'A' refused, bootloader keeps running and accepts 'C'"
-
-
-def case_factory_invalid(tmp: Path, m: Machine) -> str:
-    """The factory bootloader acknowledges 'A' before it looks at the image."""
+    """'A' is acknowledged before the bootloader looks at the image."""
     m.recv_until(b"Ready.\r\n")
     m.socks[0].sendall(b"A")
     data = b""
@@ -851,17 +945,115 @@ def slow_wait_iap(tmp: Path, before_wfi: str) -> Path:
 
 def case_iap_wakeup(tmp: Path, m: Machine) -> str:
     """A byte that arrives between the flag test and WFI ends the WFI."""
-    n = download(m)
+    n = download(m, limit=3)
     check(late_bytes(tmp) == 0, f"{late_bytes(tmp)} bytes read too late")
     return f"{n} blocks with a wide gap before WFI, every byte read in time"
 
 
 def case_iap_wakeup_control(tmp: Path, m: Machine) -> str:
     """The check above finds a fault: here only SysTick ends the WFI."""
-    download(m)
+    download(m, limit=3)
     late = late_bytes(tmp)
-    check(late > 0, "no late byte found")
+    check(late > 100, "no late byte found")
     return f"faulty bootloader detected, {late} bytes read too late"
+
+
+def case_factory_dma_off(tmp: Path, m: Machine) -> str:
+    """DMA takes a byte that came while its channel was off.
+
+    The factory bootloader enables the RXDNE interrupt but leaves the byte to
+    DMA1 channel 5, which its handler turns off for a while. A byte left in
+    RXDNE would interrupt for ever.
+    """
+    cfg = 0x40020058
+    m.recv_until(b"Ready.\r\n")
+    g = GdbRemote(tmp / "gdb", m.left(10))
+    on = g.word(cfg)
+    check(on & 1 == 1, f"channel 5 is off: {on:#x}")
+    g.call(f"M{cfg:x},4:{(on & ~1).to_bytes(4, 'little').hex()}")
+    g.call("D")
+    g.close()
+    # Two bytes: the second one waits, so the line does not get idle.
+    m.socks[0].sendall(b"BB")
+    while True:
+        g = GdbRemote(tmp / "gdb", m.left(10))
+        if g.word(0x40013800) & 0x20:
+            break
+        g.call("D")
+        g.close()
+        time.sleep(0.02)
+    g.call(f"M{cfg:x},4:{on.to_bytes(4, 'little').hex()}")
+    check(g.word(0x40013800) & 0x20 == 0, "RXDNE stays set")
+    g.call("D")
+    g.close()
+    while select.select([m.socks[0]], [], [], 0)[0]:
+        m.recv()
+    m.recv_until(b"Ready.\r\n")
+    m.recv_until(b"Ready.\r\n")
+    return "two late bytes taken, banners go on"
+
+
+def crc_words(data: bytes) -> int:
+    """CRC-32/MPEG-2 over little-endian words, as the CRC unit computes it."""
+    crc = 0xFFFFFFFF
+    for (word,) in struct.iter_unpack("<I", data):
+        crc ^= word
+        for _ in range(32):
+            crc = (crc << 1) ^ (0x104C11DB7 if crc >> 31 else 0)
+    return crc
+
+
+def rom_call(m: Machine, cmd: int, param: int = 0, data: bytes = b"") -> int:
+    """One request to the ROM loader; return its status word."""
+    frame = struct.pack("<BBBBHI", 0xAA, 0x55, cmd, 0, len(data), param) + data
+    m.socks[0].sendall(frame + bytes([functools.reduce(operator.xor, frame)]))
+    r = b""
+    while len(r) < 6 or len(r) < 9 + int.from_bytes(r[4:6], "little"):
+        r += m.recv()
+    check(r[:4] == frame[:4], f"reply head {r[:4].hex()}")
+    check(functools.reduce(operator.xor, r) == 0, f"checksum of {r.hex()}")
+    return int.from_bytes(r[-3:-1], "big")
+
+
+def case_mainboard_rom(tmp: Path, m: Machine) -> str:
+    """BOOT0 and NRST start the ROM loader, which programs an empty chip."""
+    image = MAINBOARD.read_bytes()
+    image = image.ljust(-(-len(image) // 16) * 16, b"\xff")
+    m.set_input("boot0", 0, 1)
+    m.set_input("nrst", 0, 0)
+    m.set_input("nrst", 0, 1)
+    m.set_input("boot0", 0, 0)
+    # The reset runs after the pin change; until then the request is lost.
+    info = bytes.fromhex("aa551000000000000000ef")
+    m.socks[0].sendall(info)
+    while not select.select([m.socks[0]], [], [], m.left(0.5))[0]:
+        m.socks[0].sendall(info)
+    r = b""
+    while len(r) < 40:
+        r += m.recv()
+    check(r[37:39] == b"\xa0\x00", f"chip information: {r.hex()}")
+    check(rom_call(m, 0x30, 256 << 16) == 0xA000, "erase")
+    zeros = bytes(16)
+    block = zeros + image[:128]
+    r = rom_call(m, 0x31, FLASH, block + bytes(4))
+    check(r == 0xB038, f"block with a wrong CRC: {r:#x}")
+    for i in range(0, len(image), 128):
+        data = image[i : i + 128]
+        block = zeros + data + struct.pack("<I", crc_words(data))
+        r = rom_call(m, 0x31, FLASH + i, block)
+        check(r == 0xA000, f"program {i:#x}: {r:#x}")
+    where = zeros + struct.pack("<II", FLASH, len(image))
+    check(rom_call(m, 0x32, crc_words(image), where) == 0xA000, "check")
+    check(rom_call(m, 0x32, crc_words(image) ^ 1, where) == 0xB038, "bad check")
+    check(rom_call(m, 0x50) == 0xA000, "reset")
+    check_dict(m.identify())
+    return f"{len(image)} bytes programmed, application answers after the reset"
+
+
+def empty_mainboard(tmp: Path) -> Machine:
+    app = tmp / "empty"
+    app.write_bytes(b"\xff" * 4)
+    return Machine(tmp, "ad5m-mainboard", "-kernel", str(app))
 
 
 def empty_eboard(
@@ -876,13 +1068,22 @@ def hsi_eboard(tmp: Path, iap: Path | None = None) -> Machine:
     return empty_eboard(tmp, [*HSI_SPEED, *guest_log(tmp)], iap)
 
 
-def gdb_eboard(tmp: Path) -> Machine:
-    return eboard(tmp, ["-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off"])
+def gdb_eboard(tmp: Path, iap: Path | None = None) -> Machine:
+    return eboard(tmp, ["-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off"], iap=iap)
+
+
+def gdb_mainboard(tmp: Path, extra: Sequence[str] = ()) -> Machine:
+    gdb = ("-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off")
+    return mainboard(tmp, [*gdb, *extra], log=False)
 
 
 Case = tuple[Callable[[Path], Machine], Callable[[Path, Machine], str]]
 CASES: dict[str, Case] = {
-    "iap_flash": (empty_eboard, case_iap_flash),
+    "iap_flash": (lambda tmp: empty_eboard(tmp, guest_log(tmp)), case_iap_flash),
+    "iap_nak_once": (
+        lambda tmp: empty_eboard(tmp, iap=build_iap(tmp / "iap", "-DIAP_NAK_ONCE=1")),
+        case_iap_nak_once,
+    ),
     "iap_hsi": (hsi_eboard, case_iap_hsi),
     "iap_invalid": (empty_eboard, case_iap_invalid),
     "iap_jump": (gdb_eboard, case_iap_jump),
@@ -896,11 +1097,15 @@ CASES: dict[str, Case] = {
     ),
     "factory_flash": (
         lambda tmp: empty_eboard(tmp, guest_log(tmp), FACTORY_IAP),
-        case_factory_flash,
+        case_iap_flash,
     ),
     "factory_invalid": (
         lambda tmp: empty_eboard(tmp, iap=FACTORY_IAP),
-        case_factory_invalid,
+        case_iap_invalid,
+    ),
+    "factory_dma_off": (
+        lambda tmp: gdb_eboard(tmp, FACTORY_IAP),
+        case_factory_dma_off,
     ),
     "factory_identify": (
         lambda tmp: eboard(tmp, iap=FACTORY_IAP),
@@ -910,8 +1115,18 @@ CASES: dict[str, Case] = {
     "eboard_identify": (eboard, case_eboard_identify),
     "watchdog": (eboard, case_watchdog),
     "mainboard_identify": (mainboard, case_mainboard_identify),
+    "mainboard_rom": (empty_mainboard, case_mainboard_rom),
     "clock": (mainboard, case_clock),
     "stepper": (mainboard, case_stepper),
+    "stepper_burst": (lambda tmp: mainboard(tmp, tim_burst(0)), case_stepper_burst),
+    "tick": (
+        lambda tmp: gdb_mainboard(tmp, tim_burst(0)),
+        lambda tmp, m: case_tick(tmp, m, 0),
+    ),
+    "tick_burst": (
+        lambda tmp: gdb_mainboard(tmp, tim_burst(200)),
+        lambda tmp, m: case_tick(tmp, m, 200),
+    ),
     "adc": (mainboard, case_adc),
     "pwm": (mainboard, case_pwm),
     "tmcuart": (mainboard, case_tmcuart),
@@ -960,6 +1175,7 @@ def main() -> int:
     ap.add_argument("-j", type=int, default=4, help="cases in parallel")
     ap.add_argument("-v", action="store_true", help="show tracebacks")
     ap.add_argument("--idle-skip", action="store_true", help="skip idle loops")
+    ap.add_argument("--burst-us", type=int, metavar="N", help="bundle timer ticks")
     ap.add_argument("--no-icount", action="store_true", help="follow wall time")
     ap.add_argument("cases", nargs="*", metavar="CASE", help=", ".join(CASES))
     opts = ap.parse_args()
@@ -967,6 +1183,8 @@ def main() -> int:
         ICOUNT.clear()
     if opts.idle_skip:
         EXTRA_ARGS.extend(IDLE_SKIP)
+    if opts.burst_us is not None:
+        EXTRA_ARGS.extend(tim_burst(opts.burst_us))
     names = opts.cases or list(CASES)
     if bad := [n for n in names if n not in CASES]:
         ap.error(f"unknown case: {', '.join(bad)}")

@@ -1,33 +1,45 @@
 """Drive ad5m-boards with the real Klipper host and check the plant.
 
-usage: klippy_e2e.py SCENARIO...   (home probe hotend bed print faults open adxl sensors)
+usage: klippy_e2e.py SCENARIO...   (see SCENARIOS, and safety.py)
 
 KLIPPER is a Klipper tree whose chelper builds for this host, KLIPPY_PYTHON
 its interpreter, AD5M_CONFIG the stock config directory, MCU_IMAGES the
 directory with the MCU images, GX a sliced file. Nothing here is copied into
 the repository. QEMU runs under -icount (ICOUNT=off for wall-clock time) and
-Klipper on the same virtual clock through vclock.c, built as VCLOCK. A copy of the config gets the pty paths, nothing else changes.
+Klipper on the same virtual clock through vclock.c, built as VCLOCK. A copy of
+the config gets the pty paths, nothing else changes.
 """
 import json
 import math
+import mmap
 import os
 import pathlib
 import re
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tty
+from collections.abc import Callable
 
+import safety
 from twin import Twin
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 # Klipper's clock error times the homing speed is the homing error.
-PERIOD_NS = 100000
+PERIOD_NS = int(os.environ.get("PERIOD_NS", "100000"))
+# How far the emulator may run ahead of Klipper. This does not protect homing
+# with two MCUs, which needs an answer within 25 ms (TRSYNC_TIMEOUT in
+# klippy/mcu.py): on a busy host it sometimes fails with "Communication timeout
+# during homing". A limit of 15 ms did not prevent that and cost most of the
+# speed.
+LAG_NS = int(os.environ.get("LAG_NS", "150000000"))
 
 
 class Rig:
@@ -45,31 +57,49 @@ class Rig:
         self.procs = []
         self.qemu = self.spawn("qemu", [
             os.environ.get("QEMU", str(ROOT / "build/native/qemu-system-arm")),
-            "-M", f"ad5m-boards,twin={self.dir}/twin,"
-                  f"eboard-app={images}/Eboard-20231012.hex,"
-                  f"eboard-boot={images}/ad5mpro_eboard_bootloader.bin",
+            "-M", (f"ad5m-boards,twin={self.dir}/twin,"
+                   f"eboard-app={images}/Eboard-20231012.hex,"
+                   f"eboard-boot={images}/ad5mpro_eboard_bootloader.bin"),
             "-global", f"ad5m-twin.period-ns={PERIOD_NS}",
+            "-global", "n32g455-soc.idle-skip="
+                       + os.environ.get("IDLE_SKIP", "on"),
             "-kernel", str(images / "Mainboard-20230831.bin"),
+            "-qmp", f"unix:{self.dir}/qmp,server,nowait",
+            "-qmp", f"unix:{self.dir}/governor,server,nowait",
             "-display", "none", "-monitor", "none", "-d", "guest_errors,unimp",
             "-chardev", f"pty,id=m,path={self.dir}/main",
             "-chardev", f"pty,id=e,path={self.dir}/eboard",
             "-serial", "chardev:m", "-serial", "chardev:e",
             *([] if icount == "off" else ["-icount", f"{icount},sleep=on"])])
-        self.twin = Twin(str(self.dir / "twin"), timeout=10)
-        self.start_eboard()
+        try:
+            self.twin = Twin(str(self.dir / "twin"), timeout=10)
+            self.start_eboard()
+        except BaseException:
+            self.qemu.kill()            # nobody calls close() yet
+            self.qemu.wait()
+            raise
+        (self.dir / "beat").write_bytes(bytes(8))
+        with open(self.dir / "beat", "r+b") as f:
+            self.beat = mmap.mmap(f.fileno(), 8)
+        self.closing = False
+        self.governor = threading.Thread(target=self.govern, daemon=True)
+        self.governor.start()
         self.klippy = self.spawn("klippy", [
             os.environ["KLIPPY_PYTHON"],
             os.environ["KLIPPER"] + "/klippy/klippy.py",
             str(self.dir / "printer.cfg"), "-l", str(self.dir / "klippy.log"),
-            "-a", str(self.dir / "uds")],
+            "-a", str(self.dir / "uds"),
+            # The default, /tmp/printer, is shared by every instance.
+            "-I", str(self.dir / "tty")],
             {"LD_PRELOAD": os.environ["VCLOCK"],
              "AD5M_TWIN": f"{self.dir}/twin",
+             "AD5M_BEAT": f"{self.dir}/beat",
              "AD5M_TWIN_PERIOD": str(PERIOD_NS)})
         self.sock = None
         self.buf = b""
         self.next_id = 0
         self.output: list[str] = []
-        self.dumps: list[list] = []
+        self.dumps: list[dict] = []
 
     def spawn(self, name: str, argv: list[str],
               env: dict[str, str] | None = None) -> subprocess.Popen:
@@ -85,16 +115,66 @@ class Rig:
         (ad5m-decomp docs/board-notes/eboard-iap-bootloader.md, 3.3)."""
         fd = os.open(self.dir / "eboard", os.O_RDWR | os.O_NOCTTY)
         tty.setraw(fd)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
+        got = b""
         while time.monotonic() < deadline:
-            os.write(fd, b"A")
-            if select.select([fd], [], [], 0.5)[0] and \
-                    b"\x06" in os.read(fd, 4096):
+            if select.select([fd], [], [], 0.5)[0]:
+                got += os.read(fd, 4096)
+            if b"\x06" in got:
                 os.close(fd)
                 return
+            # It takes 'A' only as a frame of one byte, so send one per banner.
+            if got.endswith(b"Ready.\r\n"):
+                got = b""
+                os.write(fd, b"A")
+        os.close(fd)
         raise TimeoutError("the eboard bootloader did not answer")
 
+    def qmp(self, name: str):
+        """Return a function that runs commands on one of the QMP sockets."""
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(60)
+        s.connect(str(self.dir / name))
+        f = s.makefile("rw")
+        f.readline()
+
+        def run(cmd: str, **args):
+            f.write(json.dumps({"execute": cmd, "arguments": args}) + "\n")
+            f.flush()
+            while True:
+                line = f.readline()
+                if not line:
+                    raise ConnectionError("QEMU has gone")
+                reply = json.loads(line)
+                if "error" in reply:
+                    raise RuntimeError(reply["error"]["desc"])
+                if "return" in reply:
+                    return reply["return"]
+        run("qmp_capabilities")
+        return run
+
+    def govern(self) -> None:
+        """Pause the emulator while Klipper lags behind its clock.
+
+        Klipper sends heater updates 0.3 s ahead. When a busy host does not run
+        it for that long, the MCU would shut down with "Timer too close".
+        """
+        run = self.qmp("governor")
+        beat = memoryview(self.beat).cast("q")
+        paused = False
+        try:
+            while not self.closing:
+                lag = self.twin.vtime() - beat[0]
+                if beat[0] and paused != (lag > LAG_NS):
+                    paused = not paused
+                    run("stop" if paused else "cont")
+                time.sleep(0.002)
+        except OSError:
+            pass                        # QEMU ended before the test did
+
     def close(self, keep: bool) -> None:
+        self.closing = True
+        self.governor.join(10)
         for p in reversed(self.procs):
             p.terminate()
             try:
@@ -367,6 +447,7 @@ def faults(r: Rig) -> None:
     r.twin.command("FAULT", ENUMS["AD5M_FAULT_THERM_HOTEND_SHORT"], 0)
     r.gcode("FIRMWARE_RESTART")
     r.sleep(2)
+    assert r.sock
     r.sock.close()
     r.sock = None
     r.ready()
@@ -429,9 +510,9 @@ def sensors(r: Rig) -> None:
     r.gcode("SET_PIN PIN=clear_power_off VALUE=1")
     r.wait("button cleared", lambda: button() == "RELEASED", 3)
     r.gcode("SET_PIN PIN=power_off VALUE=0")
-    r.powered_off = r.qemu.wait(20)
-    print(f"  power_off ended the emulator with status {r.powered_off}")
-    assert r.powered_off == 0
+    status = r.qemu.wait(20)
+    print(f"  power_off ended the emulator with status {status}")
+    assert status == 0
 
 
 def probe(r: Rig) -> None:
@@ -450,7 +531,8 @@ def probe(r: Rig) -> None:
     r.sleep(1.5)
     grams = r.query("temperature_sensor weightValue")["temperature"]
     plant = r.twin.state()["weight_g"]
-    print(f"  0.2 mm below the trip: klipper reads {grams} g, plant {plant:.0f}")
+    print(f"  0.2 mm below the trip: klipper reads {grams} g, "
+          f"plant {plant:.0f}")
     assert grams > 100 and abs(grams - plant) < 20
     r.gcode("G1 Z20 F1500\nM400", 60)
     r.twin.command("FAULT", ENUMS["AD5M_FAULT_AXIS_BLOCKED"], 1)
@@ -463,8 +545,10 @@ def probe(r: Rig) -> None:
     assert r.query("webhooks")["state"] == "ready"
 
 
-SCENARIOS = {"probe": probe, "home": home, "hotend": hotend, "bed": bed, "print": print_part,
-             "faults": faults, "open": open_sensor, "adxl": adxl, "sensors": sensors}
+SCENARIOS: dict[str, Callable[[Rig], None]] = {
+    "probe": probe, "home": home, "hotend": hotend, "bed": bed,
+    "print": print_part, "faults": faults, "open": open_sensor,
+    "adxl": adxl, "sensors": sensors}
 
 
 # Both MCUs share the instruction budget: 125 MIPS at shift 3, 62 at shift 4.
@@ -472,8 +556,13 @@ SCENARIOS = {"probe": probe, "home": home, "hotend": hotend, "bed": bed, "print"
 ICOUNT = {"print": "shift=4", "hotend": "shift=5", "bed": "shift=5",
           "sensors": "shift=4", "faults": "shift=4", "adxl": "shift=4"}
 
+SCENARIOS |= safety.CASES
+ICOUNT |= dict.fromkeys(safety.CASES, "shift=5")
+
 
 def main() -> int:
+    # Let the finally below stop the emulator when timeout(1) ends this.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     failed = 0
     for name in sys.argv[1:]:
         created = time.monotonic()
@@ -488,7 +577,7 @@ def main() -> int:
             print(f"ok {name} (ready after {up:.1f} s, "
                   f"{time.monotonic() - began:.0f} s in all, virtual/wall "
                   f"{r.now() / (time.monotonic() - created):.2f})")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001, the next scenario still runs
             print(f"FAIL {name}: {type(e).__name__}: {e}")
             failed += 1
         finally:

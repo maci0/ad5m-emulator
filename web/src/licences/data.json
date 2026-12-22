@@ -1,0 +1,1484 @@
+{
+ "credits": [
+  {
+   "component": "qt",
+   "text": "Portions of this software are copyright © 2009 The FreeType Project (www.freetype.org). All rights reserved."
+  },
+  {
+   "component": "qt",
+   "text": "This software is based in part on the work of the Independent JPEG Group."
+  },
+  {
+   "component": "openssl-1.0.2d",
+   "text": "This product includes software developed by the OpenSSL Project for use in the OpenSSL Toolkit (http://www.openssl.org/)."
+  },
+  {
+   "component": "openssl-1.0.2d",
+   "text": "This product includes cryptographic software written by Eric Young (eay@cryptsoft.com)."
+  },
+  {
+   "component": "util-linux",
+   "text": "This product includes software developed by the University of California, Berkeley and its contributors."
+  }
+ ],
+ "components": [
+  {
+   "group": "pack",
+   "name": "ad5m-emulator",
+   "version": "in-tree",
+   "licence": "GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright 2026 the authors of the ad5m-emulator repository"
+   ],
+   "source": {
+    "url": "https://github.com/maci0/ad5m-emulator",
+    "path": "tools/rootfs/overlay"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "9755181e27175cb3.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "boost",
+   "version": "1.58.0",
+   "licence": "BSL-1.0",
+   "contains": [],
+   "copyright": [
+    "Copyright Beman Dawes 2006, 2007",
+    "Copyright Christoper Kohlhoff 2007",
+    "Copyright Jens Maurer 2000",
+    "Copyright Steven Watanabe 2010-2011",
+    "Copyright (c) 2002-2005 CrystalClear Software, Inc."
+   ],
+   "source": {
+    "url": "https://archives.boost.io/release/1.58.0/source/boost_1_58_0.tar.bz2",
+    "file": "boost_1_58_0.tar.bz2",
+    "sha256": "fdfc204fc33ec79c99b9a74944c3e54bd78be4f7f15e260c0e2700a36dc7d3e5"
+   },
+   "texts": [
+    {
+     "name": "LICENSE_1_0.txt",
+     "file": "c9bff75738922193.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "buildroot",
+   "version": "2026.08.2",
+   "licence": "GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) the Buildroot developers <buildroot@buildroot.org>"
+   ],
+   "source": {
+    "url": "https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz",
+    "sha256": "9e92f7761a01c59cec6753b243af52a8003b6ed1302a678dc4810d9255366c57"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "9755181e27175cb3.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "busybox",
+   "version": "1.38.0",
+   "licence": "GPL-2.0-only AND bzip2-1.0.6",
+   "contains": [],
+   "copyright": [
+    "copyright (C) 1996-2006 Julian R Seward",
+    "Copyright (C) 1995, 1996 by Bruce Perens <bruce@pixar.com>.",
+    "Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>",
+    "Copyright (c) 1989, 1991, 1993, 1994 The Regents of the University of California",
+    "Copyright (c) 1997-2005 Herbert Xu <herbert@gondor.apana.org.au>",
+    "Copyright (C) 1987, 1989, 1991 Free Software Foundation, Inc.",
+    "Copyright (C) 2003 Vladimir Oleynik <dzo@simtreas.ru>",
+    "Copyright (C) tons of folks. Tracking down who wrote what",
+    "Copyright (c) 1999 by David I. Bell",
+    "copyrighted by many authors between 1998-2015."
+   ],
+   "source": {
+    "url": "https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2",
+    "sha256": "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "4cda70b4b121da44.txt"
+    },
+    {
+     "name": "archival_libarchive_bz_LICENSE",
+     "file": "b5a136ed67798e51.txt"
+    }
+   ],
+   "patches": 12
+  },
+  {
+   "group": "pack",
+   "name": "ca-certificates",
+   "version": "20260816+nmu1",
+   "licence": "GPL-2.0-or-later AND MPL-2.0",
+   "contains": [],
+   "copyright": [
+    "Copyright: 2003 Fumitoshi UKAI <ukai@debian.or.jp>",
+    "Copyright: 1994-2000 Netscape Communications Corporation"
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz",
+    "sha256": "914416a1e44a25733aff51092fe4e27fdec1c9f6e8d1db0b8364922486153134"
+   },
+   "texts": [
+    {
+     "name": "debian_copyright",
+     "file": "1ae033c4679e4440.txt"
+    }
+   ],
+   "patches": 1
+  },
+  {
+   "group": "pack",
+   "name": "cffi",
+   "version": "1.15.1",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Written by Armin Rigo with help from Maciej Fijałkowski (file AUTHORS); the licence text names no holder"
+   ],
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz",
+    "file": "cffi-1.15.1.tar.gz",
+    "sha256": "d400bfb9a37b1351253cb402671cea7e89bdecc294e8016a707f6d1d8ac934f9"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "04b80f5b077bbed6.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "curl",
+   "version": "7.55.1",
+   "licence": "curl",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 1996 - 2017, Daniel Stenberg, <daniel@haxx.se>, and many"
+   ],
+   "source": {
+    "url": "https://curl.se/download/curl-7.55.1.tar.gz",
+    "file": "curl-7.55.1.tar.gz",
+    "sha256": "09576ea5e66672648d83dce3af16d0cb294d4cba2b5d166ade39655c495f4a20"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "cbcf511f5702f7ba.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "e2fsprogs",
+   "version": "1.47.4",
+   "licence": "GPL-2.0-only AND MIT-advertising",
+   "contains": [],
+   "copyright": [
+    "Copyright 1987 by the Student Information Processing Board",
+    "Copyright (C) 1993, 1994, 1995, 1996 Theodore Ts'o.",
+    "Copyright (C) 1993, 1994, 1995, 1996, 1997 Theodore Ts'o.",
+    "Copyright (C) 1994, 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005 by Theodore Ts'o."
+   ],
+   "source": {
+    "url": "https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz",
+    "sha256": "fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b"
+   },
+   "texts": [
+    {
+     "name": "NOTICE",
+     "file": "5991ef950cd92d44.txt"
+    },
+    {
+     "name": "lib_et_internal.h",
+     "file": "47182fe6631a32f2.txt"
+    },
+    {
+     "name": "lib_ss_mit-sipb-copyright.h",
+     "file": "032989b508f1a72e.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "eudev",
+   "version": "3.2.14",
+   "licence": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2004-2012 Kay Sievers <kay@vrfy.org>",
+    "Copyright (C) 2004 Chris Friesen <chris_friesen@sympatico.ca>",
+    "Copyright (C) 2009 Canonical Ltd.",
+    "Copyright (C) 2009 Scott James Remnant <scott@netsplit.com>",
+    "Copyright 2008-2012 Kay Sievers <kay@vrfy.org>",
+    "Copyright 2010 Lennart Poettering"
+   ],
+   "source": {
+    "url": "https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz",
+    "sha256": "8da4319102f24abbf7fff5ce9c416af848df163b29590e666d334cc1927f006f"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "ab15fd526bd8dd18.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "ffmpeg",
+   "version": "4.0.2",
+   "licence": "GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2000-2003 Fabrice Bellard",
+    "Copyright (c) 2001 Fabrice Bellard",
+    "Copyright (c) 2002-2004 Michael Niedermayer <michaelni@gmx.at>",
+    "Copyright (c) 2000, 2001, 2002 Fabrice Bellard",
+    "Copyright (c) 2007 Bobby Bingham"
+   ],
+   "source": {
+    "url": "https://ffmpeg.org/releases/ffmpeg-4.0.2.tar.xz",
+    "file": "ffmpeg-4.0.2.tar.xz",
+    "sha256": "a95c0cc9eb990e94031d2183f2e6e444cc61c99f6f182d1575c433d62afb2f97"
+   },
+   "texts": [
+    {
+     "name": "COPYING.GPLv2",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "LICENSE.md",
+     "file": "73d99bc83313fff6.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "gcc-runtime",
+   "version": "4.9-2017.01",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1989-2014 Free Software Foundation, Inc.",
+    "Copyright (C) 1997-2014 Free Software Foundation, Inc.",
+    "Copyright (C) 2012-2014 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz",
+    "file": "gcc-linaro-4.9-2017.01-0b32d70b.tar.gz",
+    "sha256": "82dc10869c6e4be874408b50a337cf60ab6a0fae12e2b56661418b40953eed89"
+   },
+   "texts": [
+    {
+     "name": "COPYING.RUNTIME",
+     "file": "9d6b43ce4d8de0c8.txt"
+    },
+    {
+     "name": "COPYING3",
+     "file": "8ceb4b9ee5adedde.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "glibc",
+   "version": "2.21-a68cafa1",
+   "licence": "LGPL-2.1-or-later AND GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1991 Regents of the University of California.",
+    "Copyright (C) 1993 by Digital Equipment Corporation.",
+    "Copyright (c) 1996-1999 by Internet Software Consortium.",
+    "Copyright (c) 2010, Oracle America, Inc.",
+    "Copyright (C) 1991,1990,1989 Carnegie Mellon University",
+    "Copyright (c) 2000, Intel Corporation",
+    "Copyright (C) 1992 Eric Young",
+    "Copyright (C) 2002, 2003, 2004, 2011 Simon Josefsson",
+    "Copyright (C) 1999, 2000 Tom Tromey",
+    "Copyright 2000 Red Hat, Inc.",
+    "Copyright (C) The Internet Society (2003)",
+    "Copyright (C) 1998 WIDE Project.",
+    "Copyright 1995 by Tom Lord",
+    "Copyright 1992, 1993, 1994, 1997 Henry Spencer",
+    "Copyright (c) 1997-2003 University of Cambridge",
+    "Copyright (C) 1993 by Sun Microsystems, Inc",
+    "Copyright 2001 by Stephen L. Moshier <moshier@na-net.ornl.gov>",
+    "Copyright (C) 1998-2015 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz",
+    "file": "glibc-a68cafa11c50.tar.gz",
+    "sha256": "1a682256497f4e0eaca1a30d46414594569616ce31e1399adf2ad0d89edd2263"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "COPYING.LIB",
+     "file": "dbc8eab1421212bf.txt"
+    },
+    {
+     "name": "LICENSES",
+     "file": "db4dfa0f89db456d.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "greenlet",
+   "version": "1.1.2",
+   "licence": "MIT AND Python-2.0",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011 Python Software Foundation"
+   ],
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/0c/10/754e21b5bea89d0e73f99d60c83754df7cc64db74f47d98ab187669ce341/greenlet-1.1.2.tar.gz",
+    "file": "greenlet-1.1.2.tar.gz",
+    "sha256": "e30f5ea4ae2346e62cedde8794a56858a67b878dd79f7df76a0767e356b1744a"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "769831d6e5dfaf2c.txt"
+    },
+    {
+     "name": "LICENSE.PSF",
+     "file": "e5ff3c23c110e494.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "hostapd",
+   "version": "2.12",
+   "licence": "BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors"
+   ],
+   "source": {
+    "url": "http://w1.fi/releases/hostapd-2.12.tar.gz",
+    "sha256": "f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd"
+   },
+   "texts": [
+    {
+     "name": "README",
+     "file": "83be1b142c59ccf0.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "jinja2",
+   "version": "3.1.2",
+   "licence": "BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright 2007 Pallets"
+   ],
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/7a/ff/75c28576a1d900e87eb6335b063fab47a8ef3c8b4d88524c4bf78f670cce/Jinja2-3.1.2.tar.gz",
+    "file": "Jinja2-3.1.2.tar.gz",
+    "sha256": "31351a702a408a9e7595a8fc6150fc3f43bb6bf7e319770cbc0db9df9437e852"
+   },
+   "texts": [
+    {
+     "name": "LICENSE.rst",
+     "file": "3b49dcee4105eb37.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "klipper",
+   "version": "0.11.0",
+   "licence": "GPL-3.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2016-2020 Kevin O'Connor <kevin@koconnor.net>",
+    "Copyright (C) 2016-2021 Kevin O'Connor <kevin@koconnor.net>"
+   ],
+   "source": {
+    "url": "https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz",
+    "file": "klipper-e02b72560206.tar.gz",
+    "sha256": "ac3b216cd541c6acfb5a8f86ff3607269394e105f44a100f7ab4f00f4618b8f3"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "3972dc9744f6499f.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "kmod",
+   "version": "34.2",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2011-2013 ProFUSION embedded systems"
+   ],
+   "source": {
+    "url": "https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz",
+    "sha256": "5a5d5073070cc7e0c7a7a3c6ec2a0e1780850c8b47b3e3892226b93ffcb9cb54"
+   },
+   "texts": [
+    {
+     "name": "libkmod_COPYING",
+     "file": "578ae5e0191bec42.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "libffi",
+   "version": "3.4.4",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 1996-2022 Anthony Green, Red Hat, Inc and others."
+   ],
+   "source": {
+    "url": "https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz",
+    "file": "libffi-3.4.4.tar.gz",
+    "sha256": "d66c56ad259a82cf2a9dfc408b32bf5da52371500b84745f7fb8b645712df676"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "2c9c2acb9743e6b0.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "libnl",
+   "version": "3.12.0",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2003-2012 Thomas Graf <tgraf@suug.ch>"
+   ],
+   "source": {
+    "url": "https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz",
+    "sha256": "fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "dbc8eab1421212bf.txt"
+    }
+   ],
+   "patches": 2
+  },
+  {
+   "group": "pack",
+   "name": "libopenssl",
+   "version": "3.6.5",
+   "licence": "Apache-2.0",
+   "contains": [],
+   "copyright": [
+    "Copyright 1995-2025 The OpenSSL Project Authors"
+   ],
+   "source": {
+    "url": "https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz",
+    "sha256": "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
+   },
+   "texts": [
+    {
+     "name": "LICENSE.txt",
+     "file": "7d5450cb2d142651.txt"
+    }
+   ],
+   "patches": 2
+  },
+  {
+   "group": "pack",
+   "name": "libzlib",
+   "version": "1.4",
+   "licence": "Zlib",
+   "contains": [],
+   "copyright": [
+    "(C) 1995-2026 Jean-loup Gailly and Mark Adler"
+   ],
+   "source": {
+    "url": "https://www.zlib.net/zlib-1.4.tar.xz",
+    "sha256": "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "e32ff4e00d9d9493.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "markupsafe",
+   "version": "2.1.2",
+   "licence": "BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright 2010 Pallets"
+   ],
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/95/7e/68018b70268fb4a2a605e2be44ab7b4dd7ce7808adae6c5ef32e34f4b55a/MarkupSafe-2.1.2.tar.gz",
+    "file": "MarkupSafe-2.1.2.tar.gz",
+    "sha256": "abcabc8c2b26036d62d4c746381a6f7cf60aafcc653198ad678306986b09450d"
+   },
+   "texts": [
+    {
+     "name": "LICENSE.rst",
+     "file": "489a8e1108509ed9.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "mjpg-streamer",
+   "version": "310b29f4a94c",
+   "licence": "GPL-2.0-only",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2007 Tom Stöveken",
+    "Copyright (C) 2005 2006 Laurent Pinchart && Michel Xhaard"
+   ],
+   "source": {
+    "url": "https://github.com/jacksonliam/mjpg-streamer/archive/310b29f4a94c46652b20c4b7b6e5cf24e532af39.tar.gz",
+    "file": "mjpg-streamer-310b29f4a94c.tar.gz",
+    "sha256": "eb4de7fed9f8b15ee6d8ca2b0417aff2854cd018582b7090e28eb0aaa19bc808"
+   },
+   "texts": [
+    {
+     "name": "mjpg-streamer-experimental_LICENSE",
+     "file": "ab15fd526bd8dd18.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "numpy",
+   "version": "1.20.2",
+   "licence": "BSD-3-Clause",
+   "contains": [
+    "lapack_lite (BSD-3-Clause)",
+    "Random123, PCG64, SFC64, MT19937 (MIT, BSD-3-Clause)",
+    "PocketFFT (BSD-3-Clause)"
+   ],
+   "copyright": [
+    "Copyright (c) 2005-2021, NumPy Developers.",
+    "Copyright (c) 1992-2013 The University of Tennessee and The University of Tennessee Research Foundation",
+    "Copyright (c) 2000-2013 The University of California Berkeley",
+    "Copyright (c) 2006-2013 The University of Colorado Denver",
+    "Copyright (c) 2019 Kevin Sheppard",
+    "Copyright (c) 2005-2017, NumPy Developers.",
+    "Copyright (c) 2009-2019: Jeff Bezanson, Stefan Karpinski, Viral B. Shah, and other contributors:",
+    "Copyright (c) 2003-2005, Jean-Sebastien Roy (js@jeannot.org)",
+    "Copyright (C) 1997 - 2002, Makoto Matsumoto and Takuji Nishimura",
+    "Copyright 2014 Melissa O'Neill <oneill@pcg-random.org>",
+    "Copyright 2010-2012, D. E. Shaw Research.",
+    "Copyright (c) 2018 Melissa E. O'Neill"
+   ],
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/82/a8/1e0f86ae3f13f7ce260e9f782764c16559917f24382c74edfb52149897de/numpy-1.20.2.zip",
+    "file": "numpy-1.20.2.zip",
+    "sha256": "878922bf5ad7550aa044aa9301d417e2d3ae50f0f577de92051d739ac6096cee"
+   },
+   "texts": [
+    {
+     "name": "LICENSE.txt",
+     "file": "309993cdd9fc7a8d.txt"
+    },
+    {
+     "name": "numpy_linalg_lapack_lite_LICENSE.txt",
+     "file": "a14cc25e10d40a3a.txt"
+    },
+    {
+     "name": "numpy_random_LICENSE.md",
+     "file": "103166b62b80443a.txt"
+    },
+    {
+     "name": "numpy_random_src_distributions_LICENSE.md",
+     "file": "469778be8f33d54e.txt"
+    },
+    {
+     "name": "numpy_random_src_mt19937_LICENSE.md",
+     "file": "0e111337b25494a7.txt"
+    },
+    {
+     "name": "numpy_random_src_pcg64_LICENSE.md",
+     "file": "e7d4f4fb20358f31.txt"
+    },
+    {
+     "name": "numpy_random_src_philox_LICENSE.md",
+     "file": "6f5828a57223d4cc.txt"
+    },
+    {
+     "name": "numpy_random_src_sfc64_LICENSE.md",
+     "file": "9d4098846018319c.txt"
+    },
+    {
+     "name": "numpy_random_src_splitmix64_LICENSE.md",
+     "file": "268b0ca06759d31e.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "openssl-1.0.2d",
+   "version": "1.0.2d",
+   "licence": "OpenSSL",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 1998-2011 The OpenSSL Project",
+    "Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)"
+   ],
+   "source": {
+    "url": "https://www.openssl.org/source/old/1.0.2/openssl-1.0.2d.tar.gz",
+    "file": "openssl-1.0.2d.tar.gz",
+    "sha256": "671c36487785628a703374c652ad2cebea45fa920ae5681515df25d9f2c9a8c8"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "257fe1b542f84655.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "openssl-1.1.1w",
+   "version": "1.1.1w",
+   "licence": "OpenSSL",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 1998-2019 The OpenSSL Project",
+    "Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)"
+   ],
+   "source": {
+    "url": "https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz",
+    "file": "openssl-1.1.1w.tar.gz",
+    "sha256": "cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "c32913b33252e711.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "pycparser",
+   "version": "2.21",
+   "licence": "BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2008-2020, Eli Bendersky"
+   ],
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/5e/0b/95d387f5f4433cb0f53ff7ad859bd2c6051051cebbb564f139a999ab46de/pycparser-2.21.tar.gz",
+    "file": "pycparser-2.21.tar.gz",
+    "sha256": "e644fdec12f7872f86c58ff790da456218b10f863970249516d60a5eaca77206"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "3e7df25b8dfb658c.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "pyserial",
+   "version": "3.5",
+   "licence": "BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2001-2020 Chris Liechti <cliechti@gmx.net>"
+   ],
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz",
+    "file": "pyserial-3.5.tar.gz",
+    "sha256": "3c77e014170dfffbd816e6ffc205e9842efb10be9f58ec16d3e8675b4925cddb"
+   },
+   "texts": [
+    {
+     "name": "LICENSE.txt",
+     "file": "f91cb9813de6a5b1.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "python",
+   "version": "3.7.11",
+   "licence": "Python-2.0",
+   "contains": [
+    "zlib 1.3.1 (Zlib)",
+    "Expat (MIT)",
+    "libmpdec (BSD-2-Clause)"
+   ],
+   "copyright": [
+    "Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021 Python Software Foundation;",
+    "Copyright (c) 1991 - 1995, Stichting Mathematisch Centrum Amsterdam, The Netherlands",
+    "Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper",
+    "Copyright (c) 2001-2017 Expat maintainers"
+   ],
+   "source": {
+    "url": "https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz",
+    "file": "Python-3.7.11.tar.xz",
+    "sha256": "ddb4196ab5c4f69e895920a422cb60d42b46e2de2b173ce7fd57f1435459a734"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "88af2ad14407446d.txt"
+    },
+    {
+     "name": "Modules_expat_COPYING",
+     "file": "46336ab2fec90080.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "qt",
+   "version": "4.8.6",
+   "licence": "LGPL-2.1-only",
+   "contains": [
+    "FreeType (FTL)",
+    "libjpeg (IJG)",
+    "libpng (Libpng)",
+    "zlib (Zlib)",
+    "HarfBuzz (MIT)",
+    "SHA-1 and MD5 (public domain)"
+   ],
+   "copyright": [
+    "Copyright 1996-2002, 2006 by David Turner, Robert Wilhelm, and Werner Lemberg",
+    "copyright (C) 1996-2000 by David Turner, Robert Wilhelm, and Werner Lemberg",
+    "copyright (C) 1991-2011, Thomas G. Lane, Guido Vollbeding.",
+    "Copyright (c) 2004, 2006-2011 Glenn Randers-Pehrson",
+    "Copyright (c) 2000-2002 Glenn Randers-Pehrson",
+    "Copyright (c) 1998, 1999 Glenn Randers-Pehrson",
+    "Copyright (c) 1996, 1997 Andreas Dilger",
+    "Copyright (c) 1995, 1996 Guy Eric Schalnat, Group 42, Inc.",
+    "Copyright (C) 2014 Digia Plc and/or its subsidiary(-ies)."
+   ],
+   "source": {
+    "url": "https://download.qt.io/archive/qt/4.8/4.8.6/qt-everywhere-opensource-src-4.8.6.tar.gz",
+    "file": "qt-everywhere-opensource-src-4.8.6.tar.gz",
+    "sha256": "8b14dd91b52862e09b8e6a963507b74bc2580787d171feda197badfa7034032c"
+   },
+   "texts": [
+    {
+     "name": "LGPL_EXCEPTION.txt",
+     "file": "41351b1164df4960.txt"
+    },
+    {
+     "name": "LICENSE.LGPL",
+     "file": "168cae220911a3d3.txt"
+    },
+    {
+     "name": "src_3rdparty_freetype_docs_FTL.TXT",
+     "file": "4a9a548027a2c1d3.txt"
+    },
+    {
+     "name": "src_3rdparty_harfbuzz_COPYING",
+     "file": "ed7c20569a8f7daa.txt"
+    },
+    {
+     "name": "src_3rdparty_libjpeg_README",
+     "file": "a746ea327c2edb33.txt"
+    },
+    {
+     "name": "src_3rdparty_libpng_LICENSE",
+     "file": "6bde443f8341f6b9.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "rapidjson",
+   "version": "a36110e11874",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2011 Milo Yip"
+   ],
+   "source": {
+    "url": "https://github.com/Tencent/rapidjson/archive/a36110e11874bcf35af854940e0ce910c19a8b49.tar.gz",
+    "file": "rapidjson-a36110e11874.tar.gz",
+    "sha256": "3c9995d06ec49fa0d47d31e2abaf6aadc08395c98ab08b844e837a22ffc493fd"
+   },
+   "texts": [
+    {
+     "name": "license.txt",
+     "file": "d6c08187e0df5aca.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "socketio",
+   "version": "1.6.1",
+   "licence": "MIT",
+   "contains": [
+    "websocketpp (BSD-3-Clause)",
+    "rapidjson (MIT)",
+    "Boost.Asio (BSL-1.0)"
+   ],
+   "copyright": [
+    "Copyright (c) 2015, Melo Yao"
+   ],
+   "source": {
+    "url": "https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz",
+    "file": "socket.io-client-cpp-1.6.1.tar.gz",
+    "sha256": "5086cfcb485c4d01682a5bb313f2e36c1fd7323a02de07ccbe8b3cf6cac09262"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "4d0c9045a592ece8.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "tinyalsa",
+   "version": "2.0.0",
+   "licence": "BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright 2011, The Android Open Source Project"
+   ],
+   "source": {
+    "url": "https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz",
+    "sha256": "573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1"
+   },
+   "texts": [
+    {
+     "name": "NOTICE",
+     "file": "ea22a4711f5250f8.txt"
+    }
+   ],
+   "patches": 1
+  },
+  {
+   "group": "pack",
+   "name": "tslib",
+   "version": "1.12",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2001 Russell King.",
+    "Copyright (C) 2016 Martin Kepplinger <martin.kepplinger@ginzinger.com>",
+    "Copyright (C) 2005 Alberto Mardegan <mardy@sourceforge.net>",
+    "Copyright (C) 2003 Texas Instruments, Inc."
+   ],
+   "source": {
+    "url": "https://github.com/libts/tslib/releases/download/1.12/tslib-1.12.tar.xz",
+    "file": "tslib-1.12.tar.xz",
+    "sha256": "237f66c9e53789429b1bcc89a36eb7a37f1deb2877e6e7d928e994e3c48d0b83"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "9b872a8a070b8ad3.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "tzdata",
+   "version": "2026e",
+   "licence": "public-domain",
+   "contains": [],
+   "copyright": [],
+   "source": {
+    "url": "https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz",
+    "sha256": "b26882805f26aac59d5b222978e6580484b834ccdc98be89df2f05a6dc53a652"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "0613408568889f57.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "util-linux",
+   "version": "2.41.5",
+   "licence": "GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 1989 The Regents of the University of California.",
+    "© the European Union 2007, 2016",
+    "Copyright (C) 2008-2013 Karel Zak <kzak@redhat.com>",
+    "Copyright (C) 1996, 1997, 1998, 1999 Theodore Ts'o.",
+    "Copyright (C) 2010-2018 Karel Zak <kzak@redhat.com>"
+   ],
+   "source": {
+    "url": "https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz",
+    "sha256": "f586e35d320ff537aab3ffeca37e9ecd482ccbe013590db4429a414d8aa6a728"
+   },
+   "texts": [
+    {
+     "name": "Documentation_licenses_COPYING.BSD-2-Clause",
+     "file": "527f738966ca396c.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.BSD-3-Clause",
+     "file": "9b718a9460fed595.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.BSD-4-Clause-UC",
+     "file": "ba7640f00d93e72e.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.EUPL-1.2",
+     "file": "6fc9e709ccbfe0d7.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.GPL-2.0-only",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.GPL-2.0-or-later",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.GPL-3.0-or-later",
+     "file": "3972dc9744f6499f.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.ISC",
+     "file": "e53348ce276358e9.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.LGPL-2.1-or-later",
+     "file": "dbc8eab1421212bf.txt"
+    },
+    {
+     "name": "Documentation_licenses_COPYING.MIT",
+     "file": "8555341619542abb.txt"
+    },
+    {
+     "name": "README.licensing",
+     "file": "4c2db318192bda62.txt"
+    }
+   ],
+   "patches": 3
+  },
+  {
+   "group": "pack",
+   "name": "websocketpp",
+   "version": "ac5d7ea5af97",
+   "licence": "BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2014, Peter Thorson",
+    "Copyright (C) 2004-2008 René Nyffenegger",
+    "Copyright (c) 2011, Micael Hildenborg",
+    "Copyright (C) 1999, 2002 Aladdin Enterprises",
+    "Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>"
+   ],
+   "source": {
+    "url": "https://github.com/zaphoyd/websocketpp/archive/ac5d7ea5af9734de965688b54a7860259887b537.tar.gz",
+    "file": "websocketpp-ac5d7ea5af97.tar.gz",
+    "sha256": "8e412e33411253321ffbd80b5f453f3e833515d6826ee445f90131a383a9e452"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "b31e597bc777d884.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "wpa_supplicant",
+   "version": "2.12",
+   "licence": "BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors"
+   ],
+   "source": {
+    "url": "http://w1.fi/releases/wpa_supplicant-2.12.tar.gz",
+    "sha256": "08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6"
+   },
+   "texts": [
+    {
+     "name": "README",
+     "file": "83be1b142c59ccf0.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "wqy-microhei",
+   "version": "0.2.0-beta",
+   "licence": "Apache-2.0 OR GPL-3.0-only WITH Font-exception-2.0",
+   "contains": [],
+   "copyright": [
+    "copyrighted by the WenQuanYi Board of Trustees 2008-2009 ( http://wenq.org/index.cgi?WQYBOT );",
+    "copyright © 2007, Google Corporation.",
+    "Copyright (c) 1990-2003 Wada Laboratory, the University of Tokyo.",
+    "Copyright (c) 2003-2004 Electronic Font Open Laboratory (/efont/).",
+    "Copyright © 2008-2009, WenQuanYi Project Board of Trustees",
+    "copyright © 2008-2009 mozbug and Qianqian Fang"
+   ],
+   "source": {
+    "url": "https://downloads.sourceforge.net/project/wqy/wqy-microhei/0.2.0-beta/wqy-microhei-0.2.0-beta.tar.gz",
+    "file": "wqy-microhei-0.2.0-beta.tar.gz",
+    "sha256": "2802ac8023aa36a66ea6e7445854e3a078d377ffff42169341bd237871f7213e"
+   },
+   "texts": [
+    {
+     "name": "AUTHORS.txt",
+     "file": "94b3236b90fb5030.txt"
+    },
+    {
+     "name": "LICENSE_Apache2.txt",
+     "file": "1c19d8eb506a0e9d.txt"
+    },
+    {
+     "name": "LICENSE_GPLv3.txt",
+     "file": "8ceb4b9ee5adedde.txt"
+    },
+    {
+     "name": "README.txt",
+     "file": "2297ef473cc39e0e.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "x264",
+   "version": "20170101-2245-stable",
+   "licence": "GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2003-2016 x264 project"
+   ],
+   "source": {
+    "url": "https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2",
+    "file": "x264-snapshot-20170101-2245-stable.tar.bz2",
+    "sha256": "5eee8f922cc0b6fe81fd317515551e0371ddd9f1a24bc1afde55e33745e5e046"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "b0a64377d4ee87b7.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
+   "name": "zlib",
+   "version": "1.3.1",
+   "licence": "Zlib",
+   "contains": [],
+   "copyright": [
+    "(C) 1995-2022 Jean-loup Gailly and Mark Adler"
+   ],
+   "source": {
+    "url": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
+    "file": "zlib-1.3.1.tar.gz",
+    "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "845efc77857d485d.txt"
+    }
+   ]
+  },
+  {
+   "group": "qemu",
+   "name": "qemu",
+   "version": "11.2.0",
+   "licence": "GPL-2.0-only",
+   "contains": [
+    "Tiny Code Generator (MIT)",
+    "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"
+   ],
+   "copyright": [
+    "Copyright (c) 2008 Fabrice Bellard",
+    "Copyright (c) 2006, Fabrice Bellard",
+    "Copyright (c) 2003-2008 Fabrice Bellard"
+   ],
+   "source": {
+    "url": "https://download.qemu.org/qemu-11.2.0.tar.xz",
+    "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "139c64b7a9ae6285.txt"
+    },
+    {
+     "name": "COPYING",
+     "file": "bd41c14f6da6700e.txt"
+    },
+    {
+     "name": "COPYING.LIB",
+     "file": "2c1aa3fe1e2e0f4b.txt"
+    },
+    {
+     "name": "tcg/tcg.c",
+     "file": "1fce10fb9d1b6bee.txt"
+    },
+    {
+     "name": "fpu/softfloat.c",
+     "file": "9d050f1f3acba246.txt"
+    }
+   ],
+   "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). Many files have their own notices; they are in the source archive."
+  },
+  {
+   "group": "qemu",
+   "name": "libfdt",
+   "version": "b6910bec1161",
+   "licence": "GPL-2.0-or-later OR BSD-2-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2006 David Gibson, IBM Corporation."
+   ],
+   "source": {
+    "url": "https://gitlab.com/qemu-project/dtc/-/archive/b6910bec11614980a21e46fbccc35934b671bd81/dtc-b6910bec11614980a21e46fbccc35934b671bd81.tar.gz",
+    "file": "dtc-b6910bec1161.tar.gz",
+    "sha256": "e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7"
+   },
+   "texts": [
+    {
+     "name": "GPL",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "BSD-2-Clause",
+     "file": "6313108c23efffa3.txt"
+    }
+   ],
+   "note": "The QEMU archive does not contain it; the QEMU build downloads this commit."
+  },
+  {
+   "group": "qemu",
+   "name": "glib",
+   "version": "2.84.0",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1995-1997 Peter Mattis, Spencer Kimball and Josh MacDonald",
+    "Copyright 1998 Owen Taylor",
+    "Copyright 1998 Sebastian Wilhelmi; University of Karlsruhe",
+    "Copyright (C) 2000-2006 Free Software Foundation, Inc.",
+    "Copyright (C) 1999-2000, 2002-2003, 2006-2019 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://download.gnome.org/sources/glib/2.84/glib-2.84.0.tar.xz",
+    "sha256": "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a"
+   },
+   "texts": [
+    {
+     "name": "LGPL-2.1-or-later.txt",
+     "file": "fa6f36630bb1e0c5.txt"
+    }
+   ],
+   "note": "Only libglib-2.0, linked statically. Two lines of the generated config.h are removed for the build."
+  },
+  {
+   "group": "qemu",
+   "name": "zlib",
+   "version": "1.3.2",
+   "licence": "Zlib",
+   "contains": [],
+   "copyright": [
+    "(C) 1995-2026 Jean-loup Gailly and Mark Adler"
+   ],
+   "source": {
+    "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz",
+    "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "e32ff4e00d9d9493.txt"
+    }
+   ]
+  },
+  {
+   "group": "qemu",
+   "name": "emscripten",
+   "version": "5.0.2",
+   "licence": "MIT OR NCSA",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2010-2014 Emscripten authors, see AUTHORS file."
+   ],
+   "source": {
+    "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz",
+    "file": "emscripten-dc80f645ee70.tar.gz",
+    "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "620a78084fc7ca97.txt"
+    }
+   ],
+   "note": "Runtime library and the JavaScript file that starts QEMU."
+  },
+  {
+   "group": "qemu",
+   "name": "musl",
+   "version": "1.2.5 with changes by Emscripten",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright © 2005-2020 Rich Felker, et al.",
+    "Copyright © 2001-2008 Ville Laurikari",
+    "Copyright © 1993,2004 Sun Microsystems",
+    "Copyright © 2003-2011 David Schultz",
+    "Copyright © 2003-2009 Steven G. Kargl",
+    "Copyright © 2003-2009 Bruce D. Evans",
+    "Copyright © 2008 Stephen L. Moshier",
+    "Copyright © 2017-2018 Arm Limited",
+    "Copyright © 2008 The Android Open Source Project",
+    "Copyright © 1999-2019, Arm Limited.",
+    "Copyright © 1994 David Burren.",
+    "Copyright © 2011 Valentin Ochs"
+   ],
+   "source": {
+    "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz",
+    "file": "emscripten-dc80f645ee70.tar.gz",
+    "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9",
+    "path": "system/lib/libc/musl"
+   },
+   "texts": [
+    {
+     "name": "COPYRIGHT",
+     "file": "f9bc4423732350eb.txt"
+    }
+   ]
+  },
+  {
+   "group": "qemu",
+   "name": "compiler-rt",
+   "version": "in Emscripten 5.0.2",
+   "licence": "Apache-2.0 WITH LLVM-exception",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT",
+    "Copyright (c) 2009-2015 by the contributors listed in CREDITS.TXT"
+   ],
+   "source": {
+    "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz",
+    "file": "emscripten-dc80f645ee70.tar.gz",
+    "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9",
+    "path": "system/lib/compiler-rt"
+   },
+   "texts": [
+    {
+     "name": "LICENSE.TXT",
+     "file": "1a8f1058753f1ba8.txt"
+    }
+   ]
+  },
+  {
+   "group": "qemu",
+   "name": "dlmalloc",
+   "version": "2.8.6",
+   "licence": "public-domain",
+   "contains": [],
+   "copyright": [],
+   "source": {
+    "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz",
+    "file": "emscripten-dc80f645ee70.tar.gz",
+    "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9",
+    "path": "system/lib/dlmalloc.c"
+   },
+   "texts": [
+    {
+     "name": "dlmalloc.c",
+     "file": "e152e58dc45975f8.txt"
+    }
+   ],
+   "note": "Written by Doug Lea."
+  },
+  {
+   "group": "page",
+   "name": "ad5m-emulator",
+   "version": "this site",
+   "licence": "GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright 2026 the authors of the ad5m-emulator repository"
+   ],
+   "source": {
+    "url": "https://github.com/maci0/ad5m-emulator"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "bd41c14f6da6700e.txt"
+    }
+   ],
+   "note": "The page, the 3D model, the simulated devices and the recordings."
+  },
+  {
+   "group": "page",
+   "name": "three.js",
+   "version": "0.188.0",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright © 2010-2026 three.js authors"
+   ],
+   "source": {
+    "url": "https://registry.npmjs.org/three/-/three-0.188.0.tgz"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "8b378ebe60e2fe50.txt"
+    }
+   ],
+   "note": "Core, OrbitControls, GLTFLoader and BufferGeometryUtils. The page changes some of its shaders when it runs.",
+   "package": "three"
+  },
+  {
+   "group": "page",
+   "name": "meshoptimizer",
+   "version": "1.3",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2016-2026 Arseny Kapoulkine"
+   ],
+   "source": {
+    "url": "https://github.com/zeux/meshoptimizer/archive/refs/tags/v1.3.tar.gz",
+    "file": "meshoptimizer-1.3.tar.gz",
+    "sha256": "ca4f47d451201593904b9e3067fa54b65db94bc34ab5173864950862b748a145"
+   },
+   "texts": [
+    {
+     "name": "LICENSE.md",
+     "file": "f03037ca7bad1e3e.txt"
+    }
+   ],
+   "note": "The decoder that comes with three.js.",
+   "modules": [
+    "three/examples/jsm/libs/meshopt_decoder.module.js"
+   ]
+  },
+  {
+   "group": "page",
+   "name": "xterm.js",
+   "version": "6.0.0",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)",
+    "Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)",
+    "Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)"
+   ],
+   "source": {
+    "url": "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "b569f629d00f2626.txt"
+    }
+   ],
+   "package": "@xterm/xterm"
+  },
+  {
+   "group": "page",
+   "name": "B612 and B612 Mono",
+   "version": "1.008",
+   "licence": "OFL-1.1",
+   "contains": [],
+   "copyright": [
+    "Copyright 2012 The B612 Project Authors (https://github.com/polarsys/b612)"
+   ],
+   "source": {
+    "url": "https://github.com/polarsys/b612"
+   },
+   "texts": [
+    {
+     "name": "OFL-B612.txt",
+     "file": "32927731ab48cd86.txt"
+    }
+   ],
+   "note": "Latin subset in WOFF2, regular and bold."
+  },
+  {
+   "group": "page",
+   "name": "vite",
+   "version": "8.4.5",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2019-present, VoidZero Inc. and Vite contributors"
+   ],
+   "source": {
+    "url": "https://registry.npmjs.org/vite/-/vite-8.4.5.tgz"
+   },
+   "texts": [
+    {
+     "name": "LICENSE.md",
+     "file": "e373c2e74cd342b9.txt"
+    }
+   ],
+   "note": "Small helpers that the build adds to the page.",
+   "package": "vite"
+  },
+  {
+   "group": "page",
+   "name": "rolldown",
+   "version": "1.5.1",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2024-present VoidZero Inc. & Contributors"
+   ],
+   "source": {
+    "url": "https://registry.npmjs.org/rolldown/-/rolldown-1.5.1.tgz"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "23ecfff35a5a2e80.txt"
+    }
+   ],
+   "note": "Small helpers that the build adds to the page.",
+   "package": "rolldown"
+  }
+ ]
+}

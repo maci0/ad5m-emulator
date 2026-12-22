@@ -58,6 +58,8 @@ export class ReplayBackend implements TwinBackend {
   private dram: Uint8Array | null = null;
   private speed = 1;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Rectangles drawn; the fbSeq of the states, since a picture can be recorded after the state that counted it. */
+  private drawn = 0;
   private disposed = false;
   /** Every deposition record of the recording. */
   private deposited: Promise<DepositionBatch> | null = null;
@@ -151,7 +153,7 @@ export class ReplayBackend implements TwinBackend {
     const [past, chunk, ...earlier] = await Promise.all([n ? this.deposited : null, ...[idx, ...before].map((i) => this.fetchChunk(i))]);
     if (place !== this.place || !chunk) return;
     this.entering = false;
-    for (const c of earlier) for (const r of c.fbRects) drawRect(this.fb, AD5M_FB_WIDTH, r);
+    for (const c of earlier) this.draw(c.fbRects);
     if (chunk.snapshots.length === 0) throw new Error(`Trace chunk ${idx} has no state`);
     this.curChunk = chunk;
     this.chunkIdx = idx;
@@ -172,17 +174,22 @@ export class ReplayBackend implements TwinBackend {
     } else this.ahead = null;
   }
 
+  private draw(rects: DecodedChunk['fbRects']): void {
+    for (const r of rects) drawRect(this.fb, AD5M_FB_WIDTH, r);
+    this.drawn += rects.length;
+  }
+
   /** Make snapshot `idx` current and release everything recorded up to it. */
   private show(idx: number): void {
     const d = this.curChunk!;
     this.snapIdx = idx;
-    this.latest = { ...d.snapshots[idx]!, timeRatio: this.speed };
     const from = this.released;
     const to = d.marks[idx]!;
     this.released = to;
     if (to.mmioCounts > from.mmioCounts) this.counts = d.mmioCounts[to.mmioCounts - 1]!;
     if (to.dramHeat > from.dramHeat) this.dram = d.dramHeat[to.dramHeat - 1]!;
-    for (const r of d.fbRects.slice(from.fbRects, to.fbRects)) drawRect(this.fb, AD5M_FB_WIDTH, r);
+    this.draw(d.fbRects.slice(from.fbRects, to.fbRects));
+    this.latest = { ...d.snapshots[idx]!, timeRatio: this.speed, fbSeq: this.drawn };
     for (const b of d.depositions.slice(from.depositions, to.depositions)) {
       for (const fn of this.depListeners) fn(b);
     }

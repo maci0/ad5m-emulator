@@ -33,7 +33,7 @@ Decisions:
 3. **Physics in C, looks in TypeScript.** The plant sees every step edge at its exact virtual time. The page only draws.
 4. **No vendor bytes published.** OTA packages are plain tars nested in plain tars, so each vendor file is a contiguous byte range. The eMMC image is a recipe (format below): extents point at our open-source base pack or at ranges of the official OTA, fetched by the visitor's browser. Source order: FlashForge's own server, then `maci0/ff5adm-fw-archive`, or a local file the visitor downloaded from FlashForge. Every source is checked against the same hashes.
 5. **Something to see at once.** A cold boot in WASM will take minutes. The page opens on a recorded native run and switches to the live machine when it is up. Replay and live are always labelled. The recording shows FlashForge's original screens (owner decision, 2026-12-22) and comes from the neutral image.
-6. **The complete image boots, from power on.** Target path: BROM loader, `boot0`, OP-TEE, U-Boot with its boot logo, then the stock kernel, all read from the emulated eMMC. `boot0`, U-Boot and OP-TEE are not in the OTA; they are built from source by `ad5m-decomp`. Direct kernel boot stays as a fast option. A visitor with a full eMMC dump of their own printer can boot it from a local file.
+6. **The complete image boots, from power on.** Target path: BROM loader, `boot0`, OP-TEE, U-Boot with its boot logo, then the stock kernel, all read from the emulated eMMC. `boot0`, U-Boot and OP-TEE are not in the OTA; `tools/bootchain` builds them from source for local use. Parts of them have no clear licence, so the public page uses our own loader and a reduced U-Boot, with QEMU as the secure firmware ([bootchain-own.md](bootchain-own.md)). Direct kernel boot stays as a fast option. A visitor with a full eMMC dump of their own printer can boot it from a local file.
 
 ### eMMC recipe, version 2
 
@@ -129,8 +129,8 @@ Depth: **F** functional, **L** registers latch with the status bits drivers poll
 | DRAM controller | `0x03102000` | L | training status for boot0 |
 | SMHC0..2 | `0x04020000`.. | F | v5p3x IDMAC, eMMC model |
 | SPI0, 1 | `0x04025000`.. | L | |
-| USB OTG, EHCI0/1, OHCI0/1 | `0x04100000`, `0x04101000`, `0x04200000` | F | USB stick for G-code and stock updates |
-| EMAC | `0x04500000` | F | `eth0`, isolated network |
+| USB OTG, EHCI0/1, OHCI0/1 | `0x04100000`, `0x04101000`, `0x04200000` | F | USB stick on EHCI1 (`ad5m-usb-stick`); OTG and PHY registers latch only |
+| EMAC | `0x04500000` | F | `eth0`, isolated network; not built yet |
 | DE2 | `0x05000000` | F | UI and video layers, blender |
 | G2D, DI, TVE, TVD | `0x05400000`.. | S | |
 | TCON-LCD, TCON-TV | `0x05461000`, `0x05470000` | F | vblank interrupt at panel rate |
@@ -182,15 +182,15 @@ Second wave, after the gates below: USB and EMAC, audio codec, local snapshot re
 | G2 UI | `firmwareExe` home screen in the twin framebuffer; a touch changes the page |
 | G3 MCUs | stock MCU images answer `identify` and `get_config` over UART |
 | G4 ready | stock klippy reports ready against both emulated MCUs |
-| G5 print | `Cube-PLA-Test.gx` starts from the stock UI and finishes; `tools/verify/compare-motion.ts` accepts the deposited plastic: path within 0.02 mm of the path expected with the stock input shaping and pressure advance, whole print shifted by at most 0.05 mm, filament within 0.05 mm, height within 0.02 mm ([docs/path-comparison.md](path-comparison.md)) |
-| G6 safety | an open thermistor makes the firmware shut down without help from us |
+| G5 print | `Cube-PLA-Test.gx` starts from the stock UI and finishes; `tools/verify/compare-motion.ts` accepts the deposited plastic: path within 0.02 mm of the path expected with the stock input shaping and pressure advance, whole print shifted by at most 0.05 mm, filament within 0.003 mm and 2 ms, height within 0.02 mm ([docs/path-comparison.md](path-comparison.md)) |
+| G6 safety | stock config, heater on, no help from us: a thermistor that opens or comes loose ends in Klipper's "not heating at expected rate" shutdown, within 30 s at the target and within 215 s before or during heating, at full power until then. A loose sensor that still warms delays this (391 s measured). With the heater off an open thermistor causes no shutdown. The stock UI refuses to heat or print below about -10 °C, shown on the full machine |
 | G7 browser | the same machine boots in headless Chromium; virtual/wall ratio measured and shown |
 | G9 full boot | from reset with no `-kernel`: `boot0`, OP-TEE and U-Boot messages on the console, boot logo in the framebuffer, then G1 and G2 on the same run |
 | G8 public | Pages site live; a scan of the deployed artifact finds no vendor file hashes |
 
 G1, G2 and G3 passed on 2026-12-22 in the native build. G4, G5 and G9 passed on
-2026-12-23 in the native build with the stock root file system; with the own root
-file system they are open.
+2026-12-23 in the native build with the stock root file system. With the own root
+file system G9 passed on the same day; G4 and G5 are open there.
 
 A gate passes only with a saved log or image and the command that produced it. Results go into `docs/provenance.md`.
 

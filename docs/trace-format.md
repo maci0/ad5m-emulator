@@ -64,9 +64,11 @@ A trace is a directory (or static HTTP prefix) containing:
   without the earlier chunks. The leak scanner checks that the file equals the
   records of the chunks.
 - `chapters` (optional): found in the records by `web/src/twin/chapters.ts`, in
-  order of time. `kernel`: first kernel line on the console. `start-screen`:
-  first picture with more than four colours. `home`: first stock home page.
-  `print`: first extrusion. A chapter that did not happen is left out.
+  order of time. `power`: first state. `kernel`: first kernel line on the
+  console. `home`: first stock home page. `homing`: first motion after it.
+  `heating`: the bed heater comes on after that. `first-layer`: first extrusion
+  (the purge line). `last-layer`: first extrusion of the highest layer. `done`:
+  the dialog "Printing completed". A chapter that did not happen is left out.
   `record.ts` writes them; `bun tools/bridge/index-trace.ts DIR` adds them,
   and `deposition`, to an older recording.
 
@@ -116,27 +118,48 @@ unknown tag, a wrong length, or bytes that belong to no record.
 30 states/s, counters and heat once per second, 10 pictures/s, a keyframe every
 30 s.
 
-The opening recording, from power on to a page change, takes one command:
+The opening recording, from power on to the end of the first print, takes one
+command. `AREA` is the output of `tools/bootchain/build.sh`:
 
 ```sh
-bun tools/bridge/record-boot.ts IMAGE .scratch/opening --qemu FILE --mcus DIR
-bun tools/bridge/inspect-trace.ts .scratch/opening/trace .scratch/opening/look --private FILE
-bun tools/bridge/trace-size.ts .scratch/opening/trace
+bun tools/bridge/record-boot.ts IMAGE .scratch/opening --mcus DIR --area AREA --icount shift=1,sleep=off
+bun tools/bridge/thin-trace.ts .scratch/opening/trace .scratch/opening/thin
+bun tools/bridge/inspect-trace.ts .scratch/opening/thin .scratch/opening/look --private FILE
+bun tools/bridge/trace-size.ts .scratch/opening/thin
 ```
 
 The first command compares the recording with the live run: first and last state
-field by field, and the screen after 15 seeks. It exits 1 on a difference. With
-`--flash-boot` the machine starts from the eMMC without `-kernel`. A busy host
-leaves gaps in the virtual time; `--icount 3` counts instructions instead and
-runs at about a tenth of real time (a full recording that way is untested).
+field by field, and the screen after 15 seeks. It exits 1 on a difference.
+Without `--area` or `--flash-boot` it starts the kernel directly. Without
+`--icount` a busy host leaves gaps in the virtual time.
 
-`inspect-trace.ts` looks for identity data in the console text, the UART bytes,
+`thin-trace.ts` leaves states, deposition, console text and UART bytes as they
+are. It keeps 5 pictures per second and a keyframe per minute, and rounds UART
+times down to 1 ms.
+
+`inspect-trace.ts` fails on more than 0.25 s between two states and on lost
+records. It looks for identity data in the console text, the UART bytes,
 the manifest, the raw chunks and the text in the pictures, and writes each distinct
 picture as PNG. Look at all of them before you publish: it reads text only as
 well as tesseract does. `--private` takes the personal values of the unit the
 image was built from, one per line; keep that file in `.scratch/`.
 
 Use only the neutral image for a recording that will be published.
+
+## Publishing
+
+The recording is not in git. A release of the repository holds it as
+`opening.tar`, and `.github/workflows/pages.yml` names the address and SHA-256.
+The workflow unpacks it to `opening/` of the site, builds the page with
+`VITE_OPENING=opening/`, and scans the result. For a new recording:
+
+1. Search it with `inspect-trace.ts --private FILE`, compare the print with
+   `compare-motion.ts --trace`, and look at the screens.
+2. Pack it: `tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0
+   --mode=u=rwX,go=rX -cf opening.tar -C TRACE_DIR .`
+3. Add the chunks to `tools/verify/approved-recordings.tsv`.
+4. Upload it to a new release `opening-N` and change the two values in the
+   workflow. Never replace a file of an old release.
 
 ## Playback on the page
 

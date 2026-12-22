@@ -6,6 +6,7 @@
  */
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
+#include "qemu/bswap.h"
 #include "qemu/cutils.h"
 #include "qemu/datadir.h"
 #include "qemu/error-report.h"
@@ -22,6 +23,7 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "hw/misc/unimp.h"
+#include "migration/vmstate.h"
 #include "system/address-spaces.h"
 #include "system/reset.h"
 #include "system/system.h"
@@ -83,14 +85,34 @@ void n32g455_set_pwm_sink(DeviceState *dev, N32PwmSink fn, void *opaque)
 
 /* ---- reset of this chip only ---- */
 
+static int n32g455_find_idle_loop(N32G455State *s);
+
+/*
+ * After a CPU reset: the core stays stopped until the next reset while the ROM
+ * loader runs, or if the vector table is erased. The board locks up in the
+ * second case; QEMU would abort.
+ */
+static void n32g455_start_core(void *opaque)
+{
+    N32G455State *s = opaque;
+    const uint8_t *flash = memory_region_get_ram_ptr(&s->flash.array);
+
+    if (s->rom.active || ldq_le_p(flash) == UINT64_MAX) {
+        s->armv7m.cpu->power_state = PSCI_OFF;
+        s->armv7m.cpu->env.halt_reason = HALT_PSCI;
+        CPU(s->armv7m.cpu)->halted = 1;
+    }
+}
+
 static void n32g455_reset_work(CPUState *cs, run_on_cpu_data data)
 {
     N32G455State *s = data.host_ptr;
     int i;
 
     /* CTRLSTS: pin reset flag plus software or watchdog. */
-    s->rcc.reset_flags = s->reset_cause == N32_RESET_IWDG ? 0x24000000
-                                                          : 0x14000000;
+    s->rcc.reset_flags = s->reset_cause == N32_RESET_IWDG ? 0x24000000 :
+                         s->reset_cause == N32_RESET_PIN ? 0x04000000
+                                                         : 0x14000000;
     s->bkp.keep = true;
 
     for (i = 0; i < N32_NUM_TIMS; i++) {
@@ -117,20 +139,57 @@ static void n32g455_reset_work(CPUState *cs, run_on_cpu_data data)
     device_cold_reset(DEVICE(&s->armv7m.nvic));
     s->reset_pending = false;
     cpu_reset(cs);
+    n32_rom_run(&s->rom, s->boot_rom);
+    n32g455_start_core(s);
+    if (s->idle_skip) {
+        n32g455_find_idle_loop(s);
+    }
+}
+
+static void n32g455_reset_chip(N32G455State *s, N32ResetCause cause)
+{
+    s->reset_cause = cause;
+    /* Sampled now: the pin may change before the deferred work runs. */
+    s->boot_rom = s->boot0;
+    if (s->reset_pending) {
+        return;
+    }
+    s->reset_pending = true;
+    async_run_on_cpu(CPU(s->armv7m.cpu), n32g455_reset_work,
+                     RUN_ON_CPU_HOST_PTR(s));
 }
 
 /* Line 0: AIRCR.SYSRESETREQ, line 1: watchdog. */
 static void n32g455_reset_request(void *opaque, int n, int level)
 {
+    if (level) {
+        n32g455_reset_chip(opaque, n ? N32_RESET_IWDG : N32_RESET_SOFTWARE);
+    }
+}
+
+/* The ROM executed its reset command. */
+static void n32g455_rom_reset(void *opaque)
+{
+    n32g455_reset_chip(opaque, N32_RESET_SOFTWARE);
+}
+
+static void n32g455_set_boot0(void *opaque, int n, int level)
+{
     N32G455State *s = opaque;
 
-    if (!level || s->reset_pending) {
-        return;
+    s->boot0 = level;
+}
+
+/*
+ * Only the rising edge counts. The SoC model reports 0 both for a pin driven
+ * low and for an input, which the pull-up on the board would keep high, so
+ * the chip is not held in reset while the line is low.
+ */
+static void n32g455_set_nrst(void *opaque, int n, int level)
+{
+    if (level) {
+        n32g455_reset_chip(opaque, N32_RESET_PIN);
     }
-    s->reset_pending = true;
-    s->reset_cause = n ? N32_RESET_IWDG : N32_RESET_SOFTWARE;
-    async_run_on_cpu(CPU(s->armv7m.cpu), n32g455_reset_work,
-                     RUN_ON_CPU_HOST_PTR(s));
 }
 
 /* RCC peripheral reset bits follow the address map, see get_rcc_info(). */
@@ -503,6 +562,8 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
         s->tim[i].index = i + 1;
         s->tim[i].gpio = &s->gpio;
         s->tim[i].pwm = &s->pwm;
+        s->tim[i].core = &s->coretim;
+        s->tim[i].nvic = &s->armv7m.nvic;
         if (!sysbus_realize(SYS_BUS_DEVICE(&s->tim[i]), errp)) {
             return;
         }
@@ -540,8 +601,18 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->iwdg), 0,
                        qdev_get_gpio_in_named(dev, "reset-req", 1));
 
+    s->rom.usart = &s->usart[0];
+    s->rom.flash = &s->flash.array;
+    s->rom.reset = n32g455_rom_reset;
+    s->rom.reset_opaque = s;
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->rom), errp)) {
+        return;
+    }
+    s->usart[0].rom = &s->rom;
+
     /* No image: this only registers the CPU for machine reset. */
     armv7m_load_kernel(s->armv7m.cpu, NULL, 0, 0);
+    qemu_register_reset(n32g455_start_core, s);
 
     /* Guest insns charged under icount without being executed. */
     object_property_add_uint64_ptr(OBJECT(dev), "idle-skipped-insns",
@@ -576,6 +647,7 @@ static void n32g455_init(Object *obj)
     object_initialize_child(obj, "flash", &s->flash, TYPE_N32_FLASH);
     object_initialize_child(obj, "bkp", &s->bkp, TYPE_N32_BKP);
     object_initialize_child(obj, "iwdg", &s->iwdg, TYPE_N32_IWDG);
+    object_initialize_child(obj, "rom", &s->rom, TYPE_N32_ROM);
     for (i = 0; i < N32_NUM_DMAS; i++) {
         object_initialize_child(obj, "dma[*]", &s->dma[i], TYPE_N32_DMA);
     }
@@ -601,7 +673,20 @@ static void n32g455_init(Object *obj)
     qdev_pass_gpios(DEVICE(&s->gpio), dev, "pin-oe");
     qdev_pass_gpios(DEVICE(&s->gpio), dev, "pin-in");
     qdev_init_gpio_in_named(dev, n32g455_reset_request, "reset-req", 2);
+    qdev_init_gpio_in_named(dev, n32g455_set_boot0, "boot0", 1);
+    qdev_init_gpio_in_named(dev, n32g455_set_nrst, "nrst", 1);
 }
+
+static const VMStateDescription n32g455_vmstate = {
+    .name = TYPE_N32G455_SOC,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(boot0, N32G455State),
+        VMSTATE_BOOL(boot_rom, N32G455State),
+        VMSTATE_END_OF_LIST()
+    }
+};
 
 static const Property n32g455_properties[] = {
     DEFINE_PROP_STRING("bootloader", N32G455State, bootloader),
@@ -616,6 +701,7 @@ static void n32g455_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->realize = n32g455_realize;
+    dc->vmsd = &n32g455_vmstate;
     dc->desc = "Nationstech N32G455 SoC";
     device_class_set_props(dc, n32g455_properties);
     /* Reason: the board has to connect pins and own the CPU. */

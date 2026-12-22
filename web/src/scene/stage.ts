@@ -6,12 +6,16 @@ import * as THREE from 'three';
 import groundUrl from './model/ao-ground.png?url';
 import { APART, LIFT, travel } from './explode';
 import { boardTexture, chipTexture, doorText, headerText, headLabel, hotendText, plateText, ratingPlate, serviceLabel, supplyLabel } from './decals';
-import { DIMS, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
+import { ChamberCamera, PICTURE } from './chamber';
+import { DIMS, FAN_RPM, GLOW_FROM, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
 import { makeEnvironment, type RoomLight } from './env';
-import { makeSurface, patchLightChunks, PROBE, shared, type Surface } from './materials';
+import { PartMarks } from './marks';
+import { makeSurface, patchLightChunks, PROBE, shared, type Surface, type SurfaceTextures } from './materials';
 import { Belt, beltMaterial, CableChain, coreXyPath, LiveTube, makeZBelt, RibbonCable } from './motion';
 import { Post, type PostSettings } from './post';
 import { loadPrinter, type PrinterModel } from './printer';
+import { followPlain, plain, setPlainLight } from './plain';
+import { looseSensor } from './sensor';
 import { makeDetailTextures } from './textures';
 
 export interface MachineState {
@@ -23,6 +27,14 @@ export interface MachineState {
   led: number;
   backlight: number;
   servoDeg: number;
+  /** Motors A, B, Z, E that lose steps, as bits, and the step rate of each. */
+  stalled: number;
+  stepHz: readonly [number, number, number, number];
+  /** Filament reaches the sensor at the inlet. */
+  filament: boolean;
+  /** A temperature sensor hangs beside its part. */
+  hotendSensorLoose: boolean;
+  bedSensorLoose: boolean;
   power: boolean;
   doorClosed: boolean;
   lidClosed: boolean;
@@ -87,22 +99,27 @@ export class Stage {
   private readonly loom: THREE.Object3D[] = [];
   private chain!: CableChain;
   private feed!: LiveTube;
+  private hotendSensor!: THREE.Group;
+  private bedSensor!: THREE.Group;
+  private chamber: ChamberCamera | null = null;
   private readonly fanAngle: Record<string, number> = {};
   private readonly blur: Record<string, THREE.Mesh> = {};
   private probe: THREE.WebGLRenderTarget | null = null;
   private probeKey = '';
+  private keepProbe = false;
   private doorAngle = 0;
   private lidAngle = 0;
   private lastShadowKey = '';
   screenTexture!: THREE.DataTexture;
   private lcd!: Surface;
   private display!: Quad;
+  private readonly marks = new PartMarks((n) => this.part(n));
   private ledMat!: Surface;
   readonly state: MachineState = {
     pos: [0, 0, 60], steps: [0, 0, 0, 0], filamentMm: 0,
     temp: { hotend: 24, bed: 24, chamber: 24, ambient: 24 },
     fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, pcb: 0 },
-    led: 1, backlight: 1, servoDeg: 90, power: true, doorClosed: true, lidClosed: true,
+    led: 1, backlight: 1, servoDeg: 90, stalled: 0, stepHz: [0, 0, 0, 0], filament: true, hotendSensorLoose: false, bedSensorLoose: false, power: true, doorClosed: true, lidClosed: true,
   };
 
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -138,15 +155,15 @@ export class Stage {
     this.led.shadow.radius = 5;
     this.led.shadow.autoUpdate = false;
     this.scene.add(this.key, this.key.target, this.rim, this.led, this.led.target);
+    canvas.addEventListener('webglcontextrestored', () => (this.stale = true));
   }
 
   async load(onProgress: (f: number) => void): Promise<void> {
     const gl = this.renderer;
     const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
-    const detail = makeDetailTextures(gl, aniso);
-    shared.uSmudge.value = detail.smudge;
-    this.envs.set('studio', makeEnvironment(gl, 'studio'));
-    this.envs.set('dark', makeEnvironment(gl, 'dark'));
+    const detail: SurfaceTextures['detail'] = plain.on ? {} : makeDetailTextures(gl, aniso);
+    shared.uSmudge.value = detail.smudge ?? null;
+    if (!plain.on) for (const r of ['studio', 'dark'] as const) this.envs.set(r, makeEnvironment(gl, r));
     await Promise.all([document.fonts.load('700 20px B612'), document.fonts.load('400 20px B612'), document.fonts.load('400 20px "B612 Mono"'), document.fonts.load('700 20px "B612 Mono"')]);
     this.model = await loadPrinter(detail, onProgress);
     this.printer.add(this.model.root);
@@ -155,6 +172,26 @@ export class Stage {
     this.setRoom(this.room);
     await this.warm();
     this.applyState(0);
+  }
+
+  /**
+   * Go over to the simplified picture of plain.ts. Before load() this also
+   * skips the maps only the full picture needs. There is no way back.
+   */
+  simplify(): void {
+    if (plain.on) return;
+    plain.on = true;
+    this.renderer.shadowMap.enabled = false;
+    this.key.castShadow = this.led.castShadow = false;
+    this.scene.environment = null;
+    this.scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const m = o.material as THREE.Material;
+      if (m instanceof THREE.MeshStandardMaterial) m.envMap = null;
+      m.needsUpdate = true;
+    });
+    this.probeKey = '';
+    this.stale = true;
   }
 
   /** Compile every material for the HDR target without blocking the page. */
@@ -234,9 +271,12 @@ void main(){
     const head = (z: number) => (z - DIMS.shell.stripZ) / Math.cos(T);
     add('header', headerText(), -104, head(412), 2.72);
     add('door', doorText(), 176, 37, 5.3);
-    add('build_plate', plateText(), 0, 0.06, 90, -Math.PI / 2);
-    add('th_front', headLabel(), 0, 50.6, 30.5);
+    const plate = plateText();
+    const warning = headLabel();
     const mark = hotendText();
+    for (const m of [plate, warning, mark]) (m.material as THREE.Material).userData['inside'] = true;
+    add('build_plate', plate, 0, 0.06, 90, -Math.PI / 2);
+    add('th_front', warning, 0, 50.6, 30.5);
     mark.scale.setScalar(0.74);
     add('hotend', mark, 0, 22.4, 9.66);
     add('panel_rear', ratingPlate(), -116.5, 61, -(DIMS.shell.rear + 0.24), 0, Math.PI);
@@ -277,7 +317,7 @@ void main(){
     this.screenTexture.minFilter = THREE.LinearMipmapLinearFilter;
     this.screenTexture.magFilter = THREE.LinearFilter;
     this.screenTexture.generateMipmaps = true;
-    this.screenTexture.anisotropy = 8;
+    this.screenTexture.anisotropy = plain.on ? 1 : 8;
     const lcdMesh = this.findMesh('lcd');
     this.display = quad(lcdMesh);
     this.lcd = makeSurface('screenglass', M.textures, null);
@@ -300,6 +340,8 @@ void main(){
     this.feed = new LiveTube(48, 7, 0.875, fil);
     this.printer.add(this.feed.mesh);
     this.part('bed').add(this.bedSpace);
+    this.part('hotend').add(this.hotendSensor = looseSensor([[6, -6, 34], [10, -9.5, 32], [12.8, -11, 25], [12.4, -11, 17]], M.textures));
+    this.part('bed').add(this.bedSensor = looseSensor([[84, -86, -5], [85, -88, -18], [88, -91, -32], [87, -92, -42]], M.textures));
     for (const m of this.part('electronics').children) if (m instanceof THREE.Mesh) this.loom.push(m);
     this.ribbon = new RibbonCable(makeSurface('wire', M.textures, null, { color: 0x222225, rough: 0.3 }), 60, 196, -125.5, -118);
     this.printer.add(this.ribbon.mesh);
@@ -307,7 +349,7 @@ void main(){
     // Motion blur discs replace fan blades above a few hundred rpm.
     const disc = (part: string, r: number, rIn: number, axis: 'x' | 'z', color: number, off: number) => {
       const g = new THREE.RingGeometry(rIn, r, 40, 1);
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: 0.5, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true }));
+      const m = new THREE.Mesh(g, followPlain(new THREE.MeshStandardMaterial({ color, roughness: 0.5, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true })));
       if (axis === 'x') m.rotation.y = Math.PI / 2;
       m.position[axis] = off;
       m.renderOrder = 3;
@@ -332,6 +374,7 @@ void main(){
   }
 
   setRoom(room: RoomLight): void {
+    this.stale = true;
     this.room = room;
     const r = ROOM[room];
     this.scene.environment = this.envs.get(room) ?? null;
@@ -353,6 +396,7 @@ void main(){
   }
 
   setThermal(on: boolean): void {
+    this.stale = true;
     this.thermal = on;
     this.setBackground();
     this.post.thermal = on;
@@ -361,6 +405,51 @@ void main(){
       if (o.name === 'decal' || (o instanceof THREE.Mesh && (o.material as Surface).spec?.glass)) o.visible = !on;
     });
     for (const b of Object.values(this.blur)) b.visible = !on;
+    this.marks.show(!on);
+  }
+
+  /** Mark parts by name; an empty list clears the marks. */
+  mark(parts: readonly string[]): void {
+    this.marks.set(parts);
+    this.marks.show(!this.thermal);
+    this.stale = true;
+  }
+
+  /** The first of `names` that the part under a point of the view belongs to, or null. */
+  pick(ndcX: number, ndcY: number, names: ReadonlySet<string>): string | null {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    for (const hit of ray.intersectObject(this.model.root, true)) {
+      const m = hit.object as THREE.Mesh;
+      if (m.name === 'decal' || (m.material as Partial<Surface>).spec?.glass) continue;
+      let seen = true;
+      let name: string | null = null;
+      for (let o: THREE.Object3D | null = m; o; o = o.parent) {
+        seen &&= o.visible;
+        if (name === null && names.has(o.name)) name = o.name;
+      }
+      if (seen) return name;
+    }
+    return null;
+  }
+
+  /** Middle and size of a part with the printer apart (`explode` 1) or whole (0), in world axes. */
+  extent(part: string, explode: number): { centre: THREE.Vector3; size: THREE.Vector3 } {
+    const now = this.explode;
+    this.explode = explode;
+    this.applyState(0);
+    this.printer.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.part(part));
+    this.explode = now;
+    this.applyState(0);
+    this.printer.updateMatrixWorld(true);
+    return { centre: box.getCenter(new THREE.Vector3()), size: box.getSize(new THREE.Vector3()) };
+  }
+
+  /** Where a part stands in the view, 0 to 1 from the top left; null behind the camera. */
+  spot(part: string): { x: number; y: number } | null {
+    const p = new THREE.Box3().setFromObject(this.part(part)).getCenter(new THREE.Vector3()).project(this.camera);
+    return p.z < 1 ? { x: (p.x + 1) / 2, y: (1 - p.y) / 2 } : null;
   }
 
   /** Where a ray through the view meets the display, 0 to 1 from its top left; null from behind. */
@@ -391,6 +480,7 @@ void main(){
   uploadScreen(px: Uint8ClampedArray): void {
     (this.screenTexture.image.data as Uint8Array).set(px);
     this.screenTexture.needsUpdate = true;
+    this.stale = true;
   }
 
   /** Base position in Blender axes plus this part's exploded offset. */
@@ -401,16 +491,17 @@ void main(){
     this.part(name).position.set(x + ex * k, z + ez * k, -(y + ey * k));
   }
 
-  /** Move everything to the current machine state. dt is wall time. */
-  applyState(dt: number): void {
+  /** Move everything to the current machine state. dt is wall time; fans stand while the machine's clock does. */
+  applyState(dt: number, running = true): void {
     const s = this.state;
     const st = s.steps;
     const k = this.explode;
     // The head rests at the centre while the printer lies apart.
     const hold = 1 - travel(1, k);
-    const x = s.pos[0] * hold;
-    const y = s.pos[1] * hold;
-    const z = s.pos[2];
+    const [jx, jy, jz] = this.judder(running ? dt : 0);
+    const x = (s.pos[0] + jx) * hold;
+    const y = (s.pos[1] + jy) * hold;
+    const z = s.pos[2] + jz;
     if (k > 0 || this.wasExploded) {
       for (const [name, a] of Object.entries(APART)) {
         const o = this.part(name);
@@ -459,7 +550,7 @@ void main(){
 
     const spin = (part: string, duty: number, rpm: number, axis: 'x' | 'z') => {
       const w = (duty * rpm * TAU) / 60;
-      this.fanAngle[part] = ((this.fanAngle[part] ?? 0) + w * dt) % TAU;
+      this.fanAngle[part] = ((this.fanAngle[part] ?? 0) + (running ? w * dt : 0)) % TAU;
       this.part(part).rotation[axis] = this.fanAngle[part]!;
       const d = this.blur[part];
       if (d) {
@@ -467,13 +558,12 @@ void main(){
         ((d.material as THREE.MeshStandardMaterial).opacity = f * 0.72);
       }
     };
-    // Free-air speeds of fans this size; the duty comes from the twin.
-    spin('part_fan_rotor', s.fan.part, 7000, 'z');
-    spin('chamber_rotor', s.fan.chamber, 4200, 'x');
-    spin('hb_rotor', s.fan.heatbreak, 9000, 'x');
-    spin('external_rotor', s.fan.external, 5000, 'z');
-    spin('internal_rotor', s.fan.internal, 5000, 'z');
-    spin('psu_rotor', s.power ? 0.4 : 0, 3000, 'z');
+    spin('part_fan_rotor', s.fan.part, FAN_RPM.part, 'z');
+    spin('chamber_rotor', s.fan.chamber, FAN_RPM.chamber, 'x');
+    spin('hb_rotor', s.fan.heatbreak, FAN_RPM.heatbreak, 'x');
+    spin('external_rotor', s.fan.external, FAN_RPM.external, 'z');
+    spin('internal_rotor', s.fan.internal, FAN_RPM.internal, 'z');
+    spin('psu_rotor', s.power ? 0.4 : 0, FAN_RPM.supply, 'z');
 
     const ease = 1 - Math.exp(-dt * 5);
     this.doorAngle += ((s.doorClosed ? 0 : -1.95) - this.doorAngle) * ease;
@@ -484,8 +574,11 @@ void main(){
     this.chain.update(x, y);
     this.part('cable_bracket').rotation.y = this.chain.lines.bracket;
     this.chain.group.visible = this.explode < 0.02;
+    this.hotendSensor.visible = s.hotendSensorLoose;
+    this.bedSensor.visible = s.bedSensorLoose;
     this.updateFeed();
     this.updateHeat();
+    this.updateGlow();
     this.updateLight();
   }
   private wasExploded = false;
@@ -503,8 +596,41 @@ void main(){
     F[3]!.set(177, 369, -222);
     F[4]!.set(162.5, 388, -219.8);
     F[5]!.set(158, 407, -215.6);
-    this.feed.mesh.visible = this.explode < 0.02 && !this.bay;
+    this.feed.mesh.visible = this.explode < 0.02 && !this.bay && this.state.filament;
     this.feed.update(F);
+  }
+
+  private readonly slip = [0, 0, 0];
+  /**
+   * A rotor that cannot follow is pulled along by its field and falls back
+   * one electrical turn: four full steps, 64 of the counted ones. The travel
+   * is half of the 0.8 mm this is on the belt; the rest is taken up by it.
+   */
+  private judder(dt: number): readonly [number, number, number] {
+    const s = this.state;
+    if (s.stalled === 0) return [0, 0, 0];
+    const [a, b, z] = [0, 1, 2].map((i) => {
+      if ((s.stalled & (1 << i)) === 0) return 0;
+      this.slip[i] = (this.slip[i]! + (s.stepHz[i]! / 64) * dt) % 1;
+      return s.stepHz[i]! > 0 ? this.slip[i]! - 0.5 : 0;
+    }) as [number, number, number];
+    return [(a + b) * 0.2, (a - b) * 0.2, z * 0.06];
+  }
+
+  /**
+   * An overheated hot end glows. Metal is visibly red from about 500 °C; here
+   * it starts at 280 °C, above every printing temperature, so that a stuck
+   * heater shows. The page says so.
+   */
+  private updateGlow(): void {
+    const t = this.state.temp.hotend;
+    const k = THREE.MathUtils.clamp((t - GLOW_FROM) / 320, 0, 1);
+    for (const [name, part] of [['nozzle|tool', 1], ['copper|tool', 0.6], ['sock|tool', 0.05]] as const) {
+      const m = this.model.surfaces.get(name);
+      if (!m) continue;
+      m.emissive.setRGB(1, 0.1 + 0.32 * k * k, 0.015 + 0.08 * k * k * k);
+      m.emissiveIntensity = part * (k > 0 ? 0.25 + 4 * k : 0);
+    }
   }
 
   /** Give each surface the temperature the thermal view should show. */
@@ -552,7 +678,9 @@ void main(){
       this.key.shadow.needsUpdate = true;
     }
     const pk = `${this.room}|${Math.round(L * 12)}|${s.doorClosed}|${s.lidClosed}|${this.explode > 0.4}`;
-    if (pk !== this.probeKey) {
+    if (plain.on) {
+      setPlainLight({ room: this.room, key: this.key, rim: this.rim, lamp: this.led, level: L, bay: this.bay, apart: this.explode > 0.4 });
+    } else if (pk !== this.probeKey && !this.keepProbe) {
       this.probeKey = pk;
       this.captureProbe();
     }
@@ -610,10 +738,16 @@ void main(){
   }
 
   configure(p: PostSettings): void {
+    this.stale = true;
     this.post.configure(p);
   }
 
   resize(w: number, h: number, dpr: number): void {
+    const size = `${w}x${h}x${dpr}`;
+    // Even the same size again would clear the canvas and wait for all queued drawing.
+    if (size === this.size) return;
+    this.size = size;
+    this.stale = true;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -638,11 +772,71 @@ void main(){
   }
 
   setFilament(hex: string): void {
+    this.stale = true;
     for (const [key, s] of this.model.surfaces) if (key.startsWith('filament|')) s.color.set(hex);
     (this.feed.mesh.material as Surface).color.set(hex);
   }
 
+  /**
+   * Whether the picture would differ from the last one. `clock` is the machine
+   * time shown; the caller sets `stale` for what is not visible from here.
+   */
+  changed(clock: number): boolean {
+    const s = this.state;
+    const c = this.camera;
+    const now = [
+      clock, ...c.position.toArray(), ...c.quaternion.toArray(), c.fov, c.aspect, c.near, this.explode,
+      ...s.pos, ...s.steps, s.filamentMm, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
+      ...(this.thermal ? Object.values(s.temp) : []),
+    ];
+    const door = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle);
+    const same = !this.stale && door < 0.002 && now.length === this.drawn.length && now.every((v, i) => v === this.drawn[i]);
+    this.drawn = now;
+    return !same;
+  }
+  /** Set when something changed that changed() does not compare. */
+  stale = true;
+  private drawn: number[] = [];
+  private size = '';
+
+  /**
+   * A picture of the camera in the chamber as a JPEG file: the machine as it
+   * is, whatever the visitor took apart, opened, coloured or looks back at.
+   * `pos` is where the head is now. `beads` prepares the print for a view; it
+   * is called for the camera, then for the page.
+   */
+  chamberPicture(pos: MachineState['pos'], beads: (view: THREE.PerspectiveCamera, height: number) => void): Promise<Uint8Array> {
+    this.chamber ??= new ChamberCamera(this.renderer);
+    const { explode, thermal, stale, probeKey } = this;
+    const shown = this.state.pos;
+    const rear = ['panel_rear', 'spool_holder'].map((n) => this.part(n));
+    const seen = rear.map((o) => o.visible);
+    // The light of the closed chamber is not measured again for one picture.
+    this.keepProbe = true;
+    if (thermal) this.setThermal(false);
+    this.explode = 0;
+    this.state.pos = pos;
+    this.applyState(0, false);
+    this.marks.show(false);
+    for (const o of rear) o.visible = true;
+    beads(this.chamber.camera, PICTURE.height);
+    this.renderer.info.reset();
+    const file = this.chamber.take(this.scene, this.post.exposure);
+    rear.forEach((o, i) => (o.visible = seen[i]!));
+    this.explode = explode;
+    this.state.pos = shown;
+    this.applyState(0, false);
+    if (thermal) this.setThermal(true);
+    else this.marks.show(true);
+    this.keepProbe = false;
+    this.probeKey = probeKey;
+    beads(this.camera, this.post.height);
+    this.stale = stale;
+    return file;
+  }
+
   render(time: number): void {
+    this.stale = false;
     if (this.shadowTick++ % this.shadowEvery === 0) this.led.shadow.needsUpdate = true;
     this.post.time = time;
     this.renderer.info.reset();

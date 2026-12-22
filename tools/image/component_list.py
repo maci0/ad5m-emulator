@@ -16,10 +16,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import shutil
 import sys
+from pathlib import Path
 from typing import Any
 
 # What the licences ask of someone who distributes binaries. A reading of the

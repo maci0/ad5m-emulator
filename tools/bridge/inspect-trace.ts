@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
-// Checks a recording for identity data before it is published, and writes every
-// distinct picture so that a person can look at it.
+// Checks a recording for identity data and gaps before it is published, and
+// writes every distinct picture so that a person can look at it.
 //
 // Usage: bun tools/bridge/inspect-trace.ts TRACE_DIR OUT_DIR [--private FILE]
-//        [--still-s 0]
+//        [--still-s 0] [--gap-s 0.25]
 //
 //   --private FILE  values that must not occur, one per line (serial, names,
 //                   codes of the unit the image was built from). Never printed.
 //   --still-s N     skip pictures shown for less than N virtual seconds
+//   --gap-s N       longest time allowed between two states, virtual seconds
 //
 // Searched: the manifest, every decompressed chunk, the console text and UART
 // bytes joined across records, and the text tesseract reads in the pictures.
@@ -26,11 +27,12 @@ import { drawRect } from '../../web/src/twin/screen-codec.ts';
 /** Identity of tools/image/build_disk.py. */
 const NEUTRAL = ['AD5MTWIN0001', 'AD5M Twin', '02:ad:5e:00:00:01', 'ad5m-twin'];
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { private: { type: 'string' }, 'still-s': { type: 'string', default: '0' } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { private: { type: 'string' }, 'still-s': { type: 'string', default: '0' }, 'gap-s': { type: 'string', default: '0.25' } } });
 const stillS = Number(values['still-s']);
+const gapS = Number(values['gap-s']);
 const [dir, out] = positionals;
-if (!dir || !out) {
-  console.error('Usage: inspect-trace.ts TRACE_DIR OUT_DIR [--private FILE]');
+if (!dir || !out || !(gapS > 0)) {
+  console.error('Usage: inspect-trace.ts TRACE_DIR OUT_DIR [--private FILE] [--still-s 0] [--gap-s 0.25]');
   process.exit(2);
 }
 mkdirSync(out, { recursive: true });
@@ -61,6 +63,8 @@ const seen = new Map<number | bigint, string>();
 let pictures = 0;
 let since = 0;
 let shown = 0;
+let longestGap = 0;
+let findings = 0;
 
 function still(until: number): void {
   if (pictures === 0 || until - since < stillS) return;
@@ -80,6 +84,12 @@ for (const c of manifest.chunks) {
   for (const u of d.uart) add(`uart${u.port} ${u.dir === 0 ? 'out' : 'in'}`, String.fromCharCode(u.byte));
   let rects = 0;
   d.snapshots.forEach((s, i) => {
+    const gap = Number(s.vtimeNs) / 1e9 - shown;
+    if (gap < 0 || gap > gapS) {
+      findings++;
+      console.log(`FOUND ${gap < 0 ? 'time running backwards' : 'gap'} of ${gap.toFixed(3)} s after ${shown.toFixed(3)} s`);
+    }
+    longestGap = Math.max(longestGap, gap);
     shown = Number(s.vtimeNs) / 1e9;
     const upTo = d.marks[i]!.fbRects;
     if (upTo === rects) return;
@@ -115,7 +125,11 @@ const PATTERNS: [string, RegExp][] = [
   ['identity setting', /\b(?:serial(?:number|no)?|snum|ssid|psk|passw(?:or)?d|token|account|(?:lan|access|reg|pin)code|bt_mac|wifi_mac)["']?(?:=["']?[^\s"',\]]+|\s*:\s*"[^"]+"|\s*:\s*(?=\S*\d)\S{4,})/gi],
 ];
 const secret = values.private ? readFileSync(values.private, 'utf8').split('\n').filter((l) => l.length >= 4) : [];
-let findings = 0;
+const lost = Object.values(manifest.lost).reduce((a, b) => a + b, 0);
+if (lost > 0) {
+  findings++;
+  console.log(`FOUND ${lost} lost ring records`);
+}
 for (const [name, text] of texts) {
   // Raw chunks hold pixels and counters: only exact values mean anything there.
   if (!name.startsWith('chunk')) {
@@ -138,5 +152,6 @@ writeFileSync(join(out, 'console.txt'), texts.get('console') ?? '');
 writeFileSync(join(out, 'pictures.txt'), files.map((f) => `== ${f}\n${texts.get(`picture ${f}`)!.replace(/\n+/g, '\n')}`).join('\n'));
 const count = (n: string) => (texts.get(n) ?? '').length;
 console.log(`${manifest.chunks.length} chunks, ${count('console')} console bytes, ${pictures} picture changes, ${files.length} distinct pictures read, ${secret.length} private values`);
-console.log(findings === 0 ? 'No identity data found.' : `${findings} findings`);
+console.log(`${shown.toFixed(1)} s, longest time between two states ${longestGap.toFixed(3)} s`);
+console.log(findings === 0 ? 'No identity data and no gap found.' : `${findings} findings`);
 process.exit(findings === 0 ? 0 : 1);

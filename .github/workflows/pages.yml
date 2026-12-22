@@ -24,6 +24,17 @@ jobs:
       - run: bun run --cwd web test
       - name: Type check, build and write the site file list
         run: bun run --cwd web build
+        env:
+          VITE_OPENING: opening/
+      - name: Download the pinned opening recording into the site
+        run: |
+          curl -fsSL --retry 3 --max-time 120 -o opening.tar "$URL"
+          echo "$SHA256  opening.tar" | sha256sum -c -
+          mkdir dist/opening
+          tar -xf opening.tar -C dist/opening
+        env:
+          URL: https://github.com/maci0/ad5m-emulator/releases/download/opening-1/opening.tar
+          SHA256: 30eab069f0d6a9259ceef6631f8ea7afdd65466e5dbc26f37602d622fdd6a10f
       - name: Download the pinned base packs into the site
         run: |
           bun tools/verify/packs.ts fetch dist

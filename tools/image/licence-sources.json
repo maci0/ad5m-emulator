@@ -1,0 +1,156 @@
+{
+  "pack": {
+    "ad5m-emulator": { "copyright": ["Copyright 2026 the authors of the ad5m-emulator repository"] },
+    "boost": { "copyright_from": ["boost/system/error_code.hpp", "libs/random/src/random_device.cpp", "libs/date_time/src/gregorian/greg_month.cpp"] },
+    "buildroot": { "copyright_from": ["Makefile"] },
+    "busybox": { "copyright_from": ["init/init.c", "shell/ash.c", "libbb/appletlib.c"] },
+    "cffi": { "copyright": ["Written by Armin Rigo with help from Maciej Fijałkowski (file AUTHORS); the licence text names no holder"] },
+    "e2fsprogs": { "copyright_from": ["lib/ext2fs/alloc.c", "e2fsck/unix.c", "misc/mke2fs.c"] },
+    "eudev": { "copyright_from": ["src/udev/udevd.c", "src/libudev/libudev-device.c", "src/shared/log.c"] },
+    "ffmpeg": { "copyright_from": ["fftools/ffmpeg.c", "libavcodec/utils.c", "libavformat/utils.c", "libavfilter/avfilter.c"] },
+    "gcc-runtime": { "copyright_from": ["libgcc/libgcc2.c", "libstdc++-v3/libsupc++/new_op.cc", "libatomic/libatomic_i.h"] },
+    "glibc": { "copyright_from": ["csu/libc-start.c"] },
+    "klipper": { "copyright_from": ["klippy/klippy.py", "klippy/chelper/stepcompress.c"] },
+    "kmod": { "copyright_from": ["libkmod/libkmod.c", "tools/kmod.c"] },
+    "libnl": { "copyright_from": ["lib/socket.c", "lib/genl/genl.c"] },
+    "libopenssl": { "copyright_from": ["crypto/cversion.c"] },
+    "mjpg-streamer": { "copyright_from": ["mjpg-streamer-experimental/mjpg_streamer.c", "mjpg-streamer-experimental/plugins/input_uvc/v4l2uvc.c"] },
+    "qt": { "copyright_from": ["src/corelib/global/qglobal.h"] },
+    "tslib": { "copyright_from": ["src/ts_open.c", "plugins/linear.c", "plugins/pthres.c"] },
+    "util-linux": { "copyright_from": ["libblkid/src/init.c", "libuuid/src/gen_uuid.c", "libmount/src/context.c"] },
+    "x264": { "copyright_from": ["common/common.c"] }
+  },
+  "qemu": {
+    "qemu": {
+      "version": "11.2.0",
+      "spdx": "GPL-2.0-only",
+      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"],
+      "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). Many files have their own notices; they are in the source archive.",
+      "source": { "url": "https://download.qemu.org/qemu-11.2.0.tar.xz", "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5" },
+      "offer": true,
+      "copyright_from": ["system/vl.c"],
+      "texts": [
+        { "name": "LICENSE", "member": "LICENSE" },
+        { "name": "COPYING", "member": "COPYING" },
+        { "name": "COPYING.LIB", "member": "COPYING.LIB" },
+        { "name": "tcg/tcg.c", "member": "tcg/tcg.c", "from": "Tiny Code Generator", "to": "THE SOFTWARE." },
+        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" }
+      ]
+    },
+    "libfdt": {
+      "version": "b6910bec1161",
+      "spdx": "GPL-2.0-or-later OR BSD-2-Clause",
+      "note": "The QEMU archive does not contain it; the QEMU build downloads this commit.",
+      "source": { "url": "https://gitlab.com/qemu-project/dtc/-/archive/b6910bec11614980a21e46fbccc35934b671bd81/dtc-b6910bec11614980a21e46fbccc35934b671bd81.tar.gz", "file": "dtc-b6910bec1161.tar.gz", "sha256": "e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7" },
+      "offer": true,
+      "copyright_from": ["libfdt/fdt.c"],
+      "texts": [{ "name": "GPL", "member": "GPL" }, { "name": "BSD-2-Clause", "member": "BSD-2-Clause" }]
+    },
+    "glib": {
+      "version": "2.84.0",
+      "spdx": "LGPL-2.1-or-later",
+      "note": "Only libglib-2.0, linked statically. Two lines of the generated config.h are removed for the build.",
+      "source": { "url": "https://download.gnome.org/sources/glib/2.84/glib-2.84.0.tar.xz", "sha256": "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a" },
+      "offer": true,
+      "copyright_from": ["glib/gmain.c", "glib/gthread.c", "glib/libcharset/localcharset.c", "glib/gnulib/printf-parse.c"],
+      "texts": [{ "name": "LGPL-2.1-or-later.txt", "member": "LICENSES/LGPL-2.1-or-later.txt" }]
+    },
+    "zlib": {
+      "version": "1.3.2",
+      "spdx": "Zlib",
+      "source": { "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz", "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3" },
+      "offer": true,
+      "texts": [{ "name": "LICENSE", "member": "LICENSE" }]
+    },
+    "emscripten": {
+      "version": "5.0.2",
+      "spdx": "MIT OR NCSA",
+      "note": "Runtime library and the JavaScript file that starts QEMU.",
+      "source": { "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz", "file": "emscripten-dc80f645ee70.tar.gz", "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9" },
+      "offer": true,
+      "texts": [{ "name": "LICENSE", "member": "LICENSE" }]
+    },
+    "musl": {
+      "version": "1.2.5 with changes by Emscripten",
+      "spdx": "MIT",
+      "source": { "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz", "file": "emscripten-dc80f645ee70.tar.gz", "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9", "path": "system/lib/libc/musl" },
+      "texts": [{ "name": "COPYRIGHT", "member": "system/lib/libc/musl/COPYRIGHT" }]
+    },
+    "compiler-rt": {
+      "version": "in Emscripten 5.0.2",
+      "spdx": "Apache-2.0 WITH LLVM-exception",
+      "source": { "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz", "file": "emscripten-dc80f645ee70.tar.gz", "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9", "path": "system/lib/compiler-rt" },
+      "texts": [{ "name": "LICENSE.TXT", "member": "system/lib/compiler-rt/LICENSE.TXT" }]
+    },
+    "dlmalloc": {
+      "version": "2.8.6",
+      "spdx": "public-domain",
+      "note": "Written by Doug Lea.",
+      "source": { "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz", "file": "emscripten-dc80f645ee70.tar.gz", "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9", "path": "system/lib/dlmalloc.c" },
+      "texts": [{ "name": "dlmalloc.c", "member": "system/lib/dlmalloc.c", "from": "This is a version (aka dlmalloc)", "to": "comments, complaints, performance data" }]
+    }
+  },
+  "page": {
+    "ad5m-emulator": {
+      "version": "this site",
+      "spdx": "GPL-2.0-or-later",
+      "note": "The page, the 3D model, the simulated devices and the recordings.",
+      "source": { "url": "https://github.com/maci0/ad5m-emulator" },
+      "copyright": ["Copyright 2026 the authors of the ad5m-emulator repository"],
+      "texts": [{ "name": "LICENSE", "path": "LICENSE" }]
+    },
+    "three.js": {
+      "version": "0.188.0",
+      "spdx": "MIT",
+      "package": "three",
+      "note": "Core, OrbitControls, GLTFLoader and BufferGeometryUtils. The page changes some of its shaders when it runs.",
+      "source": { "url": "https://registry.npmjs.org/three/-/three-0.188.0.tgz" },
+      "texts": [{ "name": "LICENSE", "path": "web/node_modules/three/LICENSE" }]
+    },
+    "meshoptimizer": {
+      "version": "1.3",
+      "spdx": "MIT",
+      "modules": ["three/examples/jsm/libs/meshopt_decoder.module.js"],
+      "note": "The decoder that comes with three.js.",
+      "source": { "url": "https://github.com/zeux/meshoptimizer/archive/refs/tags/v1.3.tar.gz", "file": "meshoptimizer-1.3.tar.gz", "sha256": "ca4f47d451201593904b9e3067fa54b65db94bc34ab5173864950862b748a145" },
+      "texts": [{ "name": "LICENSE.md", "member": "LICENSE.md" }]
+    },
+    "xterm.js": {
+      "version": "6.0.0",
+      "spdx": "MIT",
+      "package": "@xterm/xterm",
+      "source": { "url": "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz" },
+      "texts": [{ "name": "LICENSE", "path": "web/node_modules/@xterm/xterm/LICENSE" }]
+    },
+    "B612 and B612 Mono": {
+      "version": "1.008",
+      "spdx": "OFL-1.1",
+      "note": "Latin subset in WOFF2, regular and bold.",
+      "source": { "url": "https://github.com/polarsys/b612" },
+      "texts": [{ "name": "OFL-B612.txt", "path": "web/src/styles/fonts/OFL-B612.txt" }]
+    },
+    "vite": {
+      "version": "8.4.5",
+      "spdx": "MIT",
+      "package": "vite",
+      "note": "Small helpers that the build adds to the page.",
+      "source": { "url": "https://registry.npmjs.org/vite/-/vite-8.4.5.tgz" },
+      "texts": [{ "name": "LICENSE.md", "path": "web/node_modules/vite/LICENSE.md", "from": "Vite core license", "to": "SOFTWARE." }]
+    },
+    "rolldown": {
+      "version": "1.5.1",
+      "spdx": "MIT",
+      "package": "rolldown",
+      "note": "Small helpers that the build adds to the page.",
+      "source": { "url": "https://registry.npmjs.org/rolldown/-/rolldown-1.5.1.tgz" },
+      "texts": [{ "name": "LICENSE", "path": "web/node_modules/rolldown/LICENSE" }]
+    }
+  },
+  "credits": [
+    { "component": "qt", "text": "Portions of this software are copyright © 2009 The FreeType Project (www.freetype.org). All rights reserved." },
+    { "component": "qt", "text": "This software is based in part on the work of the Independent JPEG Group." },
+    { "component": "openssl-1.0.2d", "text": "This product includes software developed by the OpenSSL Project for use in the OpenSSL Toolkit (http://www.openssl.org/)." },
+    { "component": "openssl-1.0.2d", "text": "This product includes cryptographic software written by Eric Young (eay@cryptsoft.com)." },
+    { "component": "util-linux", "text": "This product includes software developed by the University of California, Berkeley and its contributors." }
+  ]
+}

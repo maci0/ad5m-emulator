@@ -1,17 +1,21 @@
 #!/usr/bin/env bun
 // Records the opening run in one command: starts QEMU paused with a temporary
 // overlay on IMAGE, attaches the bridge and the recorder, switches the machine
-// on, taps through the UI, and compares the recording with the live run.
+// on, starts a print by touch, waits for its end, and compares the recording
+// with the live run.
 //
 // Usage: bun tools/bridge/record-boot.ts IMAGE OUT_DIR [--qemu FILE]
-//        [--mcus DIR] [--iap FILE] [--flash-boot] [--icount SHIFT]
-//        [--timeout-s 480]
+//        [--mcus DIR] [--iap FILE] [--area DIR | --flash-boot]
+//        [--icount OPTIONS] [--no-print] [--timeout-s 3600]
 //        [-- RECORDER_OPTIONS]
 //
 //   --mcus DIR    controller images as in scripts/run-native.sh
-//   --flash-boot  start from the boot chain on the eMMC, without -kernel
-//   --icount N    count instructions, 2^N ns each: a busy host then slows the
-//                 run down instead of leaving gaps in it
+//   --area DIR    put this boot area (tools/bootchain/build.sh) into the
+//                 overlay and start from power on, without -kernel
+//   --flash-boot  the same with the boot chain that IMAGE holds
+//   --icount OPT  QEMU's -icount, e.g. shift=1,sleep=off: a busy host then slows
+//                 the run down instead of leaving gaps in it
+//   --no-print    end at the page of the file
 //
 // OUT_DIR/trace is the recording. The rest (disk overlay, kernel, console log)
 // holds vendor data: keep OUT_DIR in .scratch and publish only the trace, after
@@ -23,7 +27,7 @@ import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { isHome } from '../../web/src/twin/chapters.ts';
+import { isHome, isPrintDone } from '../../web/src/twin/chapters.ts';
 import { type LiveClient, report, roundTrip } from './roundtrip.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -31,16 +35,20 @@ const ROOT = resolve(import.meta.dir, '../..');
 const P1_OFFSET = 73728 * 512;
 const CMD_TOUCH = 1;
 
+interface Tap { s: number; x: number; y: number }
+
 /**
- * Taps in virtual seconds after the home screen: the pages of the left bar and
- * back. The info page (40,428) is left out: it lists the identity.
+ * Taps in virtual seconds after the home screen, as in the run for gate G5: the
+ * list of files, its first file. The info page (40,428) is never opened: it
+ * lists the identity.
  */
-const TAPS: readonly { s: number; x: number; y: number }[] = [
-  { s: 6, x: 40, y: 260 },
-  { s: 12, x: 40, y: 344 },
-  { s: 18, x: 40, y: 92 },
+const TAPS: readonly Tap[] = [
+  { s: 4, x: 40, y: 176 },
+  { s: 9, x: 180, y: 200 },
 ];
-const END_S = 24;
+const START: Tap = { s: 15, x: 430, y: 404 };
+/** Virtual seconds shown after the last event. */
+const TAIL_S = 6;
 /**
  * The home screen counts as shown once it has not changed for this long. A still
  * picture alone does not tell: the start dialog stands still for up to 20 s.
@@ -74,14 +82,16 @@ const { values: v, positionals } = parseArgs({
     mcus: { type: 'string' },
     iap: { type: 'string', default: join(homedir(), '.cache/ad5m-emulator/iap/eboard_iap_64k.bin') },
     'flash-boot': { type: 'boolean', default: false },
+    area: { type: 'string' },
     icount: { type: 'string' },
-    'timeout-s': { type: 'string', default: '480' },
+    'no-print': { type: 'boolean', default: false },
+    'timeout-s': { type: 'string', default: '3600' },
   },
 });
 const [image, outArg] = positionals;
 const timeoutS = Number(v['timeout-s']);
 if (!image || !outArg || !(timeoutS > 0)) {
-  console.error('Usage: record-boot.ts IMAGE OUT_DIR [--qemu FILE] [--mcus DIR] [--iap FILE] [--flash-boot] [--icount SHIFT] [--timeout-s 480] [-- RECORDER_OPTIONS]');
+  console.error('Usage: record-boot.ts IMAGE OUT_DIR [--qemu FILE] [--mcus DIR] [--iap FILE] [--area DIR | --flash-boot] [--icount OPTIONS] [--no-print] [--timeout-s 3600] [-- RECORDER_OPTIONS]');
   process.exit(2);
 }
 const out = resolve(outArg);
@@ -94,10 +104,15 @@ function tool(cmd: string[]): void {
   if (!r.success) throw new Error(`${cmd[0]}: ${r.stderr.toString().trim()}`);
 }
 
-// The card model wants a power of two; the guest sees unused space.
-tool([join(v.qemu, '../qemu-img'), 'create', '-q', '-f', 'qcow2', '-F', 'raw', '-b', resolve(image), at('disk.qcow2'), '8G']);
+const [qemuImg, qemuIo] = ['qemu-img', 'qemu-io'].map((n) => join(v.qemu, '..', n)) as [string, string];
+if (v.area) {
+  tool(['python3', join(ROOT, 'tools/bootchain/bootarea.py'), 'overlay', '--area', v.area, '--qemu-io', qemuIo, '--qemu-img', qemuImg, resolve(image), at('disk.qcow2')]);
+} else {
+  // The card model wants a power of two; the guest sees unused space.
+  tool([qemuImg, 'create', '-q', '-f', 'qcow2', '-F', 'raw', '-b', resolve(image), at('disk.qcow2'), '8G']);
+}
 const boot: string[] = [];
-if (!v['flash-boot']) {
+if (!v.area && !v['flash-boot']) {
   for (const f of ['uImage', 'sunxi.dtb']) {
     rmSync(at(f), { force: true });
     tool(['mcopy', '-n', '-i', `${resolve(image)}@@${P1_OFFSET}`, `::${f}`, at(f)]);
@@ -114,7 +129,7 @@ if (v.mcus) {
   machine += `,mainboard-fw=${pick('Mainboard-*.bin')},eboard-fw=${pick('Eboard-*.{hex,bin}')},eboard-boot=${v.iap.replaceAll(',', ',,')}`;
 }
 
-if (v.icount) boot.push('-icount', `shift=${Number(v.icount)},sleep=on`, '-global', 'n32g455-soc.idle-skip=on');
+if (v.icount) boot.push('-icount', v.icount);
 
 const qemu = Bun.spawn([v.qemu, '-M', machine, ...boot, '-S', '-display', 'none', '-nic', 'none',
   '-drive', `file=${at('disk.qcow2').replaceAll(',', ',,')},if=sd,format=qcow2,index=0`,
@@ -136,13 +151,15 @@ async function run(live: LiveClient): Promise<void> {
   await wait('home screen settled', () => now() - (live.screens.at(-1)?.ns ?? 0n) > SETTLED_NS && isHome(live.screen));
   const home = now();
   const reached = (s: number) => () => now() - home >= BigInt(Math.round(s * 1e9));
-  for (const t of TAPS) {
+  for (const t of v['no-print'] ? TAPS : [...TAPS, START]) {
     await wait(`touch ${t.x},${t.y}`, reached(t.s));
     live.command(CMD_TOUCH, t.x, t.y, 1);
     await wait('release', reached(t.s + 0.4));
     live.command(CMD_TOUCH, t.x, t.y, 0);
   }
-  await wait('end', reached(END_S));
+  if (!v['no-print']) await wait('print completed', () => isPrintDone(live.screen));
+  const end = now();
+  await wait('end', () => now() - end >= BigInt(TAIL_S) * 1_000_000_000n);
 }
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => qemu.kill());

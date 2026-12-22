@@ -16,6 +16,8 @@
 #include "qemu/module.h"
 #include "qemu/timer.h"
 #include "qapi/error.h"
+#include "qapi/qapi-builtin-types.h"
+#include "qapi/visitor.h"
 #include "chardev/char-fe.h"
 #include "hw/core/boards.h"
 #include "hw/core/irq.h"
@@ -914,6 +916,40 @@ static const Property plant_properties[] = {
                      DeviceState *),
 };
 
+/*
+ * hotend-sensor-loose, bed-sensor-loose: percent of the way from air to the
+ * part that a detached thermistor still sees, -1 when attached. Settable while
+ * running, with qom-set on /machine/plant.
+ */
+static void plant_loose_get(Object *obj, Visitor *v, const char *name,
+                            void *opaque, Error **errp)
+{
+    PlantThermal *h = &AD5M_PLANT(obj)->c.thermal;
+    double f = opaque ? h->bed_loose : h->hot_loose;
+    int32_t percent = f < 0 ? -1 : lrint(f * 100);
+
+    visit_type_int32(v, name, &percent, errp);
+}
+
+static void plant_loose_set(Object *obj, Visitor *v, const char *name,
+                            void *opaque, Error **errp)
+{
+    Ad5mPlant *s = AD5M_PLANT(obj);
+    PlantThermal *h = &s->c.thermal;
+    int32_t percent;
+
+    if (!visit_type_int32(v, name, &percent, errp)) {
+        return;
+    }
+    if (percent < -1 || percent > 100) {
+        error_setg(errp, "%s must be within -1 and 100", name);
+        return;
+    }
+    plant_advance(s, plant_now());
+    *(opaque ? &h->bed_loose : &h->hot_loose) =
+        percent < 0 ? -1 : percent / 100.0;
+}
+
 static void plant_class_init(ObjectClass *oc, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(oc);
@@ -923,6 +959,11 @@ static void plant_class_init(ObjectClass *oc, const void *data)
     dc->vmsd = &vmstate_plant;
     dc->user_creatable = false; /* ad5m_boards_create() wires it */
     device_class_set_props(dc, plant_properties);
+    object_class_property_add(oc, "hotend-sensor-loose", "int32", &int32_type_info,
+                              plant_loose_get, plant_loose_set, NULL, NULL);
+    object_class_property_add(oc, "bed-sensor-loose", "int32", &int32_type_info,
+                              plant_loose_get, plant_loose_set, NULL,
+                              (void *)1);
 }
 
 /* Boards */

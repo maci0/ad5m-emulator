@@ -4,6 +4,8 @@
     bootarea.py pack --boot0 F --toc1 F --toc1-backup F --env F --out DIR
         writes DIR/boot-area.bin (the first 36 MiB without the partition
         tables), DIR/env.bin and DIR/layout.json for the image builder
+    bootarea.py own --loader F --uboot F --env TEXT --out DIR
+        the same three files from our own loader and U-Boot, see own/build.sh
     bootarea.py overlay --area DIR --qemu-io F --qemu-img F IMAGE OVERLAY
         makes a new qcow2 OVERLAY over IMAGE with the boot area in it;
         IMAGE is not written
@@ -21,6 +23,7 @@ import json
 import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 SECTOR = 512
@@ -38,6 +41,10 @@ ENV_SIZE = 2048 * SECTOR
 
 STAMP = 0x5F0A6C39
 TOC1_MAGIC = b"sunxi-package"
+TOC1_WORD = 0x89119800
+TOC1_DATA = 0x800
+UBOOT_BASE = 0x43000000
+ENV_SLOT = 0x20000
 
 
 def word_sum(data: bytes | bytearray) -> int:
@@ -79,9 +86,59 @@ def sdmmc_arg() -> bytes:
     return bytes(rec)
 
 
+def make_boot0(code: bytes) -> bytes:
+    """Fill in length and checksum of the eGON header the loader brings."""
+    data = bytearray(code + bytes(-len(code) % SECTOR))
+    struct.pack_into("<II", data, 12, STAMP, len(data))
+    struct.pack_into("<I", data, 12, word_sum(data))
+    return bytes(data)
+
+
+def make_toc1(uboot: bytes) -> bytes:
+    """Package with U-Boot as the only item: sbrom_toc1_head_info and
+    sbrom_toc1_item_info of U-Boot's include/private_toc.h."""
+    length = TOC1_DATA + len(uboot)
+    length += -length % SECTOR
+    data = bytearray(length)
+    data[TOC1_DATA : TOC1_DATA + len(uboot)] = uboot
+    head = (TOC1_MAGIC, TOC1_WORD, STAMP, 0, 0, 1, length, 0, 0, b"MIE;")
+    struct.pack_into("<16s8I12x4s", data, 0, *head)
+    item = (b"u-boot", TOC1_DATA, len(uboot), 0, 3, UBOOT_BASE, 0, b"IIE;")
+    struct.pack_into("<64s6I276x4s", data, 64, *item)
+    struct.pack_into("<I", data, 0x14, word_sum(data))
+    return bytes(data)
+
+
+def make_env(text: str) -> bytes:
+    """U-Boot redundant environment: CRC, flag byte, name=value strings."""
+    lines = [s for s in text.splitlines() if s and not s.startswith("#")]
+    if bad := [s for s in lines if "=" not in s or not s.isascii()]:
+        raise ValueError(f"env: not name=value: {bad[0]}")
+    body = "\0".join(lines).encode() + b"\0\0"
+    if len(body) > ENV_SLOT - 5:
+        raise ValueError("env: too long")
+    body = body.ljust(ENV_SLOT - 5, b"\0")
+    slot = struct.pack("<IB", zlib.crc32(body), 1) + body
+    return slot.ljust(ENV_SIZE, b"\0")
+
+
+def own(a: argparse.Namespace) -> None:
+    toc1 = make_toc1(a.uboot.read_bytes())
+    write_area(
+        a.out,
+        make_boot0(a.loader.read_bytes()),
+        toc1,
+        toc1,
+        make_env(a.env.read_text()),
+    )
+
+
 def pack(a: argparse.Namespace) -> None:
-    boot0, toc1, backup = (p.read_bytes() for p in (a.boot0, a.toc1, a.toc1_backup))
-    env = a.env.read_bytes()
+    files = (a.boot0, a.toc1, a.toc1_backup, a.env)
+    write_area(a.out, *(p.read_bytes() for p in files))
+
+
+def write_area(out: Path, boot0: bytes, toc1: bytes, backup: bytes, env: bytes) -> None:
     check_boot0(boot0)
     check_toc1(toc1)
     check_toc1(backup)
@@ -121,10 +178,10 @@ def pack(a: argparse.Namespace) -> None:
                 "sha256": hashlib.sha256(env).hexdigest(),
             }
         )
-    a.out.mkdir(parents=True, exist_ok=True)
-    (a.out / "boot-area.bin").write_bytes(area)
-    (a.out / "env.bin").write_bytes(env)
-    (a.out / "layout.json").write_text(json.dumps(layout, indent=2) + "\n")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "boot-area.bin").write_bytes(area)
+    (out / "env.bin").write_bytes(env)
+    (out / "layout.json").write_text(json.dumps(layout, indent=2) + "\n")
 
 
 def overlay(a: argparse.Namespace) -> None:
@@ -181,6 +238,10 @@ def main() -> int:
     for name in ("boot0", "toc1", "toc1-backup", "env", "out"):
         p.add_argument(f"--{name}", type=Path, required=True)
     p.set_defaults(run=pack)
+    p = sub.add_parser("own")
+    for name in ("loader", "uboot", "env", "out"):
+        p.add_argument(f"--{name}", type=Path, required=True)
+    p.set_defaults(run=own)
     p = sub.add_parser("overlay")
     for name in ("area", "qemu-io", "qemu-img"):
         p.add_argument(f"--{name}", type=Path, required=True)

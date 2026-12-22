@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { AD5M_DEP_RECORD_SIZE, AD5M_TWIN_STATE_SIZE, Ad5mTwinStateLayout } from './layout.gen';
 import { ReplayBackend } from './replay';
 import { decodeTraceChunk, gunzip } from './replay-codec';
-import { DEPOSITION_FILE, TRACE_TAG, type TraceManifest } from './trace-records';
+import { encodeRect, DEPOSITION_FILE, TRACE_TAG, type TraceManifest } from './trace-records';
 import { depositionRecords, encodeDepositions } from './deposition-file';
 
 describe('replay chunk codec', () => {
@@ -67,8 +67,10 @@ describe('ReplayBackend', () => {
     use: (r: ReplayBackend, seen: number[]) => Promise<void>,
     times: number[][] = [[0, 50, 100], [150, 200, 250]],
     damage = (planes: Uint8Array) => planes,
+    pictures: number[] = [],
   ) {
-    const chunk = (i: number) => Buffer.concat(times[i]!.flatMap(moment));
+    const pixel = (ms: number) => record(TRACE_TAG.FB_RECT, encodeRect({ x: 0, y: 0, w: 1, h: 1, rgba: new Uint8Array([ms, 0, 0, 255]) }));
+    const chunk = (i: number) => Buffer.concat(times[i]!.flatMap((ms) => [...moment(ms), ...(pictures.includes(ms) ? [pixel(ms)] : [])]));
     const count = times.flat().length;
     const end = times.at(-1)!.at(-1)!;
     const manifest: TraceManifest = {
@@ -109,6 +111,19 @@ describe('ReplayBackend', () => {
     expect(r.status().phase).toBe('paused');
     expect(seen).toEqual([0, 50, 100, 150, 200, 250]);
   }));
+
+  test('fbSeq changes with every picture, although the recorded one stands still', () => withReplay('recorded', async (r) => {
+    r.pause();
+    const seen = new Map<number, number>();
+    for (const ms of [0, 50, 100, 150, 200, 250, 50]) {
+      const before = r.snapshot()!.fbSeq;
+      await r.seek(BigInt(ms) * 1_000_000n);
+      expect(r.framebuffer()![0]).toBe(ms < 100 ? 1 : ms < 200 ? 100 : 200);
+      if (ms === 100 || ms === 200) expect(r.snapshot()!.fbSeq).not.toBe(before);
+      seen.set(r.snapshot()!.fbSeq, r.framebuffer()![0]!);
+    }
+    expect(new Set(seen.values()).size).toBe(3);
+  }, [[1, 50, 100, 150], [200, 250]], undefined, [1, 100, 200]));
 
   test('plays at the speed of virtual time', () => withReplay('omitted', async (r) => {
     const from = performance.now();

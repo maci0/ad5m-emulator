@@ -1,0 +1,486 @@
+{
+ "components": {
+  "ad5m-emulator": {
+   "version": "in-tree",
+   "spdx": "GPL-2.0-or-later",
+   "source": {
+    "url": "https://github.com/maci0/ad5m-emulator",
+    "path": "tools/rootfs/overlay"
+   }
+  },
+  "boost": {
+   "version": "1.58.0",
+   "spdx": "BSL-1.0",
+   "source": {
+    "url": "https://archives.boost.io/release/1.58.0/source/boost_1_58_0.tar.bz2",
+    "sha256": "fdfc204fc33ec79c99b9a74944c3e54bd78be4f7f15e260c0e2700a36dc7d3e5",
+    "file": "boost_1_58_0.tar.bz2"
+   },
+   "licence_texts": "LICENSE_1_0\\.txt"
+  },
+  "buildroot": {
+   "version": "2026.08.2",
+   "spdx": "GPL-2.0-or-later",
+   "source": {
+    "url": "https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz",
+    "sha256": "9e92f7761a01c59cec6753b243af52a8003b6ed1302a678dc4810d9255366c57",
+    "commit": "cd8011d7c9965e1bcfc9c18d4272943f9c333b68"
+   },
+   "licence_dir": "buildroot"
+  },
+  "busybox": {
+   "version": "1.38.0",
+   "spdx": "GPL-2.0-only AND bzip2-1.0.6",
+   "source": {
+    "url": "https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2",
+    "sha256": "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2"
+   },
+   "licence_dir": "busybox-1.38.0",
+   "buildroot_patches": [
+    "0001-networking-libiproute-use-linux-if_packet.h-instead-.patch",
+    "0002-Makefile.flags-strip-non-l-arguments-returned-by-pkg.patch",
+    "0003-libbb-sockaddr2str-ensure-only-printable-characters-.patch",
+    "0004-nslookup-sanitize-all-printed-strings-with-printable.patch",
+    "0005-seedrng-fix-getrandom-detection-for-non-glibc-libc.patch",
+    "0006-tc-Fix-compilation-with-Linux-v6.8-rc1.patch",
+    "0007-awk.c-fix-CVE-2023-42366-bug-15874.patch",
+    "0008-hwclock-Check-for-SYS_settimeofday-before-calling-sy.patch",
+    "0009-syslogd-fix-wrong-OPT_locallog-flag-detection.patch",
+    "0010-testsuite-tar-tests-fix-test-after-cve-2025-46394.patch",
+    "0011-wget-dont-allow-control-characters-or-spaces-in-the-URL.patch",
+    "0012-netstat-sanitize-argv0-for-p-CVE-2024-58251.patch"
+   ]
+  },
+  "ca-certificates": {
+   "version": "20260816+nmu1",
+   "spdx": "GPL-2.0-or-later AND MPL-2.0",
+   "source": {
+    "url": "https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz",
+    "sha256": "914416a1e44a25733aff51092fe4e27fdec1c9f6e8d1db0b8364922486153134"
+   },
+   "licence_dir": "ca-certificates-20260816+nmu1",
+   "buildroot_patches": [
+    "0001-mozilla-certdata2pem.py-make-cryptography-module-opt.patch"
+   ]
+  },
+  "cffi": {
+   "version": "1.15.1",
+   "spdx": "MIT",
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz",
+    "sha256": "d400bfb9a37b1351253cb402671cea7e89bdecc294e8016a707f6d1d8ac934f9",
+    "file": "cffi-1.15.1.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "curl": {
+   "version": "7.55.1",
+   "spdx": "curl",
+   "source": {
+    "url": "https://curl.se/download/curl-7.55.1.tar.gz",
+    "sha256": "09576ea5e66672648d83dce3af16d0cb294d4cba2b5d166ade39655c495f4a20",
+    "file": "curl-7.55.1.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "e2fsprogs": {
+   "version": "1.47.4",
+   "spdx": "GPL-2.0-only AND LicenseRef-MIT-advertising",
+   "source": {
+    "url": "https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz",
+    "sha256": "fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b"
+   },
+   "licence_dir": "e2fsprogs-1.47.4"
+  },
+  "eudev": {
+   "version": "3.2.14",
+   "spdx": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+   "source": {
+    "url": "https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz",
+    "sha256": "8da4319102f24abbf7fff5ce9c416af848df163b29590e666d334cc1927f006f"
+   },
+   "licence_dir": "eudev-3.2.14"
+  },
+  "ffmpeg": {
+   "version": "4.0.2",
+   "spdx": "GPL-2.0-or-later",
+   "source": {
+    "url": "https://ffmpeg.org/releases/ffmpeg-4.0.2.tar.xz",
+    "sha256": "a95c0cc9eb990e94031d2183f2e6e444cc61c99f6f182d1575c433d62afb2f97",
+    "file": "ffmpeg-4.0.2.tar.xz"
+   },
+   "licence_texts": "(LICENSE\\.md|COPYING\\.GPLv2)"
+  },
+  "gcc-runtime": {
+   "version": "4.9-2017.01",
+   "spdx": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "source": {
+    "url": "https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz",
+    "sha256": "82dc10869c6e4be874408b50a337cf60ab6a0fae12e2b56661418b40953eed89",
+    "file": "gcc-linaro-4.9-2017.01-0b32d70b.tar.gz"
+   },
+   "licence_texts": "COPYING(3|\\.RUNTIME)"
+  },
+  "glibc": {
+   "version": "2.21-a68cafa1",
+   "spdx": "LGPL-2.1-or-later AND GPL-2.0-or-later",
+   "source": {
+    "url": "https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz",
+    "sha256": "1a682256497f4e0eaca1a30d46414594569616ce31e1399adf2ad0d89edd2263",
+    "file": "glibc-a68cafa11c50.tar.gz"
+   },
+   "licence_texts": "(COPYING|COPYING\\.LIB|LICENSES)"
+  },
+  "greenlet": {
+   "version": "1.1.2",
+   "spdx": "MIT AND Python-2.0",
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/0c/10/754e21b5bea89d0e73f99d60c83754df7cc64db74f47d98ab187669ce341/greenlet-1.1.2.tar.gz",
+    "sha256": "e30f5ea4ae2346e62cedde8794a56858a67b878dd79f7df76a0767e356b1744a",
+    "file": "greenlet-1.1.2.tar.gz"
+   },
+   "licence_texts": "LICENSE(\\.PSF)?"
+  },
+  "hostapd": {
+   "version": "2.12",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "http://w1.fi/releases/hostapd-2.12.tar.gz",
+    "sha256": "f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd"
+   },
+   "licence_dir": "hostapd-2.12"
+  },
+  "jinja2": {
+   "version": "3.1.2",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/7a/ff/75c28576a1d900e87eb6335b063fab47a8ef3c8b4d88524c4bf78f670cce/Jinja2-3.1.2.tar.gz",
+    "sha256": "31351a702a408a9e7595a8fc6150fc3f43bb6bf7e319770cbc0db9df9437e852",
+    "file": "Jinja2-3.1.2.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "klipper": {
+   "version": "0.11.0",
+   "spdx": "GPL-3.0-or-later",
+   "source": {
+    "url": "https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz",
+    "sha256": "ac3b216cd541c6acfb5a8f86ff3607269394e105f44a100f7ab4f00f4618b8f3",
+    "file": "klipper-e02b72560206.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "kmod": {
+   "version": "34.2",
+   "spdx": "LGPL-2.1-or-later",
+   "source": {
+    "url": "https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz",
+    "sha256": "5a5d5073070cc7e0c7a7a3c6ec2a0e1780850c8b47b3e3892226b93ffcb9cb54"
+   },
+   "licence_dir": "kmod-34.2"
+  },
+  "libffi": {
+   "version": "3.4.4",
+   "spdx": "MIT",
+   "source": {
+    "url": "https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz",
+    "sha256": "d66c56ad259a82cf2a9dfc408b32bf5da52371500b84745f7fb8b645712df676",
+    "file": "libffi-3.4.4.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "libnl": {
+   "version": "3.12.0",
+   "spdx": "LGPL-2.1-or-later",
+   "source": {
+    "url": "https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz",
+    "sha256": "fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18"
+   },
+   "licence_dir": "libnl-3.12.0",
+   "buildroot_patches": [
+    "0001-Add-musl-workaround-to-the-libc-compat.h-copy.patch",
+    "0002-include-linux-include-linux-header-ila.h.patch"
+   ]
+  },
+  "libopenssl": {
+   "version": "3.6.5",
+   "spdx": "Apache-2.0",
+   "source": {
+    "url": "https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz",
+    "sha256": "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
+   },
+   "licence_dir": "libopenssl-3.6.5",
+   "buildroot_patches": [
+    "0001-Reproducible-build-do-not-leak-compiler-path.patch",
+    "0002-Revert-Fix-static-builds.patch"
+   ]
+  },
+  "libzlib": {
+   "version": "1.4",
+   "spdx": "Zlib",
+   "source": {
+    "url": "https://www.zlib.net/zlib-1.4.tar.xz",
+    "sha256": "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
+   },
+   "licence_dir": "libzlib-1.4"
+  },
+  "markupsafe": {
+   "version": "2.1.2",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/95/7e/68018b70268fb4a2a605e2be44ab7b4dd7ce7808adae6c5ef32e34f4b55a/MarkupSafe-2.1.2.tar.gz",
+    "sha256": "abcabc8c2b26036d62d4c746381a6f7cf60aafcc653198ad678306986b09450d",
+    "file": "MarkupSafe-2.1.2.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "mjpg-streamer": {
+   "version": "310b29f4a94c",
+   "spdx": "GPL-2.0-only",
+   "source": {
+    "url": "https://github.com/jacksonliam/mjpg-streamer/archive/310b29f4a94c46652b20c4b7b6e5cf24e532af39.tar.gz",
+    "sha256": "eb4de7fed9f8b15ee6d8ca2b0417aff2854cd018582b7090e28eb0aaa19bc808",
+    "file": "mjpg-streamer-310b29f4a94c.tar.gz"
+   },
+   "licence_texts": "mjpg-streamer-experimental/LICENSE"
+  },
+  "numpy": {
+   "version": "1.20.2",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/82/a8/1e0f86ae3f13f7ce260e9f782764c16559917f24382c74edfb52149897de/numpy-1.20.2.zip",
+    "sha256": "878922bf5ad7550aa044aa9301d417e2d3ae50f0f577de92051d739ac6096cee",
+    "file": "numpy-1.20.2.zip"
+   },
+   "licence_texts": "(LICENSE\\.txt|numpy/linalg/lapack_lite/LICENSE\\.txt|numpy/random/LICENSE\\.md|numpy/random/src/[a-z0-9]+/LICENSE\\.md)",
+   "contains": [
+    "lapack_lite (BSD-3-Clause)",
+    "Random123, PCG64, SFC64, MT19937 (MIT, BSD-3-Clause)",
+    "PocketFFT (BSD-3-Clause)"
+   ]
+  },
+  "openssl-1.0.2d": {
+   "version": "1.0.2d",
+   "spdx": "OpenSSL",
+   "source": {
+    "url": "https://www.openssl.org/source/old/1.0.2/openssl-1.0.2d.tar.gz",
+    "sha256": "671c36487785628a703374c652ad2cebea45fa920ae5681515df25d9f2c9a8c8",
+    "file": "openssl-1.0.2d.tar.gz"
+   },
+   "licence_texts": "LICENSE"
+  },
+  "openssl-1.1.1w": {
+   "version": "1.1.1w",
+   "spdx": "OpenSSL",
+   "source": {
+    "url": "https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz",
+    "sha256": "cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8",
+    "file": "openssl-1.1.1w.tar.gz"
+   },
+   "licence_texts": "LICENSE"
+  },
+  "pycparser": {
+   "version": "2.21",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/5e/0b/95d387f5f4433cb0f53ff7ad859bd2c6051051cebbb564f139a999ab46de/pycparser-2.21.tar.gz",
+    "sha256": "e644fdec12f7872f86c58ff790da456218b10f863970249516d60a5eaca77206",
+    "file": "pycparser-2.21.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "pyserial": {
+   "version": "3.5",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz",
+    "sha256": "3c77e014170dfffbd816e6ffc205e9842efb10be9f58ec16d3e8675b4925cddb",
+    "file": "pyserial-3.5.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "python": {
+   "version": "3.7.11",
+   "spdx": "Python-2.0",
+   "source": {
+    "url": "https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz",
+    "sha256": "ddb4196ab5c4f69e895920a422cb60d42b46e2de2b173ce7fd57f1435459a734",
+    "file": "Python-3.7.11.tar.xz"
+   },
+   "licence_texts": "(LICENSE|Modules/expat/COPYING)",
+   "contains": [
+    "zlib 1.3.1 (Zlib)",
+    "Expat (MIT)",
+    "libmpdec (BSD-2-Clause)"
+   ],
+   "built_from": [
+    "zlib"
+   ]
+  },
+  "qt": {
+   "version": "4.8.6",
+   "spdx": "LGPL-2.1-only",
+   "source": {
+    "url": "https://download.qt.io/archive/qt/4.8/4.8.6/qt-everywhere-opensource-src-4.8.6.tar.gz",
+    "sha256": "8b14dd91b52862e09b8e6a963507b74bc2580787d171feda197badfa7034032c",
+    "file": "qt-everywhere-opensource-src-4.8.6.tar.gz"
+   },
+   "licence_texts": "(LICENSE\\.LGPL|LGPL_EXCEPTION\\.txt|src/3rdparty/(freetype/docs/FTL\\.TXT|libjpeg/README|libpng/LICENSE|harfbuzz/COPYING))",
+   "contains": [
+    "FreeType (FTL)",
+    "libjpeg (IJG)",
+    "libpng (Libpng)",
+    "zlib (Zlib)",
+    "HarfBuzz (MIT)",
+    "SHA-1 and MD5 (public domain)"
+   ]
+  },
+  "rapidjson": {
+   "version": "a36110e11874",
+   "spdx": "MIT",
+   "source": {
+    "url": "https://github.com/Tencent/rapidjson/archive/a36110e11874bcf35af854940e0ce910c19a8b49.tar.gz",
+    "sha256": "3c9995d06ec49fa0d47d31e2abaf6aadc08395c98ab08b844e837a22ffc493fd",
+    "file": "rapidjson-a36110e11874.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "socketio": {
+   "version": "1.6.1",
+   "spdx": "MIT",
+   "source": {
+    "url": "https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz",
+    "sha256": "5086cfcb485c4d01682a5bb313f2e36c1fd7323a02de07ccbe8b3cf6cac09262",
+    "file": "socket.io-client-cpp-1.6.1.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?",
+   "contains": [
+    "websocketpp (BSD-3-Clause)",
+    "rapidjson (MIT)",
+    "Boost.Asio (BSL-1.0)"
+   ],
+   "built_from": [
+    "websocketpp",
+    "rapidjson",
+    "boost"
+   ]
+  },
+  "tinyalsa": {
+   "version": "2.0.0",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz",
+    "sha256": "573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1"
+   },
+   "licence_dir": "tinyalsa-2.0.0",
+   "buildroot_patches": [
+    "0001-include-time.h-before-asound.h.patch"
+   ]
+  },
+  "tslib": {
+   "version": "1.12",
+   "spdx": "LGPL-2.1-or-later",
+   "source": {
+    "url": "https://github.com/libts/tslib/releases/download/1.12/tslib-1.12.tar.xz",
+    "sha256": "237f66c9e53789429b1bcc89a36eb7a37f1deb2877e6e7d928e994e3c48d0b83",
+    "file": "tslib-1.12.tar.xz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "tzdata": {
+   "version": "2026e",
+   "spdx": "LicenseRef-public-domain",
+   "source": {
+    "url": "https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz",
+    "sha256": "b26882805f26aac59d5b222978e6580484b834ccdc98be89df2f05a6dc53a652"
+   },
+   "licence_dir": "tzdata-2026e"
+  },
+  "util-linux": {
+   "version": "2.41.5",
+   "spdx": "GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT",
+   "source": {
+    "url": "https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz",
+    "sha256": "f586e35d320ff537aab3ffeca37e9ecd482ccbe013590db4429a414d8aa6a728"
+   },
+   "licence_dir": "util-linux-2.41.5",
+   "buildroot_patches": [
+    "0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch",
+    "0002-autotools-optionally-add-libpthread-to-uuid.pc.patch",
+    "0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch"
+   ]
+  },
+  "websocketpp": {
+   "version": "ac5d7ea5af97",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "https://github.com/zaphoyd/websocketpp/archive/ac5d7ea5af9734de965688b54a7860259887b537.tar.gz",
+    "sha256": "8e412e33411253321ffbd80b5f453f3e833515d6826ee445f90131a383a9e452",
+    "file": "websocketpp-ac5d7ea5af97.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "wpa_supplicant": {
+   "version": "2.12",
+   "spdx": "BSD-3-Clause",
+   "source": {
+    "url": "http://w1.fi/releases/wpa_supplicant-2.12.tar.gz",
+    "sha256": "08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6"
+   },
+   "licence_dir": "wpa_supplicant-2.12"
+  },
+  "wqy-microhei": {
+   "version": "0.2.0-beta",
+   "spdx": "Apache-2.0 OR GPL-3.0-only WITH Font-exception-2.0",
+   "source": {
+    "url": "https://downloads.sourceforge.net/project/wqy/wqy-microhei/0.2.0-beta/wqy-microhei-0.2.0-beta.tar.gz",
+    "sha256": "2802ac8023aa36a66ea6e7445854e3a078d377ffff42169341bd237871f7213e",
+    "file": "wqy-microhei-0.2.0-beta.tar.gz"
+   },
+   "licence_texts": "(LICENSE_Apache2|LICENSE_GPLv3|AUTHORS|README)(\\.txt)?"
+  },
+  "x264": {
+   "version": "20170101-2245-stable",
+   "spdx": "GPL-2.0-or-later",
+   "source": {
+    "url": "https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2",
+    "sha256": "5eee8f922cc0b6fe81fd317515551e0371ddd9f1a24bc1afde55e33745e5e046",
+    "file": "x264-snapshot-20170101-2245-stable.tar.bz2"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
+  "zlib": {
+   "version": "1.3.1",
+   "spdx": "Zlib",
+   "source": {
+    "url": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
+    "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
+    "file": "zlib-1.3.1.tar.gz"
+   },
+   "licence_texts": "LICENSE"
+  }
+ },
+ "patches": [
+  {
+   "applies_to": "build recipes (ad5m-decomp d39b115e)",
+   "path": "tools/rootfs/patches/ad5m-decomp/0001-build-stock-opt-libs.patch",
+   "url": "https://github.com/maci0/ad5m-emulator"
+  },
+  {
+   "applies_to": "/opt libraries",
+   "path": "tools/build/build-stock-opt-libs.sh",
+   "url": "https://github.com/maci0/ad5m-decomp/tree/d39b115ef4d83f279d2498d8c774b8bce77a921e"
+  },
+  {
+   "applies_to": "gcc-runtime: libstdc++.so.6.0.20",
+   "path": "tools/rootfs/compose.py",
+   "change": "build directory in one assert message replaced by slashes",
+   "url": "https://github.com/maci0/ad5m-emulator"
+  },
+  {
+   "applies_to": "Buildroot packages",
+   "path": "package/*/*.patch",
+   "url": "https://gitlab.com/buildroot.org/buildroot/-/tree/cd8011d7c9965e1bcfc9c18d4272943f9c333b68"
+  }
+ ]
+}

@@ -27,7 +27,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/plant"))
-from twin import DEP_LEN, Twin  # noqa: E402
+from twin import DEP_LEN, Twin
 
 # Partition 7, UDISK, of the stock GPT
 UDISK_START = 2840588
@@ -107,8 +107,8 @@ def verdict(log: str, console: str, asked: bool,
     faults = [f"no '{want}' in klippy's log" for want in (
         "Configured MCU 'mcu'", "Configured MCU 'eboard'") if want not in log]
     faults += re.findall(r"^.*(?:MCU .* shutdown|Timer too close|Lost comm"
-                         r"|Transition to shutdown).*$", log, re.M)
-    stats = re.findall(r"^Stats .*$", log, re.M)
+                         r"|Transition to shutdown).*$", log, re.MULTILINE)
+    stats = re.findall(r"^Stats .*$", log, re.MULTILINE)
     freqs = [int(f) for f in re.findall(r" freq=(\d+)", stats[-1])] \
         if stats else []
     print(f"MCU clocks against the guest clock: {freqs} Hz")
@@ -117,7 +117,7 @@ def verdict(log: str, console: str, asked: bool,
     if not asked:
         return faults
     answers = [json.loads(a) for a in
-               re.findall(r"^KLIPPY (\{.*\})\s*$", console, re.M)]
+               re.findall(r"^KLIPPY (\{.*\})\s*$", console, re.MULTILINE)]
     states = [a["state"] for a in answers if "state" in a]
     temps = [(a["status"]["extruder"]["temperature"],
               a["status"]["heater_bed"]["temperature"])
@@ -150,6 +150,9 @@ def main() -> int:
     ap.add_argument("--qemu-arg", action="append", default=[])
     ap.add_argument("cmds", nargs="*")
     o = ap.parse_args()
+    # The query script is written at 60 s, the last question comes at the end.
+    if o.query and o.until < 85:
+        ap.error("--query needs --until 85 or more")
 
     o.out.mkdir(parents=True, exist_ok=True)
     disk, sock = o.out / "disk.qcow2", o.out / "qmp.sock"
@@ -194,59 +197,59 @@ def main() -> int:
                     (at + 0.3, int(x), int(y), False)]
     touches.sort()
     start = time.monotonic()
-    rate = open(o.out / "rate.csv", "w")
-    console = open(o.out / "console.log", "wb")
-    try:
-        qmp = Qmp(sock)
-        serial = socket.socket(socket.AF_UNIX)
-        serial.connect(str(con))
-        serial.settimeout(0.2)
-        twin = Twin(str(twin_file))
-        next_row = 0.0
-        while q.poll() is None:
-            try:
-                data = serial.recv(65536)
-                console.write(data)
-                console.flush()
-                text += data
-            except TimeoutError:
-                pass
-            wall = time.monotonic() - start
-            state = twin.state()
-            virt = state["vtime_ns"] / 1e9
-            if wall >= next_row:
-                rate.write(f"{wall:.1f},{virt:.3f},{state['insns_total']}\n")
-                rate.flush()
-                next_row = wall + 2
-            if touches and virt >= touches[0][0]:
-                touch(qmp, *touches.pop(0)[1:])
-            while shots and virt >= shots[0]:
-                name = o.out / f"screen-{shots.pop(0):.0f}.png"
-                qmp.run("screendump", filename=str(name.resolve()),
-                        format="png")
-            if step == 0 and cmds and b"login:" in text:
-                serial.sendall(b"root\n")
-                step, text = 1, b""
-            elif step == 1 and cmds and virt >= cmds[0][0] and \
-                    b"# " in text.rpartition(b"\nEND")[2]:
-                serial.sendall(cmds.pop(0)[1].encode() + b'; echo EN""D\n')
-                step, text = 2, b""
-            elif step == 2 and b"\nEND" in text:
-                step = 1
-            if virt >= o.until or wall >= o.limit:
-                break
-        print(f"wall {wall:.0f} s, virtual {virt:.1f} s, "
-              f"{state['insns_total'] / max(virt, 1e-9) / 1e6:.1f} M insns/s, "
-              f"exit {q.poll()}")
-    finally:
-        q.terminate()
+    with (open(o.out / "rate.csv", "w") as rate,
+          open(o.out / "console.log", "wb") as console):
         try:
-            q.wait(20)
-        except subprocess.TimeoutExpired:
-            q.kill()
-            q.wait()
-        rate.close()
-        console.close()
+            qmp = Qmp(sock)
+            serial = socket.socket(socket.AF_UNIX)
+            serial.connect(str(con))
+            serial.settimeout(0.2)
+            twin = Twin(str(twin_file))
+            next_row = 0.0
+            while q.poll() is None:
+                try:
+                    data = serial.recv(65536)
+                    console.write(data)
+                    console.flush()
+                    text += data
+                except TimeoutError:
+                    pass
+                wall = time.monotonic() - start
+                state = twin.state()
+                virt = state["vtime_ns"] / 1e9
+                if wall >= next_row:
+                    rate.write(f"{wall:.1f},{virt:.3f},"
+                               f"{state['insns_total']}\n")
+                    rate.flush()
+                    next_row = wall + 2
+                if touches and virt >= touches[0][0]:
+                    touch(qmp, *touches.pop(0)[1:])
+                while shots and virt >= shots[0]:
+                    name = o.out / f"screen-{shots.pop(0):.0f}.png"
+                    qmp.run("screendump", filename=str(name.resolve()),
+                            format="png")
+                if step == 0 and cmds and b"login:" in text:
+                    serial.sendall(b"root\n")
+                    step, text = 1, b""
+                elif step == 1 and cmds and virt >= cmds[0][0] and \
+                        b"# " in text.rpartition(b"\nEND")[2]:
+                    serial.sendall(cmds.pop(0)[1].encode() + b'; echo EN""D\n')
+                    step, text = 2, b""
+                elif step == 2 and b"\nEND" in text:
+                    step = 1
+                if virt >= o.until or wall >= o.limit:
+                    break
+            print(f"wall {wall:.0f} s, virtual {virt:.1f} s, "
+                  f"{state['insns_total'] / max(virt, 1e-9) / 1e6:.1f} "
+                  "M insns/s, "
+                  f"exit {q.poll()}")
+        finally:
+            q.terminate()
+            try:
+                q.wait(20)
+            except subprocess.TimeoutExpired:
+                q.kill()
+                q.wait()
     lines = ""
     log = save_log(disk, o.out)
     disk.unlink()

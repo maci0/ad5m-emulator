@@ -8,6 +8,12 @@
  * it to SRAM. The ROM code then starts it on CPU 0 in the reset state: secure
  * SVC, interrupts masked, MMU and caches off.
  *
+ * Our own loader (tools/bootchain/own) brings no secure monitor. It carries a
+ * text of ours in the unused part of its header. For that image QEMU takes the
+ * part of the secure firmware, as in direct boot: it starts the loader in
+ * non-secure SVC with all interrupts non-secure, and answers PSCI calls by SMC.
+ * Any other boot0 starts in secure SVC and has to bring its own monitor.
+ *
  * Sources
  *   eGON header, checksum, media codes and the two eMMC locations: U-Boot
  *     arch/arm/include/asm/arch-sunxi/spl.h, tools/sunxi_egon.c and
@@ -29,6 +35,7 @@
 #include "qemu/units.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/unimp.h"
+#include "migration/vmstate.h"
 #include "system/address-spaces.h"
 #include "system/block-backend.h"
 #include "system/runstate.h"
@@ -47,6 +54,8 @@
 #define EGON_SUM_OFF    0x0c
 #define EGON_LEN_OFF    0x10
 #define EGON_MEDIA_OFF  0x28
+#define EGON_FIRMWARE_OFF   0x30            /* ours, not part of the format */
+#define EGON_FIRMWARE_TEXT  "ad5m-qemu-fw"
 #define EGON_HEAD_SIZE  0x60
 #define EGON_STAMP      0x5f0a6c39      /* checksum field while summing */
 #define EGON_ALIGN      512
@@ -97,7 +106,23 @@ struct T113BromState {
 
     MemoryRegion rom;
     BlockBackend *blk;  /* the eMMC, owned by the card; may be NULL */
+    GICState *gic;
+    uint8_t *boot0;     /* checked copy, only between two reset phases */
+    uint32_t boot0_size;
+    bool qemu_firmware; /* the running boot0 asked for it */
 };
+
+static void brom_set_firmware(T113BromState *s, bool on)
+{
+    int i;
+
+    s->qemu_firmware = on;
+    s->gic->irq_reset_nonsecure = on;
+    for (i = 0; i < T113_NUM_CPUS; i++) {
+        ARM_CPU(qemu_get_cpu(i))->psci_conduit =
+            on ? QEMU_PSCI_CONDUIT_SMC : QEMU_PSCI_CONDUIT_DISABLED;
+    }
+}
 
 /* Returns the checked image, or NULL and the reason. */
 static uint8_t *brom_read_copy(BlockBackend *blk, uint32_t offset,
@@ -135,32 +160,48 @@ static uint8_t *brom_read_copy(BlockBackend *blk, uint32_t offset,
     return g_steal_pointer(&buf);
 }
 
+/* Chooses boot0 here because the GIC reads its flag in the hold phase. */
+static void brom_reset_enter(Object *obj, ResetType type)
+{
+    T113BromState *s = T113_BROM(obj);
+    int i;
+
+    g_clear_pointer(&s->boot0, g_free);
+    for (i = 0; s->blk && !s->boot0 && i < ARRAY_SIZE(brom_copies); i++) {
+        const char *why = NULL;
+
+        s->boot0 = brom_read_copy(s->blk, brom_copies[i].offset,
+                                  &s->boot0_size, &why);
+        if (s->boot0) {
+            s->boot0[EGON_MEDIA_OFF] = brom_copies[i].media;
+        } else {
+            warn_report("ad5m: boot0 at eMMC offset 0x%x: %s",
+                        brom_copies[i].offset, why);
+        }
+    }
+    brom_set_firmware(s, s->boot0 &&
+                      !memcmp(s->boot0 + EGON_FIRMWARE_OFF, EGON_FIRMWARE_TEXT,
+                              sizeof(EGON_FIRMWARE_TEXT)));
+}
+
 static void brom_reset_exit(Object *obj, ResetType type)
 {
     T113BromState *s = T113_BROM(obj);
     uint32_t *rom = memory_region_get_ram_ptr(&s->rom);
-    uint32_t entry = 0;
-    int i;
 
-    for (i = 0; s->blk && !entry && i < ARRAY_SIZE(brom_copies); i++) {
-        const char *why = NULL;
-        uint32_t size = 0;
-        g_autofree uint8_t *img = brom_read_copy(s->blk,
-                                                 brom_copies[i].offset,
-                                                 &size, &why);
-
-        if (!img) {
-            warn_report("ad5m: boot0 at eMMC offset 0x%x: %s",
-                        brom_copies[i].offset, why);
-            continue;
-        }
-        img[EGON_MEDIA_OFF] = brom_copies[i].media;
-        address_space_write(&address_space_memory, SRAM_BASE,
-                            MEMTXATTRS_UNSPECIFIED, img, size);
-        entry = SRAM_BASE;
-    }
-    rom[ROM_BOOT_ENTRY / 4] = cpu_to_le32(entry);
+    rom[ROM_BOOT_ENTRY / 4] = cpu_to_le32(s->boot0 ? SRAM_BASE : 0);
     memory_region_set_dirty(&s->rom, ROM_BOOT_ENTRY, 4);
+    if (s->boot0) {
+        address_space_write(&address_space_memory, SRAM_BASE,
+                            MEMTXATTRS_UNSPECIFIED, s->boot0, s->boot0_size);
+        g_clear_pointer(&s->boot0, g_free);
+    }
+    if (s->qemu_firmware) {
+        ARMCPU *cpu = ARM_CPU(qemu_get_cpu(0));
+
+        arm_emulate_firmware_reset(CPU(cpu), 1);
+        arm_rebuild_hflags(&cpu->env);
+    }
 }
 
 static void brom_realize(DeviceState *dev, Error **errp)
@@ -180,13 +221,34 @@ static void brom_realize(DeviceState *dev, Error **errp)
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->rom);
 }
 
+static int brom_post_load(void *opaque, int version_id)
+{
+    T113BromState *s = opaque;
+
+    brom_set_firmware(s, s->qemu_firmware);
+    return 0;
+}
+
+static const VMStateDescription vmstate_brom = {
+    .name = TYPE_T113_BROM,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = brom_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(qemu_firmware, T113BromState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static void brom_class_init(ObjectClass *oc, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(oc);
 
     dc->realize = brom_realize;
+    dc->vmsd = &vmstate_brom;
     /* Needs the block backend of the machine's eMMC. */
     dc->user_creatable = false;
+    RESETTABLE_CLASS(oc)->phases.enter = brom_reset_enter;
     RESETTABLE_CLASS(oc)->phases.exit = brom_reset_exit;
 }
 
@@ -250,16 +312,18 @@ static void cpucfg_class_init(ObjectClass *oc, const void *data)
 
 /*
  * Watchdog of the reset domain. OP-TEE's PSCI SYSTEM_RESET writes 0x203 to
- * +0x10 and 0x0d140001 to +0x14, then waits. That the second write resets
- * the SoC at once is inferred from this use.
+ * +0x10 and 0x0d140001 to +0x14, then waits. The offsets are those of
+ * sun55i_wdt_reg in the BSP drivers/watchdog/sunxi_wdt.c: +0x10 configures,
+ * +0x14 enables with an interval. Interval 0 is 0.5 s for that driver;
+ * this model resets at once. The key 0x0d14 is only known from OP-TEE.
  */
-#define R_WDT_CFG       0x14
+#define R_WDT_MODE      0x14
 #define R_WDT_KEY       0x0d14
 
 static void r_wdt_post_write(T113RegsState *s, hwaddr offset, uint32_t old,
                              uint32_t written)
 {
-    if (offset == R_WDT_CFG && written >> 16 == R_WDT_KEY && (written & 1)) {
+    if (offset == R_WDT_MODE && written >> 16 == R_WDT_KEY && (written & 1)) {
         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
     }
 }
@@ -308,6 +372,7 @@ void t113_secure_boot_create(T113SocState *soc, BlockBackend *emmc)
     create_unimplemented_device("bus-hole", 0x01000000, 0x09000000);
 
     T113_BROM(dev)->blk = emmc;
+    T113_BROM(dev)->gic = &soc->gic;
     brom_map(soc, dev, "brom", 0, false);
     brom_map(soc, qdev_new(TYPE_T113_CPUCFG), "cpucfg", 0x09010000, false);
     brom_map(soc, qdev_new(TYPE_T113_R_WDT), "r-wdt", 0x07020800, false);

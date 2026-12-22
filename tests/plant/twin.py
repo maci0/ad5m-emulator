@@ -64,11 +64,16 @@ class Twin:
         v = struct.unpack_from(fmt, self.map, base + off)
         return v[0] if len(v) == 1 else v
 
+    def vtime(self) -> int:
+        return self._get("Ad5mTwinState", self.head["off_state"], "vtime_ns")
+
     def state(self) -> dict:
         base = self.head["off_state"]
-        for _ in range(1000):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
             seq = self._get("Ad5mTwinState", base, "seq")
-            if seq & 1:
+            if seq & 1:         # the writer may be off the CPU on a busy host
+                time.sleep(0.0005)
                 continue
             out = {k: self._get("Ad5mTwinState", base, k)
                    for k in STRUCTS["Ad5mTwinState"]}

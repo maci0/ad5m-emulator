@@ -1,0 +1,167 @@
+U-Boot of the published boot path, against CamelShoko/longan-t113-u-boot-2018
+fc662c13f3fd. It leaves out lib/openssl, drivers/smc/smc_helps.S,
+cmd/sunxi_dma.c and board/sunxi/sunxi_challenge.c, and lets bootm use the
+device tree it is given. docs/bootchain-own.md lists what goes with them.
+
+--- a/arch/arm/cpu/armv7/spare_head.c
++++ b/arch/arm/cpu/armv7/spare_head.c
+@@ -24,7 +24,6 @@
+ 
+ #include <common.h>
+ #include <private_uboot.h>
+-#include "sunxi_challenge.h"
+ #pragma pack(1)
+ struct spare_boot_head_t  uboot_spare_head = 
+ {
+@@ -67,7 +66,6 @@
+         0,                           //boot_package_size
+ 		0,							//dram_scan_size
+ 		{0},
+-		.challenge_offset = (unsigned long)&sunxi_challenge
+     },
+ 
+ };
+--- a/board/sunxi/Makefile
++++ b/board/sunxi/Makefile
+@@ -38,4 +38,3 @@
+ 
+ obj-$(CONFIG_SUNXI_IMAGE_HEADER) += sunxi_image_header.o
+ 
+-obj-y += sunxi_challenge.o
+--- a/board/sunxi/board.c
++++ b/board/sunxi/board.c
+@@ -180,7 +180,7 @@
+ 	sunxi_dma_init();
+ #endif
+ 
+-#ifdef CONFIG_ARM
++#if defined(CONFIG_ARM) && defined(CONFIG_OPTEE25)
+ 	extern int secure_os_memory_init(void);
+ 	if (sunxi_probe_secure_os()) {
+ 		smc_tee_inform_fdt((uint64_t)(unsigned long)working_fdt, gd->fdt_size);
+--- a/cmd/sunxi_flash.c
++++ b/cmd/sunxi_flash.c
+@@ -18,7 +18,9 @@
+ #include <android_image.h>
+ #include <sys_partition.h>
+ #include <sprite_download.h>
++#ifdef CONFIG_SUNXI_SPRITE
+ #include "../sprite/sparse/sparse.h"
++#endif
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+@@ -150,8 +152,8 @@
+ 	ulong load_size = 0;
+ 	char *cmd;
+ 	char *part_name;
+-	int ret;
+-	static int partdata_format;
++	__maybe_unused int ret;
++	__maybe_unused static int partdata_format;
+ 
+ 	if (!strcmp("boot0", argv[1])) {
+ 		argc--;
+@@ -173,6 +175,7 @@
+ 		if (argc == 5)
+ 			load_size = (ulong)simple_strtoul(argv[4], NULL, 16);
+ 		env_set("boot_from_partion", part_name);
++#ifdef CONFIG_SUNXI_SPRITE
+ 	} else if (!strncmp(cmd, "write", strlen("write"))) {
+ 		load_addr = (ulong)simple_strtoul(argv[2], NULL, 16);
+ 
+@@ -211,6 +214,7 @@
+ 
+ 		return ret;
+ 
++#endif
+ 	} else {
+ 		goto usage;
+ 	}
+--- a/common/bootm.c
++++ b/common/bootm.c
+@@ -274,6 +274,30 @@
+  */
+ int sunxi_update_fdt_para_for_kernel(void);
+ 
++static int bootm_disp_node(const void *fdt)
++{
++	return fdt_node_offset_by_compatible(fdt, -1, "allwinner,sunxi-disp");
++}
++
++/*
++ * The kernel takes over the logo from these two properties of the display node.
++ * A device tree file can only hold the values of the U-Boot it was made with.
++ */
++static void bootm_copy_logo_para(void *fdt)
++{
++	static const char *const names[] = { "boot_disp", "boot_fb0" };
++	int from = bootm_disp_node(gd->fdt_blob);
++	int i, len, to;
++
++	for (i = 0; from >= 0 && i < ARRAY_SIZE(names); i++) {
++		const void *val = fdt_getprop(gd->fdt_blob, from, names[i], &len);
++
++		to = bootm_disp_node(fdt);
++		if (val && (to < 0 || fdt_setprop(fdt, to, names[i], val, len)))
++			printf("device tree: cannot set %s\n", names[i]);
++	}
++}
++
+ int bootm_find_images(int flag, int argc, char * const argv[])
+ {
+ 	 __attribute__((unused)) int ret;
+@@ -292,6 +316,19 @@
+ 
+ #if IMAGE_ENABLE_OF_LIBFDT
+ #ifdef CONFIG_ARCH_SUNXI
++	/* bootm KERNEL - FDT: use that tree and nothing else */
++	if (argc > 2) {
++		ret = boot_get_fdt(flag, argc, argv, IH_ARCH_DEFAULT, &images,
++				   &images.ft_addr, &images.ft_len);
++		if (ret) {
++			puts("Could not find a valid device tree\n");
++			return 1;
++		}
++		set_working_fdt_addr((ulong)images.ft_addr);
++		bootm_copy_logo_para(images.ft_addr);
++		env_set("fdt_high", "0xffffffff");
++		return 0;
++	}
+ #if defined(CONFIG_OF_SEPARATE) && !defined(CONFIG_SUNXI_NECESSARY_REPLACE_FDT)
+ /* If CONFIG_SUNXI_REPLACE_FDT_FROM_PARTITION is defined,
+  * the dtb in the partition will be used and will not be executed here.
+--- a/drivers/smc/Makefile
++++ b/drivers/smc/Makefile
+@@ -1,4 +1,4 @@
+ obj-$(CONFIG_OPTEE25) += sunxi_smc_v2.o
+-obj-y += smc_helps.o
++obj-$(CONFIG_OPTEE25) += smc_helps.o
+ 
+ subdir-ccflags-$(CONFIG_SUNXI_FINS_FUNC_DRIVER_SMC_DIR) += -finstrument-functions
+--- a/drivers/sunxi_flash/mmc/sdmmc.c
++++ b/drivers/sunxi_flash/mmc/sdmmc.c
+@@ -112,9 +112,11 @@
+ 					 "main spl" :
+ 					 "back spl");
+ 		}
++#ifdef CONFIG_SUNXI_SPRITE
+ 		if (card_verify_boot0(write_offset[i], len) < 0) {
+ 			return -1;
+ 		}
++#endif
+ 	}
+ 	if (fail_count == 2) {
+ 		return -1;
+@@ -229,7 +231,11 @@
+ 
+ static int sunxi_sprite_mmc_erase(int erase, void *mbr_buffer)
+ {
++#ifdef CONFIG_SUNXI_SPRITE
+ 	return card_erase(erase, mbr_buffer);
++#else
++	return -1;
++#endif
+ }
+ 
+ int sunxi_sprite_mmc_flush(void)

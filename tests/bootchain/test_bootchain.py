@@ -6,7 +6,10 @@
 The ROM cases use a small test boot0 (probe.S) and no vendor file. The full
 boot runs only when these name readable files:
     AD5M_DISK   raw eMMC image from tools/image, never written
-    AD5M_AREA   boot area directory from tools/bootchain
+    AD5M_AREA   boot area directory from tools/bootchain/build.sh
+AD5M_OWN_AREA does the same for the one from tools/bootchain/own/build.sh,
+which needs AD5M_DISK, mcopy and Pillow too.
+AD5M_TMP is a disk-backed directory for the reboot case, which clones the image.
 AD5M_BOOT_LIMIT is the time limit of the full boot in seconds (default 300).
 AD5M_QEMU selects the binary (default: build/native/qemu-system-arm).
 """
@@ -30,9 +33,18 @@ from machine import QEMU_IO, Machine
 
 DISK = os.environ.get("AD5M_DISK", "")
 AREA = os.environ.get("AD5M_AREA", "")
+OWN_AREA = os.environ.get("AD5M_OWN_AREA", "")
 
 SRAM = 0x20000
 COPIES = (16 * 512, 256 * 512)
+P1_OFFSET = 73728 * 512
+P6_OFFSET = 219148 * 512
+# Init script for the root file system: one reboot after the login prompt.
+REBOOT_ONCE = """#!/bin/sh
+[ -e /etc/rebooted ] && exit 0
+touch /etc/rebooted
+(sleep 5; reboot) &
+"""
 ENTRY = 0x60
 
 # probe.S, assembled
@@ -241,6 +253,28 @@ class ResetCase(unittest.TestCase):
         self.fail("no reset")
 
 
+def reboot_disk(tmp: Path, area: Path) -> Path:
+    """An overlay whose root file system reboots once after login."""
+    image = tmp / "disk.img"
+    subprocess.run(
+        ["cp", "--reflink=auto", "--sparse=always", DISK, image],
+        check=True,
+        timeout=60,
+    )
+    script = tmp / "S99reboot"
+    script.write_text(REBOOT_ONCE)
+    name = "/etc/init.d/S99reboot"
+    for command in (f"write {script} {name}", f"sif {name} mode 0100755"):
+        subprocess.run(
+            ["debugfs", "-w", "-R", command, f"{image}?offset={P6_OFFSET}"],
+            check=True,
+            timeout=30,
+            capture_output=True,
+        )
+    make_overlay(image, area, tmp / "disk.qcow2")
+    return tmp / "disk.qcow2"
+
+
 @unittest.skipUnless(
     os.access(DISK, os.R_OK) and os.access(AREA, os.R_OK),
     "AD5M_DISK and AD5M_AREA not set",
@@ -296,6 +330,68 @@ class FullBoot(unittest.TestCase):
         stages = (*self.STAGES[:2], r"Succeed\(index=1\)", *self.STAGES[3:5])
         errors = self.boot(COPIES[0], stages)
         self.assertIn("offset 0x2000: bad checksum", errors)
+
+    def test_reboot_from_linux(self) -> None:
+        """Login, reboot through OP-TEE's SYSTEM_RESET, login again."""
+        with tempfile.TemporaryDirectory(dir=os.environ.get("AD5M_TMP")) as tmp:
+            disk = reboot_disk(Path(tmp), Path(AREA))
+            # The kernel's own watchdog driver could restart too. This turns
+            # that watchdog off, so only OP-TEE's path is left.
+            extra = ("-action", "watchdog=none")
+            with Machine(Path(tmp) / "out", disk, extra=extra) as m:
+                m.wait(r"login:", self.LIMIT)
+                m.wait(r"(?s)login:.*Restarting system", 120)
+                m.wait(r"(?s)Restarting system.*HELLO! BOOT0 is starting", 60)
+                self.assertNotIn("recovering journal", m.text())
+                m.wait(r"(?s)Restarting system.*OP-TEE version.*login:", self.LIMIT)
+
+
+@unittest.skipUnless(
+    os.access(DISK, os.R_OK) and os.access(OWN_AREA, os.R_OK),
+    "AD5M_DISK and AD5M_OWN_AREA not set",
+)
+class OwnBoot(unittest.TestCase):
+    """The published loader and U-Boot with the stock kernel, tree and logo."""
+
+    LIMIT = FullBoot.LIMIT
+
+    def test_power_on_to_login(self) -> None:
+        """U-Boot shows bootlogo.bmp of p1, both cores start, no kernel BUG."""
+        from PIL import Image, ImageChops
+
+        with tempfile.TemporaryDirectory() as tmp:
+            disk = Path(tmp) / "disk.qcow2"
+            make_overlay(Path(DISK), Path(OWN_AREA), disk)
+            bmp = Path(tmp) / "logo.bmp"
+            subprocess.run(
+                ["mcopy", "-i", f"{DISK}@@{P1_OFFSET}", "::bootlogo.bmp", bmp],
+                check=True,
+                timeout=30,
+            )
+            with Machine(Path(tmp) / "out", disk) as m:
+                m.wait(r"ad5m-emulator loader\nstarting U-Boot", self.LIMIT)
+                m.wait(r"LCD open finish", self.LIMIT)
+                logo = Image.open(bmp).convert("RGB")
+                while True:
+                    shot = Image.open(m.shot("logo.png")).convert("RGB")
+                    # The kernel keeps the picture, so look before it starts.
+                    self.assertNotIn("Starting kernel", m.text(), "no logo")
+                    if not ImageChops.difference(shot, logo).getbbox():
+                        break
+                    time.sleep(0.1)
+                m.wait(r"Booting using the fdt blob at 0x44000000", self.LIMIT)
+                m.wait(r"Starting kernel.*(?s:.*)login:", self.LIMIT)
+                self.assertNotRegex(m.text(), r"BUG:|cannot set|failed to come online")
+                self.assertEqual(m.errors(), "")
+
+    def test_reboot(self) -> None:
+        """QEMU answers SYSTEM_RESET; the loader and Linux start again."""
+        with tempfile.TemporaryDirectory(dir=os.environ.get("AD5M_TMP")) as tmp:
+            disk = reboot_disk(Path(tmp), Path(OWN_AREA))
+            extra = ("-action", "watchdog=none")
+            with Machine(Path(tmp) / "out", disk, extra=extra) as m:
+                m.wait(r"(?s)login:.*Restarting system", self.LIMIT)
+                m.wait(r"(?s)Restarting system.*emulator loader.*login:", self.LIMIT)
 
 
 if __name__ == "__main__":

@@ -24,18 +24,23 @@ if [[ ! -x $bin/arm-none-eabi-gcc ]]; then
     echo "$sha256  $tmp/tc.tar.bz2" | sha256sum -c --quiet -
     tar -xf "$tmp/tc.tar.bz2" -C "$tmp"
     mv "$tmp/$name" "$cache/"
+    rm -rf "$tmp"
 fi
 
+# Several builds may share OUT_DIR: only finished files appear there.
 mkdir -p "$out"
+work=$(mktemp -d "$out/tmp.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 "$bin/arm-none-eabi-gcc" -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=softfp \
     -mthumb -Os -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -fno-common -ffreestanding "$@" \
     -T "$src/eboard_iap.ld" -nostdlib -nostartfiles -Wl,--gc-sections \
-    -Wl,--build-id=none "$src/eboard_iap.c" -lgcc -o "$out/eboard_iap.elf"
-"$bin/arm-none-eabi-objcopy" -O binary "$out/eboard_iap.elf" "$out/eboard_iap.bin"
-size=$(stat -c %s "$out/eboard_iap.bin")
+    -Wl,--build-id=none "$src/eboard_iap.c" -lgcc -o "$work/eboard_iap.elf"
+"$bin/arm-none-eabi-objcopy" -O binary "$work/eboard_iap.elf" "$work/eboard_iap.bin"
+size=$(stat -c %s "$work/eboard_iap.bin")
 {
-    cat "$out/eboard_iap.bin"
+    cat "$work/eboard_iap.bin"
     head -c $((65536 - size)) /dev/zero | tr '\0' '\377'
-} >"$out/eboard_iap_64k.bin"
+} >"$work/eboard_iap_64k.bin"
+mv "$work"/eboard_iap* "$out/"
 echo "$out/eboard_iap_64k.bin"

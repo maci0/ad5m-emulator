@@ -8,7 +8,9 @@ Builds the emulated AD5M Pro eMMC image (`disk.img`) and the recipe (`recipe.jso
 | `make_recipe.py` | `disk.img` + OTA to `recipe.json` and `base.pack` |
 | `verify_recipe.py` | rebuilds every sector from the recipe and compares it with `disk.img` |
 | `fsmap.py` | GPT, FAT32 and ext4 block maps, read from the image |
+| `assemble.ts` | writes the disk as the page assembles it, with the code of `web/src/disk` |
 | `component_list.py` | licence, source and size of every component in a pack, and its source archives |
+| `licence_data.py` | data and texts of the licence page (`web/src/licences`), from the root file system, the source archives and `licence-sources.json` |
 | `geometry.py` | partition table, GPT and U-Boot environment |
 | `open-source.tsv` | publishing evidence for files in `base.pack` |
 

@@ -36,6 +36,7 @@
 typedef enum N32ResetCause {
     N32_RESET_SOFTWARE,
     N32_RESET_IWDG,
+    N32_RESET_PIN,
 } N32ResetCause;
 
 /* ---- RCC ---- */
@@ -140,6 +141,12 @@ struct N32DmaState {
 bool n32_dma_from_mem(N32DmaState *s, uint32_t paddr, uint32_t *val);
 bool n32_dma_to_mem(N32DmaState *s, uint32_t paddr, uint32_t val);
 
+/* ---- boot ROM ---- */
+#define TYPE_N32_ROM "n32g455-rom"
+OBJECT_DECLARE_SIMPLE_TYPE(N32RomState, N32_ROM)
+
+#define N32_ROM_BUF 512
+
 /* ---- USART ---- */
 #define TYPE_N32_USART "n32g455-usart"
 OBJECT_DECLARE_SIMPLE_TYPE(N32UsartState, N32_USART)
@@ -155,6 +162,8 @@ struct N32UsartState {
     uint32_t base;              /* for DMA request matching */
     N32DmaState *dma[N32_NUM_DMAS];
     bool lossless;              /* wait for a far end that does not read */
+    uint64_t corrupt_in;        /* test hook: damage the n-th next RX byte */
+    N32RomState *rom;           /* takes the bytes while it is active */
 
     uint32_t sts;
     uint32_t sts_seen;          /* flags a STS read has shown */
@@ -168,11 +177,32 @@ struct N32UsartState {
     uint32_t tx_shift;
     bool tx_busy;
     bool rx_active;             /* rx_timer runs for a byte on the wire */
+    uint32_t rx_burst;          /* bytes since the line was idle */
     bool rx_held;               /* byte complete, RDR still full */
     Fifo8 rx_wire;              /* bytes sent by the far end */
 };
 
 void n32_usart_dma_kick(N32UsartState *s);
+
+struct N32RomState {
+    SysBusDevice parent_obj;
+    QEMUTimer *timer;
+    N32UsartState *usart;
+    MemoryRegion *flash;
+    /* Called after the reply to the reset command. */
+    void (*reset)(void *opaque);
+    void *reset_opaque;
+
+    bool active;
+    bool reset_after;
+    uint32_t in_len;
+    uint32_t out_len;
+    uint8_t in[N32_ROM_BUF];
+    uint8_t out[64];
+};
+
+void n32_rom_receive(N32RomState *s, const uint8_t *buf, int size);
+void n32_rom_run(N32RomState *s, bool on);
 
 /* ---- ADC ---- */
 #define TYPE_N32_ADC "n32g455-adc"
@@ -200,6 +230,8 @@ struct N32AdcState {
 #define TYPE_N32_TIM "n32g455-tim"
 OBJECT_DECLARE_SIMPLE_TYPE(N32TimState, N32_TIM)
 
+typedef struct N32CoreTimState N32CoreTimState;
+
 typedef struct N32PwmLine {
     N32PwmSink fn;
     void *opaque;
@@ -214,9 +246,13 @@ struct N32TimState {
     uint32_t index;             /* 1..8 */
     N32GpioState *gpio;
     const N32PwmLine *pwm;
+    const N32CoreTimState *core;    /* a burst makes way for SysTick */
+    const NVICState *nvic;
     uint32_t regs[27];
     int64_t start_ns;           /* counter was zero at this time */
     uint64_t updates;           /* update events seen since start_ns */
+    uint32_t burst_us;
+    uint32_t owed;              /* update events not yet flagged */
     uint32_t stopped_cnt;
 
     int pwm_pin[4];             /* pin last reported, -1 = none */
@@ -340,11 +376,14 @@ struct N32G455State {
     N32BkpState bkp;
     N32IwdgState iwdg;
     N32SpiState spi[N32_NUM_SPIS];
+    N32RomState rom;
 
     N32AnalogPin analog[N32_NUM_PINS];
     N32PwmLine pwm;
     N32ResetCause reset_cause;
     bool reset_pending;
+    bool boot0;                 /* level of the pin */
+    bool boot_rom;              /* its level at the last reset */
 
     char *bootloader;
     char *app;

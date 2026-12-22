@@ -12,6 +12,7 @@ import aoTool from './model/ao-tool.png?url';
 import aoBed from './model/ao-bed.png?url';
 import aoElec from './model/ao-elec.png?url';
 import { makeSurface, type Surface, type SurfaceTextures } from './materials';
+import { plain } from './plain';
 import type { DetailKind } from './textures';
 
 export interface PrinterModel {
@@ -55,15 +56,16 @@ function toMillimetres(mesh: THREE.Mesh, matrix: THREE.Matrix4): THREE.BufferGeo
 
 const aoTag = (o: THREE.Object3D): string | null => (o.userData['ao'] as string | undefined) ?? null;
 
-export async function loadPrinter(detail: Record<DetailKind, THREE.Texture>, onProgress: (f: number) => void): Promise<PrinterModel> {
+export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Texture>>, onProgress: (f: number) => void): Promise<PrinterModel> {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   const tl = new THREE.TextureLoader();
   const loadAo = async (url: string): Promise<THREE.Texture> => {
     const t = await tl.loadAsync(url);
     t.flipY = false;
-    t.anisotropy = 4;
+    t.anisotropy = plain.on ? 1 : 4;
     t.generateMipmaps = true;
+    if (plain.on) t.minFilter = THREE.LinearMipmapNearestFilter;
     return t;
   };
   const [gltf, body, sky, tool, bed, elec] = await Promise.all([

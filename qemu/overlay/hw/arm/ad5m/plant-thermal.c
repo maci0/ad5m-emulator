@@ -12,6 +12,14 @@
 
 #define DT  (THERMAL_TICK_NS * 1e-9)
 
+/* Stefan-Boltzmann, W/K^4 for an effective area (emissivity included). */
+static double radiated(double area, double part, double air)
+{
+    double a = part + 273.15, b = air + 273.15;
+
+    return 5.670e-8 * area * (a * a * a * a - b * b * b * b);
+}
+
 void plant_switch_set(PlantSwitch *s, bool on, int64_t now)
 {
     if (s->on && now > s->since) {
@@ -40,8 +48,17 @@ void plant_thermal_init(PlantThermal *t, int64_t now)
     t->block = t->nozzle = t->brk = t->hot_sensor = P_AMBIENT;
     t->bed_heater = t->bed_plate = t->bed_sensor = P_AMBIENT;
     t->chamber = P_AMBIENT;
+    t->hot_loose = t->bed_loose = -1;
     t->hot.since = t->bed.since = now;
     t->next_tick = now - now % THERMAL_TICK_NS + THERMAL_TICK_NS;
+}
+
+static double sensor_step(double sensor, double part, double air, double loose,
+                          double tau)
+{
+    double seen = loose < 0 ? part : air + loose * (part - air);
+
+    return sensor + (seen - sensor) * DT / (loose < 0 ? tau : P_LOOSE_TAU);
 }
 
 void plant_thermal_tick(PlantThermal *t)
@@ -49,12 +66,15 @@ void plant_thermal_tick(PlantThermal *t)
     double hot = plant_switch_take(&t->hot, t->next_tick, THERMAL_TICK_NS);
     double bed = plant_switch_take(&t->bed, t->next_tick, THERMAL_TICK_NS);
     double air = t->chamber;
+    double bed_seen = t->bed_plate + P_BED_SENSOR_MIX *
+                      (t->bed_heater - t->bed_plate);
     double bn = P_BLOCK_NOZZLE * (t->block - t->nozzle);
     double bb = P_BLOCK_BREAK * (t->block - t->brk);
     double hp = P_BED_LINK * (t->bed_heater - t->bed_plate);
     double bed_air = P_BED_AIR * (t->bed_plate - air) +
                      P_BED_UNDER_AIR * (t->bed_heater - air);
-    double hot_air = P_BLOCK_AIR * (t->block - air);
+    double hot_air = P_BLOCK_AIR * (t->block - air) +
+                     radiated(P_BLOCK_RAD, t->block, air);
     double noz_air = (P_NOZZLE_AIR + P_NOZZLE_PART_FAN * t->fan_part) *
                      (t->nozzle - air);
     double brk_air = (P_BREAK_AIR + P_BREAK_FAN * t->fan_break) *
@@ -75,7 +95,9 @@ void plant_thermal_tick(PlantThermal *t)
     if (t->faults & AD5M_FAULT_HEATER_BED_DEAD) {
         bed = 0;
     }
-    t->block += (hot * P_HOTEND_W - bn - bb - hot_air) * DT / P_BLOCK_C;
+    /* The element's resistance rises with temperature. */
+    hot *= P_HOTEND_W / (1 + P_HOTEND_TCR * (t->block - P_AMBIENT));
+    t->block += (hot - bn - bb - hot_air) * DT / P_BLOCK_C;
     t->nozzle += ((bn - noz_air) * DT - melt) / P_NOZZLE_C;
     t->brk += (bb - brk_air) * DT / P_BREAK_C;
     t->bed_heater += (bed * P_BED_W - hp -
@@ -85,9 +107,11 @@ void plant_thermal_tick(PlantThermal *t)
                     DT / P_BED_PLATE_C;
     t->chamber += (bed_air + hot_air + noz_air + brk_air + t->motor_w -
                    loss * (air - t->ambient)) * DT / P_CHAMBER_C;
-    t->hot_sensor += (t->block - t->hot_sensor) * DT / P_HOT_SENSOR_TAU;
-    t->bed_sensor += (t->bed_plate - t->bed_sensor) * DT / P_BED_SENSOR_TAU;
-    t->power_w += (hot * P_HOTEND_W + bed * P_BED_W + P_ELECTRONICS_W +
+    t->hot_sensor = sensor_step(t->hot_sensor, t->block, t->chamber,
+                                t->hot_loose, P_HOT_SENSOR_TAU);
+    t->bed_sensor = sensor_step(t->bed_sensor, bed_seen, t->chamber,
+                                t->bed_loose, P_BED_SENSOR_TAU);
+    t->power_w += (hot + bed * P_BED_W + P_ELECTRONICS_W +
                    t->motor_w - t->power_w) * DT / P_DUTY_TAU;
     t->next_tick += THERMAL_TICK_NS;
 }

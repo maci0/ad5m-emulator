@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read-only maps from disk bytes to files, for the images build_disk.py makes.
 
 Everything is parsed from the image itself: the GPT, FAT32 and ext4. Layouts
@@ -8,10 +7,10 @@ Documentation/filesystems/ext4 in the kernel tree. Unsupported features raise.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass, field
 import os
 import struct
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from typing import BinaryIO
 
 SECTOR = 512

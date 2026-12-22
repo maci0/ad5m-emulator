@@ -576,11 +576,14 @@ def test_boot_logo(m):
         p = subprocess.run(
             [QEMU, "-M", "ad5m", "-display", "none", "-serial", "null",
              "-accel", "qtest", "-global", f"t113-de.boot-logo={bad}"],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT,
+            check=False)
         eq((p.returncode, b"boot logo:" in p.stderr), (1, True), what)
 
 
 LOGO_FILE = Path(tempfile.mkdtemp()) / "logo.bmp"
+POINTERCAL = (Path(__file__).resolve().parents[2] /
+              "tools/rootfs/overlay/opt/tslib-1.12/etc/pointercal")
 EXTRA_ARGS = {
     test_boot_logo: ("-global", f"t113-de.boot-logo={LOGO_FILE}"),
     test_twi_and_gt911: ("-device", "gt911,bus=i2c,address=0x14"),
@@ -588,8 +591,8 @@ EXTRA_ARGS = {
 
 
 def test_touch_panel_adc(m):
-    """As sun4i-ts.c and tslib with the stock pointercal read it."""
-    cal = (15347, 402, -4994272, -530, -11303, 39565804)
+    """As sun4i-ts.c and tslib with our own pointercal read it."""
+    cal = [int(n) for n in POINTERCAL.read_text().split()]
     m.w(TPADC + 0x04, 1 << 5)
     m.w(TPADC + 0x10, 0x70112 | 1 << 7 | 1)
 
@@ -628,7 +631,7 @@ def run(name, fn):
             m = Machine(tmp, *EXTRA_ARGS.get(fn, ()))
             fn(m)
             return name, None
-        except Exception:
+        except Exception:  # noqa: BLE001, one failure must not end the others
             return name, traceback.format_exc(limit=-2)
         finally:
             if m:

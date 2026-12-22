@@ -1,0 +1,63 @@
+# tools/rootfs
+
+Builds `rootfs.tar`, the open part of the AD5M Pro root filesystem (`p6`). It holds no FlashForge, NetEase or Allwinner file. The visitor's browser adds those from the official OTA.
+
+```sh
+tools/rootfs/build.sh ~/.cache/ad5m-emulator/rootfs-build
+```
+
+Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Results in `WORKDIR/src/rootfs/`:
+
+| File | Content |
+|---|---|
+| `rootfs.tar` | root:root, sorted, fixed times |
+| `rootfs-manifest.tsv` | one row with SHA-256 per file, for `make_recipe.py --manifest` |
+| `files.json` | component and hash per file, for `check.py` |
+
+## Sources
+
+- `sources.tsv`: every archive with version, licence, SHA-256 and URL.
+- `build.sh`: commits of `ad5m-decomp` (recipes for `/opt`) and Buildroot.
+- `patches/`: changes to the recipes, with reasons.
+- `overlay/`: our own configuration files.
+- `manifest.tsv`: path globs with component, version, licence and source. The build fails on a file without a row and on a row without a file.
+- `components.json`: archive hashes, bundled code, licence texts and patches per component. GPL and LGPL components need their source offered; this is the list to link or host.
+- `make_manifest.py`: rewrites the last two after a version or package change. It reads the tree that `compose.py --list-only` leaves.
+- `vendor-blocks.tsv`: files that share 4 KiB blocks with vendor packages, because both contain the same open-source code. Input for the allowlist of the leak scanner.
+
+Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
+
+## Decisions
+
+- Two compilers: Buildroot packages use Linaro GCC 5.3.1 (glibc 2.21), `/opt` uses 4.9.4. The shipped `libgcc_s` and `libstdc++` are those of 4.9.4, because its source is a public tag and that of the 5.3.1 release is offline. The C library is Linaro's binary. Its commit `a68cafa1` is named in `gcc-linaro-5.3.1-2016.05-linux-manifest.txt` inside the toolchain archive and is public.
+- `/opt/qt-4.8.6/lib/fonts/code2000.ttf` is a link to WenQuanYi Micro Hei. The factory file of that name is Microsoft YaHei. Arabic has no glyphs in WenQuanYi. The font maps ℃ and ℉ to empty glyphs, so `compose.py` builds both from its degree sign and letters; the shipped file differs from upstream in these two.
+- No `printer.cfg`, `printer.base.cfg` or `cacert.pem`: firmwareExe restores them from its own resources when they are missing.
+- `opt/config/Adventurer5M.json` is ours. It marks the first-run guide as done (`general.guide`), selects English and switches the camera off (`cameraInfo.cameraStatus`). firmwareExe adds its defaults for all other keys. Without the file it opens the guide and shows "Open camera error.", since its default for the camera is on. The file has exactly the bytes that `_patch_printer_config()` in `tools/image/build_disk.py` writes; otherwise `make_recipe.py` refuses it as unknown. A change of the neutral values there needs the same change here.
+- udevd exits on the stock kernel, which has no inotify; the factory system behaves the same. devtmpfs creates the device nodes, and firmwareExe listens for kernel uevents of USB sticks and mounts them itself.
+- Klipper is v0.11.0 without changes. The factory copy differs in four places: `LOOKAHEAD_FLUSH_TIME` is 0.5 instead of 0.25, the periodic TMC status checks are off, the log rotates every 4 hours, and the C helper is never rebuilt. firmwareExe replaces `virtual_sdcard.py` at every start, so the `.pyc` files are checked by source hash.
+- The root password is empty (`BR2_TARGET_GENERIC_ROOT_PASSWD=""`). The OTA contains an `/etc/shadow` with the vendor's password; an image that installs it has that password instead.
+- `/init` is a link to BusyBox: the stock U-Boot environment passes `init=/init`.
+- `opt/tslib-1.12/etc/pointercal` is computed for the emulated panel, not taken from a printer. `t113-tpadc.c` delivers about 270 (left) to 3690 (right) and 3410 (top) to 630 (bottom), the means of the corner values. tslib computes `x = (a0 X + a1 Y + a2) / a6` and `y = (a3 X + a4 Y + a5) / a6`, so with a6 = 65536:
+  - `a0 = 65536 * 799 / (3690 - 270) = 15311`, `a2 = -a0 * 270`, `a1 = 0`
+  - `a4 = 65536 * 479 / (630 - 3410) = -11292`, `a5 = -a4 * 3410`, `a3 = 0`
+
+  The products use the unrounded factors. The model also has a small skew that this leaves out: at most 9 pixels in x and 14 in y. firmwareExe has no calibration of its own, neither 5.1.9 nor 5.2.0, and tslib without the file uses raw values.
+- `opt/tslib-1.12/etc/ts.conf` enables `pthres`. tslib reports a release at 0,0, and without this filter no button of the UI reacts.
+- Qt is built without a mouse cursor (`-no-feature-CURSOR`) and with the generic depth, like the factory build: the exported symbols of QtCore, QtGui and QtNetwork are the same.
+- No `/etc/hostapd.conf`: firmwareExe writes and reads `/etc/rtl_hostapd_2G.conf` only.
+- `/dev/console` and `/dev/null` are in the tar, because the kernel does not mount devtmpfs itself.
+
+## Checks
+
+```sh
+tools/rootfs/check.py lay libs commands paths runs klippy hashes strings blocks \
+    --out WORKDIR/src/rootfs --src WORKDIR/src/src-dl \
+    --src WORKDIR/src/br-out/legal-info/sources \
+    --src WORKDIR/src/vendor/buildroot/system \
+    --src WORKDIR/src/vendor/buildroot/package \
+    --ota Adventurer5MPro-5.1.9.tgz --ota Adventurer5MPro-5.2.0.tgz \
+    --env WORKDIR/src/br-external/board/ad5m/stock/environment.txt \
+    --dump FACTORY_ROOTFS --scanner tools/verify/scan-artifact.ts
+```
+
+Run `lay` first; the other steps can run in parallel. Needs qemu-user (`qemu-arm-static`), bubblewrap, readelf, ast-grep and Bun. `paths` looks up `init=` of the U-Boot environments (`tools/image` and each `--env`) and every absolute path in the OTA programs. `--dump` is optional; `paths` and `hashes` compare with it. `WORKDIR/src/rootfs/laid/` then holds vendor files and must not be published. `tests/font.cpp` checks that Qt loads the font.

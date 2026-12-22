@@ -11,17 +11,18 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, field
 import errno
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tarfile
 import tempfile
+from dataclasses import dataclass, field
+from itertools import pairwise
+from pathlib import Path
 
 import fsmap
 import geometry as geo
@@ -166,9 +167,7 @@ def _is_personal_path(rel_path: str) -> bool:
         return True
     if norm.startswith("etc/ssh/ssh_host_"):
         return True
-    if "/logFiles/" in norm and norm.endswith(".log"):
-        return True
-    return False
+    return "/logFiles/" in norm and norm.endswith(".log")
 
 
 def _extract_tar(
@@ -424,7 +423,7 @@ def _apply_ota(ota_path: Path, st: Staging, p1_staging: Path, udisk: Staging) ->
             matches = [n for n in members if n.startswith(f"{prefix}-") and n.endswith(".tar.xz")]
             if not matches:
                 continue
-            comp_name = sorted(matches)[-1]
+            comp_name = max(matches)
             comp_ver = comp_name[len(prefix) + 1 : -len(".tar.xz")]
             versions[prefix] = comp_ver
 
@@ -539,7 +538,7 @@ def _build_ext4(src: Staging, out_img: Path, size_bytes: int, uuid_str: str, has
         str(out_img),
         str(blocks),
     ]
-    res = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
     src_tar.unlink()
     if res.returncode != 0:
         raise RuntimeError(f"mke2fs failed for {label}:\n{res.stderr}")
@@ -616,7 +615,7 @@ def load_boot_area(area: Path) -> list[tuple[int, bytes, str]]:
             raise ValueError(f"Boot area {name}: sectors {sector} to {end - 1} overlap a partition table or a partition other than p2 and p3")
         parts.append((sector, data, str(name)))
     parts.sort()
-    for (first, data, _), (second, _, _) in zip(parts, parts[1:]):
+    for (first, data, _), (second, _, _) in pairwise(parts):
         if first * geo.SECTOR_SIZE + len(data) > second * geo.SECTOR_SIZE:
             raise ValueError(f"Boot area: two entries overlap at sector {second}")
     return parts

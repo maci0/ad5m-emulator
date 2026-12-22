@@ -178,3 +178,57 @@ export class Callouts {
     }
   }
 }
+
+/** Names the selected part in the view; a click opens its registers. */
+export class PartNote {
+  private readonly root = document.createElement('div');
+  private readonly line = svg('line');
+  private readonly name = document.createElement('b');
+  private readonly blocks = document.createElement('small');
+  private readonly open = document.createElement('button');
+  private size = { w: 0, h: 0 };
+
+  constructor(private readonly host: HTMLElement, onOpen: () => void, onClear: () => void) {
+    this.root.className = 'callouts';
+    this.root.hidden = true;
+    const lines = svg('svg');
+    lines.setAttribute('aria-hidden', 'true');
+    lines.append(this.line);
+    this.open.type = 'button';
+    this.open.className = 'part-note';
+    this.open.append(this.name, this.blocks);
+    this.open.addEventListener('click', onOpen);
+    this.open.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') onClear();
+    });
+    this.root.append(lines, this.open);
+    host.append(this.root);
+  }
+
+  set(name: string | null, blocks: string): void {
+    this.root.hidden = name === null;
+    this.name.textContent = name;
+    this.blocks.textContent = blocks;
+    this.size = { w: this.open.offsetWidth, h: this.open.offsetHeight };
+  }
+
+  /** `at` is the part in the view, 0 to 1. */
+  update(at: { x: number; y: number } | null): void {
+    if (this.root.hidden) return;
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    const inside = at !== null && at.x > 0 && at.x < 1 && at.y > 0 && at.y < 1;
+    this.line.style.display = inside ? '' : 'none';
+    const px = (at?.x ?? 0) * w;
+    const py = (at?.y ?? 0) * h;
+    const fit = (v: number, room: number) => Math.min(room - 10, Math.max(10, v));
+    // Out of view the note rests in the corner.
+    const x = inside ? fit(px + (px > w * 0.6 ? -50 - this.size.w : 50), w - this.size.w) : 10;
+    const y = inside ? fit(py - 70, h - this.size.h) : 10;
+    this.open.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    this.line.setAttribute('x1', px.toFixed(1));
+    this.line.setAttribute('y1', py.toFixed(1));
+    this.line.setAttribute('x2', (px > x ? x + this.size.w : x).toFixed(1));
+    this.line.setAttribute('y2', (y + this.size.h / 2).toFixed(1));
+  }
+}

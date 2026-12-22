@@ -6,15 +6,16 @@ the image. Zero extents are checked too. Exits 1 on any difference.
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_right
-from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
 import gzip
 import hashlib
 import json
 import mmap
-from pathlib import Path
 import sys
+from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from itertools import pairwise
+from pathlib import Path
 
 import fsmap
 
@@ -155,7 +156,7 @@ def verify(disk: Path, recipe_dir: Path, ota: Path, jobs: int = 4) -> tuple[dict
     bad = {"zero": 0, "base": 0, "ota": 0}
     samples: list[str] = []
     with ProcessPoolExecutor(jobs) as pool:
-        tasks = [pool.submit(check_extents, disk, recipe_dir, ota, a, b) for a, b in zip(cuts, cuts[1:]) if a < b]
+        tasks = [pool.submit(check_extents, disk, recipe_dir, ota, a, b) for a, b in pairwise(cuts) if a < b]
         for task in tasks:
             part, found = task.result()
             samples.extend(found)

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Mount the file systems below /dev. inittab creates their directories before
+# devtmpfs covers them, so they are created again here.
+[ "$1" = start ] || exit 0
+mkdir -p /dev/pts /dev/shm
+mountpoint -q /dev/pts || mount -t devpts -o gid=5,mode=620,ptmxmode=0666 devpts /dev/pts
+mountpoint -q /dev/shm || mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm

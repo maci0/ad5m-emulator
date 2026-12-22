@@ -62,12 +62,15 @@
 #define P_BLOCK_NOZZLE      1.6         /* estimated */
 #define P_BLOCK_BREAK       0.028       /* estimated */
 #define P_BLOCK_AIR         0.050       /* estimated */
+#define P_BLOCK_RAD         0.0         /* m2 times emissivity */
+#define P_HOTEND_TCR        0.0         /* 1/K, heater element */
 #define P_NOZZLE_AIR        0.012       /* estimated */
 #define P_NOZZLE_PART_FAN   0.030       /* extra at full fan; estimated */
 #define P_BREAK_C           9.0         /* estimated */
 #define P_BREAK_AIR         0.045       /* natural convection; estimated */
 #define P_BREAK_FAN         0.60        /* extra at full fan; estimated */
 #define P_HOT_SENSOR_TAU    1.2         /* s; estimated */
+#define P_LOOSE_TAU         12.0        /* s, bead in still air; estimated */
 #define P_FILAMENT_CP       5.4e-3      /* J per mm and K: 1.75 mm PLA */
 #define P_BED_W             240.0       /* estimated */
 #define P_BED_HEATER_C      260.0       /* estimated */
@@ -75,6 +78,7 @@
 #define P_BED_LINK          45.0        /* heater to plate; estimated */
 #define P_BED_AIR           1.2         /* plate to chamber; estimated */
 #define P_BED_UNDER_AIR     0.25        /* heater to chamber; estimated */
+#define P_BED_SENSOR_MIX    0.0         /* 0 on the plate, 1 on the heater */
 #define P_BED_SENSOR_TAU    1.5         /* s; estimated */
 #define P_CHAMBER_C         2600.0      /* air, panels, frame; estimated */
 #define P_CHAMBER_LOSS      2.2         /* closed; estimated */
@@ -251,6 +255,11 @@ typedef struct PlantThermal {
     double motor_w;
     bool door_open, lid_open;
     uint32_t faults;
+    /*
+     * A thermistor that came off but is still wired: it reads air plus this
+     * fraction of the way to the part it should touch. Negative: attached.
+     */
+    double hot_loose, bed_loose;
 } PlantThermal;
 
 void plant_switch_set(PlantSwitch *s, bool on, int64_t now);

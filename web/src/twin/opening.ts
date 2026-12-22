@@ -35,10 +35,14 @@ const LABEL: Record<OpeningSource, string> = {
 };
 
 const CHAPTER_LABEL: Record<ChapterId, string> = {
+  power: 'Power on',
   kernel: 'Kernel',
-  'start-screen': 'Start screen',
-  home: 'Home screen',
-  print: 'Print',
+  home: 'UI',
+  homing: 'Homing',
+  heating: 'Heating',
+  'first-layer': 'First layer',
+  'last-layer': 'Last layer',
+  done: 'Done',
 };
 
 export interface OpeningState {

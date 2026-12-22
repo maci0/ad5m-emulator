@@ -1,0 +1,116 @@
+/* Licence page. Colours and fonts come from tokens.css and base.css. */
+.top,
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px;
+}
+.top h1 {
+  font-size: 22px;
+}
+.top nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 8px;
+}
+a {
+  color: var(--accent);
+}
+main h2 {
+  margin: 28px 0 8px;
+  font-size: 18px;
+}
+main p {
+  max-width: 75ch;
+  margin: 8px 0;
+}
+main ul {
+  margin: 0;
+  padding-left: 18px;
+}
+table {
+  width: 100%;
+  margin: 12px 0 20px;
+  border-collapse: collapse;
+  background: var(--surface);
+}
+th,
+td {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+thead th {
+  background: var(--surface-2);
+  font-weight: 700;
+}
+.part {
+  margin: 12px 0;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.part:target {
+  border-color: var(--accent);
+}
+.part h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.part h3 span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.part dl {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0 0 8px;
+}
+.part dt {
+  color: var(--muted);
+}
+.part dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.part dd ul {
+  padding: 0;
+  list-style: none;
+}
+.hash {
+  display: block;
+  color: var(--muted);
+}
+code,
+pre {
+  font: 400 12px / 1.45 var(--font-mono);
+}
+summary {
+  padding: 4px 0;
+  cursor: pointer;
+}
+pre {
+  max-height: 60vh;
+  margin: 4px 0 8px;
+  padding: 10px;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .part dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .part dd {
+    margin-bottom: 8px;
+  }
+}

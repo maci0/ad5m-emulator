@@ -5,29 +5,43 @@
  * djvalic/kiln-os flash_iap.py, and stock Eboard-20231012.hex (@ 0x08010000).
  *
  * NOTE: This is a CLEAN-ROOM GCC drop-in replacement built from the documented
- * wire protocol and N32G455 register manual. The factory 64-KiB SWD dump
- * (original/mcu-rebrew/ad5mpro_eboard_bootloader.bin, sha256 f5bb9056...) was
- * compiled with Keil MDK / ARMCC 5 (9,356 B active at 0x08000000..0x0800248C;
- * 0x08002800..0x0800FFFF is Nationstech NZ3601 FT/CP wafer-test remnant) and
- * confirms this exact protocol (BKP_DAT1 == 0x1234, Ready.\r\n, 'A', 'C', EOT,
- * 1,030-byte SOH + 1024 B + CRC-16-CCITT LE frames).
+ * wire protocol and N32G455 register manual. The wire behaviour was matched to
+ * black-box recordings of the factory bootloader (tests/mcu/iap_probe.py).
  *
- * Protocol summary (docs/board-notes/eboard-iap-bootloader.md):
+ * Protocol summary:
  *   - Flash layout: 0x08000000..0x0800FFFF (64 KiB IAP) | 0x08010000..0x0807FFFF (app)
  *   - Warm-reset bypass: if BKP_DAT1 (0x40006C04) == 0x1234 and app is valid,
  *     clear BKP_DAT1 and jump directly to 0x08010000 (supports FIRMWARE_RESTART).
  *   - USART1 (PA9 TX / PA10 RX) @ 115200 8E1 (8 data bits + even parity = 9-bit WL=1).
- *   - Resident banner: loops emitting "Ready.\r\n" every ~500 ms.
- *   - 'A' (0x41): reply 0x06 (ACK) and jump to 0x08010000 if app header is valid.
- *   - 'C' (0x43): reply 0x06 (ACK) and accept 1,030-byte XMODEM-1K frames:
+ *   - Input is taken in bursts: bytes without a gap, ended by an idle line. A
+ *     command is a burst of 1 byte, a block a burst of 1030 bytes. Any other
+ *     burst is dropped without a reply.
+ *   - Banner state: "Ready.\r\n" every 500 ms.
+ *   - 'A' (0x41) in the banner state: ACK (0x06), then jump to 0x08010000 if the
+ *     app header is valid. If not, ACK repeats and only EOT is accepted.
+ *   - 'C' (0x43) in the banner state: ACK, erase the first 160 KiB of the app
+ *     region, then take blocks without a time limit. 'A' and 'C' are ignored.
  *       [0]=0x01 (SOH) | [1]=seq | [2..3]=valid_len(LE) | [4..1027]=data(1024 B) |
  *       [1028..1029]=CRC-16-CCITT/XMODEM(LE, poly 0x1021, init 0x0000)
- *     Reply 0x06 (ACK) on successful flash write+verify, 0x15 (NAK) on error.
- *   - 0x04 (EOT): reply 0x06 (ACK), lock flash, then wait for 'A' -> 0x06 -> boot.
+ *     seq and valid_len are not checked. Each good block is stored whole at the
+ *     next address, then ACK. After a wrong CRC or a flash error NAK (0x15)
+ *     repeats without pause until a good block or EOT. A block past the end of
+ *     flash is dropped without a reply.
+ *     With IAP_NAK_ONCE defined as 1 NAK is sent once per bad block. The stock
+ *     flasher resends a block for each NAK byte it reads: after one damaged
+ *     byte the repeated NAK keeps its blocks back to back, no burst ends, and
+ *     the download never finishes, with this bootloader and with the factory's.
+ *   - EOT (0x04) in any state: ACK twice (once if it ends a NAK), system reset.
+ *
+ * Where the factory bootloader damages the application or hangs, this one does
+ * not follow: during NAK a short burst does not store a block of zeros, a flash
+ * error is not acknowledged, flash after the first 160 KiB is erased when a
+ * block needs it, and EOT still works after a block past the end of flash.
  *
  * Source: https://github.com/maci0/ad5m-decomp, lab/mcu-rebrew/src/eboard_iap,
  * commit d64a833ab19e1e1b29392ee61293ac9fb812629e. Changed here: WFI while
- * waiting for a byte, and PRIMASK clear at the jump to the application.
+ * waiting for a byte, PRIMASK clear at the jump to the application, and the
+ * wire behaviour of the factory bootloader.
  *
  * License: MIT
  */
@@ -40,6 +54,7 @@
 #define IAP_FLASH_BASE      0x08000000UL
 #define APP_FLASH_BASE      0x08010000UL
 #define APP_FLASH_END       0x08080000UL
+#define APP_ERASE_END       0x08038000UL /* 'C' erases up to here */
 #define FLASH_PAGE_SIZE     0x00000800UL /* 2 KiB per page */
 
 #define SRAM_BASE           0x20000000UL
@@ -57,13 +72,25 @@
 #define PROTO_CMD_BOOT      0x41U /* 'A' */
 #define PROTO_CMD_SYNC      0x43U /* 'C' */
 
-#define FRAME_DATA_SIZE     1024U
-#define FRAME_BODY_SIZE     (1U + 2U + FRAME_DATA_SIZE + 2U) /* 1029 B after SOH */
+#define BLOCK_DATA_SIZE     1024U
+#define BLOCK_HEAD_SIZE     4U
+#define BLOCK_SIZE          (BLOCK_HEAD_SIZE + BLOCK_DATA_SIZE + 2U)
+
+#ifndef IAP_NAK_ONCE
+#define IAP_NAK_ONCE 0
+#endif
+
+#define BANNER_MS           500U
+/* The factory repeats ACK 4.8 times per banner period. */
+#define NO_APP_ACK_MS       100U
+/* An 'A' sent at once after the ACK of EOT is lost, as with the factory. */
+#define EOT_DEAF_MS         20U
 
 /* -------------------------------------------------------------------------
  * Hardware Registers (verified against N32G45x User Manual & n32g45x_regs.h)
  * ------------------------------------------------------------------------- */
 #define SCB_VTOR            (*(volatile uint32_t *)0xE000ED08UL)
+#define SCB_AIRCR           (*(volatile uint32_t *)0xE000ED0CUL)
 #define SCB_ICSR            (*(volatile uint32_t *)0xE000ED04UL)
 #define NVIC_ISER1          (*(volatile uint32_t *)0xE000E104UL)
 #define NVIC_ICER1          (*(volatile uint32_t *)0xE000E184UL)
@@ -93,12 +120,16 @@
 #define FLASH_CTRL          (*(volatile uint32_t *)0x40022010UL)
 #define FLASH_ADD           (*(volatile uint32_t *)0x40022014UL)
 
+#define SCB_AIRCR_SYSRESET  0x05FA0004UL /* VECTKEY | SYSRESETREQ */
 #define SCB_ICSR_PENDSTCLR  (1UL << 25)
 #define NVIC1_USART1        (1UL << 5) /* IRQ 37 */
 
+#define USART_STS_ORE       (1U << 3)
+#define USART_STS_IDLE      (1U << 4)
 #define USART_STS_RXDNE     (1U << 5)
 #define USART_STS_TXC       (1U << 6)
 #define USART_STS_TXDE      (1U << 7)
+#define USART_CTRL1_TXDEIEN (1U << 7)
 
 #define FLASH_STS_BUSY      0x00000001UL
 #define FLASH_STS_ERR_MASK  0x0000005CUL /* PG | PV | WRP | EV */
@@ -112,6 +143,10 @@
 /* HSI = 8 MHz default after reset: 1 ms = 8,000 ticks */
 #define HSI_HZ              8000000UL
 #define TICKS_PER_MS        (HSI_HZ / 1000UL)
+
+/* Code that runs while the flash is busy: a fetch from flash would stall the
+ * core until the end of the erase, and bytes would be lost. */
+#define RAM_CODE            __attribute__((section(".ramfunc"), noinline))
 
 /* Linker symbols */
 extern uint32_t _estack;
@@ -147,7 +182,7 @@ static void Default_Handler(void) {
 }
 
 /* -------------------------------------------------------------------------
- * Timing Helpers (SysTick @ 8 MHz HSI, polled 1 ms counter)
+ * Timing Helpers (SysTick @ 8 MHz HSI, 1 ms)
  * ------------------------------------------------------------------------- */
 static void systick_init(void) {
     SYST_CSR = 0;
@@ -158,19 +193,16 @@ static void systick_init(void) {
     SYST_CSR = 0x07UL; /* ENABLE | TICKINT | CLKSOURCE=HCLK */
 }
 
-static uint32_t g_ms_ticks;
-
-static void systick_poll(void) {
-    if (SYST_CSR & (1UL << 16)) {
-        g_ms_ticks++;
-    }
+/* True once per elapsed millisecond. */
+static int systick_elapsed(void) {
+    return (SYST_CSR & (1UL << 16)) != 0UL;
 }
 
 /* -------------------------------------------------------------------------
- * Sleep until the next byte or SysTick. Call wake_clear() before the test of
- * RXDNE and COUNTFLAG: an event after it stays pending and ends the WFI at
- * once. RXDNE is a level, so the clear cannot remove the request of a byte
- * that is still unread (Armv7-M rule R_CVJS).
+ * Sleep until the next USART1 event or SysTick. Call wake_clear() before the
+ * test of the USART1 flags and COUNTFLAG: an event after it stays pending and
+ * ends the WFI at once. The USART1 request is a level, so the clear cannot
+ * remove the request of a byte that is still unread (Armv7-M rule R_CVJS).
  * ------------------------------------------------------------------------- */
 #ifndef IAP_BEFORE_WFI
 #define IAP_BEFORE_WFI() /* tests/mcu widens the gap before WFI here */
@@ -206,22 +238,50 @@ static void usart1_init(void) {
     USART1_CTRL3 = 0;
     USART1_BRCF = 0x0045U;
     /* UE (13) | WL=9bit (12) | PCEN (10, even parity PSEL=0) | RXDNEIEN (5) |
-     * TXEN (3) | RXEN (2) */
+     * IDLEIEN (4) | TXEN (3) | RXEN (2) */
     USART1_CTRL1 = (uint16_t)((1U << 13) | (1U << 12) | (1U << 10) | (1U << 5) |
-                              (1U << 3) | (1U << 2));
+                              (1U << 4) | (1U << 3) | (1U << 2));
     NVIC_ISER1 = NVIC1_USART1;
+}
+
+static uint8_t g_rx_buf[BLOCK_SIZE];
+static uint32_t g_rx_len; /* bytes so far, BLOCK_SIZE + 1 for a burst to drop */
+static uint32_t g_burst;  /* length of the finished burst in g_rx_buf, or 0 */
+
+/* Call at least once per byte time (95 us). While g_burst is set the buffer is
+ * kept, and a burst that starts in that time is dropped. RXDNE and IDLE are
+ * only seen together after a late call: the byte is then the last of its
+ * burst. */
+RAM_CODE static void rx_poll(void) {
+    uint32_t sts = USART1_STS;
+    if (sts & (USART_STS_RXDNE | USART_STS_IDLE | USART_STS_ORE)) {
+        uint8_t b = (uint8_t)USART1_DAT; /* clears the flags read above */
+        if (sts & USART_STS_RXDNE) {
+            if (g_burst == 0U && g_rx_len < BLOCK_SIZE) {
+                g_rx_buf[g_rx_len++] = b;
+            } else {
+                g_rx_len = BLOCK_SIZE + 1U;
+            }
+        }
+    }
+    if (sts & USART_STS_IDLE) {
+        if (g_burst == 0U) {
+            g_burst = g_rx_len;
+        }
+        g_rx_len = 0;
+    }
 }
 
 static void usart1_tx_byte(uint8_t b) {
     while ((USART1_STS & USART_STS_TXDE) == 0U) {
-        systick_poll();
+        rx_poll();
     }
     USART1_DAT = b;
 }
 
 static void usart1_tx_flush(void) {
     while ((USART1_STS & USART_STS_TXC) == 0U) {
-        systick_poll();
+        rx_poll();
     }
 }
 
@@ -231,28 +291,13 @@ static void usart1_tx_str(const char *s) {
     }
 }
 
-static int usart1_rx_byte_timeout(uint8_t *out, uint32_t timeout_ms) {
-    uint32_t start = g_ms_ticks;
-    for (;;) {
-        wake_clear();
-        if (USART1_STS & USART_STS_RXDNE) {
-            *out = (uint8_t)(USART1_DAT & 0xFFU);
-            return 1;
-        }
-        systick_poll();
-        if ((uint32_t)(g_ms_ticks - start) >= timeout_ms) {
-            return 0;
-        }
-        wake_wait();
-    }
-}
-
 /* -------------------------------------------------------------------------
  * CRC-16-CCITT / XMODEM (poly 0x1021, init 0x0000)
  * ------------------------------------------------------------------------- */
 static uint16_t crc16_ccitt(const uint8_t *data, uint32_t len) {
     uint16_t crc = 0x0000U;
     for (uint32_t i = 0; i < len; i++) {
+        rx_poll();
         crc ^= (uint16_t)((uint16_t)data[i] << 8);
         for (int b = 0; b < 8; b++) {
             if (crc & 0x8000U) {
@@ -277,45 +322,83 @@ static void flash_lock(void) {
     FLASH_CTRL |= FLASH_CTRL_LOCK;
 }
 
-static int flash_wait_ready(uint32_t timeout) {
+RAM_CODE static int flash_wait_ready(void) {
+    uint32_t polls = 0x00040000UL;
     while ((FLASH_STS & FLASH_STS_BUSY) != 0UL) {
-        systick_poll();
-        if (timeout-- == 0UL) {
+        rx_poll();
+        if (polls-- == 0UL) {
             return 0;
         }
     }
     return (FLASH_STS & FLASH_STS_ERR_MASK) == 0UL;
 }
 
-static int flash_erase_page(uint32_t page_addr) {
-    if (page_addr < APP_FLASH_BASE || page_addr >= APP_FLASH_END) {
-        return 0; /* Never erase the 64-KiB IAP slot */
+/* FLASH_CTRL_PER: erase the page at addr. FLASH_CTRL_PG: program word. */
+RAM_CODE static int flash_run(uint32_t op, uint32_t addr, uint32_t word) {
+    if (addr < APP_FLASH_BASE || addr >= APP_FLASH_END || (addr & 3UL) != 0UL) {
+        return 0; /* Never touch the 64-KiB IAP slot */
     }
     FLASH_STS |= FLASH_STS_CLR_MASK;
-    if (!flash_wait_ready(0x000B0000UL)) {
+    if (!flash_wait_ready()) {
         return 0;
     }
-    FLASH_CTRL |= FLASH_CTRL_PER;
-    FLASH_ADD = page_addr;
-    FLASH_CTRL |= FLASH_CTRL_START;
-    int ok = flash_wait_ready(0x000B0000UL);
-    FLASH_CTRL &= ~FLASH_CTRL_PER;
+    FLASH_CTRL |= op;
+    if (op == FLASH_CTRL_PER) {
+        FLASH_ADD = addr;
+        FLASH_CTRL |= FLASH_CTRL_START;
+    } else {
+        *(volatile uint32_t *)addr = word;
+    }
+    int ok = flash_wait_ready();
+    FLASH_CTRL &= ~op;
     return ok;
 }
 
-static int flash_program_word(uint32_t addr, uint32_t word) {
-    if (addr < APP_FLASH_BASE || addr >= APP_FLASH_END || (addr & 3UL) != 0UL) {
-        return 0;
+static int flash_program(uint32_t addr, const uint8_t *data) {
+    for (uint32_t i = 0; i < BLOCK_DATA_SIZE; i += 4U) {
+        uint32_t word = (uint32_t)data[i] | ((uint32_t)data[i + 1U] << 8) |
+                        ((uint32_t)data[i + 2U] << 16) |
+                        ((uint32_t)data[i + 3U] << 24);
+        if (!flash_run(FLASH_CTRL_PG, addr + i, word) ||
+            *(volatile uint32_t *)(addr + i) != word) {
+            return 0;
+        }
     }
-    FLASH_STS |= FLASH_STS_CLR_MASK;
-    if (!flash_wait_ready(0x00002000UL)) {
-        return 0;
+    return 1;
+}
+
+static int flash_is_blank(uint32_t addr) {
+    for (uint32_t i = 0; i < BLOCK_DATA_SIZE; i += 4U) {
+        rx_poll();
+        if (*(volatile uint32_t *)(addr + i) != 0xFFFFFFFFUL) {
+            return 0;
+        }
     }
-    FLASH_CTRL |= FLASH_CTRL_PG;
-    *(volatile uint32_t *)addr = word;
-    int ok = flash_wait_ready(0x00002000UL);
-    FLASH_CTRL &= ~FLASH_CTRL_PG;
-    return ok && (*(volatile uint32_t *)addr == word);
+    return 1;
+}
+
+/* The page is erased first if the block is not blank (after APP_ERASE_END) or
+ * the last try failed. The first block of the page is already acknowledged
+ * when the second one arrives, so it is programmed again from RAM. */
+static int flash_store_block(uint32_t addr, const uint8_t *data) {
+    static uint8_t first[BLOCK_DATA_SIZE];
+    static int failed;
+    uint32_t page = addr & ~(FLASH_PAGE_SIZE - 1UL);
+
+    if (addr == page) {
+        for (uint32_t i = 0; i < BLOCK_DATA_SIZE; i++) {
+            rx_poll();
+            first[i] = data[i];
+        }
+    }
+    int ok = 1;
+    if (failed || !flash_is_blank(addr)) {
+        ok = flash_run(FLASH_CTRL_PER, page, 0) &&
+             (addr == page || flash_program(page, first));
+    }
+    ok = ok && flash_program(addr, data);
+    failed = !ok;
+    return ok;
 }
 
 /* -------------------------------------------------------------------------
@@ -341,6 +424,7 @@ static void jump_to_app(void) {
      * clear. The read makes sure USART1 has dropped its request. */
     __asm__ volatile("cpsid i" ::: "memory");
     SYST_CSR = 0;
+    (void)SYST_CSR; /* clears COUNTFLAG */
     USART1_CTRL1 = 0;
     (void)USART1_CTRL1;
     NVIC_ICER1 = NVIC1_USART1;
@@ -373,135 +457,96 @@ static int check_and_clear_bkp_bypass(void) {
 }
 
 /* -------------------------------------------------------------------------
- * IAP Download State Machine (1030-byte XMODEM-1K frames)
+ * Commands and Blocks
  * ------------------------------------------------------------------------- */
-static uint8_t g_frame_buf[FRAME_BODY_SIZE];
+enum state { STATE_BANNER, STATE_NO_APP, STATE_DOWNLOAD };
 
-static void run_iap_download(void) {
-    uint32_t write_addr = APP_FLASH_BASE;
-    uint32_t erased_up_to = APP_FLASH_BASE;
-    uint32_t frame_count = 0;
-    uint8_t expected_seq = 0;
+static enum state g_state;
+static uint32_t g_ms; /* since the last banner or repeated ACK */
+static uint32_t g_write_addr;
+static int g_nak; /* NAK repeats; TXDE then ends the WFI */
 
+static void set_nak(int on) {
+    g_nak = on;
+    if (on) {
+        USART1_CTRL1 |= USART_CTRL1_TXDEIEN;
+    } else {
+        USART1_CTRL1 &= (uint16_t)~USART_CTRL1_TXDEIEN;
+    }
+}
+
+static void end_session(void) {
+    if (!g_nak) {
+        usart1_tx_byte(PROTO_ACK);
+    }
+    set_nak(0);
+    usart1_tx_byte(PROTO_ACK);
+    usart1_tx_flush();
+    for (uint32_t ms = 0; ms < EOT_DEAF_MS;) {
+        wake_clear();
+        ms += (uint32_t)systick_elapsed();
+        rx_poll();
+        wake_wait();
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    SCB_AIRCR = SCB_AIRCR_SYSRESET;
+    __asm__ volatile("dsb sy" ::: "memory");
     for (;;) {
-        uint8_t cmd = 0;
-        if (!usart1_rx_byte_timeout(&cmd, 10000UL)) {
-            /* 10 s idle timeout: return to "Ready.\r\n" resident loop */
-            return;
-        }
+    }
+}
 
-        if (cmd == PROTO_CMD_SYNC && frame_count == 0U) {
-            usart1_tx_byte(PROTO_ACK);
-            continue;
+static void start_download(void) {
+    usart1_tx_byte(PROTO_ACK);
+    g_state = STATE_DOWNLOAD;
+    g_write_addr = APP_FLASH_BASE;
+    /* A page that fails is erased again when its block arrives. */
+    flash_unlock();
+    for (uint32_t a = APP_FLASH_BASE; a < APP_ERASE_END; a += FLASH_PAGE_SIZE) {
+        if (!flash_run(FLASH_CTRL_PER, a, 0)) {
+            break;
         }
+    }
+    flash_lock();
+}
 
-        if (cmd == PROTO_CMD_BOOT && frame_count == 0U) {
-            if (app_is_valid()) {
-                usart1_tx_byte(PROTO_ACK);
-                usart1_tx_flush();
-                jump_to_app();
-            }
-            continue;
+static void handle_command(uint8_t cmd) {
+    if (cmd == PROTO_EOT) {
+        end_session();
+    }
+    if (g_state != STATE_BANNER) {
+        return;
+    }
+    if (cmd == PROTO_CMD_BOOT) {
+        usart1_tx_byte(PROTO_ACK);
+        if (app_is_valid()) {
+            usart1_tx_flush();
+            jump_to_app();
         }
+        g_state = STATE_NO_APP;
+        g_ms = 0;
+    } else if (cmd == PROTO_CMD_SYNC) {
+        start_download();
+    }
+}
 
-        if (cmd == PROTO_EOT) {
-            flash_lock();
-            usart1_tx_byte(PROTO_ACK);
-            /* Wait for host 'A' (0x41) to boot the newly flashed app */
-            uint8_t post = 0;
-            if (usart1_rx_byte_timeout(&post, 3000UL) && post == PROTO_CMD_BOOT) {
-                if (app_is_valid()) {
-                    usart1_tx_byte(PROTO_ACK);
-                    usart1_tx_flush();
-                    jump_to_app();
-                }
-            }
-            return;
-        }
+static void handle_block(void) {
+    const uint8_t *data = &g_rx_buf[BLOCK_HEAD_SIZE];
+    uint16_t crc = (uint16_t)(data[BLOCK_DATA_SIZE] |
+                              ((uint16_t)data[BLOCK_DATA_SIZE + 1U] << 8));
 
-        if (cmd != PROTO_SOH) {
-            continue;
-        }
-
-        /* Receive remaining 1,029 bytes: seq(1) + len(2) + data(1024) + crc(2) */
-        int rx_ok = 1;
-        for (uint32_t i = 0; i < FRAME_BODY_SIZE; i++) {
-            if (!usart1_rx_byte_timeout(&g_frame_buf[i], 1000UL)) {
-                rx_ok = 0;
-                break;
-            }
-        }
-        if (!rx_ok) {
-            usart1_tx_byte(PROTO_NAK);
-            continue;
-        }
-
-        uint16_t valid_len = (uint16_t)g_frame_buf[1] | ((uint16_t)g_frame_buf[2] << 8);
-        const uint8_t *payload = &g_frame_buf[3];
-        uint16_t rx_crc = (uint16_t)g_frame_buf[3 + FRAME_DATA_SIZE] |
-                          ((uint16_t)g_frame_buf[4 + FRAME_DATA_SIZE] << 8);
-
-        if (valid_len == 0U || valid_len > FRAME_DATA_SIZE ||
-            g_frame_buf[0] != expected_seq ||
-            write_addr + FRAME_DATA_SIZE > APP_FLASH_END) {
-            usart1_tx_byte(PROTO_NAK);
-            continue;
-        }
-
-        if (crc16_ccitt(payload, FRAME_DATA_SIZE) != rx_crc) {
-            usart1_tx_byte(PROTO_NAK);
-            continue;
-        }
-
-        /* Erase any 2-KiB pages needed for this 1-KiB block and program words */
+    if (g_state != STATE_DOWNLOAD || g_rx_buf[0] != PROTO_SOH ||
+        g_write_addr >= APP_FLASH_END) {
+        return;
+    }
+    int ok = crc16_ccitt(data, BLOCK_DATA_SIZE) == crc;
+    if (ok) {
         flash_unlock();
-        int prog_ok = 1;
-        while (erased_up_to < write_addr + FRAME_DATA_SIZE) {
-            if (!flash_erase_page(erased_up_to)) {
-                prog_ok = 0;
-                break;
-            }
-            erased_up_to += FLASH_PAGE_SIZE;
-        }
-        if (prog_ok) {
-            /* Program only valid_len bytes (final word 0xFF-padded):
-             * bytes beyond valid_len are wire padding a conforming host
-             * fills with 0xFF, but must not be trusted/programmed. */
-            for (uint32_t off = 0; off < valid_len; off += 4U) {
-                uint32_t word = 0xFFFFFFFFUL;
-                if (off < valid_len) {
-                    word = (word & 0xFFFFFF00UL) | (uint32_t)payload[off];
-                }
-                if (off + 1U < valid_len) {
-                    word = (word & 0xFFFF00FFUL) | ((uint32_t)payload[off + 1U] << 8);
-                }
-                if (off + 2U < valid_len) {
-                    word = (word & 0xFF00FFFFUL) | ((uint32_t)payload[off + 2U] << 16);
-                }
-                if (off + 3U < valid_len) {
-                    word = (word & 0x00FFFFFFUL) | ((uint32_t)payload[off + 3U] << 24);
-                }
-                if (!flash_program_word(write_addr + off, word)) {
-                    prog_ok = 0;
-                    /* Retry must re-erase this frame's pages: partially
-                     * programmed words cannot be restored by re-programming
-                     * (flash bits only go 1->0), so a plain retry would AND
-                     * the retry onto the partial data and ACK corrupt bytes. */
-                    erased_up_to = write_addr;
-                    break;
-                }
-            }
-        }
+        ok = flash_store_block(g_write_addr, data);
         flash_lock();
-
-        if (!prog_ok) {
-            usart1_tx_byte(PROTO_NAK);
-            continue;
-        }
-
-        write_addr += FRAME_DATA_SIZE;
-        frame_count++;
-        expected_seq = (uint8_t)(expected_seq + 1U);
+    }
+    set_nak(!ok);
+    if (ok) {
+        g_write_addr += BLOCK_DATA_SIZE;
         usart1_tx_byte(PROTO_ACK);
     }
 }
@@ -530,26 +575,37 @@ void Reset_Handler(void) {
     systick_init();
     usart1_init();
 
-    /* Resident loop: emit "Ready.\r\n" every 500 ms until 'A' or 'C' arrives */
+    g_ms = BANNER_MS;
     for (;;) {
-        usart1_tx_str("Ready.\r\n");
-        uint32_t start = g_ms_ticks;
-        while ((uint32_t)(g_ms_ticks - start) < 500UL) {
-            wake_clear();
-            if (USART1_STS & USART_STS_RXDNE) {
-                uint8_t ch = (uint8_t)(USART1_DAT & 0xFFU);
-                if (ch == PROTO_CMD_BOOT && app_is_valid()) {
-                    usart1_tx_byte(PROTO_ACK);
-                    usart1_tx_flush();
-                    jump_to_app();
-                } else if (ch == PROTO_CMD_SYNC) {
-                    usart1_tx_byte(PROTO_ACK);
-                    run_iap_download();
-                    break;
-                }
+        wake_clear();
+        g_ms += (uint32_t)systick_elapsed();
+        if (g_state == STATE_BANNER && g_ms >= BANNER_MS) {
+            g_ms = 0;
+            usart1_tx_str("Ready.\r\n");
+        } else if (g_state == STATE_NO_APP && g_ms >= NO_APP_ACK_MS) {
+            g_ms = 0;
+            usart1_tx_byte(PROTO_ACK);
+        } else if (g_nak && (USART1_STS & USART_STS_TXDE)) {
+            USART1_DAT = PROTO_NAK;
+            if (IAP_NAK_ONCE) {
+                set_nak(0);
             }
-            systick_poll();
+        }
+        rx_poll();
+        uint32_t len = g_burst;
+        if (len == 0U) {
             wake_wait();
+            continue;
+        }
+        if (len == 1U) {
+            /* Free the buffer first: a block may arrive during the erase. */
+            g_burst = 0;
+            handle_command(g_rx_buf[0]);
+        } else {
+            if (len == BLOCK_SIZE) {
+                handle_block();
+            }
+            g_burst = 0;
         }
     }
 }

@@ -81,20 +81,21 @@ static void tpadc_update(T113TpadcState *s)
 }
 
 /*
- * Inverse of the stock calibration, /opt/tslib-1.12/etc/pointercal:
- *   x = (A * X + B * Y + C) / S,  y = (D * X + E * Y + F) / S
- * with X, Y the ADC values.
+ * A nominal panel: ADC 270 (left) to 3690 (right) and 3410 (top) to 630
+ * (bottom), without skew. Inverse of what tslib computes with
+ * tools/rootfs/overlay/opt/tslib-1.12/etc/pointercal:
+ *   x = (A * X + C) / S,  y = (E * Y + F) / S
+ * with X, Y the ADC values. A disk image with the calibration of a real
+ * printer reads touches some pixels off.
  */
 static void tpadc_raw(uint32_t x, uint32_t y, uint32_t *raw_x,
                       uint32_t *raw_y)
 {
-    const double A = 15347, B = 402, C = -4994272;
-    const double D = -530, E = -11303, F = 39565804, S = 65536;
-    const double det = A * E - B * D;
-    double u = S * x - C, v = S * y - F;
+    const double A = 15311, C = -4133942;
+    const double E = -11292, F = 38505700, S = 65536;
 
-    *raw_x = MIN(MAX((E * u - B * v) / det + 0.5, 0), 4095);
-    *raw_y = MIN(MAX((A * v - D * u) / det + 0.5, 0), 4095);
+    *raw_x = MIN(MAX((S * x - C) / A + 0.5, 0), 4095);
+    *raw_y = MIN(MAX((S * y - F) / E + 0.5, 0), 4095);
 }
 
 static void tpadc_sample(void *opaque)

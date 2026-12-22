@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { DIMS, KY } from './dims';
 import { HeadLines } from './headlines';
 import type { Surface } from './materials';
+import { plain } from './plain';
 
 const B = DIMS.belt;
 const R = B.r;
@@ -105,6 +106,7 @@ export function beltMaterial(base: Surface, offset: { value: number }): Surface 
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     prev.call(m, sh, r);
+    if (plain.on) return;
     sh.uniforms['uBeltOffset'] = offset;
     sh.vertexShader = `attribute vec3 belt; ${BELT_PARS}\n${sh.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBelt = belt;');
     sh.fragmentShader = `${BELT_PARS} uniform float uBeltOffset;\n${sh.fragmentShader}`.replace(
@@ -122,7 +124,7 @@ export function beltMaterial(base: Surface, offset: { value: number }): Surface 
     );
   };
   const key = m.customProgramCacheKey.bind(m);
-  m.customProgramCacheKey = () => `${key()}|belt`;
+  m.customProgramCacheKey = () => (plain.on ? key() : `${key()}|belt`);
   return m;
 }
 

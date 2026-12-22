@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { describe, expect, test } from 'bun:test';
+import type { BedMesh } from './bed-mesh.ts';
 import { compareMotion, type Deposit, type MotionReport } from './compare-motion.ts';
 import { expectedMotion, type MachineLimits, mzv, parseConfig, parseMotion, planSpeeds } from './motion-model.ts';
 
@@ -51,6 +52,15 @@ describe('motion model', () => {
   test('a jump of the filament flow limits the corner', () => {
     // 1 mm/s of filament over a flow of 0.04 mm per mm
     expect(speeds('M83\nG1 X50 F6000\nG1 X100 E2')[1]![0]).toBe(25);
+  });
+
+  test('a move cut into pieces takes the same time as the whole', () => {
+    const time = (xs: number[]) => {
+      const p = planSpeeds(parseMotion(['G1 X0 Y0 Z0 F9000', 'G1 X9', ...xs.map((x) => `G1 X${x}`), 'G1 Y30'].join('\n'), { ...limits, maxAccel: 2000, maxAccelToDecel: 1000 }));
+      return p.at(-1)!.t;
+    };
+    expect(time([17, 25, 33, 41, 43])).toBeCloseTo(time([43]), 6);
+    expect(time([11, 12, 13, 14, 15])).toBeCloseTo(time([15]), 6);
   });
 
   test('Z limits, and a stop where the G-code waits', () => {
@@ -136,6 +146,27 @@ describe('compareMotion', () => {
     expect(check(late(0.0015)).pass).toBe(true);
     expect(check(late(0.003)).failures.join()).toContain('filament');
     expect(check(good.map((d) => ({ ...d, e: d.e * 0.995 }))).failures.join()).toContain('filament');
+  });
+
+  describe('with a mesh and an offset', () => {
+    const slope = (centre: number, fade: BedMesh['fade'] = null): BedMesh => ({
+      min: [-30, -30], max: [30, 30], rows: [[-0.1, 0, 0.1], [-0.1, centre, 0.1], [-0.1, 0, 0.1]], checkMm: 8, splitMm: 0.025, fade,
+    });
+    const set = { ...limits, zOffset: 0.05, mesh: slope(0) };
+    const printed = print(set);
+    const height = (l: MachineLimits) => compareMotion(gcode, l, printed, tol).failures.join();
+
+    test('the right mesh and offset pass', () => {
+      expect(Math.max(...printed.map((d) => d.z)) - Math.min(...printed.map((d) => d.z))).toBeGreaterThan(0.1);
+      expect(height(set)).toBe('');
+    });
+
+    test('a mesh ignored, one wrong point, an offset 0.03 mm off and a fade ignored fail', () => {
+      expect(height({ ...set, mesh: null })).toContain('height');
+      expect(height({ ...set, mesh: slope(0.1) })).toContain('height');
+      expect(height({ ...set, zOffset: 0.08 })).toContain('height');
+      expect(height({ ...set, mesh: slope(0, { start: 0.1, end: 0.3, target: 0 }) })).toContain('height');
+    });
   });
 
   describe('the ends of the print', () => {

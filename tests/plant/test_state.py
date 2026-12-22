@@ -20,9 +20,9 @@ KEYS = ("vtime_ns", "pos_x", "pos_y", "pos_z", "temp_hotend", "temp_bed",
 def start(tmp: str, name: str, *extra: str):
     p = subprocess.Popen([
         str(ROOT / "build/native/qemu-system-arm"), "-M",
-        f"ad5m-boards,twin={tmp}/{name},"
-        f"eboard-app={IMG}/Eboard-20231012.hex,"
-        f"eboard-boot={IMG}/ad5mpro_eboard_bootloader.bin",
+        (f"ad5m-boards,twin={tmp}/{name},"
+         f"eboard-app={IMG}/Eboard-20231012.hex,"
+         f"eboard-boot={IMG}/ad5mpro_eboard_bootloader.bin"),
         "-kernel", str(IMG / "Mainboard-20230831.bin"), "-display", "none",
         "-monitor", "none", "-serial", "null", "-serial", "null",
         "-icount", "shift=3,sleep=on",

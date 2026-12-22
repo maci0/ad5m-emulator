@@ -5,6 +5,8 @@
 // the MZV shaper. It shares no code with Klipper.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { type BedMesh, readConfig, splitMove } from './bed-mesh.ts';
+
 export interface MachineLimits {
   maxVelocity: number;
   maxAccel: number;
@@ -21,21 +23,14 @@ export interface MachineLimits {
   /** MZV frequency per axis in Hz; 0 leaves the axis unshaped. */
   shaperHz: [x: number, y: number];
   dampingRatio: [x: number, y: number];
+  /** SET_GCODE_OFFSET Z= and the mesh, as set before the print. */
+  zOffset: number;
+  mesh: BedMesh | null;
 }
 
 /** Settings from Klipper config files; a later text overrides an earlier one. */
 export function parseConfig(texts: readonly string[]): MachineLimits {
-  const v = new Map<string, string>();
-  for (const text of texts) {
-    let section = '';
-    for (const raw of text.split(/\r?\n/)) {
-      const line = raw.replace(/[#;].*$/, '').trimEnd();
-      const head = /^\[(.+)\]$/.exec(line);
-      const pair = /^(\w+)\s*[:=]\s*(.*)$/.exec(line);
-      if (head) section = head[1]!;
-      else if (pair) v.set(`${section}.${pair[1]!}`, pair[2]!.trim());
-    }
-  }
+  const v = readConfig(texts);
   const num = (key: string, fallback?: number) => {
     const text = v.get(key);
     const n = text === undefined ? fallback : Number(text);
@@ -67,6 +62,8 @@ export function parseConfig(texts: readonly string[]): MachineLimits {
     smoothTime: num('extruder.pressure_advance_smooth_time', 0.04),
     shaperHz: [axis('x'), axis('y')],
     dampingRatio: [num('input_shaper.damping_ratio_x', 0.1), num('input_shaper.damping_ratio_y', 0.1)],
+    zOffset: 0,
+    mesh: null,
   };
 }
 
@@ -122,11 +119,37 @@ function cornerSpeed2(a: Move, b: Move, extruderCorner: number): number {
 
 export function parseMotion(gcode: string, limits: MachineLimits): Move[] {
   const moves: Move[] = [];
+  // Where the G-code is, and where the nozzle is with the offset and the mesh.
   const at: Vec = [0, 0, 0];
-  let [e, feed, relative, relativeE] = [0, limits.maxVelocity, false, false];
+  let nozzle: Vec = [0, 0, 0];
+  let [e, relative, relativeE] = [0, false, false];
   let { maxVelocity, maxAccel, maxAccelToDecel, squareCornerVelocity, pressureAdvance } = limits;
   let stop = true;
   let known = false;
+  let feed = limits.maxVelocity;
+  const add = (from: Vec, to: Vec, de: number, line: number) => {
+    const way = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+    const length = way > 1e-9 ? way : Math.abs(de);
+    if (length < 1e-9) return;
+    let v = Math.min(feed, maxVelocity);
+    let accel = maxAccel;
+    if (way < 1e-9) [v, accel] = [Math.min(feed, limits.extrudeOnly[0]), limits.extrudeOnly[1]];
+    const dz = Math.abs(to[2] - from[2]);
+    if (way > 1e-9 && dz > 0) {
+      v = Math.min(v, (limits.maxZVelocity * way) / dz);
+      accel = Math.min(accel, (limits.maxZAccel * way) / dz);
+    }
+    const m: Move = {
+      from, to, e: de, length, accel, cruise2: v * v, smooth2: 2 * length * Math.min(accel, maxAccelToDecel),
+      corner2: 0, advance: pressureAdvance, stop,
+      // A square corner at full acceleration gets the configured speed.
+      corner: (squareCornerVelocity ** 2 * (Math.SQRT2 - 1)) / maxAccel, line,
+    };
+    const last = moves.at(-1);
+    if (last && !stop) m.corner2 = cornerSpeed2(last, m, limits.extruderCornerVelocity);
+    moves.push(m);
+    stop = false;
+  };
   gcode.split(/\r?\n/).forEach((raw, i) => {
     const [cmd = '', ...words] = raw.replace(/;.*$/, '').trim().toUpperCase().split(/\s+/);
     const arg = (k: string) => {
@@ -172,26 +195,16 @@ export function parseMotion(gcode: string, limits: MachineLimits): Move[] {
         known = complete;
         return;
       }
-      let v = Math.min(feed, maxVelocity);
-      let accel = maxAccel;
-      if (way < 1e-9) [v, accel] = [Math.min(feed, limits.extrudeOnly[0]), limits.extrudeOnly[1]];
-      const dz = Math.abs(to[2] - at[2]);
-      if (way > 1e-9 && dz > 0) {
-        v = Math.min(v, (limits.maxZVelocity * way) / dz);
-        accel = Math.min(accel, (limits.maxZAccel * way) / dz);
-      }
-      // The first move only leads to a known place.
-      if (known || way < 1e-9) {
-        const m: Move = {
-          from: [...at], to, e: de, length, accel, cruise2: v * v, smooth2: 2 * length * Math.min(accel, maxAccelToDecel),
-          corner2: 0, advance: pressureAdvance, stop,
-          // A square corner at full acceleration gets the configured speed.
-          corner: (squareCornerVelocity ** 2 * (Math.SQRT2 - 1)) / maxAccel, line: i + 1,
-        };
-        const last = moves.at(-1);
-        if (last && !stop) m.corner2 = cornerSpeed2(last, m, limits.extruderCornerVelocity);
-        moves.push(m);
-        stop = false;
+      const parts = !limits.mesh ? [{ f: 1, dz: 0 }]
+        : splitMove(limits.mesh, [at[0], at[1], at[2] + limits.zOffset], [to[0], to[1], to[2] + limits.zOffset]);
+      let done = 0;
+      for (const { f, dz } of parts) {
+        // Exact at the end: a rounding error would turn a retraction into a move.
+        const on = (a: 0 | 1 | 2) => (f === 1 ? to[a] : at[a] + (to[a] - at[a]) * f);
+        const next: Vec = [on(0), on(1), on(2) + limits.zOffset + dz];
+        // The first move only leads to a known place.
+        if (known || way < 1e-9) add(nozzle, next, de * (f - done), i + 1);
+        [nozzle, done] = [next, f];
       }
       known = complete;
       at.splice(0, 3, ...to);
@@ -225,11 +238,14 @@ export function planSpeeds(moves: readonly Move[]): Timed[] {
   };
   const smooth = limit((m) => m.smooth2);
   const peak = moves.map((m, i) => Math.min(m.cruise2, (smooth[i]! + smooth[i + 1]! + m.smooth2) / 2));
-  // A move that gains speed over its whole length has no top of its own; the
-  // next move that has one limits it.
+  // A move that gains or loses speed over its whole length has no top of its
+  // own; the next, or the last, move that has one limits it.
   const cap = [...peak];
   for (let i = n - 2; i >= 0; i--) {
     if (smooth[i]! + moves[i]!.smooth2 <= smooth[i + 1]! + 1e-9) cap[i] = Math.max(peak[i]!, cap[i + 1]!);
+  }
+  for (let i = 1; i < n; i++) {
+    if (smooth[i + 1]! + moves[i]!.smooth2 <= smooth[i]! + 1e-9) cap[i] = Math.max(peak[i]!, cap[i - 1]!);
   }
   const gain = (m: Move) => 2 * m.accel * m.length;
   const v2 = moves.map((m, i) => Math.min(m.corner2, cap[i]!, i ? cap[i - 1]! : 0));

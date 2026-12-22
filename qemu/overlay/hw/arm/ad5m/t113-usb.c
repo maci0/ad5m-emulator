@@ -25,6 +25,7 @@
 #define HOST_PHY        0x800
 #define HOST_SIZE       0x1000
 
+#define TYPE_T113_EHCI "t113-ehci"
 #define TYPE_T113_USB "t113-usb"
 OBJECT_DECLARE_SIMPLE_TYPE(T113UsbState, T113_USB)
 
@@ -119,7 +120,7 @@ static void usb_init(Object *obj)
     object_initialize_child(obj, "otg", &s->otg, TYPE_T113_REGS);
     for (i = 0; i < USB_HOSTS; i++) {
         object_initialize_child(obj, "ehci[*]", &s->ehci[i],
-                                TYPE_AW_H3_EHCI);
+                                TYPE_T113_EHCI);
         object_initialize_child(obj, "ohci[*]", &s->ohci[i],
                                 TYPE_SYSBUS_OHCI);
         object_initialize_child(obj, "phy[*]", &s->phy[i], TYPE_T113_REGS);
@@ -140,7 +141,22 @@ static void usb_class_init(ObjectClass *oc, const void *data)
     device_class_set_props(dc, usb_properties);
 }
 
+static void t113_ehci_class_init(ObjectClass *oc, const void *data)
+{
+    SysBusEHCIClass *sec = SYS_BUS_EHCI_CLASS(oc);
+
+    sec->capsbase = 0x0;
+    sec->opregbase = 0x10;
+    /* "hub 3-0:1.0: 1 port detected" in the boot log of a printer. */
+    sec->portnr = 1;
+}
+
 static const TypeInfo t113_usb_types[] = {
+    {
+        .name = TYPE_T113_EHCI,
+        .parent = TYPE_SYS_BUS_EHCI,
+        .class_init = t113_ehci_class_init,
+    },
     {
         .name = TYPE_T113_USB,
         .parent = TYPE_SYS_BUS_DEVICE,

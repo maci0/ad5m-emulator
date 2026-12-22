@@ -1,5 +1,82 @@
 # Trace chunks (docs/trace-format.md) whose screen records may show stock start
-# screens. One row per chunk-NNNN.bin.gz that holds screen records, added after a
-# person has looked at the recording. Everything else in the chunk is checked as
-# in any other file. A changed chunk needs a new row.
+# screens. One row per chunk-NNNN.bin.gz that holds screen records, added after the
+# recording was looked at and searched for private data; docs/provenance.md says
+# how and with what result. decided_by names who allowed stock screens in the
+# recording, and decision_date when. Everything else in the chunk is checked as in
+# any other file. A changed chunk needs a new row.
 sha256	name	decision_date	decided_by	reason
+c3b806d958ef653035ca4fe2683d018b4444aed4ec2246ab63f4b0a1c9e41a5d	chunk-0000.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+ce17cab9380c2c87757d0ab469da4dea7bc41d078334fdc87b7371314b146ec2	chunk-0002.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+5b570dfdca6f1dd9dbacd5e48dfd99608da4ad4aa6fb43e70aa5a337ffc9967c	chunk-0003.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+2db9e45444011243c890b8ca313f7aade0256fd7bb3d22042daf71a7a688468c	chunk-0004.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+acf33df93213ea5e5575df7931727827be31e9d5e5c3cda536c40aa2c06c4317	chunk-0005.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+0a10f1cb18f99705732a1d1fd7d9583dbbeeffb1a1427d28ffc0885dfe3cfd2e	chunk-0006.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+d7bc199723572c5c61b6550969cecdce90bc9b6becebdbb607c81b1b89aaa863	chunk-0009.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+0b259135a72942b9b2f614f0efdc7f679b8c6068f1889e2d22a5152957337502	chunk-0010.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+66b0c4583fc5d690278f733b3f12defe7766d8bc01515c75cd006e5f38538c09	chunk-0011.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+f40381b98249c3c420e26ca726aa507abf294c7bb54fdf0e35993bd9edc2e71a	chunk-0012.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+f8d6aefe4d017dd0e874fef713253e18f42e9ae566a9c30012f6ed3177d4c0a4	chunk-0013.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+a320ae509dbda9a261ec853c1f6c1e46f49f6c088aea9ecd559ecbd85b27deeb	chunk-0014.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+ae6aeef2b8c6a82704ac4b7d9995e56412eae7c86683ab59c58a17c2c76442da	chunk-0015.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+bdf119f652e60870de73053adb57316d98707b5c31ea377a821c45228d4b8bc3	chunk-0016.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+9819c83729be85cf2b0c9b89b40060e983ec537bd27a0a05a1355b0a3b3802b9	chunk-0017.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+0faa98a7c14f3c72ece9d8d9f9f2bbd40dcc3d3907d7a4c6d95280e29bafc170	chunk-0018.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+10fc8b4fa7aac0e288303e9de3ce302fad246e1e38895380ac3e8288bcd0af9f	chunk-0019.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+5c01b25e0fd4b8e51b76c5adfb47453ad4c5d6aeb967dc3ed215aefa0b10136b	chunk-0020.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+1c12ac5020fc16dbf7d29e8c027dceeaaed717879c2a8c6298d9c7451450d3e7	chunk-0021.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+785b39f227b9ea2177215b67909a8cfc4c5701d7b35167a73686f62702e3deb5	chunk-0022.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+6b6fdfc6047d825ade6bef41334f6c2058bd28565dd9982a41d83c2f2cfc177f	chunk-0023.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+be4b373eaff976d7128e2705fd5a25bc36238e3e45d75d9921b0b3f44cb14208	chunk-0024.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+dbfd38ad97400949f9a136aaddc546d0b77591575d03a02d6376d3d84a45830d	chunk-0025.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+1bb832c6b84fabd4df08b7b13f9c73832feb674da8af8a0a3b0e53b6e540678b	chunk-0026.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+381bdc5a8a5a8546d2cc43fb8ae1d89a6b874f130d0ff81031d10c685fdddf00	chunk-0027.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+e9b0a0fdc594b39191810488637a933607180ec1203c1aabc2e07ff5f2aa27d8	chunk-0028.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+05b663ac1f2ef756d1641e0c0a2bfb9003e37548375505eaffdd40b751fe16cc	chunk-0029.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+9a0e62a2767f0a050e88c3e509f76a0a55944e19d41d5eb811cfe655dd13f8e7	chunk-0030.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+4d02df09bf1f0b3b746c467da35b6e688bb565948ae7c8edbcf07289fcd95221	chunk-0031.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+cf9ad71a5a5cb1a5c45956ac44fda7b70e5bb6b9a93e8214b1c5c4588eb77fd7	chunk-0032.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+795ce2165615825519799c721d7ab830c38486f2a227683bf77d0713bcddac50	chunk-0033.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+6a3c4c7412d6f0054dde29afb662ffdd438f6723fbcf92fae5d0145a7899815b	chunk-0034.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+7041ee0e50c14aa47893fbe7b6913125428a9600bc65445482ca226a02fd427c	chunk-0035.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+0dde7a298317c60cacffdc6611a308731db9a4f28034c2a0bc66b07224270ef6	chunk-0036.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+e7d41489db535ffea09cadac5b68448eb3bdf52926023adfea3fb486c1382e44	chunk-0037.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+67ac62acb20141b0571b84ea00ac8f7271d4f8dae4b43b8ac891a073a020ba0d	chunk-0038.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+0ec0715ae74ded5c8b1a4bfd82fa4a65f9bcdb432d0fd96067c1558dfa9c1e8d	chunk-0039.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+50572ea3ebd9842fd6b1209b6332da918f6556e1acadd0cdb199490c21db89af	chunk-0040.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+43d7a36216ac2780e552c7fa66349300912faab7363a6d836cd29889c7601a66	chunk-0041.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+22810bb2d08e092d46587f9f1bf0b3af9a3889528aa02c255a812c8545d00553	chunk-0042.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+e53a0aee260f541723ad3ee77279fcec48dd8e42d333432262fc56dd0f4f7a65	chunk-0043.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+855d9485b480cdd44daf31c077b51ad55ecab76ab1a8d62771d5cc52ac6a3139	chunk-0044.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+cc1b1c3a717c64669cd27dbefa9b194cefeb9984603d29ed876b59f6220d31cc	chunk-0045.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+c43e25275c004b378eb2a81dd370300f99ccaa7f25c94d56d8a04e7577c351c5	chunk-0046.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+d7949173fe2a1a9e771c672d74debedd4160566bf9abcde3a9c67b5bf2daeffc	chunk-0047.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+b8f4d3974d8f3841c49a73c392e3cf3c1597065321d1b3d807ab653cfbadf1b6	chunk-0048.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+ca9c13aa71ffd1165391022617ac62774f827acdbb6c7bed154c4aa20cf33570	chunk-0049.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+08ffb513ceface346580386d4bd4bf87b2e584d597e8381ae9ff63564e38cfe8	chunk-0050.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+5cbea13cecac3712facdaadbd959f66f1a8a7f9323808029ae97d4a4ac00842e	chunk-0051.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+afb9d43ec937de5fce83d374cb5285250f7c7eb870b989e0aac89d4f7a47c047	chunk-0052.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+b2bef0f6445e2bab92e39b4a03d265e38b645f0db81a970db71ac4c8bcf6c3f0	chunk-0053.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+111a9bdae460d33018f5d6f35cea201349e31f98f8fa126a30ed475db10155b9	chunk-0054.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+82b3c3d5e81183c5b2ac3a5cff97a3e5ad0df80cb00869ec7d09cf8ad74a3f6d	chunk-0055.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+6d4d26bb595381b3016c1831caca12467e6ffd9a16c701e77aa814f15859b680	chunk-0056.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+b1c4c5fff0ee36ba27a89aff7ff5fb683ebc561f1c382e6be1dddeef4ede777e	chunk-0057.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+6c7048e4129b8860724e3cff38282fa06ee5d2babac718d4e80e09ba28f51438	chunk-0058.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+29faffc41b1bd246fe7171a1f3f1613a59465026e2f6c95ed4118cd49cc259fc	chunk-0059.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+b83eda48755105c93b665acee467f3b5b217185f7dd118b09d0a12864d56660b	chunk-0060.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+0b75127b1e20ac417bf5f43dde354c6224b67576e92fe6453622f041be400b26	chunk-0061.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+bfda4a655955a4657e6197174b45dd1b416faf7db81030422c15b4e141875b4a	chunk-0062.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+00e12809cc2dbf943f396ef9501fd3b5a3567f7be3ac5656dc2b68d61aa2db30	chunk-0063.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+12b584441ae24af9aae922391a76c821bfc7141cf61b060b03df3cd9b563ec3b	chunk-0064.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+a98dcae82bb7fce76959e3ef7bad44890fc8b86f515e0725f9f29e3b4584ac8e	chunk-0065.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+e743fe5273edc45924cf4b9d561cd74b14462c8d4d8ba0b66f8193dca682b757	chunk-0066.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+561012150cc0fdc10d75621ce3af347a2ba5f5e116be17f4433c89b73d559235	chunk-0067.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+43d87683b502e52fa76999aebb96005f3fe08d74826445b74c78efc27e6ff43a	chunk-0068.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+0fee2f7a94b8be55e286f0cc7c830778452553e7864018d623bf0876d3b99e10	chunk-0069.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+51f8d0d0a2a7b6ef235db2fc509d940dedaa2c11abf6799c897c85a8f8f614cf	chunk-0070.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+b249877668c94c266dacba7d74db4eae8105a62a92f48a1ab1175a1f9c70cba7	chunk-0071.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+adcf09946c70732a53101467858c220a8eef8cb47e3a1917737e81c655bb850e	chunk-0072.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+f4eac02781a8d824762a8de9178d18dfe9f3fc91809ee2d954a84749f61199fe	chunk-0073.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+f1e666b65a1a9d83e86b75e5b65bdd38c2895d6d0113362381cae00d97cd98b9	chunk-0074.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+6390f376d6a1a9f68aa7eef365a1140905d62d4c72e43ab0bd651e688ff3c06e	chunk-0075.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+f9a5dbb028d9b3853814d72873206fc38feadf77a3f5197b5f5cfdee1be942c3	chunk-0076.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23
+3beddcad86ad3889b0666df1780f3a8564819e658e9f75390c9953d95856b2c5	chunk-0077.bin.gz	2026-12-22	Marcel W. Wysocki	stock screens allowed in the opening recording; checked 2026-12-23

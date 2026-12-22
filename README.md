@@ -4,7 +4,7 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
 
 **Status: in development.** Of the gates in [docs/PLAN.md](docs/PLAN.md#gates), G1 to G5 and G9 have passed in the native build: a complete image starts from power on through `boot0`, OP-TEE and U-Boot ([docs/bootchain.md](docs/bootchain.md)), the stock UI shows and reacts to touch, and a print started on the stock UI finishes, with the plastic where a correct machine would put it ([docs/path-comparison.md](docs/path-comparison.md)). The browser build is still open.
 
-Preview with simulated data: <https://maci0.github.io/ad5m-emulator/>. The official firmware is not running in it yet.
+The page <https://maci0.github.io/ad5m-emulator/> opens with a recording: the official firmware in the native build, from power on to a finished print. It does not run live in the page yet.
 
 ```sh
 scripts/build-native.sh   # build/native/qemu-system-arm

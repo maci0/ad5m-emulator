@@ -47,6 +47,7 @@
 #if __has_include("hw/ad5m/plant.h")
 #include "hw/ad5m/plant.h"
 #include "hw/ad5m/twin.h"
+#include "usb-stick.h"
 #define HAVE_PLANT 1
 #else
 #define HAVE_PLANT 0
@@ -159,6 +160,24 @@ static void ad5m_modify_dtb(const struct arm_boot_info *info, void *fdt)
     }
 }
 
+#if HAVE_PLANT
+/*
+ * PG13 (GPIO 205) is NRST and PG14 (GPIO 206) BOOT0 of the mainboard MCU:
+ * chip_hardware_reset() and chip_enter_isp_status() in the stock flasher
+ * NationsCommand.
+ */
+static void ad5m_wire_mainboard_isp(Ad5mMachineState *m)
+{
+    DeviceState *mcu = DEVICE(object_resolve_path_component(OBJECT(m),
+                                                            "mainboard"));
+
+    qdev_connect_gpio_out_named(m->soc->pio, "pin-out", T113_PIN('G', 13),
+                                qdev_get_gpio_in_named(mcu, "nrst", 0));
+    qdev_connect_gpio_out_named(m->soc->pio, "pin-out", T113_PIN('G', 14),
+                                qdev_get_gpio_in_named(mcu, "boot0", 0));
+}
+#endif
+
 static void ad5m_init(MachineState *machine)
 {
     Ad5mMachineState *m = AD5M_MACHINE(machine);
@@ -223,6 +242,15 @@ static void ad5m_init(MachineState *machine)
     if (m->soc->secure) {
         t113_secure_boot_create(m->soc, blk_by_legacy_dinfo(emmc));
     }
+#if HAVE_PLANT
+    /* The front port is on USB1. */
+    ad5m_usb_stick_create(OBJECT(machine),
+                          DEVICE(object_resolve_path_component(
+                              object_resolve_path_component(OBJECT(m->soc),
+                                                            "usb"),
+                              "ehci[1]")),
+                          &error_fatal);
+#endif
 
     if (!machine->kernel_cmdline || !*machine->kernel_cmdline) {
         g_free(machine->kernel_cmdline);
@@ -240,6 +268,7 @@ static void ad5m_init(MachineState *machine)
         object_register_sugar_prop("n32g455-soc", "idle-skip",
                                    m->idle_skip ? "on" : "off", false);
         ad5m_boards_create(OBJECT(machine), &boards, &error_fatal);
+        ad5m_wire_mainboard_isp(m);
     }
 #endif
 }

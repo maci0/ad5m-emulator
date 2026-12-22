@@ -1,0 +1,31 @@
+{
+  "cameraInfo": {
+    "cameraStatus": false
+  },
+  "flashcloud": {
+    "flashCloudAccount": "",
+    "flashCloudRegCode": "",
+    "flashCloudStatus": false
+  },
+  "general": {
+    "firstBuild": false,
+    "guide": false,
+    "lanCode": "00000000",
+    "printerLanguage": "english",
+    "printerName": "AD5M Twin",
+    "printerSerialNumber": "AD5MTWIN0001"
+  },
+  "network": {
+    "wifiHotspotStatus": false,
+    "wifiStationStatus": false
+  },
+  "polarcloud": {
+    "polarCloudAccount": "",
+    "polarCloudPINCode": "",
+    "polarCloudSerialNo": "",
+    "polarCloudStatus": false
+  },
+  "webConsole": {
+    "isFirstLogin": true
+  }
+}

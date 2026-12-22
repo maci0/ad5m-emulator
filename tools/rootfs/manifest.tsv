@@ -1,0 +1,934 @@
+path	component	version	licence	source
+dev/console	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+dev/null	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+init	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+etc/fstab	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+etc/adb_conf.sh	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+etc/rtl_hostapd_2G.conf	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+opt/config/Adventurer5M.json	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+etc/init.d/S05devdirs	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+opt/klipper/start.sh	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+opt/klipper/usb_map.sh	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+opt/tslib-1.12/etc/*	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+opt/mjpg-streamer/www/*	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+opt/klipper/*	klipper	0.11.0	GPL-3.0-or-later	https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz
+opt/qt-4.8.6/lib/fonts/*	wqy-microhei	0.2.0-beta	Apache-2.0 OR GPL-3.0-only WITH Font-exception-2.0	https://downloads.sourceforge.net/project/wqy/wqy-microhei/0.2.0-beta/wqy-microhei-0.2.0-beta.tar.gz
+opt/qt-4.8.6/*	qt	4.8.6	LGPL-2.1-only	https://download.qt.io/archive/qt/4.8/4.8.6/qt-everywhere-opensource-src-4.8.6.tar.gz
+opt/tslib-1.12/*	tslib	1.12	LGPL-2.1-or-later	https://github.com/libts/tslib/releases/download/1.12/tslib-1.12.tar.xz
+opt/openssl-1.0.2d/*	openssl-1.0.2d	1.0.2d	OpenSSL	https://www.openssl.org/source/old/1.0.2/openssl-1.0.2d.tar.gz
+opt/cloud/curl-7.55.1-https/*	curl	7.55.1	curl	https://curl.se/download/curl-7.55.1.tar.gz
+opt/cloud/boost/*	boost	1.58.0	BSL-1.0	https://archives.boost.io/release/1.58.0/source/boost_1_58_0.tar.bz2
+opt/cloud/socketio/*	socketio	1.6.1	MIT	https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz
+opt/x264/*	x264	20170101-2245-stable	GPL-2.0-or-later	https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2
+opt/ffmpeg-4.0.2/*	ffmpeg	4.0.2	GPL-2.0-or-later	https://ffmpeg.org/releases/ffmpeg-4.0.2.tar.xz
+opt/mjpg-streamer/*	mjpg-streamer	310b29f4a94c	GPL-2.0-only	https://github.com/jacksonliam/mjpg-streamer/archive/310b29f4a94c46652b20c4b7b6e5cf24e532af39.tar.gz
+opt/libffi-3.4.4/*	libffi	3.4.4	MIT	https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/numpy*/*	numpy	1.20.2	BSD-3-Clause	https://files.pythonhosted.org/packages/82/a8/1e0f86ae3f13f7ce260e9f782764c16559917f24382c74edfb52149897de/numpy-1.20.2.zip
+opt/Python-3.7.11/lib/python3.7/site-packages/greenlet*/*	greenlet	1.1.2	MIT AND Python-2.0	https://files.pythonhosted.org/packages/0c/10/754e21b5bea89d0e73f99d60c83754df7cc64db74f47d98ab187669ce341/greenlet-1.1.2.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/jinja2/*	jinja2	3.1.2	BSD-3-Clause	https://files.pythonhosted.org/packages/7a/ff/75c28576a1d900e87eb6335b063fab47a8ef3c8b4d88524c4bf78f670cce/Jinja2-3.1.2.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/Jinja2*/*	jinja2	3.1.2	BSD-3-Clause	https://files.pythonhosted.org/packages/7a/ff/75c28576a1d900e87eb6335b063fab47a8ef3c8b4d88524c4bf78f670cce/Jinja2-3.1.2.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/markupsafe/*	markupsafe	2.1.2	BSD-3-Clause	https://files.pythonhosted.org/packages/95/7e/68018b70268fb4a2a605e2be44ab7b4dd7ce7808adae6c5ef32e34f4b55a/MarkupSafe-2.1.2.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/MarkupSafe*/*	markupsafe	2.1.2	BSD-3-Clause	https://files.pythonhosted.org/packages/95/7e/68018b70268fb4a2a605e2be44ab7b4dd7ce7808adae6c5ef32e34f4b55a/MarkupSafe-2.1.2.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/serial/*	pyserial	3.5	BSD-3-Clause	https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/pyserial*/*	pyserial	3.5	BSD-3-Clause	https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/pycparser*/*	pycparser	2.21	BSD-3-Clause	https://files.pythonhosted.org/packages/5e/0b/95d387f5f4433cb0f53ff7ad859bd2c6051051cebbb564f139a999ab46de/pycparser-2.21.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/cffi*/*	cffi	1.15.1	MIT	https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz
+opt/Python-3.7.11/lib/python3.7/site-packages/*cffi*	cffi	1.15.1	MIT	https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz
+opt/Python-3.7.11/*	python	3.7.11	Python-2.0	https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz
+usr/lib/libssl.so.1.1	openssl-1.1.1w	1.1.1w	OpenSSL	https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz
+usr/lib/libcrypto.so.1.1	openssl-1.1.1w	1.1.1w	OpenSSL	https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz
+lib/libgcc_s.so.1	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-exception-3.1	https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz
+usr/lib/libatomic.so.1	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-exception-3.1	https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz
+usr/lib/libstdc++.so.6*	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-exception-3.1	https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz
+bin/arch	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/ash	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/base32	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/base64	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/busybox	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/cat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/chattr	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+bin/chgrp	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/chmod	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/chown	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/cp	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/cpio	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/date	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/dd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/df	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/dmesg	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/dnsdomainname	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/dumpkmap	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/echo	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/egrep	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/false	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/fdflush	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/fgrep	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/getopt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/grep	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/gunzip	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/gzip	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/hostname	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/kill	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/link	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/linux32	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/linux64	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/ln	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/login	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/ls	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/lsattr	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+bin/mkdir	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/mknod	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/mktemp	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/more	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/mount	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/mountpoint	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/mt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/mv	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/netstat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/nice	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/nuke	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/pidof	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/ping	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/pipe_progress	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/printenv	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/ps	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/pwd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/resume	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/rm	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/rmdir	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/run-parts	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/sed	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/setarch	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/setpriv	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/setserial	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/sh	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/sleep	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/stty	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/su	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/sync	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/tar	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/touch	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/true	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/umount	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/uname	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/usleep	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/vi	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/vmstat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/watch	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+bin/zcat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+dev/fd	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+dev/log	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+dev/stderr	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+dev/stdin	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+dev/stdout	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/group	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/hostname	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/hosts	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/init.d/S01seedrng	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/init.d/S01syslogd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+etc/init.d/S02klogd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+etc/init.d/S02sysctl	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+etc/init.d/S10udevd	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+etc/init.d/S11modules	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/init.d/S40network	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/init.d/rcK	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/init.d/rcS	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/inittab	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/issue	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/libnl/classid	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+etc/libnl/pktloc	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+etc/localtime	tzdata	2026e	LicenseRef-public-domain	https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz
+etc/mke2fs.conf	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+etc/mtab	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/network/if-down.d/wpasupplicant	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
+etc/network/if-pre-up.d/wait_iface	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/network/if-up.d/wpasupplicant	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
+etc/network/interfaces	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/network/nfs_check	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/nsswitch.conf	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+etc/os-release	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/passwd	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/profile	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/profile.d/umask.sh	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/protocols	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/resolv.conf	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/services	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/shadow	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/shells	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/002c0b4f.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/0179095f.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/062cdee6.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/064e0aa9.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/06dc52d5.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/09789157.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/0a775a30.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/0b1b94ef.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/0b9bc432.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/0bf05006.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/0f5dc4f3.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/0f6fa695.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/1001acf7.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/1cef98f5.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/1d3472b9.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/1e08bfd1.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/1e09d511.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/2923b3f9.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/2ae6433e.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/2ccbdda3.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/30e1580d.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/32888f65.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/36c6b318.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/3bde41ac.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/3e359ba6.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/3fb36b73.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/40193066.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/4042bcee.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/406c9bb1.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/422cf4bf.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/48bec511.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/4b718d9b.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/4bfab552.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/5443e9e3.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/54657681.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/5860aaa6.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/5931b5bc.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/5f15c80c.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/5f618aec.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/607986c7.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/6805c744.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/68dd7389.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/6a9bdba3.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/6d41d539.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/6fa5da56.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/749e9e03.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/75d1b2ed.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/7719f463.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/773e07ad.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/7a3adc42.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/7a780d93.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/7f3d5d1d.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/7fa05551.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/8160b96c.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/8508e720.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/865fbdf9.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/878d9bca.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/8cb5ee0f.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/8d89cda1.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/8f103249.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9046744a.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/90c5a3c8.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/930ac5d2.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9482e63a.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9846683b.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/988a38cb.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9b46e03d.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9bf03295.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9cd9d94b.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9d04f354.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9e654b62.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9ef4a08a.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/9f727ac7.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ACCVRAIZ1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/AC_RAIZ_FNMT-RCM.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ANF_Secure_Server_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Actalis_Authentication_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Amazon_Root_CA_1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Amazon_Root_CA_2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Amazon_Root_CA_3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Amazon_Root_CA_4.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Atos_TrustedRoot_Root_CA_ECC_TLS_2021.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Atos_TrustedRoot_Root_CA_RSA_TLS_2021.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/BJCA_Global_Root_CA1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/BJCA_Global_Root_CA2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Buypass_Class_2_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Buypass_Class_3_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/CA_Disig_Root_R2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/CFCA_EV_ROOT.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/COMODO_ECC_Certification_Authority.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/COMODO_RSA_Certification_Authority.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Certainly_Root_E1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Certainly_Root_R1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Certigna_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Certum_EC-384_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Certum_Trusted_Network_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Certum_Trusted_Network_CA_2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Certum_Trusted_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/D-TRUST_BR_Root_CA_1_2020.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/D-TRUST_BR_Root_CA_2_2023.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/D-TRUST_EV_Root_CA_1_2020.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/D-TRUST_EV_Root_CA_2_2023.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/D-TRUST_Root_Class_3_CA_2_2009.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/D-TRUST_Root_Class_3_CA_2_EV_2009.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/DigiCert_Assured_ID_Root_G2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/DigiCert_Assured_ID_Root_G3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/DigiCert_Global_Root_G2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/DigiCert_Global_Root_G3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/DigiCert_TLS_ECC_P384_Root_G5.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/DigiCert_TLS_RSA4096_Root_G5.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/DigiCert_Trusted_Root_G4.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GDCA_TrustAUTH_R5_ROOT.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GTS_Root_R1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GTS_Root_R3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GTS_Root_R4.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GlobalSign_ECC_Root_CA_-_R4.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GlobalSign_ECC_Root_CA_-_R5.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GlobalSign_Root_CA_-_R3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GlobalSign_Root_CA_-_R6.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GlobalSign_Root_E46.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/GlobalSign_Root_R46.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Go_Daddy_Root_Certificate_Authority_-_G2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/HARICA_TLS_ECC_Root_CA_2021.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/HARICA_TLS_RSA_Root_CA_2021.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Hellenic_Academic_and_Research_Institutions_RootCA_2015.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/HiPKI_Root_CA_-_G1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Hongkong_Post_Root_CA_3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ISRG_Root_X1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ISRG_Root_X2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/IdenTrust_Commercial_Root_CA_1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/IdenTrust_Public_Sector_Root_CA_1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Izenpe.com.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Microsec_e-Szigno_Root_CA_2009.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Microsoft_ECC_Root_Certificate_Authority_2017.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Microsoft_RSA_Root_Certificate_Authority_2017.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/NAVER_Global_Root_Certification_Authority.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/NetLock_Arany_=Class_Gold=_Főtanúsítvány.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/OISTE_Server_Root_ECC_G1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/OISTE_Server_Root_RSA_G1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/OISTE_WISeKey_Global_Root_GB_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/OISTE_WISeKey_Global_Root_GC_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/QuoVadis_Root_CA_1_G3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/QuoVadis_Root_CA_2_G3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/QuoVadis_Root_CA_3_G3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SECOM_TLS_ECC_Root_CA_2024.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SECOM_TLS_RSA_Root_CA_2024.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SSL.com_EV_Root_Certification_Authority_ECC.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SSL.com_EV_Root_Certification_Authority_RSA_R2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SSL.com_Root_Certification_Authority_ECC.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SSL.com_Root_Certification_Authority_RSA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SSL.com_TLS_ECC_Root_CA_2022.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SSL.com_TLS_RSA_Root_CA_2022.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SZAFIR_ROOT_CA2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_R46.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SecureSign_Root_CA14.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SecureSign_Root_CA15.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Security_Communication_ECC_RootCA1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Security_Communication_RootCA2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Starfield_Root_Certificate_Authority_-_G2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Starfield_Services_Root_Certificate_Authority_-_G2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/SwissSign_RSA_TLS_Root_CA_2022_-_1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/T-TeleSec_GlobalRoot_Class_2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/T-TeleSec_GlobalRoot_Class_3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TWCA_CYBER_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TWCA_Global_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TWCA_Root_Certification_Authority.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Telekom_Security_TLS_ECC_Root_2020.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Telekom_Security_TLS_RSA_Root_2023.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Telia_EC_TLS_Root_CA_v3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Telia_RSA_TLS_Root_CA_v3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/Telia_Root_CA_v2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TrustAsia_Global_Root_CA_G3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TrustAsia_Global_Root_CA_G4.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TrustAsia_TLS_ECC_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TrustAsia_TLS_RSA_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/TunTrust_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/UCA_Extended_Validation_Root.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/UCA_Global_G2_Root.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/USERTrust_ECC_Certification_Authority.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/USERTrust_RSA_Certification_Authority.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/a09a51ae.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/a3418fda.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/a89d74c2.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/a94d09e5.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/b0d5255e.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/b0e59380.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/b433981b.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/b7a5b843.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/b81b93f0.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/b8d25de6.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/bf53fb88.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/c01eb047.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/c28a8a30.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ca-certificates.crt	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/cbf06781.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/cc450945.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/cd58d51e.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/cd8c0d63.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ce5e74ef.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/certSIGN_Root_CA_G2.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/d4dae3dd.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/d52c538d.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/d6325660.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/da0cfd1d.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/dc4d6a89.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/dd8e9d41.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ddcda989.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/de6d66f3.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/e-Szigno_Root_CA_2017.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/e-Szigno_TLS_Root_CA_2023.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/e18bfb83.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/e35234b1.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/e73d606e.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/e868b802.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/e8de2f56.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ecccd8db.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ed858448.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/eed8c118.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ef954a4e.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/emSign_ECC_Root_CA_-_C3.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/emSign_Root_CA_-_C1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/emSign_Root_CA_-_G1.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/f0c70a8d.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/f30dd6ad.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/f44703f1.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/f51bb24c.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/faf4fe6b.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/fb717492.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/fc5a8f99.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/fd64f3fc.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/fe8a2cd8.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/feffd413.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ff34af3f.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/ffdd40f9.0	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/vTrus_ECC_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/certs/vTrus_Root_CA.pem	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+etc/ssl/ct_log_list.cnf	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+etc/ssl/ct_log_list.cnf.dist	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+etc/ssl/openssl.cnf	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+etc/ssl/openssl.cnf.dist	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+etc/timezone	tzdata	2026e	LicenseRef-public-domain	https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz
+etc/udev/udev.conf	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+etc/wpa_supplicant.conf	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
+lib/ld-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/ld-linux.so.3	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libanl-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libanl.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libblkid.so.1	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+lib/libblkid.so.1.1.0	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+lib/libc-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libc.so.6	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libcrypt-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libcrypt.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libdl-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libdl.so.2	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libm-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libm.so.6	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libnsl-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libnsl.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libnss_dns-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libnss_dns.so.2	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libnss_files-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libnss_files.so.2	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libpthread-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libpthread.so.0	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libresolv-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libresolv.so.2	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/librt-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/librt.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libudev.so.1	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/libudev.so.1.6.3	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/libutil-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libutil.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libuuid.so.1	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+lib/libuuid.so.1.3.0	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+lib/udev/ata_id	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/cdrom_id	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/collect	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/dmi_memory_id	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/fido_id	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/hwdb.bin	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/mtd_probe	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/50-udev-default.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-autosuspend.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-block.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-cdrom_id.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-drm.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-evdev.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-fido-id.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-input-id.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-persistent-alsa.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-persistent-input.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-persistent-storage-tape.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-persistent-storage.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-persistent-v4l.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-sensor.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/60-serial.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/64-btrfs.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/70-camera.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/70-joystick.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/70-memory.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/70-mouse.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/70-touchpad.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/75-net-description.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/75-probe_mtd.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/78-sound-card.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/80-drivers.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/80-net-name-slot.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/rules.d/81-net-dhcp.rules	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/scsi_id	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib/udev/v4l_id	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+lib32	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+linuxrc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/arp	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/badblocks	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/blkid	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/devmem	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/dumpe2fs	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/e2freefrag	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/e2fsck	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/e2label	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/e2mmpstatus	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/e2undo	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/e4crypt	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/fdisk	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/filefrag	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/freeramdisk	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/fsck	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/fsck.ext2	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/fsck.ext3	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/fsck.ext4	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/fstrim	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/getty	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/halt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/hdparm	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/hwclock	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/ifconfig	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/ifdown	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/ifup	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/init	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/insmod	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/ip	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/ipaddr	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/iplink	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/ipneigh	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/iproute	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/iprule	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/iptunnel	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/klogd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/loadkmap	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/logsave	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/losetup	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/lsmod	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/makedevs	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/mdev	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/mkdosfs	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/mke2fs	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/mkfs.ext2	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/mkfs.ext3	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/mkfs.ext4	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/mklost+found	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/mkswap	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/modprobe	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/nameif	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/pivot_root	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/poweroff	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/reboot	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/rmmod	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/route	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/run-init	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/runlevel	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/setconsole	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/start-stop-daemon	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/sulogin	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/swapoff	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/swapon	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/switch_root	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/sysctl	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/syslogd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/tune2fs	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+sbin/udevadm	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+sbin/udevd	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+sbin/udhcpc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/uevent	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/vconfig	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/watchdog	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/[	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/[[	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/ar	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/ascii	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/awk	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/basename	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/bc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/bunzip2	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/bzcat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/chrt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/chvt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/cksum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/clear	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/cmp	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/crc32	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/crontab	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/cut	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/dc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/deallocvt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/diff	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/dirname	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/dos2unix	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/du	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/eject	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/env	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/expr	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/factor	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/fallocate	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/find	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/flock	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/fold	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/free	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/fuser	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/getfattr	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/head	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/hexdump	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/hexedit	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/hostapd_cli	hostapd	2.12	BSD-3-Clause	http://w1.fi/releases/hostapd-2.12.tar.gz
+usr/bin/hostid	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/id	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/install	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/ipcrm	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/ipcs	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/killall	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/last	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/ldd	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+usr/bin/less	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/logger	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/logname	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/lsblk	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/lsof	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/lspci	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/lsscsi	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/lsusb	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/lzcat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/lzma	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/lzopcat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/md5sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/mesg	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/microcom	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/mkfifo	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/mkpasswd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/nl	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/nohup	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/nproc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/nslookup	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/od	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/openvt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/passwd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/paste	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/patch	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/printf	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/readlink	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/realpath	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/renice	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/reset	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/resize	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/seq	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/setfattr	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/setkeycodes	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/setsid	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/sha1sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/sha256sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/sha384sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/sha3sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/sha512sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/shred	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/sort	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/ssl_server	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/strings	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/svc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/svok	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/tail	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/tee	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/telnet	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/test	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/tftp	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/time	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/tinycap	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
+usr/bin/tinymix	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
+usr/bin/tinypcminfo	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
+usr/bin/tinyplay	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
+usr/bin/top	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/tr	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/traceroute	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/tree	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/truncate	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/ts	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/tsort	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/tty	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/udevadm	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+usr/bin/uniq	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/unix2dos	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/unlink	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/unlzma	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/unlzop	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/unxz	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/unzip	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/uptime	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/uudecode	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/uuencode	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/uuidgen	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/vlock	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/w	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/wc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/wget	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/which	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/who	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/whoami	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/xargs	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/xxd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/xz	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/xzcat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/yes	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/lib/libblkid.so	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+usr/lib/libcom_err.so	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libcom_err.so.2	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libcom_err.so.2.1	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libcrypto.so	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+usr/lib/libcrypto.so.3	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+usr/lib/libe2p.so	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libe2p.so.2	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libe2p.so.2.3	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libext2fs.so	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libext2fs.so.2	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libext2fs.so.2.4	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libkmod.so	kmod	34.2	LGPL-2.1-or-later	https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz
+usr/lib/libkmod.so.2	kmod	34.2	LGPL-2.1-or-later	https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz
+usr/lib/libkmod.so.2.5.1	kmod	34.2	LGPL-2.1-or-later	https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz
+usr/lib/libnl-3.so	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-3.so.200	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-genl-3.so	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-genl-3.so.200	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-genl-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-idiag-3.so	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-idiag-3.so.200	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-idiag-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-nf-3.so	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-nf-3.so.200	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-nf-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-route-3.so	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-route-3.so.200	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-route-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-xfrm-3.so	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-xfrm-3.so.200	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libnl-xfrm-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libss.so	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libss.so.2	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libss.so.2.0	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/lib/libssl.so	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+usr/lib/libssl.so.3	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+usr/lib/libtinyalsa.so	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
+usr/lib/libtinyalsa.so.2	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
+usr/lib/libtinyalsa.so.2.0.0	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
+usr/lib/libudev.so	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+usr/lib/libuuid.so	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+usr/lib/libz.so	libzlib	1.4	Zlib	https://www.zlib.net/zlib-1.4.tar.xz
+usr/lib/libz.so.1	libzlib	1.4	Zlib	https://www.zlib.net/zlib-1.4.tar.xz
+usr/lib/libz.so.1.4	libzlib	1.4	Zlib	https://www.zlib.net/zlib-1.4.tar.xz
+usr/lib/os-release	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+usr/lib/ossl-modules/legacy.so	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+usr/lib32	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+usr/sbin/addgroup	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/adduser	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/arping	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/chroot	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/crond	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/delgroup	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/deluser	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/dnsd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/ether-wake	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/fbset	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/fdformat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/fsfreeze	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/hostapd	hostapd	2.12	BSD-3-Clause	http://w1.fi/releases/hostapd-2.12.tar.gz
+usr/sbin/i2cdetect	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/i2cdump	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/i2cget	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/i2cset	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/i2ctransfer	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/inetd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/killall5	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/loadfont	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/mim	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/nologin	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/partprobe	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/rdate	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/readprofile	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/seedrng	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/setlogcons	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/ubirename	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/udhcpd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/wpa_cli	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
+usr/sbin/wpa_passphrase	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
+usr/sbin/wpa_supplicant	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
+usr/share/ca-certificates/mozilla/ACCVRAIZ1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/AC_RAIZ_FNMT-RCM.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/ANF_Secure_Server_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Actalis_Authentication_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Amazon_Root_CA_1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Amazon_Root_CA_2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Amazon_Root_CA_3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Amazon_Root_CA_4.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Atos_TrustedRoot_Root_CA_ECC_TLS_2021.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Atos_TrustedRoot_Root_CA_RSA_TLS_2021.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/BJCA_Global_Root_CA1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/BJCA_Global_Root_CA2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Buypass_Class_2_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Buypass_Class_3_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/CA_Disig_Root_R2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/CFCA_EV_ROOT.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/COMODO_ECC_Certification_Authority.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/COMODO_RSA_Certification_Authority.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Certainly_Root_E1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Certainly_Root_R1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Certigna_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Certum_EC-384_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Certum_Trusted_Network_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Certum_Trusted_Network_CA_2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Certum_Trusted_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/D-TRUST_BR_Root_CA_1_2020.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/D-TRUST_BR_Root_CA_2_2023.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/D-TRUST_EV_Root_CA_1_2020.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/D-TRUST_EV_Root_CA_2_2023.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/D-TRUST_Root_Class_3_CA_2_2009.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/D-TRUST_Root_Class_3_CA_2_EV_2009.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_G2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_G3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/DigiCert_Global_Root_G2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/DigiCert_Global_Root_G3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/DigiCert_TLS_ECC_P384_Root_G5.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/DigiCert_TLS_RSA4096_Root_G5.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/DigiCert_Trusted_Root_G4.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GDCA_TrustAUTH_R5_ROOT.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GTS_Root_R1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GTS_Root_R3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GTS_Root_R4.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GlobalSign_ECC_Root_CA_-_R4.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GlobalSign_ECC_Root_CA_-_R5.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GlobalSign_Root_CA_-_R3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GlobalSign_Root_CA_-_R6.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GlobalSign_Root_E46.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/GlobalSign_Root_R46.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Go_Daddy_Root_Certificate_Authority_-_G2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/HARICA_TLS_ECC_Root_CA_2021.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/HARICA_TLS_RSA_Root_CA_2021.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Hellenic_Academic_and_Research_Institutions_RootCA_2015.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/HiPKI_Root_CA_-_G1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Hongkong_Post_Root_CA_3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/ISRG_Root_X1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/ISRG_Root_X2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/IdenTrust_Commercial_Root_CA_1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/IdenTrust_Public_Sector_Root_CA_1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Izenpe.com.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Microsec_e-Szigno_Root_CA_2009.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Microsoft_ECC_Root_Certificate_Authority_2017.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Microsoft_RSA_Root_Certificate_Authority_2017.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/NAVER_Global_Root_Certification_Authority.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/NetLock_Arany_=Class_Gold=_Főtanúsítvány.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/OISTE_Server_Root_ECC_G1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/OISTE_Server_Root_RSA_G1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/OISTE_WISeKey_Global_Root_GB_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/OISTE_WISeKey_Global_Root_GC_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_1_G3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_2_G3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_3_G3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SECOM_TLS_ECC_Root_CA_2024.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SECOM_TLS_RSA_Root_CA_2024.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SSL.com_EV_Root_Certification_Authority_ECC.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SSL.com_EV_Root_Certification_Authority_RSA_R2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SSL.com_Root_Certification_Authority_ECC.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SSL.com_Root_Certification_Authority_RSA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SSL.com_TLS_ECC_Root_CA_2022.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SSL.com_TLS_RSA_Root_CA_2022.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SZAFIR_ROOT_CA2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Sectigo_Public_Server_Authentication_Root_E46.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Sectigo_Public_Server_Authentication_Root_R46.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SecureSign_Root_CA14.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SecureSign_Root_CA15.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Security_Communication_ECC_RootCA1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Security_Communication_RootCA2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Starfield_Root_Certificate_Authority_-_G2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Starfield_Services_Root_Certificate_Authority_-_G2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/SwissSign_RSA_TLS_Root_CA_2022_-_1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/T-TeleSec_GlobalRoot_Class_2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/T-TeleSec_GlobalRoot_Class_3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TWCA_CYBER_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TWCA_Global_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TWCA_Root_Certification_Authority.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Telekom_Security_TLS_ECC_Root_2020.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Telekom_Security_TLS_RSA_Root_2023.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Telia_EC_TLS_Root_CA_v3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Telia_RSA_TLS_Root_CA_v3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/Telia_Root_CA_v2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TrustAsia_Global_Root_CA_G3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TrustAsia_Global_Root_CA_G4.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TrustAsia_TLS_ECC_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TrustAsia_TLS_RSA_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/TunTrust_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/UCA_Extended_Validation_Root.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/UCA_Global_G2_Root.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/USERTrust_ECC_Certification_Authority.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/USERTrust_RSA_Certification_Authority.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/certSIGN_Root_CA_G2.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/e-Szigno_Root_CA_2017.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/e-Szigno_TLS_Root_CA_2023.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/emSign_ECC_Root_CA_-_C3.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/emSign_Root_CA_-_C1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/emSign_Root_CA_-_G1.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/vTrus_ECC_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/ca-certificates/mozilla/vTrus_Root_CA.crt	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/udhcpc/default.script	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+var/cache	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+var/lib/misc	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+var/lock	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+var/log	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+var/run	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+var/spool	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+var/tmp	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+usr/share/zoneinfo/*	tzdata	2026e	LicenseRef-public-domain	https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz
+usr/share/licenses/ad5m-emulator/*	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+usr/share/licenses/boost/*	boost	1.58.0	BSL-1.0	https://archives.boost.io/release/1.58.0/source/boost_1_58_0.tar.bz2
+usr/share/licenses/buildroot/*	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
+usr/share/licenses/busybox/*	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/share/licenses/ca-certificates/*	ca-certificates	20260816+nmu1	GPL-2.0-or-later AND MPL-2.0	https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz
+usr/share/licenses/cffi/*	cffi	1.15.1	MIT	https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz
+usr/share/licenses/curl/*	curl	7.55.1	curl	https://curl.se/download/curl-7.55.1.tar.gz
+usr/share/licenses/e2fsprogs/*	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+usr/share/licenses/eudev/*	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
+usr/share/licenses/ffmpeg/*	ffmpeg	4.0.2	GPL-2.0-or-later	https://ffmpeg.org/releases/ffmpeg-4.0.2.tar.xz
+usr/share/licenses/gcc-runtime/*	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-exception-3.1	https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz
+usr/share/licenses/glibc/*	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+usr/share/licenses/greenlet/*	greenlet	1.1.2	MIT AND Python-2.0	https://files.pythonhosted.org/packages/0c/10/754e21b5bea89d0e73f99d60c83754df7cc64db74f47d98ab187669ce341/greenlet-1.1.2.tar.gz
+usr/share/licenses/hostapd/*	hostapd	2.12	BSD-3-Clause	http://w1.fi/releases/hostapd-2.12.tar.gz
+usr/share/licenses/jinja2/*	jinja2	3.1.2	BSD-3-Clause	https://files.pythonhosted.org/packages/7a/ff/75c28576a1d900e87eb6335b063fab47a8ef3c8b4d88524c4bf78f670cce/Jinja2-3.1.2.tar.gz
+usr/share/licenses/klipper/*	klipper	0.11.0	GPL-3.0-or-later	https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz
+usr/share/licenses/kmod/*	kmod	34.2	LGPL-2.1-or-later	https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz
+usr/share/licenses/libffi/*	libffi	3.4.4	MIT	https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz
+usr/share/licenses/libnl/*	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/share/licenses/libopenssl/*	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz
+usr/share/licenses/libzlib/*	libzlib	1.4	Zlib	https://www.zlib.net/zlib-1.4.tar.xz
+usr/share/licenses/markupsafe/*	markupsafe	2.1.2	BSD-3-Clause	https://files.pythonhosted.org/packages/95/7e/68018b70268fb4a2a605e2be44ab7b4dd7ce7808adae6c5ef32e34f4b55a/MarkupSafe-2.1.2.tar.gz
+usr/share/licenses/mjpg-streamer/*	mjpg-streamer	310b29f4a94c	GPL-2.0-only	https://github.com/jacksonliam/mjpg-streamer/archive/310b29f4a94c46652b20c4b7b6e5cf24e532af39.tar.gz
+usr/share/licenses/numpy/*	numpy	1.20.2	BSD-3-Clause	https://files.pythonhosted.org/packages/82/a8/1e0f86ae3f13f7ce260e9f782764c16559917f24382c74edfb52149897de/numpy-1.20.2.zip
+usr/share/licenses/openssl-1.0.2d/*	openssl-1.0.2d	1.0.2d	OpenSSL	https://www.openssl.org/source/old/1.0.2/openssl-1.0.2d.tar.gz
+usr/share/licenses/openssl-1.1.1w/*	openssl-1.1.1w	1.1.1w	OpenSSL	https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz
+usr/share/licenses/pycparser/*	pycparser	2.21	BSD-3-Clause	https://files.pythonhosted.org/packages/5e/0b/95d387f5f4433cb0f53ff7ad859bd2c6051051cebbb564f139a999ab46de/pycparser-2.21.tar.gz
+usr/share/licenses/pyserial/*	pyserial	3.5	BSD-3-Clause	https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz
+usr/share/licenses/python/*	python	3.7.11	Python-2.0	https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz
+usr/share/licenses/qt/*	qt	4.8.6	LGPL-2.1-only	https://download.qt.io/archive/qt/4.8/4.8.6/qt-everywhere-opensource-src-4.8.6.tar.gz
+usr/share/licenses/rapidjson/*	rapidjson	a36110e11874	MIT	https://github.com/Tencent/rapidjson/archive/a36110e11874bcf35af854940e0ce910c19a8b49.tar.gz
+usr/share/licenses/socketio/*	socketio	1.6.1	MIT	https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz
+usr/share/licenses/tinyalsa/*	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
+usr/share/licenses/tslib/*	tslib	1.12	LGPL-2.1-or-later	https://github.com/libts/tslib/releases/download/1.12/tslib-1.12.tar.xz
+usr/share/licenses/tzdata/*	tzdata	2026e	LicenseRef-public-domain	https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz
+usr/share/licenses/util-linux/*	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+usr/share/licenses/websocketpp/*	websocketpp	ac5d7ea5af97	BSD-3-Clause	https://github.com/zaphoyd/websocketpp/archive/ac5d7ea5af9734de965688b54a7860259887b537.tar.gz
+usr/share/licenses/wpa_supplicant/*	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
+usr/share/licenses/wqy-microhei/*	wqy-microhei	0.2.0-beta	Apache-2.0 OR GPL-3.0-only WITH Font-exception-2.0	https://downloads.sourceforge.net/project/wqy/wqy-microhei/0.2.0-beta/wqy-microhei-0.2.0-beta.tar.gz
+usr/share/licenses/x264/*	x264	20170101-2245-stable	GPL-2.0-or-later	https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2
+usr/share/licenses/zlib/*	zlib	1.3.1	Zlib	https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz

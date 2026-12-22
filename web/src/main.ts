@@ -3,19 +3,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
+import { Sound } from './audio/sound';
 import { BEAD_VIEWS, PrintGrowth } from './scene/beads';
 import { DEMO } from './scene/demo-gcode';
-import { LEVELS, QualityControl, startLevel } from './scene/quality';
+import { LEVELS, Pacer, QualityControl, startLevel } from './scene/quality';
 import { CameraRig, SHOTS, type Shot } from './scene/rig';
 import { Stage } from './scene/stage';
 import { Timeline } from './scene/timeline';
-import fontLicence from './styles/fonts/OFL-B612.txt?url';
-import { Ad5mInput } from './twin/layout.gen';
+import { Ad5mFault, Ad5mInput } from './twin/layout.gen';
 import { OpeningView } from './twin/opening';
-import { Callouts } from './ui/callouts';
+import { Alerts, alertsOf, THERM_BED_LOOSE, THERM_HOTEND_LOOSE } from './ui/alerts';
+import { Callouts, PartNote } from './ui/callouts';
 import { button, FILAMENTS, inkOn, select, showLegend, VIEW_OPTIONS } from './ui/controls';
 import { Demo, DemoScreen, layerOf } from './ui/demo';
 import { Dock } from './ui/dock';
+import { link } from './ui/link';
+import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from './ui/map/blocks';
 import { INACTIVE, SourceBar, TOUCH } from './ui/source';
 import { TouchInput } from './ui/touch';
 
@@ -32,6 +35,9 @@ const NO_RECORDING = 'data:application/json,{}#';
 /** By Ad5mBootStage. */
 const STAGES = ['Off', 'Boot ROM', 'Boot0', 'U-Boot', 'Kernel', 'System', 'Screen', 'Klipper'] as const;
 
+/** Parts that the Electronics view shows. */
+const ON_MAINBOARD: ReadonlySet<string> = new Set(['soc_t113', 'mcu_main', 'emmc', 'wifi', 'tmc_x', 'tmc_y', 'tmc_z']);
+
 const view = el('view');
 const wait = el('wait');
 const bar = el<HTMLProgressElement>('wait-bar');
@@ -40,10 +46,6 @@ const read = el('read');
 const live = el('live');
 const legend = el('legend');
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const licence = document.createElement('a');
-licence.href = fontLicence;
-licence.textContent = 'Font licence';
-el('note').append(' ', licence);
 const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
 
 /**
@@ -72,11 +74,16 @@ async function run(): Promise<void> {
   }
   const growth = new PrintGrowth();
   const quality = new QualityControl(startLevel(stage.renderer.getContext()));
+  const pacer = new Pacer(stage.renderer.getContext() as WebGL2RenderingContext);
   const rig = new CameraRig(stage.camera, canvas, still);
   stage.camera.fov = 26;
 
   const applyQuality = () => {
     const q = LEVELS[quality.level]!;
+    if (quality.level === 0) {
+      stage.simplify();
+      el('plain').hidden = false;
+    }
     stage.configure(q);
     stage.shadowEvery = q.shadowEvery;
     growth.lodPx = q.lod;
@@ -109,7 +116,13 @@ async function run(): Promise<void> {
   const twin = new OpeningView(recorded ? RECORDING : NO_RECORDING, { fallback: () => (demo = new Demo()).twin });
   const line = new Timeline(twin);
   line.onRecords = (r) => growth.add(r);
-  line.onReset = () => growth.clear();
+  /** Index into growth.layers while an earlier layer is shown, else null. */
+  let look: number | null = null;
+  line.onReset = () => {
+    growth.clear();
+    look = null;
+    stage.stale = true;
+  };
   twin.onReset(() => line.reset());
   const screen = new DemoScreen();
   let fbSeq = -1;
@@ -217,6 +230,23 @@ async function run(): Promise<void> {
   const apart = document.createElement('label');
   apart.className = 'tool';
   apart.append('Take apart', slider);
+  const layer = document.createElement('input');
+  layer.type = 'range';
+  layer.min = '0';
+  layer.max = layer.value = '0';
+  const layerText = document.createElement('output');
+  layer.addEventListener('input', () => {
+    look = Number(layer.value) >= growth.layers.length - 1 ? null : Number(layer.value);
+    readDue = 0;
+  });
+  const back = document.createElement('label');
+  back.className = 'tool';
+  back.append('Layer', layer, layerText);
+  const sound = new Sound((part, out) => stage.part(part).getWorldPosition(out));
+  const loud = button('Sound', () => {
+    sound.toggle(!sound.on);
+    loud.setAttribute('aria-pressed', String(sound.on));
+  }, false);
   const more = button('Controls', () => {
     const open = tools.toggleAttribute('data-open');
     more.setAttribute('aria-expanded', String(open));
@@ -224,20 +254,62 @@ async function run(): Promise<void> {
   more.className = 'more';
   more.setAttribute('aria-expanded', 'false');
   room.classList.add('keep');
+  const speed = select('Speed', [['1', '1x'], ['4', '4x'], ['16', '16x']], '1', (v) => twin.setSpeed(Number(v)));
   tools.append(
-    more, room, door, lid, why, apart,
+    more, room, loud, door, lid, why, apart, back,
     select('Colour by', VIEW_OPTIONS, 'plastic', (v) => {
       growth.setView(BEAD_VIEWS.find((b) => b === v) ?? 'plastic', false);
+      stage.stale = true;
       updateLegend();
     }),
     thermal,
     select('Filament', FILAMENTS, fill, setFilament),
-    select('Speed', [['1', '1x'], ['4', '4x'], ['16', '16x']], '1', (v) => twin.setSpeed(Number(v))),
+    speed,
   );
   tools.hidden = false;
 
   const callouts = new Callouts(view, (n) => stage.part(n));
   const dock = new Dock(el('dock'), el<HTMLButtonElement>('dock-toggle'), twin);
+
+  // One selection for the memory map and the 3D view.
+  const partNote = new PartNote(view, () => dock.reveal('memory'), () => link.select(null));
+  link.on((s) => {
+    stage.mark(s?.parts ?? []);
+    const regions = twin.mmioRegions();
+    const names = (s?.blocks ?? []).flatMap((b) => {
+      const at = regions.find((q) => q.core === b.core && q.base >>> 0 === b.base);
+      return at ? [`${blockName(at)} of ${CHIPS[b.core]!.name}`] : [];
+    });
+    partNote.set(s ? partName(s.parts[0]!) : null, names.length ? names.join(', ') : 'Open the memory map');
+  });
+  link.reveal = () => {
+    const part = link.current?.parts[0];
+    if (!part) return;
+    const own = SHOTS.find((q) => q.id === (part === 'screen_glass' ? 'screen' : ON_MAINBOARD.has(part) ? 'boards' : ''));
+    if (own) {
+      go(own);
+      return;
+    }
+    const { centre, size } = stage.extent(part, 1);
+    const across = Math.max(60, size.length());
+    go({ id: 'part', label: partName(part), target: [centre.x, centre.y, centre.z], az: -24, el: 18, w: across * 3, h: across * 2.4, explode: 1 });
+  };
+  // A click that does not turn the view picks a part.
+  let press: { x: number; y: number } | null = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    press = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    // A finger is less steady than a mouse.
+    if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) > (e.pointerType === 'mouse' ? 5 : 12)) return;
+    press = null;
+    const r = canvas.getBoundingClientRect();
+    const at = (dx: number, dy: number) => stage.pick(((e.clientX + dx - r.left) / r.width) * 2 - 1, 1 - ((e.clientY + dy - r.top) / r.height) * 2, PICKABLE);
+    const hit = e.pointerType === 'mouse' ? at(0, 0) : underFinger(at);
+    if (hit) link.select(selectionOf(hit));
+    else if (link.current) link.select(null);
+  });
+  const alerts = new Alerts(view);
   const source = new SourceBar(twin, el('source'), el('transport'), el('start'), recorded);
   let shown = '';
   twin.onState((s) => {
@@ -249,11 +321,14 @@ async function run(): Promise<void> {
     for (const b of [door, lid]) b.setAttribute('aria-disabled', String(reason !== null));
     why.textContent = reason === null ? '' : `${reason}: door and lid follow it.`;
     why.hidden = reason === null;
+    // A recording is long: its speed stays in reach on a phone.
+    speed.classList.toggle('keep', s.source === 'recording');
     // What a view opened belongs to the previous source.
     opened.clear();
     fbSeq = -1;
     screenDue = sayDue = 0;
     mark();
+    dock.locked = reason;
     dock.refresh();
   });
   new ResizeObserver(fit).observe(view);
@@ -279,6 +354,16 @@ async function run(): Promise<void> {
   let readDue = 0;
   let sayDue = 0;
   let frames = 0;
+  /** Wall time since the last picture, s, and the machine time it showed. */
+  let since = 0;
+  let clock = NaN;
+  let drew = false;
+  /** Machine time of the picture: now, or the end of the layer looked back at. */
+  let showing = 0;
+  const nozzle: [number, number, number] = [0, 0, 0];
+  let heard = NaN;
+  let quiet = 0;
+  let faults = 0;
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const ms = now - last;
@@ -309,9 +394,36 @@ async function run(): Promise<void> {
         if (px) stage.uploadScreen(px);
         fbSeq = s.fbSeq;
       }
+      S.stalled = s.motorStalled;
+      S.stepHz = s.motorStepHz;
+      S.hotendSensorLoose = (s.faults & THERM_HOTEND_LOOSE) !== 0;
+      S.bedSensorLoose = (s.faults & THERM_BED_LOOSE) !== 0;
+      S.filament = (s.inputs & Ad5mInput.AD5M_IN_FILAMENT) !== 0;
+      growth.setLoose((s.faults & Ad5mFault.AD5M_FAULT_BED_DETACH) !== 0);
+      const past = look === null ? undefined : growth.layers[look];
+      if (past && growth.pose(past.tEnd, nozzle)) {
+        S.pos = [...nozzle];
+        S.stalled = 0;
+        showing = past.tEnd;
+      } else {
+        look = null;
+        showing = line.now;
+      }
+      if (line.now !== heard) quiet = now + 300;
+      heard = line.now;
+      sound.update(s, now < quiet, stage.camera);
       if (now >= readDue) {
         readDue = now + 250;
+        const top = growth.layers.length - 1;
+        layer.max = String(Math.max(0, top));
+        layer.value = String(look ?? Math.max(0, top));
+        layerText.textContent = look === null ? 'now' : `${look + 1} of ${top + 1}`;
+        layer.setAttribute('aria-valuetext', look === null ? 'now' : `layer ${look + 1} of ${top + 1}`);
+        alerts.update(s, shown === 'simulated', look === null ? null : `Looking back at layer ${look + 1}. The printer goes on at layer ${top + 1}.`);
+        if (s.faults !== faults) sayDue = 0;
+        faults = s.faults;
         view.dataset['x'] = S.pos[0].toFixed(2);
+        view.dataset['camera'] = rig.where();
         view.dataset['beads'] = String(growth.records);
         const third = shown === 'simulated' ? `${layerOf(s.pos[2])} of ${DEMO.layers}` : stageOf(s.bootStage);
         names[2]!.textContent = shown === 'simulated' ? 'Layer' : 'Stage';
@@ -324,24 +436,47 @@ async function run(): Promise<void> {
       if (now >= sayDue) {
         sayDue = now + 30000;
         const what = shown === 'simulated' ? `layer ${layerOf(s.pos[2])} of ${DEMO.layers}` : `stage ${stageOf(s.bootStage)}`;
-        live.textContent = `${twin.state().label}: ${what}, nozzle ${s.temp.hotend.toFixed(0)} degrees.`;
+        live.textContent = `${twin.state().label}: ${what}, nozzle ${s.temp.hotend.toFixed(0)} degrees. ${alertsOf(s, shown === 'simulated').join(' ')}`;
       }
     }
     if (Math.abs(explodeTo - stage.explode) > 0.001) {
       stage.explode = still() ? explodeTo : stage.explode + (explodeTo - stage.explode) * (1 - Math.exp(-dt * 4));
     } else stage.explode = explodeTo;
-    stage.applyState(dt);
     rig.update(dt);
-    growth.update(line.now, S.temp.chamber, stage.camera, stage.post.height);
-    stage.render(now / 1000);
-    callouts.update(stage.camera, stage.explode);
-    touch.update(rig.current?.id === 'screen');
-    if (++frames > 40 && (demo?.progress ?? 1) === 1 && quality.frame(ms)) applyQuality();
-    if (frames === 20) document.body.dataset['ready'] = '1';
+    since += dt;
+    const free = pacer.free(now);
+    const draw = free && stage.changed(showing);
+    if (draw) {
+      stage.applyState(since, line.now !== clock);
+      since = 0;
+      clock = line.now;
+      growth.update(showing, S.temp.chamber, stage.camera, stage.post.height, look === null ? S.pos : null);
+      stage.render(now / 1000);
+      pacer.drew(now);
+      callouts.update(stage.camera, stage.explode);
+      touch.update(rig.current?.id === 'screen');
+      const part = link.current?.parts[0];
+      if (part) partNote.update(stage.spot(part));
+    }
+    frames++;
+    // Only frames in a row, or one measured to its end, say what drawing costs.
+    const took = pacer.took() ?? (draw && drew ? ms : null);
+    drew = draw;
+    if (took !== null && frames > 40 && (demo?.progress ?? 1) === 1 && quality.frame(took)) applyQuality();
+    if (frames >= 20 && free) document.body.dataset['ready'] = '1';
+  };
+  /** For the emulated USB camera, once a live machine asks for pictures. */
+  const chamberPicture = () => {
+    const colour = growth.getView();
+    return stage.chamberPicture([line.pose[0]!, line.pose[1]!, line.pose[2]!], (view, height) => {
+      const page = view === stage.camera;
+      growth.setView(page ? colour : 'plastic', false);
+      growth.update(page ? showing : line.now, S.temp.chamber, view, height);
+    });
   };
   void twin.start();
   requestAnimationFrame(frame);
-  if (import.meta.env.DEV) Object.assign(window, { stage, growth, rig, line, twin, quality, go, SHOTS, setRoom, setThermal, dock });
+  if (import.meta.env.DEV) Object.assign(window, { applyQuality, chamberPicture, sound, stage, growth, rig, line, twin, quality, go, SHOTS, link, setRoom, setThermal, dock });
 }
 
 run().catch((e: unknown) => {

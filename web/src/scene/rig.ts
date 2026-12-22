@@ -142,6 +142,13 @@ export class CameraRig {
     this.camera.lookAt(t);
   }
 
+  /** Turn and height in degrees, distance and target in mm. */
+  where(): string {
+    const c = this.controls;
+    const deg = 180 / Math.PI;
+    return [c.getAzimuthalAngle() * deg, 90 - c.getPolarAngle() * deg, c.getDistance(), ...c.target.toArray()].map((v) => v.toFixed(1)).join(',');
+  }
+
   update(dt: number): void {
     if (this.k < 1) {
       this.k = Math.min(1, this.k + dt / 1.5);

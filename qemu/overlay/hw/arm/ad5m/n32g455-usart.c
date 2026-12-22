@@ -50,7 +50,12 @@ REG32(CTRL3, 0x14)
     FIELD(CTRL3, DMATXEN, 7, 1)
 REG32(GTP, 0x18)
 
-#define RX_WIRE_SIZE 1024
+/* More than one bootloader block (1030 bytes), so that no block is split. */
+#define RX_WIRE_SIZE 4096
+/* TX FIFO of the T113 UART1: sunxi,uart-fifosize in the stock sunxi.dtb. */
+#define HOST_FIFO 256
+/* Between the first two bytes of a block; the line rate allows none. */
+#define HOST_GAP 4
 
 static void n32_usart_update_irq(N32UsartState *s)
 {
@@ -101,12 +106,39 @@ static void n32_usart_transmit(N32UsartState *s, uint32_t byte)
     }
 }
 
-/* Serve DMA transmit requests while TXDE is up. */
+static void n32_usart_deliver(N32UsartState *s);
+
+static bool n32_usart_rx_to_dma(N32UsartState *s, uint32_t val)
+{
+    int i;
+
+    if (!FIELD_EX32(s->ctrl3, CTRL3, DMARXEN)) {
+        return false;
+    }
+    for (i = 0; i < N32_NUM_DMAS && s->dma[i]; i++) {
+        if (n32_dma_to_mem(s->dma[i], s->base + A_DAT, val)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * The requests are levels: serve them when a channel or the USART is enabled.
+ * A byte that came while the receive channel was off is waiting in RXDNE.
+ */
 void n32_usart_dma_kick(N32UsartState *s)
 {
     uint32_t val;
     int i;
 
+    if ((s->sts & R_STS_RXDNE_MASK) && n32_usart_rx_to_dma(s, s->rdr)) {
+        s->sts &= ~R_STS_RXDNE_MASK;
+        if (s->rx_held) {
+            n32_usart_deliver(s);
+        }
+        n32_usart_update_irq(s);
+    }
     if (!FIELD_EX32(s->ctrl3, CTRL3, DMATXEN) ||
         !FIELD_EX32(s->ctrl1, CTRL1, UEN) ||
         !FIELD_EX32(s->ctrl1, CTRL1, TXEN)) {
@@ -146,40 +178,49 @@ static void n32_usart_tx_done(void *opaque)
 
 /* ---- receive ---- */
 
-/* A frame time from now a byte completes, or the line counts as idle. */
+/*
+ * A frame time from now a byte completes, or the line counts as idle. The host
+ * sends a full FIFO without a gap, but a socket or a pty at the other end does
+ * not, so the host link is idle only after the time of such a FIFO. A single
+ * byte is a bootloader command: there a few frames do, or the next command
+ * would join it in one burst. The stock flasher sends 8E1 while the factory
+ * bootloader receives 8N1.
+ */
 static void n32_usart_rx_next(N32UsartState *s)
 {
+    int frames = 1;
+
     s->rx_active = !fifo8_is_empty(&s->rx_wire);
+    if (!s->rx_active && s->lossless) {
+        frames = s->rx_burst > 1 ? HOST_FIFO : HOST_GAP;
+    }
     timer_mod(s->rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
-                           n32_usart_frame_ns(s));
+                           frames * n32_usart_frame_ns(s));
 }
 
 static void n32_usart_deliver(N32UsartState *s)
 {
     bool was_full = fifo8_is_full(&s->rx_wire);
     uint32_t val = fifo8_pop(&s->rx_wire);
-    int i;
 
+    if (s->corrupt_in && !--s->corrupt_in) {
+        val ^= 1;
+    }
     if (FIELD_EX32(s->ctrl1, CTRL1, PCEN) && FIELD_EX32(s->ctrl1, CTRL1, WL)) {
         val |= (ctpop32(val) & 1) << 8;     /* even parity bit */
     }
     s->rx_held = false;
+    s->rx_burst++;
     n32_usart_rx_next(s);
     if (was_full) {
         qemu_chr_fe_accept_input(&s->chr);
     }
 
-    if (FIELD_EX32(s->ctrl3, CTRL3, DMARXEN)) {
-        for (i = 0; i < N32_NUM_DMAS && s->dma[i]; i++) {
-            if (n32_dma_to_mem(s->dma[i], s->base + A_DAT, val)) {
-                s->rdr = val;
-                return;
-            }
-        }
-    }
     s->rdr = val;
-    s->sts |= R_STS_RXDNE_MASK;
-    n32_usart_update_irq(s);
+    if (!n32_usart_rx_to_dma(s, val)) {
+        s->sts |= R_STS_RXDNE_MASK;
+        n32_usart_update_irq(s);
+    }
 }
 
 static void n32_usart_rx_done(void *opaque)
@@ -195,6 +236,7 @@ static void n32_usart_rx_done(void *opaque)
     if (!s->rx_active) {
         /* One frame without a start bit. */
         if (fifo8_is_empty(&s->rx_wire)) {
+            s->rx_burst = 0;
             s->sts |= R_STS_IDLEF_MASK;
             n32_usart_update_irq(s);
         } else {
@@ -215,6 +257,9 @@ static int n32_usart_can_receive(void *opaque)
 {
     N32UsartState *s = opaque;
 
+    if (s->rom && s->rom->active) {
+        return N32_ROM_BUF;
+    }
     return fifo8_num_free(&s->rx_wire);
 }
 
@@ -222,6 +267,10 @@ static void n32_usart_receive(void *opaque, const uint8_t *buf, int size)
 {
     N32UsartState *s = opaque;
 
+    if (s->rom && s->rom->active) {
+        n32_rom_receive(s->rom, buf, size);
+        return;
+    }
     if (!n32_usart_rx_on(s)) {
         return;
     }
@@ -330,6 +379,7 @@ static void n32_usart_reset(DeviceState *dev)
     s->brcf = s->ctrl1 = s->ctrl2 = s->ctrl3 = s->gtp = 0;
     s->rdr = s->tdr = s->tx_shift = 0;
     s->tx_busy = s->rx_active = s->rx_held = false;
+    s->rx_burst = 0;
     fifo8_reset(&s->rx_wire);
     timer_del(s->tx_timer);
     timer_del(s->rx_timer);
@@ -356,6 +406,8 @@ static void n32_usart_init(Object *obj)
     s->tx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_usart_tx_done, s);
     s->rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_usart_rx_done, s);
     fifo8_create(&s->rx_wire, RX_WIRE_SIZE);
+    object_property_add_uint64_ptr(obj, "corrupt-in", &s->corrupt_in,
+                                   OBJ_PROP_FLAG_READWRITE);
 }
 
 static void n32_usart_finalize(Object *obj)
@@ -388,6 +440,7 @@ static const VMStateDescription n32_usart_vmstate = {
         VMSTATE_BOOL(tx_busy, N32UsartState),
         VMSTATE_BOOL(rx_active, N32UsartState),
         VMSTATE_BOOL(rx_held, N32UsartState),
+        VMSTATE_UINT32(rx_burst, N32UsartState),
         VMSTATE_FIFO8(rx_wire, N32UsartState),
         VMSTATE_END_OF_LIST()
     }

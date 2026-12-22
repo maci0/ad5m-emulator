@@ -1,0 +1,246 @@
+/* Memory map. Colours and fonts come from tokens.css. */
+.memmap {
+  container-type: inline-size;
+  color: var(--text);
+  font: 400 13px / 1.45 var(--font-ui);
+}
+.memmap [hidden] {
+  display: none;
+}
+.memmap h3,
+.memmap h4,
+.memmap p,
+.memmap ol,
+.memmap ul {
+  margin: 0;
+  padding: 0;
+}
+.memmap h3 {
+  font-size: 15px;
+}
+.memmap h4 {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.memmap button {
+  min-height: var(--tap, 30px);
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.memmap button:hover {
+  border-color: var(--text);
+}
+.memmap button[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+.mm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.mm-slide {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: thin;
+}
+.mm-slide > * {
+  flex: none;
+}
+.memmap .mm-legend {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.mm-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 0 10px;
+  border-radius: 50%;
+}
+.mm-legend i:first-child {
+  margin-left: 0;
+}
+.mm-row select {
+  max-width: 210px;
+  min-height: var(--tap, 30px);
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+.mm-gap {
+  flex: 1;
+}
+.mm-stage {
+  position: relative;
+  height: clamp(420px, calc(100dvh - 520px), 720px);
+}
+.mm-map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+}
+.mm-scale {
+  position: absolute;
+  top: 0;
+  left: 0;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.mm-detail {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 14px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-2);
+}
+.mm-detail .mm-row {
+  margin: 4px 0 0;
+}
+.mm-numbers {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.mm-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+.mm-below {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 18px 22px;
+  margin-top: 16px;
+}
+.mm-wide {
+  grid-column: 1 / -1;
+}
+.mm-dram {
+  margin-bottom: 4px;
+  font: 400 10px / 1.6 var(--font-mono);
+  color: var(--muted);
+}
+.mm-grid {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+  background: var(--surface-2);
+}
+.mm-dram span {
+  display: block;
+}
+.mm-strip {
+  display: flex;
+  height: 26px;
+  overflow: hidden;
+}
+.mm-strip span {
+  overflow: hidden;
+  padding: 3px 0 0 5px;
+  border-right: 1px solid var(--surface);
+  background: var(--text);
+  color: var(--bg);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.mm-strip span:nth-child(even) {
+  background: var(--muted);
+}
+.mm-emmc svg {
+  display: block;
+  width: 100%;
+  height: 16px;
+  fill: var(--surface-2);
+}
+.mm-emmc ul {
+  columns: 2;
+  margin: 8px 0;
+  font-size: 12px;
+  list-style: none;
+}
+.mm-go {
+  margin-top: 8px;
+}
+.mm-path {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 8px;
+  list-style: none;
+}
+.mm-path li {
+  position: relative;
+  flex: 1;
+  display: grid;
+}
+.mm-path li:not(:first-child)::before {
+  position: absolute;
+  top: 50%;
+  left: -18px;
+  width: 18px;
+  border-top: 2px solid var(--text);
+  content: "";
+}
+.memmap .mm-step {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 7px 9px;
+  text-align: left;
+}
+.mm-end {
+  border: 1px solid var(--text);
+}
+.mm-say {
+  font-size: 12px;
+  line-height: 1.3;
+}
+.mm-rate {
+  font: 400 12px / 1.3 var(--font-mono);
+  color: var(--muted);
+}
+
+@container (max-width: 560px) {
+  .mm-stage {
+    height: 460px;
+  }
+  .mm-below {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mm-dram {
+    max-width: 260px;
+  }
+  .mm-gap {
+    display: none;
+  }
+  .mm-row select {
+    flex: 1 0 150px;
+    max-width: none;
+  }
+  .mm-path {
+    display: grid;
+    gap: 14px;
+  }
+  .mm-path li:not(:first-child)::before {
+    top: -14px;
+    left: 24px;
+    width: 0;
+    height: 14px;
+    border-top: 0;
+    border-left: 2px solid var(--text);
+  }
+}

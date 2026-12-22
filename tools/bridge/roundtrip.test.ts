@@ -81,7 +81,7 @@ afterAll(() => {
 test('the manifest holds what is derived from the records', () => {
   expect(main.manifest).toMatchObject(indexTrace(join(dir, 'trace'), main.manifest.chunks));
   expect(main.manifest.deposition!.count).toBeGreaterThan(0);
-  expect(main.manifest.chapters!.map((c) => c.id)).toContain('print');
+  expect(main.manifest.chapters!.map((c) => c.id)).toContain('first-layer');
 });
 
 test('plastic after a seek equals the plastic after playing, forward and backward', async () => {
@@ -180,7 +180,7 @@ test('the comparison covers every field with data that changes', () => {
   const values = fields(last);
   expect(Object.entries(values).filter(([, v]) => !v).map(([k]) => k)).toEqual([]);
   const changed = diff(first, last).map((d) => d.split(':')[0]);
-  for (const k of ['vtimeNs', 'pos.0', 'motorSteps.3', 'filamentMm', 'faults', 'fbSeq']) expect(changed).toContain(k);
+  for (const k of ['vtimeNs', 'pos.0', 'motorSteps.3', 'filamentMm', 'faults']) expect(changed).toContain(k);
   console.log(`compared ${Object.keys(values).length} fields; first ${first.vtimeNs} ns, last ${last.vtimeNs} ns`);
 });
 

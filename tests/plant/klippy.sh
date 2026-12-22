@@ -23,6 +23,14 @@ fi
 export VCLOCK=$scratch/vclock.so
 gcc -shared -fPIC -O2 -Wall -Wextra -I"$root/qemu/overlay/include" \
     -o "$VCLOCK" "$root/tests/plant/vclock.c"
+# "safety" is a group of its own: about 40 virtual minutes, one CSV per case in
+# SAFETY_OUT.
+export SAFETY_OUT=${SAFETY_OUT:-$scratch/safety}
+if [[ ${1:-} == safety ]]; then
+    export PERIOD_NS=${PERIOD_NS:-1000000}      # nothing homes here
+    mapfile -t cases < <(python3 "$root/tests/plant/safety.py")
+    set -- "${cases[@]}"
+fi
 [[ $# -gt 0 ]] || set -- print bed hotend probe home faults open sensors adxl
 printf '%s\n' "$@" | xargs -P "${PARALLEL:-3}" -I{} \
     timeout 1500 python3 "$root/tests/plant/klippy_e2e.py" {}

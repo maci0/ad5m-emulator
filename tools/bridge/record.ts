@@ -248,6 +248,8 @@ ws.onmessage = (ev) => {
       if (payload.byteLength < AD5M_TWIN_STATE_SIZE) break;
       const pdv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
       const vtimeNs = pdv.getBigUint64(8, true);
+      // Until its first period the machine has published nothing but zeros.
+      if (vtimeNs === 0n) break;
       if (!lastState) console.log('[record] recording');
       lastState = payload.slice(0, AD5M_TWIN_STATE_SIZE);
       lastStateNs = vtimeNs;

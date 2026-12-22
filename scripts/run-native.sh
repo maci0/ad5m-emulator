@@ -25,7 +25,8 @@ Usage: scripts/run-native.sh [options] [-- QEMU arguments]
   --headless      no display window
   --log FILE      write the console to FILE instead of stdio
   --twin FILE     back the twin region with FILE
-  --net           user-mode network on the EMAC (default: no network)
+  --net           isolated user-mode network on the EMAC, once it is modelled
+                  (default: no network)
   -h, --help      this text
 
 QEMU selects the binary (default: build/native/qemu-system-arm).
@@ -91,7 +92,8 @@ if [[ -n $mcus ]]; then
     machine+=",eboard-boot=${iap//,/,,}"
 fi
 if ((net)); then
-    args+=(-nic "user,model=emac")
+    # No route out: the stock firmware calls vendor clouds.
+    args+=(-nic "user,restrict=on,model=emac")
 else
     args+=(-nic none)
 fi
@@ -99,7 +101,7 @@ fi
 if [[ -n $log ]]; then
     args+=(-serial "file:${log//,/,,}" -monitor none)
 else
-    args+=(-serial mon:stdio)
+    args+=(-serial stdio -monitor none)
 fi
 
 exec "$qemu" -M "$machine" -kernel "$kernel" -dtb "$dtb" "${args[@]}" "$@"

@@ -28,6 +28,38 @@ screen over from U-Boot (`smooth display screen:0 type:1 mode:4`, seen with
 `loglevel=8`). Screenshots show the logo from U-Boot up to the login prompt,
 then the UI.
 
+## Time from power on to the home page
+
+Stock chain, both controller boards, settings page opened by touch in the same
+run (`tests/bootchain/boot.py --mcu DIR --tap`). Virtual seconds:
+
+| `-icount` | logo | kernel | login | start program | first UI frame | home page | settings page | host s |
+|---|---|---|---|---|---|---|---|---|
+| `shift=1,sleep=off` | 0.4 | 4.7 | 9.6 | 11.7 | 21.2 | 39.2 | 39.9 | 110 |
+| `shift=3,sleep=off` | | 5.0 | 20.0 | 23.2 | 38.8 | 88.0 | 90.1 | 267 |
+
+One run each on a busy host. From login to the home page:
+
+1. The start script and `ffstartup-arm`, about 2 s with `shift=1`.
+2. `firmwareExe` until its first picture, about 10 s.
+3. "Initialization...", about 18 s. Klippy (`python3.7`) starts and connects to
+   both boards in this phase.
+
+Every CPU counts the same instruction clock. At `shift=3`, before the UART and
+timer fixes of the SoC branch, the two controllers took 75 to 80 % of all
+instructions from the start program to the first UI frame. So a larger shift makes every phase
+longer. How the time splits between processes was not measured.
+
+The power-on path does not add to "Initialization...". With the same older code
+at `shift=3` the first UI frame came at 109.7 s and the home page at 295.8 s
+(186 s apart); with `-kernel` at 101.8 s and 254.5 s (153 s). Those are single
+runs, and the difference between them is not explained. The merged code needs
+49 s for the same step. The fixes and a controller bootloader that sleeps
+instead of spinning came together, so their shares are not known.
+
+Without controller boards `firmwareExe` ends with SIGSEGV after login, with the
+stock chain and with the [publishable one](bootchain-own.md).
+
 ## Model limits
 
 - `t113-brom.c` contains no code of the real boot ROM. Its download mode (FEL)
@@ -35,8 +67,11 @@ then the UI.
 - `t113-dram.c` reports finished training and the self refresh state. No
   timing, no training errors, and no address aliasing, so the size scan of
   `boot0` (off in the stock parameters) would not work.
-- The watchdog restart through `0x07020800` is inferred from the OP-TEE reset
-  code.
+- `reboot` in Linux goes to OP-TEE (PSCI SYSTEM_RESET), which enables the
+  watchdog at `0x07020800`. The register offsets match a layout in the BSP
+  watchdog driver. A printer should reset after 0.5 s, the shortest interval;
+  the model resets at once. The arm timer keeps counting over a reset, so the
+  times U-Boot prints after a reboot continue from the first start.
 - `ce-legacy`, `spc`, `secure-bus`, `smc`, `r-cpucfg` and `r-spc` are latching
   register stubs. No access is blocked by them.
 - `bus-hole` (`0x01000000` to `0x09ffffff`, lowest priority, full boot only)
@@ -87,15 +122,13 @@ Checked in the source files, not legal advice.
 | Environment | `environment.txt` | Vendor settings as text, no licence | write our own with the same commands |
 | Logo, kernel | p1 | Vendor files | **no**; from the update package |
 
-### Proposal for the page
+### What the page can use
 
-1. The published image has no `boot0`, TOC1 or stock environment.
-2. Our own loader, GPL-2.0-or-later, sets up DRAM and starts a U-Boot built
-   without `lib/openssl`. Source is published with it. It reads logo, kernel
-   and device tree from p1.
-3. The secure side is either upstream OP-TEE with a new T113 platform, or no
-   OP-TEE, with PSCI answered by QEMU as in direct boot.
-4. A visitor's own full image runs its original `boot0`, OP-TEE and U-Boot. The
+1. The published image has no stock `boot0`, TOC1 or environment.
+2. Our own loader starts a U-Boot built without the files above, and QEMU
+   answers PSCI: [bootchain-own.md](bootchain-own.md). Logo, kernel and device
+   tree come from p1.
+3. A visitor's own full image runs its original `boot0`, OP-TEE and U-Boot. The
    file stays in the browser.
 
-Steps 2 and 3 are not built. The page would say which of the two paths runs.
+The page would say which of the two paths runs.

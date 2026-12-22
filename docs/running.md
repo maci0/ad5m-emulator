@@ -11,7 +11,7 @@ repository.
 
 `CONTROL_DIR` is the unpacked control package with `Mainboard-*.bin` and
 `Eboard-*.hex`. The kernel, device tree and boot logo come from `--kernel` and
-the files next to it. The UART3 console is on the terminal; Ctrl-A X quits.
+the files next to it. The UART3 console is on the terminal; Ctrl-C quits.
 Changes to the disk are discarded unless `--write` is given. Without `--mcus`
 no controller board answers. `--help` lists the other options.
 
@@ -39,6 +39,7 @@ OP-TEE and U-Boot, see [bootchain.md](bootchain.md).
   controllers and shuts them down.
 
 Judge a run by its virtual time, not by the wall clock.
+[performance.md](performance.md) shows where the host time goes.
 
 An idle controller halts and leaves its instructions to the other CPUs. The
 machine property `idle-skip` (default on) does that. `-M ad5m,idle-skip=off`

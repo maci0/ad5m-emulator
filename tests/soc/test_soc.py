@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -286,6 +287,26 @@ class Registers(unittest.TestCase):
 
 
 class Boot(unittest.TestCase):
+    @unittest.skipUnless(KERNEL, "AD5M_KERNEL not set")
+    def test_start_script_shows_the_console(self) -> None:
+        script = ROOT / "scripts/run-native.sh"
+        with subprocess.Popen(
+                [script, "--headless", "--kernel", KERNEL,
+                 "--icount", "shift=1,sleep=off"],
+                env=os.environ | {"QEMU": QEMU}, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+            timer = threading.Timer(60, proc.kill)
+            timer.start()
+            text = b""
+            try:
+                while b"uart uart3:" not in text:
+                    data = proc.stdout.read1()
+                    self.assertTrue(data, text[-2000:])
+                    text += data
+            finally:
+                timer.cancel()
+                proc.terminate()
+
     @unittest.skipUnless(KERNEL and DISK, "AD5M_KERNEL and AD5M_DISK not set")
     def test_stock_kernel_reaches_login(self) -> None:
         with tempfile.TemporaryDirectory() as d:

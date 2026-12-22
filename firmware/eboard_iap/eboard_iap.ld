@@ -5,7 +5,7 @@
  * SRAM:  0x20000000 (128 KiB, _estack = 0x20020000)
  *
  * Source: https://github.com/maci0/ad5m-decomp, lab/mcu-rebrew/linker, commit
- * d47a4efd6957e920a47c188ee636cd4ace9bdab2, unchanged.
+ * d47a4efd6957e920a47c188ee636cd4ace9bdab2. Changed here: .ramfunc in RAM.
  *
  * License: MIT
  */
@@ -44,6 +44,7 @@ SECTIONS
     {
         . = ALIGN(4);
         _sdata = .;
+        *(.ramfunc)
         *(.data .data.*)
         . = ALIGN(4);
         _edata = .;

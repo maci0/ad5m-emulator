@@ -33,29 +33,10 @@ BOARD=d39b115ef4d83f279d2498d8c774b8bce77a921e
 dl=$cache/downloads tc=$cache/toolchains work=$cache/build
 mkdir -p "$dl" "$tc" "$work"
 
-while IFS=$'\t' read -r sha name urls; do
-    [[ $sha == \#* ]] && continue
-    if [[ ! -f $dl/$name ]]; then
-        [[ $urls != - ]] || { echo "missing: $dl/$name ($sha)" >&2; exit 1; }
-        rm -f "$dl/$name.part"
-        for url in $urls; do
-            curl -fsSL --max-time 900 "$url" >>"$dl/$name.part"
-        done
-        echo "$sha  $dl/$name.part" | sha256sum -c --quiet -
-        mv "$dl/$name.part" "$dl/$name"
-    fi
-    echo "$sha  $dl/$name" | sha256sum -c --quiet -
-done <"$here/sources.tsv"
-
-for name in gcc46.tar.bz2 gcc53.tar.xz gcc72.tar.xz; do
-    dir=$tc/${name%%.*}
-    if [[ ! -d $dir ]]; then
-        rm -rf "$dir.part"
-        mkdir "$dir.part"
-        tar -xf "$dl/$name" -C "$dir.part" --strip-components=1
-        mv "$dir.part" "$dir"
-    fi
-done
+# shellcheck source=tools/bootchain/fetch.sh
+source "$here/fetch.sh"
+fetch boot0-src.tar.gz uboot-src.zip optee-src.tar.gz
+toolchain gcc46.tar.bz2 gcc53.tar.xz gcc72.tar.xz
 gcc46=$tc/gcc46/bin/arm-linux-gnueabi-
 gcc53=$tc/gcc53/bin/arm-linux-gnueabi-
 gcc72=$tc/gcc72/bin/arm-linux-gnueabi-
@@ -105,6 +86,7 @@ dtc -q -I dts -O dtb -o "$work/toc-backup.dtb" \
     "$cache/board/br-external/board/ad5m/stock/toc-backup.dts"
 truncate -s 59392 "$work/toc-backup.dtb"
 
+rm -f "$work/toc1.bin" "$work/toc1-backup.bin"
 python3 "$b/pack-stock-toc1.py" "$work/uboot-2023/u-boot.bin" \
     "$work/optee/artifacts/optee.bin" "$work/board/toc-padded.dtb" "$work/toc1.bin"
 python3 "$b/pack-stock-toc1.py" "$work/uboot-2025/u-boot.bin" \
