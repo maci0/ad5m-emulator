@@ -29,6 +29,7 @@ const AMBIENT: Record<RoomLight, Record<'room' | 'chamber' | 'lamp', readonly nu
   },
 };
 const TINT: Record<RoomLight, THREE.Color> = { studio: new THREE.Color(0.99, 1, 1.01), dark: new THREE.Color(0.86, 0.97, 1.2) };
+const LAMP_TINT = new THREE.Color(1.03, 1, 0.95);
 
 const pair = () => ({ value: [new THREE.Vector3(), new THREE.Vector3()] });
 const uniforms = {
@@ -51,6 +52,8 @@ export interface PlainLight {
   lamp: THREE.SpotLight;
   /** Chamber lamp, 0 to 1. */
   level: number;
+  /** Of the indirect light in the chamber. */
+  gain: number;
   /** The rear panel is off, so the rim light reaches the boards. */
   bay: boolean;
   /** Taken apart, inner parts lie in the light of the room. */
@@ -59,12 +62,14 @@ export interface PlainLight {
 
 export function setPlainLight(l: PlainLight): void {
   const a = AMBIENT[l.room];
-  const box = a.chamber.map((v, i) => v + l.level * a.lamp[i]!);
+  const box = a.chamber.map((v, i) => (v + l.level * a.lamp[i]!) * l.gain);
   for (const i of [0, 1]) {
     uniforms.uRoomAmb.value[i]!.fromArray(a.room, i * 3);
     uniforms.uBoxAmb.value[i]!.fromArray(box, i * 3);
   }
   uniforms.uTint.value.copy(TINT[l.room]);
+  // In the dark the chamber lamp is the only light that matters.
+  if (l.room === 'dark') uniforms.uTint.value.lerp(LAMP_TINT, l.level);
   [l.key, l.rim].forEach((d, i) => {
     const v = d.position.clone().sub(d.target.position).normalize();
     uniforms.uSun.value[i]!.set(v.x, v.y, v.z, d.intensity);
@@ -128,7 +133,7 @@ const FRAG = /* glsl */ `
 #include <uv_pars_fragment>
 #include <map_pars_fragment>
 #include <emissivemap_pars_fragment>
-uniform vec3 diffuse, emissive; uniform float roughness, metalness, opacity, uBoxed, uThermal, uTempC, uTempGrad, uOutside; uniform vec2 uSM; uniform sampler2D tAO, tSky;
+uniform vec3 diffuse, emissive; uniform float roughness, metalness, opacity, uBoxed, uThermal, uTempC, uTempGrad, uOutside, uBare; uniform vec2 uSM; uniform sampler2D tAO, tSky;
 varying vec3 vN; varying vec3 vWP; varying vec2 vAO;
 ${LIGHT}
 void main() {
@@ -146,8 +151,9 @@ void main() {
 	vec3 totalEmissiveRadiance = emissive;
 	#include <map_fragment>
 	#include <emissivemap_fragment>
-	float a = texture2D( tAO, vAO ).r, ao = a;
-	if ( uOutside > 0.5 ) ao *= mix( 0.12, 1., texture2D( tSky, vAO ).r );
+	float bare = 0.6 * uBare * smoothstep( 0.2, 0.6, - N.z ) * smoothstep( 130., 140., - vWP.z );
+	float a = max( texture2D( tAO, vAO ).r, bare ), ao = a;
+	if ( uOutside > 0.5 ) ao *= mix( 0.12, 1., max( texture2D( tSky, vAO ).r, bare ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.42, 0.40, 0.37 ), uSM.y * ( 0.012 + 0.055 * smoothstep( 0.5, 1., N.y ) ) );
 	#ifdef GLASS
 	vec3 s = lit( N, V, vWP, vec3( 0. ), roughness, 0., 0., 1., 1. );
@@ -170,7 +176,7 @@ export function whitePixel(): THREE.DataTexture {
 /** Replace a standard material's program; its own colours, maps and switches stay in use. */
 export function usePlain(sh: THREE.WebGLProgramParametersWithUniforms): void {
   Object.assign(sh.uniforms, uniforms);
-  const none: Record<string, unknown> = { uBoxed: 0, uThermal: 0, uTempC: 0, uTempGrad: 0, uOutside: 0, uSM: new THREE.Vector2(), tAO: whitePixel(), tSky: whitePixel() };
+  const none: Record<string, unknown> = { uBoxed: 0, uThermal: 0, uTempC: 0, uTempGrad: 0, uOutside: 0, uBare: 0, uSM: new THREE.Vector2(), tAO: whitePixel(), tSky: whitePixel() };
   for (const [k, value] of Object.entries(none)) sh.uniforms[k] ??= { value };
   sh.vertexShader = VERT;
   sh.fragmentShader = FRAG;

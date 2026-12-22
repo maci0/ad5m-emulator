@@ -61,8 +61,8 @@
 #define P_NOZZLE_C          3.0         /* estimated */
 #define P_BLOCK_NOZZLE      1.6         /* estimated */
 #define P_BLOCK_BREAK       0.028       /* estimated */
-#define P_BLOCK_AIR         0.050       /* estimated */
-#define P_BLOCK_RAD         0.0         /* m2 times emissivity */
+#define P_BLOCK_AIR         0.0352      /* estimated */
+#define P_BLOCK_RAD         1.0e-3      /* m2 times emissivity; estimated */
 #define P_HOTEND_TCR        0.0         /* 1/K, heater element */
 #define P_NOZZLE_AIR        0.012       /* estimated */
 #define P_NOZZLE_PART_FAN   0.030       /* extra at full fan; estimated */
@@ -257,14 +257,19 @@ typedef struct PlantThermal {
     uint32_t faults;
     /*
      * A thermistor that came off but is still wired: it reads air plus this
-     * fraction of the way to the part it should touch. Negative: attached.
+     * fraction of the way to the part it should touch. Negative: attached,
+     * unless the AD5M_FAULT_THERM_*_LOOSE bit says 0.
      */
     double hot_loose, bed_loose;
+    /* Another unit: heater power and heat capacity against the constants. */
+    double hot_power, hot_mass, bed_power, bed_mass;
 } PlantThermal;
 
 void plant_switch_set(PlantSwitch *s, bool on, int64_t now);
 double plant_switch_take(PlantSwitch *s, int64_t end, int64_t len);
 void plant_thermal_init(PlantThermal *t, int64_t now);
+/* Everything has stood in a room of this temperature for hours. */
+void plant_thermal_soak(PlantThermal *t, double celsius);
 void plant_thermal_tick(PlantThermal *t);   /* one step ending at next_tick */
 double plant_thermistor_ohm(double celsius);
 /* Fraction of VREF at the ADC pin. */

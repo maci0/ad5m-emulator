@@ -1,2 +1,5 @@
 # firmwareExe starts "udhcpd -I 192.168.0.240" for the printer's own hotspot.
 CONFIG_UDHCPD=y
+# Longest line typed on the console. The factory's shell accepts more than the
+# default of 1024, and tests/soc/full_stack.py --query types a longer line.
+CONFIG_FEATURE_EDITING_MAX_LEN=4096

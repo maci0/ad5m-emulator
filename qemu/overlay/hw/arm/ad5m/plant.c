@@ -917,37 +917,69 @@ static const Property plant_properties[] = {
 };
 
 /*
+ * Integers that can be set while running, with qom-set on /machine/plant:
  * hotend-sensor-loose, bed-sensor-loose: percent of the way from air to the
- * part that a detached thermistor still sees, -1 when attached. Settable while
- * running, with qom-set on /machine/plant.
+ *   part that a detached thermistor still sees, -1 when attached
+ * hotend-power, hotend-mass, bed-power, bed-mass: heater power and heat
+ *   capacity in percent of the constants in plant.h
+ * room-temperature: degrees C; sets every part to it, as after a night
  */
-static void plant_loose_get(Object *obj, Visitor *v, const char *name,
-                            void *opaque, Error **errp)
-{
-    PlantThermal *h = &AD5M_PLANT(obj)->c.thermal;
-    double f = opaque ? h->bed_loose : h->hot_loose;
-    int32_t percent = f < 0 ? -1 : lrint(f * 100);
+typedef struct PlantTune {
+    const char *name;
+    size_t field;
+    int32_t min, max;
+    double scale;
+} PlantTune;
 
-    visit_type_int32(v, name, &percent, errp);
+#define TUNE(n, f, lo, hi, s) \
+    { n, offsetof(PlantThermal, f), lo, hi, s }
+
+static const PlantTune plant_tunes[] = {
+    TUNE("hotend-sensor-loose", hot_loose, -1, 100, 100),
+    TUNE("bed-sensor-loose", bed_loose, -1, 100, 100),
+    TUNE("hotend-power", hot_power, 10, 1000, 100),
+    TUNE("hotend-mass", hot_mass, 10, 1000, 100),
+    TUNE("bed-power", bed_power, 10, 1000, 100),
+    TUNE("bed-mass", bed_mass, 10, 1000, 100),
+    TUNE("room-temperature", ambient, -20, 60, 1),
+};
+
+static double *plant_tuned(Object *obj, const PlantTune *tune)
+{
+    return (void *)((char *)&AD5M_PLANT(obj)->c.thermal + tune->field);
 }
 
-static void plant_loose_set(Object *obj, Visitor *v, const char *name,
-                            void *opaque, Error **errp)
+static void plant_tune_get(Object *obj, Visitor *v, const char *name,
+                           void *opaque, Error **errp)
 {
-    Ad5mPlant *s = AD5M_PLANT(obj);
-    PlantThermal *h = &s->c.thermal;
-    int32_t percent;
+    const PlantTune *tune = opaque;
+    double f = *plant_tuned(obj, tune);
+    int32_t value = f < 0 && tune->min == -1 ? -1 : lrint(f * tune->scale);
 
-    if (!visit_type_int32(v, name, &percent, errp)) {
+    visit_type_int32(v, name, &value, errp);
+}
+
+static void plant_tune_set(Object *obj, Visitor *v, const char *name,
+                           void *opaque, Error **errp)
+{
+    const PlantTune *tune = opaque;
+    Ad5mPlant *s = AD5M_PLANT(obj);
+    int32_t value;
+
+    if (!visit_type_int32(v, name, &value, errp)) {
         return;
     }
-    if (percent < -1 || percent > 100) {
-        error_setg(errp, "%s must be within -1 and 100", name);
+    if (value < tune->min || value > tune->max) {
+        error_setg(errp, "%s must be within %d and %d", name, tune->min,
+                   tune->max);
         return;
     }
     plant_advance(s, plant_now());
-    *(opaque ? &h->bed_loose : &h->hot_loose) =
-        percent < 0 ? -1 : percent / 100.0;
+    if (tune->field == offsetof(PlantThermal, ambient)) {
+        plant_thermal_soak(&s->c.thermal, value);
+    } else {
+        *plant_tuned(obj, tune) = value < 0 ? -1 : value / tune->scale;
+    }
 }
 
 static void plant_class_init(ObjectClass *oc, const void *data)
@@ -959,11 +991,12 @@ static void plant_class_init(ObjectClass *oc, const void *data)
     dc->vmsd = &vmstate_plant;
     dc->user_creatable = false; /* ad5m_boards_create() wires it */
     device_class_set_props(dc, plant_properties);
-    object_class_property_add(oc, "hotend-sensor-loose", "int32", &int32_type_info,
-                              plant_loose_get, plant_loose_set, NULL, NULL);
-    object_class_property_add(oc, "bed-sensor-loose", "int32", &int32_type_info,
-                              plant_loose_get, plant_loose_set, NULL,
-                              (void *)1);
+    for (int i = 0; i < ARRAY_SIZE(plant_tunes); i++) {
+        object_class_property_add(oc, plant_tunes[i].name, "int32",
+                                  &int32_type_info, plant_tune_get,
+                                  plant_tune_set, NULL,
+                                  (void *)&plant_tunes[i]);
+    }
 }
 
 /* Boards */

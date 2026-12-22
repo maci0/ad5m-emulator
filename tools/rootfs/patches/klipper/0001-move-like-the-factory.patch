@@ -1,0 +1,54 @@
+Move like the printer's own Klipper.
+
+toolhead.py: collect 0.5 s of moves before the queue is planned, not 0.25 s.
+extras/tmc.py: do not start the driver checks when a motor is enabled. With
+them, Klipper waits for the end of all moves at the first enable after power
+on. For the extruder that stops the purge line of the first print for 0.43 s.
+Without them a driver error does not stop the printer, and drv_status in the
+status of a driver stays empty.
+
+The factory's Klipper behaves the same in both points. The text of this patch
+is our own. It applies to Klipper v0.11.0 (e02b72560206), GPL-3.0-or-later.
+
+--- a/klippy/extras/tmc.py
++++ b/klippy/extras/tmc.py
+@@ -3,6 +3,9 @@
+ # Copyright (C) 2018-2020  Kevin O'Connor <kevin@koconnor.net>
+ #
+ # This file may be distributed under the terms of the GNU GPLv3 license.
++#
++# Modified for ad5m-emulator on 2026-12-23: enabling a motor does not start
++# the driver checks.
+ import logging, collections
+ import stepper
+ 
+@@ -324,9 +327,6 @@
+                 # Shared enable via comms handling
+                 self.fields.set_field("toff", self.toff)
+             self._init_registers()
+-            did_reset = self.echeck_helper.start_checks()
+-            if did_reset:
+-                self.mcu_phase_offset = None
+             # Calculate phase offset
+             if self.mcu_phase_offset is not None:
+                 return
+--- a/klippy/toolhead.py
++++ b/klippy/toolhead.py
+@@ -3,6 +3,8 @@
+ # Copyright (C) 2016-2021  Kevin O'Connor <kevin@koconnor.net>
+ #
+ # This file may be distributed under the terms of the GNU GPLv3 license.
++#
++# Modified for ad5m-emulator on 2026-12-23: LOOKAHEAD_FLUSH_TIME is 0.5 s.
+ import math, logging, importlib
+ import mcu, chelper, kinematics.extruder
+ 
+@@ -106,7 +108,7 @@
+         self.cruise_t = cruise_d / cruise_v
+         self.decel_t = decel_d / ((end_v + cruise_v) * 0.5)
+ 
+-LOOKAHEAD_FLUSH_TIME = 0.250
++LOOKAHEAD_FLUSH_TIME = 0.5
+ 
+ # Class to track a list of pending move requests and to facilitate
+ # "look-ahead" across moves to reduce acceleration between moves.

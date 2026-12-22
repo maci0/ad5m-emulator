@@ -53,6 +53,8 @@ class Rig:
             text = text.replace("/dev/ttyS1", str(self.dir / "eboard"))
             text = text.replace("/dev/ttyS5", str(self.dir / "main"))
             text = text.replace("path: /data/", f"path: {self.dir}")
+            if name.startswith("tuned-"):
+                text = safety.tuned(text)
             (self.dir / f).write_text(text)
         self.procs = []
         self.qemu = self.spawn("qemu", [
@@ -557,7 +559,8 @@ ICOUNT = {"print": "shift=4", "hotend": "shift=5", "bed": "shift=5",
           "sensors": "shift=4", "faults": "shift=4", "adxl": "shift=4"}
 
 SCENARIOS |= safety.CASES
-ICOUNT |= dict.fromkeys(safety.CASES, "shift=5")
+SCENARIOS |= safety.TUNED
+ICOUNT |= dict.fromkeys(safety.CASES | safety.TUNED, "shift=5")
 
 
 def main() -> int:

@@ -39,6 +39,7 @@ REG32(CTRL1, 0x00)
     FIELD(CTRL1, UPRS, 2, 1)
     FIELD(CTRL1, ONEPM, 3, 1)
 REG32(CTRL2, 0x04)
+    FIELD(CTRL2, ETRSEL, 8, 1)
 REG32(SMCTRL, 0x08)
 REG32(DINTEN, 0x0c)
 REG32(STS, 0x10)
@@ -95,13 +96,15 @@ static void n32_tim_update_irq(N32TimState *s)
 /*
  * Update events delivered together, 1 = each on its own. Only for a timer whose
  * update interrupt is its only effect: no compare channel, trigger output,
- * slave mode or DMA request, nor a one-shot.
+ * slave mode or DMA request, nor a one-shot. ETRSEL only names the source of
+ * the external trigger, which SMCTRL has to enable. TIM_InitTimeBase() copies
+ * it from a field that ff_tim4_init() leaves unset: 1 on the eboard.
  */
 static uint64_t n32_tim_burst(N32TimState *s)
 {
     if (!s->burst_us || s->regs[R_DINTEN] != R_STS_UDITF_MASK ||
         s->regs[R_CCEN] || s->regs[R_CCMOD1] || s->regs[R_CCMOD2] ||
-        s->regs[R_CTRL2] || s->regs[R_SMCTRL] ||
+        (s->regs[R_CTRL2] & ~R_CTRL2_ETRSEL_MASK) || s->regs[R_SMCTRL] ||
         FIELD_EX32(s->regs[R_CTRL1], CTRL1, ONEPM)) {
         return 1;
     }

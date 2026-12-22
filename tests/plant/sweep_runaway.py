@@ -1,10 +1,13 @@
 """Build and run sweep_runaway.c, and print the ranges of the outcome.
 
 The constants of the heat model are not measured, so the peak temperature is
-given for every set of constants that fits a stated constraint.
+given for every set of constants that fits a stated constraint. With "verify"
+it counts false alarms of Klipper's check instead, for the stock settings and
+for check_gain_time 20 (bed 60) with heating_gain 2.
 """
 import pathlib
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / ".scratch/sweep"
@@ -15,6 +18,38 @@ SHOW = {"up": "s to 200 C / 60 C at full power",
         "heating": "peak, 200 s from just below target",
         "hold": "peak, 4 s from target",
         "steady": "never switched off"}
+
+
+CHECKS = {"hotend": ("25>220", "15>220", "25>280", "15>280"),
+          "bed": ("25>60", "15>60", "25>110", "15>110")}
+# Steady temperature at full power of a unit that reaches its rated maximum,
+# 280 C and 110 C, with a little to spare.
+HEALTHY = {"hotend": 300, "bed": 120}
+
+
+def false_alarms(heater: str) -> None:
+    """Does Klipper's check stop a healthy printer while it heats up?"""
+    procs = [subprocess.Popen([str(OUT / "sweep"), heater, str(seed), "2000",
+                               "verify"], stdout=subprocess.PIPE, text=True)
+             for seed in range(1, 5)]
+    rows = []
+    for p in procs:
+        text, _ = p.communicate(timeout=300)
+        assert p.returncode == 0
+        rows += [[float(v) for v in line.split(",")]
+                 for line in text.splitlines()]
+    good = [r for r in rows if r[1] >= HEALTHY[heater] and
+            (heater == "bed" or 30 <= r[0] <= 90)]
+    ups = sorted(r[0] for r in good)
+    print(f"{heater}: {len(good)} healthy sets, {ups[0]:.0f}..{ups[-1]:.0f} s "
+          f"to {200 if heater == 'hotend' else 60} C at full power")
+    for i in range(8):
+        trips = sum(r[2 + i] > 0 for r in good)
+        weak = [r[1] for r in rows if r[2 + i] > 0]
+        print(f"  {'stock  ' if i < 4 else 'changed'} "
+              f"{CHECKS[heater][i % 4]:7} C: {trips} false alarms; the "
+              f"strongest heater it stops levels off at "
+              f"{max(weak, default=0):.0f} C")
 
 
 def runs(heater: str) -> list[dict[str, float]]:
@@ -54,6 +89,10 @@ def main() -> None:
                     f"-I{over}/hw/arm/ad5m",
                     f"{ROOT}/tests/plant/sweep_runaway.c", "-lm", "-o",
                     str(OUT / "sweep")], check=True)
+    if sys.argv[1:] == ["verify"]:
+        false_alarms("hotend")
+        false_alarms("bed")
+        return
     print("5 %, 50 % and 95 % of the sets, degrees C")
     # The nozzle is rated for 280 C and the bed for 110 C.
     hot = [r for r in runs("hotend") if r["steady"] >= 300]

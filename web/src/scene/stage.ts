@@ -46,7 +46,7 @@ const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 const UP = new THREE.Vector3(0, 1, 0);
 const ROOM = {
   studio: { bg: 0xd3d7d6, floor: 0xc3c8c7, key: 2.6, fill: 0.8, env: 0.62, exposure: 0.92, chamber: 2.4 },
-  dark: { bg: 0x0a0b0e, floor: 0x15161a, key: 0.0, fill: 0.1, env: 1.6, exposure: 1.9, chamber: 1.25 },
+  dark: { bg: 0x0a0b0e, floor: 0x15161a, key: 0.0, fill: 0.3, env: 1.6, exposure: 1.9, chamber: 2.6 },
 } as const;
 
 /** A flat rectangle by the corner and the edges of its picture, in the axes of the mesh. */
@@ -696,13 +696,13 @@ void main(){
     const s = this.state;
     const L = s.power ? s.led : 0;
     // The bar is about 6 W of white LEDs; scale chosen by eye against photos.
-    this.led.intensity = L * (this.room === 'dark' ? 160000 : 270000) * (1 + 1.2 * this.smoked());
+    this.led.intensity = L * (this.room === 'dark' ? 220000 : 270000);
     this.ledMat.emissiveIntensity = L * 16;
     this.lcd.emissiveIntensity = s.power ? s.backlight * (this.room === 'studio' ? 1.05 : 0.7) : 0;
     shared.uLed.value = L;
     // Dark parts on a light table: the camera opens up when they lie apart.
     this.post.exposure = ROOM[this.room].exposure * (1 + 0.32 * travel(0, this.explode));
-    this.floor.material.uniforms['uSpill']!.value = L * (this.room === 'dark' ? 1.5 : 0.05) * (1 + 0.8 * Math.min(1, -this.doorAngle));
+    this.floor.material.uniforms['uSpill']!.value = L * (this.room === 'dark' ? 7 : 0.05) * (1 + 0.8 * Math.min(1, -this.doorAngle));
     const sk = `${this.doorAngle.toFixed(2)}|${this.lidAngle.toFixed(2)}|${this.explode.toFixed(3)}`;
     if (sk !== this.lastShadowKey) {
       this.lastShadowKey = sk;
@@ -712,9 +712,9 @@ void main(){
     const still = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle) < 0.05;
     if (still) this.openings = `${s.doorClosed}|${s.lidClosed}`;
     else if (this.probeKey === '') this.openings = 'moving';
-    const pk = `${this.room}|${Math.round(L * 12)}|${this.openings}|${this.explode > 0.4}`;
+    const pk = `${this.room}|${Math.round(L * 12)}|${this.openings}|${this.roomLit()}`;
     if (plain.on) {
-      setPlainLight({ room: this.room, key: this.key, rim: this.rim, lamp: this.led, level: L, bay: this.bay, apart: this.explode > 0.4 });
+      setPlainLight({ room: this.room, key: this.key, rim: this.rim, lamp: this.led, level: L, gain: (1 + 1.25 * this.smoked()) * (1 + 0.8 * this.bounced()), bay: this.bay, apart: this.explode > 0.4 });
     } else if (pk !== this.probeKey && !this.keepProbe) {
       this.probeKey = pk;
       this.captureProbe();
@@ -722,17 +722,30 @@ void main(){
     this.gainProbe();
   }
 
+  /** Parts of the chamber see the room: they lie apart, or the rear panel is off and the camera behind the machine. */
+  private roomLit(): boolean {
+    return this.explode > 0.4 || (this.bay && this.camera.position.z < 0);
+  }
+
+  /** Share of the lamp's light that stays: it leaves through an open lid and between parts that lie apart. */
+  private bounced(): number {
+    return shared.uLed.value * clamp01(1 + this.lidAngle / 1.15) * (1 - clamp01(this.explode));
+  }
+
   /** Give the chamber the light of the cube map, more of it behind smoked panes. */
   private gainProbe(): void {
     if (!this.probe || shared.uProbe.value === 0) return;
-    const gain = ROOM[this.room].chamber * (1 + 0.7 * this.smoked());
-    if (Math.abs(gain - this.probeGain) < 1e-3) return;
+    const gain = ROOM[this.room].chamber * (1 + 1.25 * this.smoked());
+    const lamp = this.bounced();
+    if (Math.abs(gain - this.probeGain) + Math.abs(lamp - this.probeLamp) < 1e-3) return;
     this.probeGain = gain;
-    for (const m of this.probed) m.envMapIntensity = gain * (m.spec.envGain ?? 1);
+    this.probeLamp = lamp;
+    for (const m of this.probed) m.envMapIntensity = gain * (m.spec.envGain ?? 1) * (1 + (m.spec.bounce ?? 0) * lamp);
     this.onProbe?.(this.probe.texture, gain);
   }
   private openings = '';
   private probeGain = 0;
+  private probeLamp = 0;
   private probed: Surface[] = [];
 
   /**
@@ -749,7 +762,7 @@ void main(){
       }
     });
     const all = [...inside, ...extra];
-    if (this.explode > 0.4) {
+    if (this.roomLit()) {
       for (const m of all) {
         m.envMap = null;
         m.envMapIntensity = m.spec.envGain ?? 1;
@@ -807,8 +820,10 @@ void main(){
   openBay(on: boolean): void {
     this.bay = on;
     this.part('panel_rear').visible = this.part('spool_holder').visible = !on;
+    shared.uBare.value = on ? 1 : 0;
     // A work lamp behind the machine; the room light barely reaches there.
     this.rim.position.set(on ? -260 : 700, on ? 620 : 500, on ? -1100 : -900);
+    this.rim.color.set(on ? 0xfffaf2 : 0xdfe9ff);
     this.key.shadow.needsUpdate = true;
     this.setRoom(this.room);
   }

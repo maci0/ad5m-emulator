@@ -144,6 +144,8 @@ typedef enum Ad5mFault {
     AD5M_FAULT_AXIS_BLOCKED = 1 << 8,  /* causes step loss */
     AD5M_FAULT_FAN_HEATBREAK_DEAD = 1 << 9,
     AD5M_FAULT_EBOARD_UART_CUT = 1 << 10,
+    AD5M_FAULT_THERM_HOTEND_LOOSE = 1 << 11, /* wired, hangs in the air */
+    AD5M_FAULT_THERM_BED_LOOSE = 1 << 12,
 } Ad5mFault;
 
 typedef struct Ad5mMmioCount {

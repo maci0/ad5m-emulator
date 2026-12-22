@@ -64,6 +64,7 @@ GLOBS: list[tuple[str, str]] = [
     (f"{SITE}/cffi*/*", "cffi"),
     (f"{SITE}/*cffi*", "cffi"),
     (f"{PY}/*", "python"),
+    ("usr/lib/libpython3.7m.so.1.0", "python"),
     ("usr/lib/libssl.so.1.1", "openssl-1.1.1w"),
     ("usr/lib/libcrypto.so.1.1", "openssl-1.1.1w"),
     ("lib/libgcc_s.so.1", "gcc-runtime"),
@@ -72,12 +73,30 @@ GLOBS: list[tuple[str, str]] = [
 ]
 # Code of other projects inside a component's own files.
 CONTAINS: dict[str, list[str]] = {
-    "qt": ["FreeType (FTL)", "libjpeg (IJG)", "libpng (Libpng)", "zlib (Zlib)", "HarfBuzz (MIT)", "SHA-1 and MD5 (public domain)"],
+    "qt": [
+        "FreeType (FTL)",
+        "libjpeg (IJG)",
+        "libpng (Libpng)",
+        "zlib (Zlib)",
+        "HarfBuzz (MIT)",
+        "SHA-1 and MD5 (public domain)",
+    ],
     "python": ["zlib 1.3.1 (Zlib)", "Expat (MIT)", "libmpdec (BSD-2-Clause)"],
-    "socketio": ["websocketpp (BSD-3-Clause)", "rapidjson (MIT)", "Boost.Asio (BSL-1.0)"],
-    "numpy": ["lapack_lite (BSD-3-Clause)", "Random123, PCG64, SFC64, MT19937 (MIT, BSD-3-Clause)", "PocketFFT (BSD-3-Clause)"],
+    "socketio": [
+        "websocketpp (BSD-3-Clause)",
+        "rapidjson (MIT)",
+        "Boost.Asio (BSL-1.0)",
+    ],
+    "numpy": [
+        "lapack_lite (BSD-3-Clause)",
+        "Random123, PCG64, SFC64, MT19937 (MIT, BSD-3-Clause)",
+        "PocketFFT (BSD-3-Clause)",
+    ],
 }
-BUILT_FROM: dict[str, list[str]] = {"python": ["zlib"], "socketio": ["websocketpp", "rapidjson", "boost"]}
+BUILT_FROM: dict[str, list[str]] = {
+    "python": ["zlib"],
+    "socketio": ["websocketpp", "rapidjson", "boost"],
+}
 # Texts to install below /usr/share/licenses. The pattern is searched in the
 # archive, below its top directory.
 TEXTS: dict[str, str] = {
@@ -108,32 +127,80 @@ BUSYBOX = {"bin/busybox", "usr/share/udhcpc/default.script"}
 COLUMNS = ("path", "component", "version", "licence", "source")
 # Changes to upstream code, all in public places.
 PATCHES = [
-    {"applies_to": "build recipes (ad5m-decomp d39b115e)", "path": "tools/rootfs/patches/ad5m-decomp/0001-build-stock-opt-libs.patch", "url": OWN_URL},
-    {"applies_to": "/opt libraries", "path": "tools/build/build-stock-opt-libs.sh", "url": "https://github.com/maci0/ad5m-decomp/tree/d39b115ef4d83f279d2498d8c774b8bce77a921e"},
-    {"applies_to": "gcc-runtime: libstdc++.so.6.0.20", "path": "tools/rootfs/compose.py", "change": "build directory in one assert message replaced by slashes", "url": OWN_URL},
-    {"applies_to": "Buildroot packages", "path": "package/*/*.patch", "url": "https://gitlab.com/buildroot.org/buildroot/-/tree/cd8011d7c9965e1bcfc9c18d4272943f9c333b68"},
+    {
+        "applies_to": "build recipes (ad5m-decomp d39b115e)",
+        "path": "tools/rootfs/patches/ad5m-decomp/0001-build-stock-opt-libs.patch",
+        "url": OWN_URL,
+    },
+    {
+        "applies_to": "/opt libraries",
+        "path": "tools/build/build-stock-opt-libs.sh",
+        "url": "https://github.com/maci0/ad5m-decomp/tree/d39b115ef4d83f279d2498d8c774b8bce77a921e",
+    },
+    {
+        "applies_to": "klipper",
+        "path": "tools/rootfs/patches/klipper/0001-move-like-the-factory.patch",
+        "change": "lookahead time 0.5 s, no driver checks when a motor is enabled",
+        "url": OWN_URL,
+    },
+    {
+        "applies_to": "gcc-runtime: libstdc++.so.6.0.20",
+        "path": "tools/rootfs/compose.py",
+        "change": "build directory in one assert message replaced by slashes",
+        "url": OWN_URL,
+    },
+    {
+        "applies_to": "Buildroot packages",
+        "path": "package/*/*.patch",
+        "url": "https://gitlab.com/buildroot.org/buildroot/-/tree/cd8011d7c9965e1bcfc9c18d4272943f9c333b68",
+    },
 ]
 
 
 def buildroot_components(work: Path) -> dict[str, dict[str, object]]:
     """Read the package table that `make legal-info` writes."""
     info = work / "br-out/legal-info"
-    sums = {name: digest for digest, name in (line.split(None, 1) for line in (info / "legal-info.sha256").read_text().splitlines())}
+    sums = {
+        name: digest
+        for digest, name in (
+            line.split(None, 1)
+            for line in (info / "legal-info.sha256").read_text().splitlines()
+        )
+    }
     found: dict[str, dict[str, object]] = {}
     with (info / "manifest.csv").open(newline="", encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
-            name, version, archive = row["PACKAGE"], row["VERSION"], row["SOURCE ARCHIVE"]
+            name, version, archive = (
+                row["PACKAGE"],
+                row["VERSION"],
+                row["SOURCE ARCHIVE"],
+            )
             if archive in ("", "not saved"):
                 continue
-            digest = next((d for f, d in sums.items() if f.strip() == f"sources/{name}-{version}/{archive}"), "")
-            spdx = " AND ".join(SPDX_FIX.get(p.strip(), p.strip()) for p in re.sub(r"\([^)]*\)", "", row["LICENSE"]).split(","))
+            digest = next(
+                (
+                    d
+                    for f, d in sums.items()
+                    if f.strip() == f"sources/{name}-{version}/{archive}"
+                ),
+                "",
+            )
+            spdx = " AND ".join(
+                SPDX_FIX.get(p.strip(), p.strip())
+                for p in re.sub(r"\([^)]*\)", "", row["LICENSE"]).split(",")
+            )
             found[name] = {
                 "version": version,
                 "spdx": spdx,
-                "source": {"url": row["SOURCE SITE"].rstrip("/") + "/" + archive, "sha256": digest},
+                "source": {
+                    "url": row["SOURCE SITE"].rstrip("/") + "/" + archive,
+                    "sha256": digest,
+                },
                 "licence_dir": f"{name}-{version}",
             }
-            patches = sorted(p.name for p in (info / "sources" / f"{name}-{version}").glob("*.patch"))
+            patches = sorted(
+                p.name for p in (info / "sources" / f"{name}-{version}").glob("*.patch")
+            )
             if patches:
                 found[name]["buildroot_patches"] = patches
     return found
@@ -148,14 +215,22 @@ def main() -> int:
     from compose import Rules
 
     components: dict[str, dict[str, object]] = {
-        "ad5m-emulator": {"version": "in-tree", "spdx": "GPL-2.0-or-later", "source": {"url": OWN_URL, "path": "tools/rootfs/overlay"}},
+        "ad5m-emulator": {
+            "version": "in-tree",
+            "spdx": "GPL-2.0-or-later",
+            "source": {"url": OWN_URL, "path": "tools/rootfs/overlay"},
+        },
     }
     for line in (HERE / "sources.tsv").read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
             name, version, spdx, file, digest, url = line.split("\t")[:6]
             if name.startswith("linaro-gcc") or name == "cython":  # build tools
                 continue
-            entry: dict[str, object] = {"version": version, "spdx": spdx, "source": {"url": url, "sha256": digest, "file": file}}
+            entry: dict[str, object] = {
+                "version": version,
+                "spdx": spdx,
+                "source": {"url": url, "sha256": digest, "file": file},
+            }
             entry["licence_texts"] = TEXTS.get(name, DEFAULT_TEXT)
             if name in CONTAINS:
                 entry["contains"] = CONTAINS[name]
@@ -166,12 +241,18 @@ def main() -> int:
     components["buildroot"] = {
         "version": "2026.08.2",
         "spdx": "GPL-2.0-or-later",
-        "source": {"url": "https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz", "sha256": "9e92f7761a01c59cec6753b243af52a8003b6ed1302a678dc4810d9255366c57", "commit": "cd8011d7c9965e1bcfc9c18d4272943f9c333b68"},
+        "source": {
+            "url": "https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz",
+            "sha256": "9e92f7761a01c59cec6753b243af52a8003b6ed1302a678dc4810d9255366c57",
+            "commit": "cd8011d7c9965e1bcfc9c18d4272943f9c333b68",
+        },
         "licence_dir": "buildroot",
     }
 
     owner: dict[str, str] = {}
-    for line in (args.work / "br-out/build/packages-file-list.txt").read_text().splitlines():
+    for line in (
+        (args.work / "br-out/build/packages-file-list.txt").read_text().splitlines()
+    ):
         package, path = line.split(",", 1)
         owner[path.removeprefix("./")] = package
     rules = [{"path": g, "component": c} for g, c in GLOBS]
@@ -189,13 +270,30 @@ def main() -> int:
         package = owner.get(path, "")
         # Buildroot's list forgets files that a package installs again.
         link = tree / path
-        if not package and (path in BUSYBOX or (link.is_symlink() and link.readlink().name == "busybox")):
+        if not package and (
+            path in BUSYBOX or (link.is_symlink() and link.readlink().name == "busybox")
+        ):
             package = "busybox"
         if path == "lib/udev/hwdb.bin":  # compiled from eudev's hwdb.d
             package = "eudev"
         if package.startswith("toolchain"):
             package = "glibc"
-        elif package.startswith(("skeleton", "initscripts", "ifupdown-scripts", "urandom-scripts")) or (not package and path.startswith(("dev/", "etc/", "var/", "lib32", "usr/lib32", "linuxrc", "usr/lib/os-release"))):
+        elif package.startswith(
+            ("skeleton", "initscripts", "ifupdown-scripts", "urandom-scripts")
+        ) or (
+            not package
+            and path.startswith(
+                (
+                    "dev/",
+                    "etc/",
+                    "var/",
+                    "lib32",
+                    "usr/lib32",
+                    "linuxrc",
+                    "usr/lib/os-release",
+                )
+            )
+        ):
             package = "buildroot"
         if package in system:
             components[package] = system[package]
@@ -215,14 +313,26 @@ def main() -> int:
         rules.append({"path": f"usr/share/licenses/{name}/*", "component": name})
     components = {k: v for k, v in sorted(components.items()) if k in used}
     data = {"components": components, "patches": PATCHES}
-    (HERE / "components.json").write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    (HERE / "components.json").write_text(
+        json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
     rows = [COLUMNS]
     for rule in rules:
         entry = components[rule["component"]]
         source = entry["source"]
         assert isinstance(source, dict)
-        rows.append((rule["path"], rule["component"], str(entry["version"]), str(entry["spdx"]), str(source["url"])))
-    (HERE / "manifest.tsv").write_text("".join("\t".join(r) + "\n" for r in rows), encoding="utf-8")
+        rows.append(
+            (
+                rule["path"],
+                rule["component"],
+                str(entry["version"]),
+                str(entry["spdx"]),
+                str(source["url"]),
+            )
+        )
+    (HERE / "manifest.tsv").write_text(
+        "".join("\t".join(r) + "\n" for r in rows), encoding="utf-8"
+    )
     print(f"{len(components)} components, {len(rules)} rules")
     return 0
 

@@ -455,7 +455,7 @@ def case_clock(tmp: Path, m: Machine) -> str:
     return f"144 MHz: 14.4 M clocks took {gaps} ns"
 
 
-def case_stepper(tmp: Path, m: Machine) -> str:
+def case_stepper(tmp: Path, m: Machine, step: str = "C1", dir_: str = "C0") -> str:
     """X stepper of the stock config: PC1 step, PC0 dir."""
     m.identify()
     m.configure(
@@ -464,8 +464,8 @@ def case_stepper(tmp: Path, m: Machine) -> str:
             "config_stepper",
             {
                 "oid": 0,
-                "step_pin": pin("C1"),
-                "dir_pin": pin("C0"),
+                "step_pin": pin(step),
+                "dir_pin": pin(dir_),
                 "invert_step": 0,
                 "step_pulse_ticks": 288,
             },
@@ -477,9 +477,9 @@ def case_stepper(tmp: Path, m: Machine) -> str:
     m.send("queue_step", oid=0, interval=14400, count=500, add=0)
     m.send("set_next_step_dir", oid=0, dir=0)
     m.send("queue_step", oid=0, interval=28800, count=100, add=-100)
-    ev = m.wait_pins("out", "C1", 1200)
+    ev = m.wait_pins("out", step, 1200)
     time.sleep(0.2)
-    check(len(m.pins("out", "C1")) == 1200, "extra step edges")
+    check(len(m.pins("out", step)) == 1200, "extra step edges")
     check([v[0] for _, v in ev] == [1, 0] * 600, "step levels do not alternate")
     rise = [t for t, v in ev if v[0] == 1]
     gaps = [b - a for a, b in itertools.pairwise(rise[:500])]
@@ -491,7 +491,7 @@ def case_stepper(tmp: Path, m: Machine) -> str:
     ramp = rise[599] - rise[500]
     want = sum(28800 - 100 * n for n in range(1, 100)) * 1e9 / CLOCK_HZ
     check(abs(ramp - want) < 15_000, f"ramp {ramp} ns, expected {want}")
-    dirs = [v[0] for _, v in m.pins("out", "C0")]
+    dirs = [v[0] for _, v in m.pins("out", dir_)]
     check(dirs == [1, 0], f"dir edges: {dirs}")
     pos = m.query("stepper_position", "stepper_get_position", oid=0)
     check(pos["pos"] == 400, f"position: {pos}")
@@ -503,11 +503,25 @@ def tim_burst(us: int) -> list[str]:
     return ["-global", f"n32g455-tim.burst-us={us}"]
 
 
-def step_edges(m: Machine) -> list[int]:
-    """Times of 1200 step edges at 10 kHz, relative to the first one."""
-    case_stepper(Path(), m)
-    ev = m.pins("out", "C1")
-    return [t - ev[0][0] for t, _ in ev]
+def step_edges(m: Machine, step: str = "C1", dir_: str = "C0") -> list[int]:
+    """Times of step edges relative to the first one: 10 kHz, then 24.5 kHz.
+
+    The second is the extruder pulling back at 37 mm/s in the stock print.
+    """
+    case_stepper(Path(), m, step, dir_)
+    start = m.clock() + CLOCK_HZ // 4
+    m.send("reset_step_clock", oid=0, clock=start & 0xFFFFFFFF)
+    m.send("queue_step", oid=0, interval=5880, count=2000, add=0)
+    ev = m.wait_pins("out", step, 5200)
+    slow, fast = ev[:1200], ev[1200:]
+    return [t - part[0][0] for part in (slow, fast) for t, _ in part]
+
+
+def compare_step_edges(exact: list[int], burst: list[int]) -> str:
+    worst = max(abs(a - b) for a, b in zip(exact, burst, strict=True))
+    # One run of the tick handler may be in progress when a step is due.
+    check(worst < 1_000, f"a step edge moved by {worst} ns")
+    return f"{len(exact)} edges at most {worst} ns apart with burst-us 0 and 200"
 
 
 def case_stepper_burst(tmp: Path, m: Machine) -> str:
@@ -516,19 +530,31 @@ def case_stepper_burst(tmp: Path, m: Machine) -> str:
     (tmp / "burst").mkdir()
     other = mainboard(tmp / "burst", tim_burst(200))
     try:
-        burst = step_edges(other)
+        return compare_step_edges(exact, step_edges(other))
     finally:
         other.close()
-    worst = max(abs(a - b) for a, b in zip(exact, burst, strict=True))
-    # One run of the tick handler may be in progress when a step is due.
-    check(worst < 1_000, f"a step edge moved by {worst} ns")
-    return f"1200 edges at most {worst} ns apart with burst-us 0 and 200"
 
 
-# Counters of TIM4_IRQHandler in the stock mainboard image, from the literals at
-# 0x08005938: seconds modulo 60 and 1/100000 s.
+def case_eboard_stepper_burst(tmp: Path, m: Machine) -> str:
+    """The same for the extruder of the stock config: PB14 step, PB15 dir."""
+    eboard_boot(m)
+    m.identify()
+    exact = step_edges(m, "B14", "B15")
+    (tmp / "burst").mkdir()
+    other = eboard(tmp / "burst", tim_burst(200))
+    try:
+        eboard_boot(other)
+        return compare_step_edges(exact, step_edges(other, "B14", "B15"))
+    finally:
+        other.close()
+
+
+# Counters of TIM4_IRQHandler in the stock images: seconds modulo 60 and
+# 1/100000 s. From the literals at 0x08005938 and, on the eboard, 0x08014b8c.
 TICK_SEC = 0x2000018C
 TICK_SUBSEC = 0x20000190
+MAIN_TICKS = (TICK_SEC, TICK_SUBSEC)
+EBOARD_TICKS = (0x2000011C, 0x20000120)
 TICK_CLOCKS = CLOCK_HZ // 100_000
 TIM4 = 0x40000800
 TIM4_VECTOR = 16 + 30
@@ -542,7 +568,9 @@ TIM4_OTHER_USES = {
 }
 
 
-def tick_lag(tmp: Path, m: Machine, clocks: int) -> tuple[int, list[int]]:
+def tick_lag(
+    tmp: Path, m: Machine, clocks: int, ticks_at: tuple[int, int] = MAIN_TICKS
+) -> tuple[int, list[int]]:
     """Watch the tick for a time; return its count and how far it lagged.
 
     The machine is stopped for each sample, so that both clocks match.
@@ -552,8 +580,8 @@ def tick_lag(tmp: Path, m: Machine, clocks: int) -> tuple[int, list[int]]:
     while len(lags) < 20 or passed < clocks:
         g = GdbRemote(tmp / "gdb", m.left(10))
         cyc = g.word(0xE0001004)
-        sec = g.word(TICK_SEC) & 0xFF
-        ticks = sec * 100_000 + g.word(TICK_SUBSEC)
+        sec = g.word(ticks_at[0]) & 0xFF
+        ticks = sec * 100_000 + g.word(ticks_at[1])
         g.call("D")
         g.close()
         if not lags:
@@ -590,6 +618,10 @@ def case_tick(tmp: Path, m: Machine, burst: int) -> str:
     if not burst:
         return f"{count} interrupts, never more than {spread} behind"
     check(spread > 2, f"no bursts: {lags}")
+    # ETRSEL alone does nothing; the stock eboard firmware leaves it set.
+    poke(tmp, m, {TIM4 + 0x04: 0x100})
+    lags = tick_lag(tmp, m, CLOCK_HZ // 5)[1]
+    check(max(lags) - min(lags) > 2, f"no bursts with ETRSEL: {lags}")
     for use, (reg, value, normal) in TIM4_OTHER_USES.items():
         for val, exact in ((value, True), (normal, False)):
             poke(tmp, m, {TIM4 + reg: val})
@@ -599,6 +631,16 @@ def case_tick(tmp: Path, m: Machine, burst: int) -> str:
                 f"{use} {'set' if exact else 'cleared'}: {lags}",
             )
     return f"{count} interrupts, up to {spread} together; single in four other uses"
+
+
+def case_eboard_tick_burst(tmp: Path, m: Machine) -> str:
+    """The eboard firmware as it sets up its timer gets bursts, loses no tick."""
+    eboard_boot(m)
+    m.identify()
+    count, lags = tick_lag(tmp, m, CLOCK_HZ, EBOARD_TICKS)
+    spread = max(lags) - min(lags)
+    check(2 < spread <= 21, f"no bursts, or ticks lost: {lags}")
+    return f"{count} interrupts, up to {spread} together"
 
 
 def case_tick_one_shot(tmp: Path, m: Machine) -> str:
@@ -1124,8 +1166,11 @@ def hsi_eboard(tmp: Path, iap: Path | None = None) -> Machine:
     return empty_eboard(tmp, [*HSI_SPEED, *guest_log(tmp)], iap)
 
 
-def gdb_eboard(tmp: Path, iap: Path | None = None) -> Machine:
-    return eboard(tmp, ["-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off"], iap=iap)
+def gdb_eboard(
+    tmp: Path, iap: Path | None = None, extra: Sequence[str] = ()
+) -> Machine:
+    gdb = ("-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off")
+    return eboard(tmp, [*gdb, *extra], iap=iap)
 
 
 def gdb_mainboard(tmp: Path, extra: Sequence[str] = ()) -> Machine:
@@ -1182,6 +1227,14 @@ CASES: dict[str, Case] = {
     "tick_burst": (
         lambda tmp: gdb_mainboard(tmp, tim_burst(200)),
         lambda tmp, m: case_tick(tmp, m, 200),
+    ),
+    "eboard_stepper_burst": (
+        lambda tmp: eboard(tmp, tim_burst(0)),
+        case_eboard_stepper_burst,
+    ),
+    "eboard_tick_burst": (
+        lambda tmp: gdb_eboard(tmp, extra=tim_burst(200)),
+        case_eboard_tick_burst,
     ),
     "tick_one_shot": (
         # Without align an idle machine runs ahead and fills the unread link.

@@ -69,7 +69,9 @@ OP-TEE and U-Boot, see [bootchain.md](bootchain.md).
   starts Klipper, without asking whether Klipper is ready; here Klipper needs
   about a second longer and refuses the command. The first press on the button
   then only changes the button, the second turns the light on. At `shift=0` the
-  light comes on by itself. No log of a real printer was available to compare.
+  light comes on by itself. So it does on a real printer, as far as its logs
+  tell: in both starts looked at, Klipper refused no command at the time the
+  light was switched on.
 - `align=on` prints "The guest is now late by ... seconds" when the host is too
   slow. The guest then falls behind the wall clock. Its own time stays
   consistent, so the controllers and Klipper do not notice.

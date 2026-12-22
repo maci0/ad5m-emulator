@@ -472,6 +472,12 @@
    "url": "https://github.com/maci0/ad5m-decomp/tree/d39b115ef4d83f279d2498d8c774b8bce77a921e"
   },
   {
+   "applies_to": "klipper",
+   "path": "tools/rootfs/patches/klipper/0001-move-like-the-factory.patch",
+   "change": "lookahead time 0.5 s, no driver checks when a motor is enabled",
+   "url": "https://github.com/maci0/ad5m-emulator"
+  },
+  {
    "applies_to": "gcc-runtime: libstdc++.so.6.0.20",
    "path": "tools/rootfs/compose.py",
    "change": "build directory in one assert message replaced by slashes",

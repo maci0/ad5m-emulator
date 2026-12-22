@@ -126,7 +126,7 @@ export function beltMaterial(base: Surface, offset: { value: number }): Surface 
 	float tooth = mix( smoothstep( 0.35, 0.62, w ), 0.5, smoothstep( 0.3, 0.9, aa ) );
 	// Photos show ribs on the side to the front of all four X runs, so the back
 	// gets them too, fainter.
-	beltDark = mix( 1.0, mix( 0.1, 1.0, tooth ), vBelt.y < -0.5 ? 1.0 : 0.75 );
+	beltDark = mix( 1.0, mix( 0.55, 1.1, tooth ), vBelt.y < -0.5 ? 1.0 : 0.75 );
 	diffuseColor.rgb *= beltDark;
 	roughnessFactor = 0.62;
 	}

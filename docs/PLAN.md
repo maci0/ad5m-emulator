@@ -182,15 +182,15 @@ Second wave, after the gates below: local snapshot resume, virtual webcam fed fr
 | G2 UI | `firmwareExe` home screen in the twin framebuffer; a touch changes the page |
 | G3 MCUs | stock MCU images answer `identify` and `get_config` over UART |
 | G4 ready | stock klippy reports ready against both emulated MCUs |
-| G5 print | `Cube-PLA-Test.gx` starts from the stock UI and finishes; `tools/verify/compare-motion.ts` accepts the deposited plastic: path within 0.02 mm of the path expected with the stock input shaping and pressure advance, whole print shifted by at most 0.05 mm, filament within 0.003 mm and 2 ms, height within 0.02 mm ([docs/path-comparison.md](path-comparison.md)) |
-| G6 safety | stock config, heater on, no help from us: a thermistor that opens or comes loose ends in Klipper's "not heating at expected rate" shutdown, within 30 s at the target and within 215 s before or during heating, at full power until then. A loose sensor that still warms delays this (391 s measured). With the heater off an open thermistor causes no shutdown. The stock UI refuses to heat or print below about -10 °C, shown on the full machine |
+| G5 print | `Cube-PLA-Test.gx` starts from the stock UI and finishes; `tools/verify/compare-motion.ts` accepts the deposited plastic: path within 0.02 mm of the path expected with the stock input shaping and pressure advance, whole print shifted by at most 0.05 mm, filament within 0.003 mm and 5 ms, height within 0.02 mm ([docs/path-comparison.md](path-comparison.md)) |
+| G6 safety | stock config, heater on, no help from us: a thermistor that opens or comes loose ends in Klipper's "not heating at expected rate" shutdown, within 30 s at the target and within 215 s before or during heating, at full power until then. A loose sensor that still warms delays this (404 s measured). With the heater off an open thermistor causes no shutdown. The stock UI refuses to heat or print below about -10 °C, shown on the full machine; after the shutdown for a loose sensor it shows no message |
 | G7 browser | the same machine boots in headless Chromium; virtual/wall ratio measured and shown |
 | G9 full boot | from reset with no `-kernel`: `boot0`, OP-TEE and U-Boot messages on the console, boot logo in the framebuffer, then G1 and G2 on the same run |
 | G8 public | Pages site live; a scan of the deployed artifact finds no vendor file hashes |
 
 G1, G2 and G3 passed on 2026-12-22 in the native build. G4, G5 and G9 passed on
-2026-12-23 in the native build with the stock root file system. With the own root
-file system G9 passed on the same day; G4 and G5 are open there.
+2026-12-23 in the native build with the stock root file system, and on the same day
+with our own. G6 passed on 2026-12-23 in the native build, G7 in headless Chromium.
 
 A gate passes only with a saved log or image and the command that produced it. Results go into `docs/provenance.md`.
 

@@ -143,11 +143,17 @@ step_klipper() {
     rm -rf "$d"
     mkdir -p "$d"
     cp COPYING "$d/"
+    # softfp keeps the calling convention of the rest and uses the VFP unit,
+    # as the factory's helper does. Without it the step calculation takes so
+    # long that a print stops with "Timer too close".
     # The source list comes from Klipper itself, so it cannot go stale.
     s=$(sed -n '/^SOURCE_FILES/,/^]/p' klippy/chelper/__init__.py \
         | grep -o "[a-z_0-9]*\.c")
-    (cd klippy/chelper && "${tc}gcc" $flags -Wall -shared -fPIC -flto \
-        -fwhole-program -fno-use-linker-plugin -o c_helper.so $s -lm)
+    (cd klippy/chelper && "${tc}gcc" $flags -mfloat-abi=softfp -Wall \
+        -shared -fPIC -flto -fwhole-program -fno-use-linker-plugin \
+        -o c_helper.so $s -lm)
+    "${tc}objdump" -d klippy/chelper/c_helper.so | grep -c "vmul\.f64" \
+        || { echo "c_helper.so has no VFP code" >&2; exit 1; }
     cp -r klippy "$d/"
 }
 

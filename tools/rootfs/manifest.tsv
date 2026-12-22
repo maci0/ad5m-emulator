@@ -35,6 +35,7 @@ opt/Python-3.7.11/lib/python3.7/site-packages/pycparser*/*	pycparser	2.21	BSD-3-
 opt/Python-3.7.11/lib/python3.7/site-packages/cffi*/*	cffi	1.15.1	MIT	https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz
 opt/Python-3.7.11/lib/python3.7/site-packages/*cffi*	cffi	1.15.1	MIT	https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz
 opt/Python-3.7.11/*	python	3.7.11	Python-2.0	https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz
+usr/lib/libpython3.7m.so.1.0	python	3.7.11	Python-2.0	https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz
 usr/lib/libssl.so.1.1	openssl-1.1.1w	1.1.1w	OpenSSL	https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz
 usr/lib/libcrypto.so.1.1	openssl-1.1.1w	1.1.1w	OpenSSL	https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz
 lib/libgcc_s.so.1	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-exception-3.1	https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz

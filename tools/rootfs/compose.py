@@ -49,11 +49,28 @@ DIRS: dict[str, int] = {
     "opt/PROGRAM": 0o755,
     "opt/config": 0o755,
 }
-VAR_LINKS = {"cache": "../tmp", "lock": "../tmp", "log": "../tmp", "spool": "../tmp", "run": "../run"}
+VAR_LINKS = {
+    "cache": "../tmp",
+    "lock": "../tmp",
+    "log": "../tmp",
+    "spool": "../tmp",
+    "run": "../run",
+}
 # The kernel opens /dev/console before inittab mounts devtmpfs.
 NODES = {"dev/console": (5, 1, 0o600), "dev/null": (1, 3, 0o666)}
 SUID = {"bin/busybox"}
-GCC_LIBS = ("libstdc++", "libgcc_s", "libatomic", "libgfortran", "libgomp", "libquadmath", "libssp", "libitm", "libasan", "libubsan")
+GCC_LIBS = (
+    "libstdc++",
+    "libgcc_s",
+    "libatomic",
+    "libgfortran",
+    "libgomp",
+    "libquadmath",
+    "libssp",
+    "libitm",
+    "libasan",
+    "libubsan",
+)
 
 # Development and documentation files that no program on the target reads.
 DROP = re.compile(
@@ -85,7 +102,9 @@ DROP = re.compile(
 )
 # numpy imports numpy.f2py and numpy.distutils only on request; headers of the
 # Klipper C helper are kept, since they are part of its source.
-KEEP = re.compile(r"^opt/klipper/|^etc/(?!init\.d/S50crond|hostapd\.conf)|^usr/share/zoneinfo/")
+KEEP = re.compile(
+    r"^opt/klipper/|^etc/(?!init\.d/S50crond|hostapd\.conf)|^usr/share/zoneinfo/"
+)
 
 
 def fail(message: str) -> NoReturn:
@@ -133,7 +152,12 @@ def prune(tree: Path) -> None:
             path.unlink()
     for rel in reversed(walk(tree)):
         path = tree / rel
-        if path.is_dir() and not path.is_symlink() and rel.startswith(("opt/", "usr/")) and not any(path.iterdir()):
+        if (
+            path.is_dir()
+            and not path.is_symlink()
+            and rel.startswith(("opt/", "usr/"))
+            and not any(path.iterdir())
+        ):
             path.rmdir()
 
 
@@ -146,7 +170,18 @@ def compile_python(tree: Path, host_python: str) -> None:
     # Not -I: it ignores PYTHONHASHSEED, which fixes the order of stored sets.
     for rel in (f"{PYTHON}/lib/python3.7", "opt/klipper/klippy"):
         subprocess.run(
-            [host_python, "-s", "-m", "compileall", "-q", "--invalidation-mode", "checked-hash", "-d", f"/{rel}", str(tree / rel)],
+            [
+                host_python,
+                "-s",
+                "-m",
+                "compileall",
+                "-q",
+                "--invalidation-mode",
+                "checked-hash",
+                "-d",
+                f"/{rel}",
+                str(tree / rel),
+            ],
             check=True,
             env={"PYTHONHASHSEED": "0", "PATH": "/usr/bin"},
         )
@@ -175,11 +210,15 @@ class Rules:
         return None
 
     def unused(self) -> list[str]:
-        return [p for p in (*self.exact, *(g for g, _ in self.globs)) if p not in self.used]
+        return [
+            p for p in (*self.exact, *(g for g, _ in self.globs)) if p not in self.used
+        ]
 
 
 def load_components() -> dict[str, dict[str, object]]:
-    return json.loads((HERE / "components.json").read_text(encoding="utf-8"))["components"]
+    return json.loads((HERE / "components.json").read_text(encoding="utf-8"))[
+        "components"
+    ]
 
 
 def classify(paths: list[str]) -> dict[str, dict[str, str]]:
@@ -194,7 +233,10 @@ def classify(paths: list[str]) -> dict[str, dict[str, str]]:
     owner = {p: rules.find(p) for p in paths}
     missing = [p for p, c in owner.items() if c is None]
     if missing:
-        fail(f"{len(missing)} files without a manifest entry:\n  " + "\n  ".join(missing[:60]))
+        fail(
+            f"{len(missing)} files without a manifest entry:\n  "
+            + "\n  ".join(missing[:60])
+        )
     if rules.unused():
         fail("manifest entries that match nothing:\n  " + "\n  ".join(rules.unused()))
     return {p: by_name[c] for p, c in owner.items() if c is not None}
@@ -211,11 +253,18 @@ def install_licences(tree: Path, work: Path) -> None:
             texts["COPYING"] = (work / "vendor/buildroot/COPYING").read_bytes()
         elif isinstance(folder, str):
             source = work / "br-out/legal-info/licenses" / folder
-            texts = {p: (source / p).read_bytes() for p in walk(source) if (source / p).is_file()}
+            texts = {
+                p: (source / p).read_bytes()
+                for p in walk(source)
+                if (source / p).is_file()
+            }
         else:
             source = entry["source"]
             assert isinstance(source, dict)
-            texts = archive_texts(work / "src-dl" / source["file"], re.compile(str(entry["licence_texts"]) + r"\Z"))
+            texts = archive_texts(
+                work / "src-dl" / source["file"],
+                re.compile(str(entry["licence_texts"]) + r"\Z"),
+            )
         if not texts:
             fail(f"no licence text found for {name}")
         for rel, data in texts.items():
@@ -230,7 +279,11 @@ def archive_texts(archive: Path, wanted: re.Pattern[str]) -> dict[str, bytes]:
     found: dict[str, bytes] = {}
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as zf:
-            return {n.split("/", 1)[1]: zf.read(n) for n in zf.namelist() if "/" in n and wanted.match(n.split("/", 1)[1])}
+            return {
+                n.split("/", 1)[1]: zf.read(n)
+                for n in zf.namelist()
+                if "/" in n and wanted.match(n.split("/", 1)[1])
+            }
     with tarfile.open(archive) as tf:
         for m in tf:
             rel = m.name.removeprefix("./").partition("/")[2]
@@ -253,7 +306,11 @@ def write_tar(tree: Path, out: Path) -> None:
                 info = tarfile.TarInfo(rel)
                 st = path.lstat()
                 if path.is_symlink():
-                    info.type, info.linkname, info.mode = tarfile.SYMTYPE, os.readlink(path), 0o777
+                    info.type, info.linkname, info.mode = (
+                        tarfile.SYMTYPE,
+                        os.readlink(path),
+                        0o777,
+                    )
                 elif path.is_dir():
                     info.type, info.mode = tarfile.DIRTYPE, modes.get(rel, 0o755)
                 else:
@@ -320,7 +377,9 @@ def write_font(src: Path, dst: Path) -> None:
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     from fontTools.ttLib import TTFont
 
-    font = TTFont(src / "x/wqy/wqy-microhei/wqy-microhei.ttc", fontNumber=0, recalcTimestamp=False)
+    font = TTFont(
+        src / "x/wqy/wqy-microhei/wqy-microhei.ttc", fontNumber=0, recalcTimestamp=False
+    )
     glyphs, names = font["glyf"], font.getBestCmap() or {}
     for code, letter in ((0x2103, "C"), (0x2109, "F")):
         name = names[code]
@@ -340,7 +399,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--list-only", action="store_true", help="compose the tree and print its files, without the manifest check")
+    parser.add_argument(
+        "--list-only",
+        action="store_true",
+        help="compose the tree and print its files, without the manifest check",
+    )
     args = parser.parse_args()
     work, out = args.work.resolve(), args.out.resolve()
     tree = out / "tree"
@@ -354,7 +417,9 @@ def main() -> int:
         if hasattr(tarfile, "tar_filter"):
             tf.extraction_filter = tarfile.tar_filter
         tf.extractall(tree, members=[m for m in tf if not m.isdev()])
-    print(f"compose: {len(nodes)} device nodes of the Buildroot tar replaced by {len(NODES)}")
+    print(
+        f"compose: {len(nodes)} device nodes of the Buildroot tar replaced by {len(NODES)}"
+    )
     merge(work / "opt-build/rootfs", tree)
     merge(work / "py-build/rootfs", tree)
 
@@ -391,17 +456,28 @@ def main() -> int:
 
     # The exact source of the GCC 5.3.1 release is offline; that of 4.9.4 is a
     # tag in the GCC repository, and nothing needs a newer C++ runtime.
-    gcc4 = work / "build/toolchains/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/arm-linux-gnueabi/lib"
-    for old in [p for d in ("lib", "usr/lib") for n in GCC_LIBS for p in tree.glob(f"{d}/{n}*")]:
+    gcc4 = (
+        work
+        / "build/toolchains/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/arm-linux-gnueabi/lib"
+    )
+    for old in [
+        p for d in ("lib", "usr/lib") for n in GCC_LIBS for p in tree.glob(f"{d}/{n}*")
+    ]:
         old.unlink()
     shutil.copyfile(gcc4 / "libgcc_s.so.1", tree / "lib/libgcc_s.so.1")
     shutil.copyfile(gcc4 / "libatomic.so.1", tree / "usr/lib/libatomic.so.1")
     # An assert message holds the source path on Linaro's build server. The
     # directory becomes slashes, so that no offset changes.
     cxx = (gcc4 / "libstdc++.so.6.0.20").read_bytes()
-    cxx = re.sub(rb"/home/[\x21-\x7e]+?(?=/libstdc\+\+-v3/)", lambda m: b"/" * len(m[0]), cxx)
+    cxx = re.sub(
+        rb"/home/[\x21-\x7e]+?(?=/libstdc\+\+-v3/)", lambda m: b"/" * len(m[0]), cxx
+    )
     (tree / "usr/lib/libstdc++.so.6.0.20").write_bytes(cxx)
     (tree / "usr/lib/libstdc++.so.6").symlink_to("libstdc++.so.6.0.20")
+    # The factory has a second libpython here, so python3.7 starts without
+    # LD_LIBRARY_PATH.
+    libpython = "opt/Python-3.7.11/lib/libpython3.7m.so.1.0"
+    (tree / "usr/lib/libpython3.7m.so.1.0").symlink_to(f"../../{libpython}")
 
     # Buildroot writes `git describe` here, which depends on the clone depth.
     release = tree / "usr/lib/os-release"
@@ -409,26 +485,48 @@ def main() -> int:
     version = re.search(r"^VERSION_ID=(.+)$", text, re.MULTILINE)
     if version is None:
         fail("os-release has no VERSION_ID")
-    release.write_text(re.sub(r"^VERSION=.*$", f"VERSION={version[1]}", text, flags=re.MULTILINE))
+    release.write_text(
+        re.sub(r"^VERSION=.*$", f"VERSION={version[1]}", text, flags=re.MULTILINE)
+    )
 
-    strip = work / "vendor/toolchains/gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/bin/arm-linux-gnueabi-strip"
-    regular = [p for p in walk(tree) if (tree / p).is_file() and not (tree / p).is_symlink()]
+    strip = (
+        work
+        / "vendor/toolchains/gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/bin/arm-linux-gnueabi-strip"
+    )
+    regular = [
+        p for p in walk(tree) if (tree / p).is_file() and not (tree / p).is_symlink()
+    ]
     for rel in regular:
         path = tree / rel
         path.chmod(path.stat().st_mode | 0o600)
         if is_elf(path):
             # ld.so and libpthread keep symbols that debuggers need; the
             # dynamic symbol table is what programs use.
-            subprocess.run([strip, "--strip-unneeded", "-R", ".comment", "-R", ".note.gnu.build-id", str(path)], check=True)
+            subprocess.run(
+                [
+                    strip,
+                    "--strip-unneeded",
+                    "-R",
+                    ".comment",
+                    "-R",
+                    ".note.gnu.build-id",
+                    str(path),
+                ],
+                check=True,
+            )
     compile_python(tree, str(work / "py-build/host/bin/python3.7"))
     check_strings(tree)
 
-    paths = [p for p in walk(tree) if (tree / p).is_symlink() or not (tree / p).is_dir()]
+    paths = [
+        p for p in walk(tree) if (tree / p).is_symlink() or not (tree / p).is_dir()
+    ]
     if args.list_only:
         print("\n".join(paths))
         return 0
     install_licences(tree, work)
-    paths = [p for p in walk(tree) if (tree / p).is_symlink() or not (tree / p).is_dir()]
+    paths = [
+        p for p in walk(tree) if (tree / p).is_symlink() or not (tree / p).is_dir()
+    ]
     owner = classify([*paths, *NODES])
     listing = {
         p: {
@@ -440,19 +538,29 @@ def main() -> int:
     out_tar = out / "rootfs.tar"
     write_tar(tree, out_tar)
     check_tar(out_tar)
-    (out / "files.json").write_text(json.dumps(listing, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    (out / "files.json").write_text(
+        json.dumps(listing, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )
     # The same evidence per file, with hashes, for make_recipe.py --manifest.
     columns = ("path", "component", "version", "licence", "source")
     with (out / "rootfs-manifest.tsv").open("w", encoding="utf-8") as fh:
         print(*columns, "sha256", sep="\t", file=fh)
         for p in paths:
-            print(p, *(owner[p][c] for c in columns[1:]), listing[p]["sha256"] or "", sep="\t", file=fh)
+            print(
+                p,
+                *(owner[p][c] for c in columns[1:]),
+                listing[p]["sha256"] or "",
+                sep="\t",
+                file=fh,
+            )
     size = sum((tree / p).stat().st_size for p in paths if not (tree / p).is_symlink())
     licences = Counter(owner[p]["licence"] for p in paths)
     report = io.StringIO()
     for name, count in licences.most_common():
         print(f"  {count:6d}  {name}", file=report)
-    print(f"files {len(paths)}, {size} bytes, tar {out_tar.stat().st_size} bytes\n{report.getvalue()}sha256 {sha256(out_tar)}")
+    print(
+        f"files {len(paths)}, {size} bytes, tar {out_tar.stat().st_size} bytes\n{report.getvalue()}sha256 {sha256(out_tar)}"
+    )
     return 0
 
 

@@ -5,6 +5,8 @@
 # archive, whose c_helper.so is built for the printer; delete that file from the
 # copy and this script builds one for the host. KLIPPY_PYTHON needs cffi,
 # pyserial, greenlet, jinja2<3.1 and markupsafe<2.1.
+# home, print and probe run in guest_motion.py: a busy host cannot delay Klipper.
+# They still work here by name, but sometimes fail with "Communication timeout".
 # See klippy_e2e.py for the inputs; the defaults are the ones in docs/PLAN.md.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -24,13 +26,15 @@ export VCLOCK=$scratch/vclock.so
 gcc -shared -fPIC -O2 -Wall -Wextra -I"$root/qemu/overlay/include" \
     -o "$VCLOCK" "$root/tests/plant/vclock.c"
 # "safety" is a group of its own: about 40 virtual minutes, one CSV per case in
-# SAFETY_OUT.
+# SAFETY_OUT. "tuned" does the same with changed limits in the config.
 export SAFETY_OUT=${SAFETY_OUT:-$scratch/safety}
-if [[ ${1:-} == safety ]]; then
+limit=${LIMIT:-1500}      # wall s for one scenario
+if [[ ${1:-} == safety || ${1:-} == tuned ]]; then
     export PERIOD_NS=${PERIOD_NS:-1000000}      # nothing homes here
-    mapfile -t cases < <(python3 "$root/tests/plant/safety.py")
+    mapfile -t cases < <(python3 "$root/tests/plant/safety.py" "$1")
+    limit=3000
     set -- "${cases[@]}"
 fi
-[[ $# -gt 0 ]] || set -- print bed hotend probe home faults open sensors adxl
+[[ $# -gt 0 ]] || set -- bed hotend faults open sensors adxl
 printf '%s\n' "$@" | xargs -P "${PARALLEL:-3}" -I{} \
-    timeout 1500 python3 "$root/tests/plant/klippy_e2e.py" {}
+    timeout "$limit" python3 "$root/tests/plant/klippy_e2e.py" {}

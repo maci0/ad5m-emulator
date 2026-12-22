@@ -41,16 +41,26 @@ double plant_switch_take(PlantSwitch *s, int64_t end, int64_t len)
     return frac;
 }
 
+void plant_thermal_soak(PlantThermal *t, double celsius)
+{
+    t->ambient = t->chamber = celsius;
+    t->block = t->nozzle = t->brk = t->hot_sensor = celsius;
+    t->bed_heater = t->bed_plate = t->bed_sensor = celsius;
+}
+
 void plant_thermal_init(PlantThermal *t, int64_t now)
 {
     memset(t, 0, sizeof(*t));
-    t->ambient = P_AMBIENT;
-    t->block = t->nozzle = t->brk = t->hot_sensor = P_AMBIENT;
-    t->bed_heater = t->bed_plate = t->bed_sensor = P_AMBIENT;
-    t->chamber = P_AMBIENT;
+    plant_thermal_soak(t, P_AMBIENT);
+    t->hot_power = t->hot_mass = t->bed_power = t->bed_mass = 1;
     t->hot_loose = t->bed_loose = -1;
     t->hot.since = t->bed.since = now;
     t->next_tick = now - now % THERMAL_TICK_NS + THERMAL_TICK_NS;
+}
+
+static double looseness(const PlantThermal *t, double set, uint32_t bit)
+{
+    return set < 0 && (t->faults & bit) ? 0 : set;
 }
 
 static double sensor_step(double sensor, double part, double air, double loose,
@@ -96,22 +106,29 @@ void plant_thermal_tick(PlantThermal *t)
         bed = 0;
     }
     /* The element's resistance rises with temperature. */
-    hot *= P_HOTEND_W / (1 + P_HOTEND_TCR * (t->block - P_AMBIENT));
-    t->block += (hot - bn - bb - hot_air) * DT / P_BLOCK_C;
-    t->nozzle += ((bn - noz_air) * DT - melt) / P_NOZZLE_C;
+    hot *= t->hot_power * P_HOTEND_W / (1 + P_HOTEND_TCR * (t->block - P_AMBIENT));
+    bed *= t->bed_power * P_BED_W;
+    t->block += (hot - bn - bb - hot_air) * DT /
+                (P_BLOCK_C * t->hot_mass);
+    t->nozzle += ((bn - noz_air) * DT - melt) /
+                 (P_NOZZLE_C * t->hot_mass);
     t->brk += (bb - brk_air) * DT / P_BREAK_C;
-    t->bed_heater += (bed * P_BED_W - hp -
+    t->bed_heater += (bed - hp -
                       P_BED_UNDER_AIR * (t->bed_heater - air)) *
-                     DT / P_BED_HEATER_C;
+                     DT / (P_BED_HEATER_C * t->bed_mass);
     t->bed_plate += (hp - P_BED_AIR * (t->bed_plate - air)) *
-                    DT / P_BED_PLATE_C;
+                    DT / (P_BED_PLATE_C * t->bed_mass);
     t->chamber += (bed_air + hot_air + noz_air + brk_air + t->motor_w -
                    loss * (air - t->ambient)) * DT / P_CHAMBER_C;
     t->hot_sensor = sensor_step(t->hot_sensor, t->block, t->chamber,
-                                t->hot_loose, P_HOT_SENSOR_TAU);
+                                looseness(t, t->hot_loose,
+                                          AD5M_FAULT_THERM_HOTEND_LOOSE),
+                                P_HOT_SENSOR_TAU);
     t->bed_sensor = sensor_step(t->bed_sensor, bed_seen, t->chamber,
-                                t->bed_loose, P_BED_SENSOR_TAU);
-    t->power_w += (hot + bed * P_BED_W + P_ELECTRONICS_W +
+                                looseness(t, t->bed_loose,
+                                          AD5M_FAULT_THERM_BED_LOOSE),
+                                P_BED_SENSOR_TAU);
+    t->power_w += (hot + bed + P_ELECTRONICS_W +
                    t->motor_w - t->power_w) * DT / P_DUTY_TAU;
     t->next_tick += THERMAL_TICK_NS;
 }

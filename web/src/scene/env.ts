@@ -38,7 +38,8 @@ export function makeEnvironment(renderer: THREE.WebGLRenderer, kind: RoomLight):
     s.add(panel(5, 3.2, [1, 0.985, 0.96], 7.5, [-1.5, 7, 3.5]));
     s.add(panel(1.1, 6.5, [0.95, 0.98, 1], 8.5, [-8, 3, 3]));
     s.add(panel(0.7, 6, [1, 0.97, 0.93], 6, [8, 3.2, 1.5]));
-    s.add(panel(3, 1, [1, 1, 1], 5, [2.5, 4.5, -8]));
+    // Behind the machine, for the rear panel.
+    s.add(panel(6, 4, [1, 0.99, 0.97], 10.5, [-1, 4.7, -7]));
     s.add(panel(2.2, 2.4, [1, 1, 1], 1.6, [5, 2.5, 8]));
     // Flags keep dark edges in the reflections so the black shell reads.
     s.add(panel(3, 6, [0.03, 0.03, 0.035], 1, [-4.5, 2.5, 8]));

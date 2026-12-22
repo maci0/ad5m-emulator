@@ -18,7 +18,7 @@ Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Resul
 
 - `sources.tsv`: every archive with version, licence, SHA-256 and URL.
 - `build.sh`: commits of `ad5m-decomp` (recipes for `/opt`) and Buildroot.
-- `patches/`: changes to the recipes, with reasons.
+- `patches/`: changes to the recipes and to Klipper, with reasons.
 - `overlay/`: our own configuration files.
 - `manifest.tsv`: path globs with component, version, licence and source. The build fails on a file without a row and on a row without a file.
 - `components.json`: archive hashes, bundled code, licence texts and patches per component. GPL and LGPL components need their source offered; this is the list to link or host.
@@ -34,7 +34,9 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 - No `printer.cfg`, `printer.base.cfg` or `cacert.pem`: firmwareExe restores them from its own resources when they are missing.
 - `opt/config/Adventurer5M.json` is ours. It marks the first-run guide as done (`general.guide`), selects English and switches the camera off (`cameraInfo.cameraStatus`). firmwareExe adds its defaults for all other keys. Without the file it opens the guide and shows "Open camera error.", since its default for the camera is on. The file has exactly the bytes that `_patch_printer_config()` in `tools/image/build_disk.py` writes; otherwise `make_recipe.py` refuses it as unknown. A change of the neutral values there needs the same change here.
 - udevd exits on the stock kernel, which has no inotify; the factory system behaves the same. devtmpfs creates the device nodes, and firmwareExe listens for kernel uevents of USB sticks and mounts them itself.
-- Klipper is v0.11.0 without changes. The factory copy differs in four places: `LOOKAHEAD_FLUSH_TIME` is 0.5 instead of 0.25, the periodic TMC status checks are off, the log rotates every 4 hours, and the C helper is never rebuilt. firmwareExe replaces `virtual_sdcard.py` at every start, so the `.pyc` files are checked by source hash.
+- Klipper is v0.11.0 with two changes, `patches/klipper/0001-move-like-the-factory.patch`: the lookahead time and the driver checks, as in the factory's Klipper, because both change how the machine moves. The other changes of the factory are listed in [Factory Klipper](#factory-klipper). firmwareExe replaces `virtual_sdcard.py` at every start, so the `.pyc` files are checked by source hash.
+- `c_helper.so` is the only part of `/opt` built with `-mfloat-abi=softfp`; the default of the 4.9.4 compiler is soft float. The factory uses the VFP unit in the same place. With soft float klippy needed up to 0.57 s of CPU time for one planning step, and the first print stopped with "Timer too close". The build stops if the library has no VFP code.
+- `/usr/lib/libpython3.7m.so.1.0` is a link to the one in `/opt`. The factory has a second libpython there, so `python3.7` starts in a shell without `LD_LIBRARY_PATH`.
 - The root password is empty (`BR2_TARGET_GENERIC_ROOT_PASSWD=""`). The OTA contains an `/etc/shadow` with the vendor's password; an image that installs it has that password instead.
 - `/init` is a link to BusyBox: the stock U-Boot environment passes `init=/init`.
 - `opt/tslib-1.12/etc/pointercal` is computed for the emulated panel, not taken from a printer. `t113-tpadc.c` delivers about 270 (left) to 3690 (right) and 3410 (top) to 630 (bottom), the means of the corner values. tslib computes `x = (a0 X + a1 Y + a2) / a6` and `y = (a3 X + a4 Y + a5) / a6`, so with a6 = 65536:
@@ -46,6 +48,20 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 - Qt is built without a mouse cursor (`-no-feature-CURSOR`) and with the generic depth, like the factory build: the exported symbols of QtCore, QtGui and QtNetwork are the same.
 - No `/etc/hostapd.conf`: firmwareExe writes and reads `/etc/rtl_hostapd_2G.conf` only.
 - `/dev/console` and `/dev/null` are in the tar, because the kernel does not mount devtmpfs itself.
+
+## Factory Klipper
+
+The factory's `/opt/klipper` compared with the v0.11.0 archive (`e02b72560206`). The controller source in `src/` and the C source of the helper are unchanged.
+
+| File in `klippy/` | Change | Effect | In our build |
+|---|---|---|---|
+| `toolhead.py` | `LOOKAHEAD_FLUSH_TIME` is 0.5 s instead of 0.25 s | The queue collects about twice the move time before it plans speeds and hands the moves on | Yes, own patch |
+| `extras/tmc.py` | The driver checks are not started when a motor is enabled | No read of `DRV_STATUS` and `GSTAT` at enable and once a second, so a driver error does not stop the printer, `drv_status` stays empty, and a driver reset does not renew the phase offset. Without the change Klipper waits for the end of all moves when a driver is enabled for the first time after power on. For the extruder that is inside the purge line of the first print, a stop of about 0.43 s | Yes, own patch |
+| `queuelogger.py` | The log rotates every 4 hours with 6 old files, instead of at midnight with 5 | Shorter logs | No |
+| `chelper/__init__.py` | The C helper is never compiled | The shipped `c_helper.so` is used even if the source is newer | No |
+| `extras/virtual_sdcard.py` | Accepts `.gx`, opens the name exactly as given, ignores bytes that are not UTF-8 | Needed to print the vendor's `.gx` files. firmwareExe writes this file at every start, so it is in effect here as well | No, firmwareExe writes it |
+
+`check.py klippy` tests that both changes are in the tree.
 
 ## Checks
 

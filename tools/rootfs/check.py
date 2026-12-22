@@ -55,17 +55,69 @@ LIB_PATH: str = ":".join(
     )
 )  # fmt: skip
 PY_PATH = f"{OPT}/Python-3.7.11/lib:{OPT}/libffi-3.4.4/lib:{OPT}/openssl-1.0.2d/lib"
-PATHS = ("bin", "sbin", "usr/bin", "usr/sbin", "opt/cloud/curl-7.55.1-https/bin", "opt/openssl-1.0.2d/bin", "opt/tslib-1.12/bin", "opt/ffmpeg-4.0.2/bin", "opt/mjpg-streamer/bin")
-SHELL_WORDS = {"[", "cd", "echo", "exit", "export", "set", "trap", "continue", "break", "test", "return", "read", ".", "unset", "shift", "wait", "local", "exec", "eval", "true", "false", ":", "source", "umask", "printf", "kill"}
+PATHS = (
+    "bin",
+    "sbin",
+    "usr/bin",
+    "usr/sbin",
+    "opt/cloud/curl-7.55.1-https/bin",
+    "opt/openssl-1.0.2d/bin",
+    "opt/tslib-1.12/bin",
+    "opt/ffmpeg-4.0.2/bin",
+    "opt/mjpg-streamer/bin",
+)
+SHELL_WORDS = {
+    "[",
+    "cd",
+    "echo",
+    "exit",
+    "export",
+    "set",
+    "trap",
+    "continue",
+    "break",
+    "test",
+    "return",
+    "read",
+    ".",
+    "unset",
+    "shift",
+    "wait",
+    "local",
+    "exec",
+    "eval",
+    "true",
+    "false",
+    ":",
+    "source",
+    "umask",
+    "printf",
+    "kill",
+}
 
 
-def target(laid: Path, argv: list[str], env: dict[str, str] | None = None, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+def target(
+    laid: Path, argv: list[str], env: dict[str, str] | None = None, timeout: int = 30
+) -> subprocess.CompletedProcess[str]:
     """Run a target program under qemu-arm with the laid tree as root.
 
     Group 5 is tty: openpty() wants its terminals in that group, as the devpts
     mount of S05devdirs sets it.
     """
-    binds: list[str] = ["--bind", str(laid), "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", QEMU, "/tmp/qemu"]
+    binds: list[str] = [
+        "--bind",
+        str(laid),
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--ro-bind",
+        QEMU,
+        "/tmp/qemu",
+    ]
     sets = [a for k, v in (env or {}).items() for a in ("-E", f"{k}={v}")]
     return subprocess.run(
         ["bwrap", "--unshare-all", "--uid", "0", "--gid", "5", "--die-with-parent", "--clearenv", *binds, "/tmp/qemu", *sets, *argv],
@@ -108,7 +160,12 @@ def step_lay(args: argparse.Namespace, ota: Path) -> bool:
         part, _, rest = name.partition("-")
         if name in ("inittab", "boot.img", "mencoder"):
             put(laid, {"inittab": "etc/inittab"}.get(name, f"opt/{name}"), data, mode)
-        if part not in ("control", "kernel", "software", "library") or not rest.endswith(".tar.xz"):
+        if part not in (
+            "control",
+            "kernel",
+            "software",
+            "library",
+        ) or not rest.endswith(".tar.xz"):
             continue
         base = f"opt/PROGRAM/{part}/{rest.removesuffix('.tar.xz')}"
         for sub, submode, blob in members(data):
@@ -141,7 +198,11 @@ def elf_files(root: Path) -> list[str]:
                 continue
             with path.open("rb") as fh:
                 head = fh.read(20)
-            if head[:4] == b"\x7fELF" and head[18:20] == b"\x28\x00" and head[16] in (2, 3):
+            if (
+                head[:4] == b"\x7fELF"
+                and head[18:20] == b"\x28\x00"
+                and head[16] in (2, 3)
+            ):
                 found.append("/" + str(path.relative_to(root)))
     return sorted(found)
 
@@ -151,20 +212,46 @@ def step_libs(args: argparse.Namespace, ota: Path) -> bool:
     ours = {"/" + p for p in json.loads((args.out / "files.json").read_text())}
 
     def probe(rel: str) -> tuple[str, str, list[str]]:
-        head = subprocess.run(["readelf", "-dW", str(laid / rel[1:])], capture_output=True, text=True, check=False).stdout
+        head = subprocess.run(
+            ["readelf", "-dW", str(laid / rel[1:])],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
         if "(NEEDED)" not in head:
             return rel, "static", []
-        env: dict[str, str] = {"LD_LIBRARY_PATH": PY_PATH if "Python" in rel else LIB_PATH}
+        env: dict[str, str] = {
+            "LD_LIBRARY_PATH": PY_PATH if "Python" in rel else LIB_PATH
+        }
         with (laid / rel[1:]).open("rb") as fh:
             fixed = fh.read(17)[16] == 2
         # ld.so crashes under qemu-user when it loads a program with a fixed
         # address itself, the one of the factory image included. Such a program
         # is started with the variable that ldd uses.
         start = [rel] if fixed else [LD, rel]
-        listed = target(laid, start if fixed else [LD, "--list", rel], {**env, "LD_TRACE_LOADED_OBJECTS": "1"} if fixed else env)
-        bound = target(laid, start, {**env, "LD_TRACE_LOADED_OBJECTS": "1", "LD_WARN": "1", "LD_BIND_NOW": "1"})
-        lines = listed.stdout.splitlines() + listed.stderr.splitlines() + bound.stdout.splitlines() + bound.stderr.splitlines()
-        bad = sorted({s.strip() for s in lines if re.search(r"not found|undefined symbol|error|cannot", s)})
+        listed = target(
+            laid,
+            start if fixed else [LD, "--list", rel],
+            {**env, "LD_TRACE_LOADED_OBJECTS": "1"} if fixed else env,
+        )
+        bound = target(
+            laid,
+            start,
+            {**env, "LD_TRACE_LOADED_OBJECTS": "1", "LD_WARN": "1", "LD_BIND_NOW": "1"},
+        )
+        lines = (
+            listed.stdout.splitlines()
+            + listed.stderr.splitlines()
+            + bound.stdout.splitlines()
+            + bound.stderr.splitlines()
+        )
+        bad = sorted(
+            {
+                s.strip()
+                for s in lines
+                if re.search(r"not found|undefined symbol|error|cannot", s)
+            }
+        )
         if listed.returncode or bound.returncode:
             bad.append(f"exit {listed.returncode}/{bound.returncode}")
         return rel, "dynamic", bad
@@ -177,12 +264,19 @@ def step_libs(args: argparse.Namespace, ota: Path) -> bool:
     broken = [r for r in dynamic if r[2]]
     # Extension modules and plugins take symbols from the program that loads
     # them and from its libraries, so those are looked up there.
-    python = [f"{OPT}/Python-3.7.11/lib/libpython3.7m.so.1.0", f"{OPT}/Python-3.7.11/bin/python3.7", "/lib/libpthread.so.0"]
+    python = [
+        f"{OPT}/Python-3.7.11/lib/libpython3.7m.so.1.0",
+        f"{OPT}/Python-3.7.11/bin/python3.7",
+        "/lib/libpthread.so.0",
+    ]
     loaders = {
         "/Python-3.7.11/": python,
         "/klippy/": python,
         "/ts/": [f"{OPT}/tslib-1.12/lib/libts.so.0"],
-        "/mjpg-streamer/": [f"{OPT}/mjpg-streamer/mjpg_streamer", "/lib/libpthread.so.0"],
+        "/mjpg-streamer/": [
+            f"{OPT}/mjpg-streamer/mjpg_streamer",
+            "/lib/libpthread.so.0",
+        ],
     }
     unexplained = []
     for rel, _, bad in broken:
@@ -190,8 +284,17 @@ def step_libs(args: argparse.Namespace, ota: Path) -> bool:
         names = [m[1] for s in bad if (m := re.search(r"undefined symbol: (\w+)", s))]
         table = ""
         for host in hosts:
-            table += subprocess.run(["readelf", "--dyn-syms", "-W", str((laid / host[1:]).resolve())], capture_output=True, text=True, check=False).stdout
-        defined = {f[7].split("@")[0] for line in table.splitlines() if len(f := line.split()) > 7 and f[6] != "UND"}
+            table += subprocess.run(
+                ["readelf", "--dyn-syms", "-W", str((laid / host[1:]).resolve())],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+        defined = {
+            f[7].split("@")[0]
+            for line in table.splitlines()
+            if len(f := line.split()) > 7 and f[6] != "UND"
+        }
         if names and len(names) == len(bad) and defined >= set(names):
             print(f"  {rel}: {len(names)} symbols come from {', '.join(hosts)}")
             continue
@@ -199,7 +302,9 @@ def step_libs(args: argparse.Namespace, ota: Path) -> bool:
         print(f"FAIL {rel}")
         for s in bad[:8]:
             print(f"       {s}")
-    print(f"{len(files)} ARM files: {len(dynamic)} dynamic ({len(vendor)} from the OTA), {len(files) - len(dynamic)} static or without NEEDED")
+    print(
+        f"{len(files)} ARM files: {len(dynamic)} dynamic ({len(vendor)} from the OTA), {len(files) - len(dynamic)} static or without NEEDED"
+    )
     for rel, _, bad in vendor:
         print(f"  {'FAIL' if bad else 'ok  '} {rel}")
     return not unexplained
@@ -222,7 +327,14 @@ def step_commands(args: argparse.Namespace, ota: Path) -> bool:
         if word and word not in SHELL_WORDS and "$" not in word and "`" not in word:
             named.setdefault(word, set()).add(where)
 
-    scripts = [laid / "etc/init.d/rcS", laid / "etc/init.d/rcK", laid / "opt/auto_run.sh", laid / "bin/wifi_reconnect", laid / "bin/create-rsa.sh", laid / "opt/klipper/start.sh"]
+    scripts = [
+        laid / "etc/init.d/rcS",
+        laid / "etc/init.d/rcK",
+        laid / "opt/auto_run.sh",
+        laid / "bin/wifi_reconnect",
+        laid / "bin/create-rsa.sh",
+        laid / "opt/klipper/start.sh",
+    ]
     scripts += sorted((laid / "opt/PROGRAM").glob("*/*/run.sh"))
     init = laid / "opt/flashforge_init.sh"
     for name, _, data in members(ota.read_bytes()):
@@ -231,21 +343,49 @@ def step_commands(args: argparse.Namespace, ota: Path) -> bool:
     scripts.append(init)
     functions: set[str] = set()
     for script in scripts:
-        functions |= set(re.findall(r"^\s*(?:function\s+)?(\w+)\s*\(\)", script.read_text(errors="replace"), re.MULTILINE))
+        functions |= set(
+            re.findall(
+                r"^\s*(?:function\s+)?(\w+)\s*\(\)",
+                script.read_text(errors="replace"),
+                re.MULTILINE,
+            )
+        )
         for word in script_commands(script):
             add(word, script.name)
     init.unlink()
     for line in (laid / "etc/inittab").read_text().splitlines():
         if line and not line.startswith("#"):
             add(line.split(":", 3)[3].split()[0], "inittab")
-    for word in ("busybox", "udevd", "fsck.ext4", "fsck.vfat", "mkfs.ext4", "tinymix", "wpa_supplicant", "wpa_cli", "hostapd", "udhcpc", "udhcpd", "ffmpeg", "mjpg_streamer", "curl", "openssl"):
+    for word in (
+        "busybox",
+        "udevd",
+        "fsck.ext4",
+        "fsck.vfat",
+        "mkfs.ext4",
+        "tinymix",
+        "wpa_supplicant",
+        "wpa_cli",
+        "hostapd",
+        "udhcpc",
+        "udhcpd",
+        "ffmpeg",
+        "mjpg_streamer",
+        "curl",
+        "openssl",
+    ):
         add(word, "task")
     # Commands inside firmwareExe: strings that start with a program name of
     # the factory root filesystem.
     if args.dump:
-        known = {p.name for d in ("bin", "sbin", "usr/bin", "usr/sbin") for p in (args.dump / d).iterdir()}
+        known = {
+            p.name
+            for d in ("bin", "sbin", "usr/bin", "usr/sbin")
+            for p in (args.dump / d).iterdir()
+        }
         exe = next((laid / "opt/PROGRAM/software").glob("*/firmwareExe"))
-        text = subprocess.run(["strings", "-n", "4", str(exe)], capture_output=True, text=True, check=True).stdout
+        text = subprocess.run(
+            ["strings", "-n", "4", str(exe)], capture_output=True, text=True, check=True
+        ).stdout
         for line in text.splitlines():
             for piece in re.split(r"[;|&`]+|\$\(", line):
                 words = piece.split()
@@ -253,7 +393,9 @@ def step_commands(args: argparse.Namespace, ota: Path) -> bool:
                     add(words[0], "firmwareExe")
 
     def exists(word: str) -> bool:
-        candidates = [word.lstrip("/")] if "/" in word else [f"{d}/{word}" for d in PATHS]
+        candidates = (
+            [word.lstrip("/")] if "/" in word else [f"{d}/{word}" for d in PATHS]
+        )
         for rel in candidates:
             path = laid / rel
             for _ in range(8):
@@ -273,13 +415,25 @@ def step_commands(args: argparse.Namespace, ota: Path) -> bool:
         "/mnt/flashforge_init.sh": "script of an update package",
     }
     missing = {w: s for w, s in named.items() if w not in functions and not exists(w)}
-    print(f"{len(named) - len(functions & set(named))} commands from {len(scripts)} scripts, inittab and firmwareExe")
-    print("  " + " ".join(sorted(w for w in named if w not in functions and w not in missing)))
+    print(
+        f"{len(named) - len(functions & set(named))} commands from {len(scripts)} scripts, inittab and firmwareExe"
+    )
+    print(
+        "  "
+        + " ".join(sorted(w for w in named if w not in functions and w not in missing))
+    )
     for word, where in sorted(missing.items()):
         note = expected.get(word, "")
-        if args.dump and not note and "/" not in word and not any(os.path.lexists(args.dump / d / word) for d in PATHS):
+        if (
+            args.dump
+            and not note
+            and "/" not in word
+            and not any(os.path.lexists(args.dump / d / word) for d in PATHS)
+        ):
             note = "absent in the factory image as well"
-        print(f"  {'note' if note else 'MISSING'} {word} ({', '.join(sorted(where))}) {note}")
+        print(
+            f"  {'note' if note else 'MISSING'} {word} ({', '.join(sorted(where))}) {note}"
+        )
         if note:
             expected[word] = note
     return not set(missing) - set(expected)
@@ -326,7 +480,9 @@ def step_paths(args: argparse.Namespace, ota: Path) -> bool:
     for file in args.env:
         lines[file.name] = file.read_text().splitlines()
     for where, entries in lines.items():
-        for value in re.findall(r"^(?:rd)?init=(\S+)", "\n".join(entries), re.MULTILINE):
+        for value in re.findall(
+            r"^(?:rd)?init=(\S+)", "\n".join(entries), re.MULTILINE
+        ):
             wanted[value] = where
     boot = set(wanted)
     # env.cfg uses %(NAME)s for its own values.
@@ -335,18 +491,32 @@ def step_paths(args: argparse.Namespace, ota: Path) -> bool:
     for line in config.read_text().splitlines():
         key, eq, value = line.partition("=")
         if eq and not key.startswith("#"):
-            values[key.strip()] = re.sub(r"%\((\w+)\)s", lambda m: values.get(m[1], ""), value.strip())
+            values[key.strip()] = re.sub(
+                r"%\((\w+)\)s", lambda m: values.get(m[1], ""), value.strip()
+            )
     for key, value in values.items():
         for part in value.split(":"):
-            if part.startswith("/") and "%" not in part and not part.startswith("/dev/"):
+            if (
+                part.startswith("/")
+                and "%" not in part
+                and not part.startswith("/dev/")
+            ):
                 wanted.setdefault(part, f"env.cfg {key}")
     strict = set(wanted) if args.dump is None else boot
     for base in ("opt/PROGRAM", "etc/init.d/rcS", "etc/inittab", "opt/auto_run.sh"):
         top = laid / base
         for file in [top] if top.is_file() else sorted(top.rglob("*")):
             if file.is_file():
-                text = subprocess.run(["strings", "-n", "5", str(file)], capture_output=True, text=True, check=True).stdout
-                for m in re.finditer(r"(?<![\w.:/%$}])/(?:bin|sbin|lib|etc|usr|opt|root|var)/[\w.+/-]*[\w+]", text):
+                text = subprocess.run(
+                    ["strings", "-n", "5", str(file)],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+                for m in re.finditer(
+                    r"(?<![\w.:/%$}])/(?:bin|sbin|lib|etc|usr|opt|root|var)/[\w.+/-]*[\w+]",
+                    text,
+                ):
                     wanted.setdefault(m[0], file.name)
     good = True
     checked = 0
@@ -383,11 +553,15 @@ def step_runs(args: argparse.Namespace) -> bool:
         (["/opt/Python-3.7.11/bin/python3.7", "-c", "import ssl,zlib,ctypes,json,numpy,greenlet,cffi,jinja2,serial;print('py',numpy.fft.rfft(numpy.ones(4))[0].real)"], "py 4.0"),
     ]  # fmt: skip
     for argv, want in runs:
-        done = target(laid, argv, {"LD_LIBRARY_PATH": PY_PATH} if "python" in argv[0] else env)
+        done = target(
+            laid, argv, {"LD_LIBRARY_PATH": PY_PATH} if "python" in argv[0] else env
+        )
         text = done.stdout + done.stderr
         ok = re.search(want, text) is not None and "error while loading" not in text
         good &= ok
-        line = next((s for s in text.splitlines() if re.search(want, s)), text.strip()[-300:])
+        line = next(
+            (s for s in text.splitlines() if re.search(want, s)), text.strip()[-300:]
+        )
         print(f"  {'ok  ' if ok else 'FAIL'} {' '.join(argv)[:70]}: {line[:110]}")
     return good
 
@@ -413,17 +587,52 @@ gcode: {% if 1 %} M117 a {% endif %}
 """
 
 
+def klipper_changes(klippy: Path) -> list[str]:
+    """Name what is missing of patches/klipper, notices included."""
+    toolhead = (klippy / "toolhead.py").read_text()
+    tmc = (klippy / "extras/tmc.py").read_text()
+    wanted = {
+        "toolhead.py: lookahead time": "\nLOOKAHEAD_FLUSH_TIME = 0.5\n" in toolhead,
+        "tmc.py: no driver checks": ".start_checks(" not in tmc,
+        "toolhead.py: notice": "\n# Modified for ad5m-emulator on " in toolhead,
+        "tmc.py: notice": "\n# Modified for ad5m-emulator on " in tmc,
+    }
+    return [name for name, present in wanted.items() if not present]
+
+
 def step_klippy(args: argparse.Namespace) -> bool:
     laid = laid_dir(args, args.ota[-1])
+    if missing := klipper_changes(laid / "opt/klipper/klippy"):
+        print(f"  missing changes: {', '.join(missing)}")
+        return False
     (laid / "data/twin.cfg").write_text(PRINTER_CFG)
     log = laid / "data/klippy.log"
     log.unlink(missing_ok=True)
     try:
-        target(laid, ["/opt/Python-3.7.11/bin/python3.7", "/opt/klipper/klippy/klippy.py", "/data/twin.cfg", "-l", "/data/klippy.log", "-a", "/tmp/uds"], {"LD_LIBRARY_PATH": PY_PATH}, timeout=25)
+        target(
+            laid,
+            [
+                "/opt/Python-3.7.11/bin/python3.7",
+                "/opt/klipper/klippy/klippy.py",
+                "/data/twin.cfg",
+                "-l",
+                "/data/klippy.log",
+                "-a",
+                "/tmp/uds",
+            ],
+            {"LD_LIBRARY_PATH": PY_PATH},
+            timeout=25,
+        )
     except subprocess.TimeoutExpired:
         pass  # klippy retries the serial port until it is stopped
     text = log.read_text(errors="replace") if log.exists() else ""
-    for line in [s for s in text.splitlines() if re.search(r"^Python|Git version|Unable to open|Starting serial|Traceback|Error", s)][:10]:
+    for line in [
+        s
+        for s in text.splitlines()
+        if re.search(
+            r"^Python|Git version|Unable to open|Starting serial|Traceback|Error", s
+        )
+    ][:10]:
         print(f"  {line}")
     return "Unable to open serial port" in text and "Traceback" not in text
 
@@ -435,7 +644,12 @@ def sha(data: bytes) -> str:
 def nested(name: str, data: bytes, depth: int = 0) -> Iterator[tuple[str, bytes]]:
     """Yield every file of an archive and of the archives inside it."""
     yield name, data
-    if depth > 4 or not (data[:2] in (b"\x1f\x8b", b"PK") or data[:3] == b"BZh" or data[:6] == b"\xfd7zXZ\0" or data[257:262] == b"ustar"):
+    if depth > 4 or not (
+        data[:2] in (b"\x1f\x8b", b"PK")
+        or data[:3] == b"BZh"
+        or data[:6] == b"\xfd7zXZ\0"
+        or data[257:262] == b"ustar"
+    ):
         return
     try:
         inner = list(members(data)) if not name.endswith(".zip") else []
@@ -463,7 +677,11 @@ GENERATED = {
 
 
 def step_hashes(args: argparse.Namespace) -> bool:
-    files = {p: d for p, d in json.loads((args.out / "files.json").read_text()).items() if d["sha256"]}
+    files = {
+        p: d
+        for p, d in json.loads((args.out / "files.json").read_text()).items()
+        if d["sha256"]
+    }
     vendor: dict[str, str] = {}
     counts = []
     for ota in args.ota:
@@ -478,7 +696,10 @@ def step_hashes(args: argparse.Namespace) -> bool:
             path = Path(folder) / name
             if path.is_file() and not path.is_symlink():
                 try:
-                    vendor.setdefault(sha(path.read_bytes()), "dump:/" + str(path.relative_to(args.dump)))
+                    vendor.setdefault(
+                        sha(path.read_bytes()),
+                        "dump:/" + str(path.relative_to(args.dump)),
+                    )
                     n += 1
                 except PermissionError:
                     print(f"  unreadable: {path}")
@@ -493,13 +714,25 @@ def step_hashes(args: argparse.Namespace) -> bool:
             wanted.discard(files[path]["sha256"])
     skip = {".git", "output"}
     for base, archive in ((b, p) for b in args.src for p in sorted(b.rglob("*"))):
-        if not wanted or skip & set(archive.parts) or not archive.is_file() or archive.is_symlink():
+        if (
+            not wanted
+            or skip & set(archive.parts)
+            or not archive.is_file()
+            or archive.is_symlink()
+        ):
             continue
-        if archive.stat().st_size < 300_000 and (h := sha(archive.read_bytes())) in wanted:
+        if (
+            archive.stat().st_size < 300_000
+            and (h := sha(archive.read_bytes())) in wanted
+        ):
             upstream[h] = f"{base.name}/{archive.relative_to(base)}!"
             wanted.discard(h)
         elif re.search(r"\.(tar\.\w+|tgz|zip)$", archive.name):
-            for name, data in nested(archive.name, archive.read_bytes()) if archive.stat().st_size < 60_000_000 else ():
+            for name, data in (
+                nested(archive.name, archive.read_bytes())
+                if archive.stat().st_size < 60_000_000
+                else ()
+            ):
                 h = sha(data)
                 if h in wanted:
                     upstream[h] = name
@@ -519,7 +752,16 @@ def step_hashes(args: argparse.Namespace) -> bool:
         print(f"  {count:5d} also in upstream source {key}")
     for path in unexplained:
         print(f"  NOT EXPLAINED {path} ({files[path]['component']}) = {same[path]}")
-    (args.out / "identical.json").write_text(json.dumps({p: {"vendor": same[p], "upstream": upstream.get(files[p]["sha256"])} for p in same}, indent=1, sort_keys=True))
+    (args.out / "identical.json").write_text(
+        json.dumps(
+            {
+                p: {"vendor": same[p], "upstream": upstream.get(files[p]["sha256"])}
+                for p in same
+            },
+            indent=1,
+            sort_keys=True,
+        )
+    )
     return not unexplained
 
 
@@ -529,14 +771,22 @@ def step_blocks(args: argparse.Namespace) -> bool:
     tree = args.out / "tree"
     files = json.loads((args.out / "files.json").read_text())
     with (args.out / "rootfs-manifest.tsv").open(encoding="utf-8") as fh:
-        rows = {r["path"]: r for r in csv.DictReader(fh, delimiter="\t", quoting=csv.QUOTE_NONE)}
+        rows = {
+            r["path"]: r
+            for r in csv.DictReader(fh, delimiter="\t", quoting=csv.QUOTE_NONE)
+        }
     # The scanner stops at a link without a target, such as /dev/fd.
     scan = args.out / "scan"
     shutil.rmtree(scan, ignore_errors=True)
     for rel in (p for p, d in files.items() if d["sha256"]):
         (scan / rel).parent.mkdir(parents=True, exist_ok=True)
         os.link(tree / rel, scan / rel)
-    done = subprocess.run(["bun", str(args.scanner), str(scan)], capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        ["bun", str(args.scanner), str(scan)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if done.returncode not in (0, 1):
         raise SystemExit(done.stderr)
     out = ["path\tcomponent\tversion\tkind\tdetail\tsource"]
@@ -547,18 +797,26 @@ def step_blocks(args: argparse.Namespace) -> bool:
             continue
         rel = os.path.relpath(m[2], scan)
         row = rows[rel]
-        out.append("\t".join((rel, row["component"], row["version"], m[1], m[3], row["source"])))
+        out.append(
+            "\t".join(
+                (rel, row["component"], row["version"], m[1], m[3], row["source"])
+            )
+        )
     (args.out / "vendor-blocks.tsv").write_text("\n".join(out) + "\n")
     # Formats that the scanner does not know are counted, not printed.
     plain = [line for line in out if line.split("\t")[3] != "file-type"]
     print("\n".join("  " + " | ".join(line.split("\t")[:5]) for line in plain))
-    suffixes = Counter(Path(line.split("\t")[0]).suffix or "none" for line in out if line not in plain)
+    suffixes = Counter(
+        Path(line.split("\t")[0]).suffix or "none" for line in out if line not in plain
+    )
     print(f"  file type unknown to the scanner: {dict(suffixes)}")
     return True
 
 
 # Example paths in the documentation of upstream sources.
-HOME_EXAMPLES = re.compile(r"site-packages/numpy/lib/(__pycache__/)?(utils|_datasource)\.")
+HOME_EXAMPLES = re.compile(
+    r"site-packages/numpy/lib/(__pycache__/)?(utils|_datasource)\."
+)
 
 
 def step_strings(args: argparse.Namespace) -> bool:
@@ -578,23 +836,52 @@ def step_strings(args: argparse.Namespace) -> bool:
     return bad == 0
 
 
-PER_OTA = {"lay": step_lay, "libs": step_libs, "commands": step_commands, "paths": step_paths}
-STEPS = {"runs": step_runs, "klippy": step_klippy, "hashes": step_hashes, "blocks": step_blocks, "strings": step_strings}
+PER_OTA = {
+    "lay": step_lay,
+    "libs": step_libs,
+    "commands": step_commands,
+    "paths": step_paths,
+}
+STEPS = {
+    "runs": step_runs,
+    "klippy": step_klippy,
+    "hashes": step_hashes,
+    "blocks": step_blocks,
+    "strings": step_strings,
+}
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("steps", nargs="+", choices=[*PER_OTA, *STEPS])
     parser.add_argument("--out", type=lambda p: Path(p).resolve(), required=True)
     parser.add_argument("--ota", type=Path, action="append", default=[])
     parser.add_argument("--dump", type=Path)
-    parser.add_argument("--env", type=Path, action="append", default=[], help="U-Boot environment as text, in addition to the one of tools/image")
+    parser.add_argument(
+        "--env",
+        type=Path,
+        action="append",
+        default=[],
+        help="U-Boot environment as text, in addition to the one of tools/image",
+    )
     parser.add_argument("--scanner", type=Path, help="tools/verify/scan-artifact.ts")
-    parser.add_argument("--src", type=Path, action="append", default=[], help="directory with upstream archives or files (repeatable)")
+    parser.add_argument(
+        "--src",
+        type=Path,
+        action="append",
+        default=[],
+        help="directory with upstream archives or files (repeatable)",
+    )
     args = parser.parse_args()
     failed = []
     for step in args.steps:
-        runs = [(f"{step} {o.name}", partial(PER_OTA[step], args, o)) for o in args.ota] if step in PER_OTA else [(step, partial(STEPS[step], args))]
+        runs = (
+            [(f"{step} {o.name}", partial(PER_OTA[step], args, o)) for o in args.ota]
+            if step in PER_OTA
+            else [(step, partial(STEPS[step], args))]
+        )
         for name, run in runs:
             print(f"== {name}", flush=True)
             ok = run()

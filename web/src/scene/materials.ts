@@ -15,6 +15,8 @@ export const shared = {
   uDust: { value: 1 },
   /** 1 while surfaces inside the chamber are lit by its own cube map. */
   uProbe: { value: 0 },
+  /** 1 while the rear panel and the spool are off. */
+  uBare: { value: 0 },
 };
 
 /** Centre of the chamber cube map and the walls it is projected on, mm. */
@@ -88,6 +90,8 @@ export interface SurfaceSpec {
   coat?: number;
   envGain?: number;
   glass?: boolean;
+  /** Extra indirect light while the chamber lamp is on; the cube map holds only the first bounce. */
+  bounce?: number;
   /** Share of light a glass pane lets through at normal incidence, linear RGB. */
   through?: readonly [number, number, number];
   opacity?: number;
@@ -97,8 +101,8 @@ export interface SurfaceSpec {
 
 const SPECS: Record<string, SurfaceSpec> = {
   shell: { color: 0x222224, rough: 0.5, kind: 'grain', tile: 17, bump: 0.32, roughVar: 0.14, smudge: 0.05, dust: 0.3 },
-  liner: { color: 0x2b2b2f, rough: 0.64, kind: 'grain', tile: 15, bump: 0.36, roughVar: 0.14, smudge: 0.06, dust: 0.35, inside: true },
-  frame: { color: 0x36373a, rough: 0.52, metal: 0.0, kind: 'powder', tile: 20, bump: 0.55, roughVar: 0.18, smudge: 0.05, dust: 0.35, inside: true },
+  liner: { color: 0x2b2b2f, rough: 0.64, kind: 'grain', tile: 15, bump: 0.36, roughVar: 0.14, smudge: 0.06, dust: 0.35, inside: true, bounce: 1.5 },
+  frame: { color: 0x36373a, rough: 0.52, metal: 0.0, kind: 'powder', tile: 20, bump: 0.55, roughVar: 0.18, smudge: 0.05, dust: 0.35, inside: true, bounce: 1.5 },
   rod: { color: 0xc2c5c9, rough: 0.13, metal: 1, kind: 'polish', tile: 16, bump: 0.05, roughVar: 0.1, smudge: 0.12, inside: true },
   screw: { color: 0xb9b8b4, rough: 0.27, metal: 1, kind: 'polish', tile: 9, bump: 0.6, thread: 2, roughVar: 0.2, smudge: 0.2, inside: true },
   fastener: { color: 0x26262a, rough: 0.36, metal: 0.75, kind: 'polish', tile: 6, bump: 0.1, roughVar: 0.2, inside: true },
@@ -119,8 +123,8 @@ const SPECS: Record<string, SurfaceSpec> = {
   nozzle: { color: 0xaea99e, rough: 0.33, metal: 1, kind: 'polish', tile: 5, bump: 0.16, roughVar: 0.35, smudge: 0.4, inside: true },
   // The panes are smoked brown acrylic. The share is read from one photo of the
   // lid in front of a brick wall, inside against outside the pane.
-  glass: { color: 0x0b0908, rough: 0.05, glass: true, opacity: 0.03, smudge: 0.32, through: [0.5, 0.41, 0.35] },
-  lidglass: { color: 0x101112, rough: 0.05, glass: true, opacity: 0.03, smudge: 0.4, through: [0.41, 0.3, 0.25] },
+  glass: { color: 0x0b0908, rough: 0.05, glass: true, opacity: 0.03, smudge: 0.32, through: [0.47, 0.45, 0.43] },
+  lidglass: { color: 0x101112, rough: 0.05, glass: true, opacity: 0.03, smudge: 0.4, through: [0.335, 0.32, 0.305] },
   led: { color: 0x222222, rough: 0.6, inside: true },
   pcbblack: { color: 0x0d0e10, rough: 0.34, kind: 'polish', tile: 20, bump: 0.03, roughVar: 0.1, inside: true },
   pcbgreen: { color: 0x0d4a26, rough: 0.32, kind: 'polish', tile: 20, bump: 0.03, roughVar: 0.1, inside: true },
@@ -172,7 +176,7 @@ varying vec3 vOP; varying vec3 vON; varying float vUpN; varying vec3 vWP;
 uniform float uBoxed; uniform float uProbe; uniform float uThermal; uniform float uTempC; uniform float uTempGrad; uniform float uDust;
 uniform mat3 normalMatrix;
 #ifdef HAS_AO
-uniform sampler2D tAO; uniform sampler2D tSky; uniform float uOutside; varying vec2 vAO;
+uniform sampler2D tAO; uniform sampler2D tSky; uniform float uOutside; uniform float uBare; varying vec2 vAO;
 #endif
 #ifdef HAS_DETAIL
 uniform sampler2D tDetail; uniform vec4 uDS; uniform float uThread;
@@ -234,8 +238,11 @@ const FRAG_AO = /* glsl */ `
 #ifdef HAS_AO
 {
 	float aoS = texture2D( tAO, vAO ).r;
+	// Baked with rear panel and spool; without them the faces to the rear see the room.
+	float bare = 0.6 * uBare * smoothstep( 0.2, 0.6, - vON.z ) * smoothstep( 130.0, 140.0, - vWP.z );
+	aoS = max( aoS, bare );
 	float ao = aoS;
-	ao *= mix( 1.0, mix( 0.12, 1.0, texture2D( tSky, vAO ).r ), uOutside );
+	ao *= mix( 1.0, mix( 0.12, 1.0, max( texture2D( tSky, vAO ).r, bare ) ), uOutside );
 	float dnv = saturate( dot( geometryNormal, geometryViewDir ) );
 	reflectedLight.indirectDiffuse *= ao;
 	reflectedLight.indirectSpecular *= computeSpecularOcclusion( dnv, ao, material.roughness );
@@ -341,6 +348,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
     sh.uniforms['tSky'] = { value: tex.sky };
     // Only the enclosure atlas has a sky map.
     sh.uniforms['uOutside'] = { value: s.inside || ao !== 'body' ? 0 : 1 };
+    sh.uniforms['uBare'] = ao === 'body' ? shared.uBare : { value: 0 };
     sh.uniforms['tDetail'] = { value: tex.detail[s.kind ?? 'polish'] ?? null };
     sh.uniforms['uDS'] = { value: new THREE.Vector4(1 / (s.tile ?? 14), s.kind ? (s.bump ?? 0.3) * 1.6 : 0, s.roughVar ?? 0, 0) };
     sh.uniforms['uThread'] = { value: s.thread ?? 0 };

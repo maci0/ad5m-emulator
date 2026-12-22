@@ -3,13 +3,17 @@
  *
  * The constants of the heat model are estimates, so draw them from their
  * plausible ranges. sweep_runaway.py keeps the sets that fit what is known
- * about a real unit; one source is the stock PID. Kp:Ki:Kd have the ratios of Klipper's autotune
- * (extras/pid_calibrate.py calc_pid), so period and swing of the measured
- * relay oscillation follow from them:
+ * about a real unit; one source is the stock PID. Kp:Ki:Kd have the ratios of
+ * Klipper's autotune (extras/pid_calibrate.py calc_pid), so period and swing of
+ * the measured relay oscillation follow from them:
  *   hotend  Tu 20.70 s, 19.4 C peak to peak
  *   bed     Tu 13.20 s, 11.9 C peak to peak
  *
- * usage: sweep_runaway hotend|bed SEED SAMPLES
+ * usage: sweep_runaway hotend|bed SEED SAMPLES [verify]
+ *
+ * With "verify": does a healthy heater trip Klipper's check? Prints the time to
+ * 200 C or 60 C at full power, the steady temperature, and for each of CHECKS
+ * the second at which the check stops the printer, or 0.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -120,6 +124,92 @@ static bool relay(PlantThermal *t, double target, double *tu, double *swing)
     return false;
 }
 
+typedef struct Check {
+    double room, target, time, gain;
+} Check;
+
+/* Stock settings, then Klipper's defaults for time and gain. */
+static const Check checks[2][8] = { {
+    { 25, 220, 200, 10 }, { 15, 220, 200, 10 },
+    { 25, 280, 200, 10 }, { 15, 280, 200, 10 },
+    { 25, 220, 20, 2 }, { 15, 220, 20, 2 },
+    { 25, 280, 20, 2 }, { 15, 280, 20, 2 },
+}, {
+    { 25, 60, 200, 10 }, { 15, 60, 200, 10 },
+    { 25, 110, 200, 10 }, { 15, 110, 200, 10 },
+    { 25, 60, 60, 2 }, { 15, 60, 60, 2 },
+    { 25, 110, 60, 2 }, { 15, 110, 60, 2 },
+} };
+
+/*
+ * Klipper's PID (extras/heaters.py) and check (extras/verify_heater.py) with
+ * the values of the stock config. Returns the time of the shutdown, or 0.
+ */
+static double verify(const Check *v)
+{
+    const double kp = bed ? 32.79 : 20.109, ki = bed ? 4.970 : 1.943;
+    const double kd = bed ? 54.118 : 52.031, hyst = 10;
+    const double max_error = bed ? 120 : 290;
+    double integ = 0, deriv = 0, last, smooth, duty = 0, error = 0;
+    double goal = 0, goal_time = 0, last_target = 0;
+    bool approaching = false, starting = false;
+    PlantThermal t;
+
+    plant_thermal_init(&t, 0);
+    plant_thermal_soak(&t, v->room);
+    t.fan_break = 1;
+    last = smooth = v->room;
+    for (int i = 0; i < 1500 * 10; i++) {   /* 0.1 s, the soft PWM cycle */
+        double seen = bed ? t.bed_sensor : t.hot_sensor;
+
+        if (i % 3 == 0) {                   /* one reading per 0.3 s */
+            double d = seen - last, err = v->target - seen, sum, co;
+
+            deriv = (deriv * 0.7 + d);
+            sum = MIN(MAX(integ + err * 0.3, 0), 255 / ki);
+            co = (kp * err + ki * sum - kd * deriv) / 255;
+            duty = MIN(MAX(co, 0), 1);
+            integ = duty == co ? sum : integ;
+            last = seen;
+            smooth += (seen - smooth) * 0.3;
+        }
+        if (i % 10 == 0) {                  /* HeaterCheck.check_event */
+            double now = i * 0.1;
+
+            if (smooth >= v->target - hyst) {
+                approaching = starting = false;
+                if (smooth <= v->target + hyst) {
+                    error = 0;
+                }
+            } else {
+                error += v->target - hyst - smooth;
+                if (!approaching) {
+                    if (v->target != last_target) {
+                        approaching = starting = true;
+                        goal = smooth + v->gain;
+                        goal_time = now + v->time;
+                    } else if (error >= max_error) {
+                        return now;
+                    }
+                } else if (smooth >= goal) {
+                    starting = false;
+                    error = 0;
+                    goal = smooth + v->gain;
+                    goal_time = now + v->time;
+                } else if (now >= goal_time) {
+                    approaching = false;
+                } else if (starting) {
+                    goal = MIN(goal, smooth + v->gain);
+                }
+            }
+            last_target = v->target;
+        }
+        run(&t, true, duty * 0.1);
+        run(&t, false, 0.1 - lrint(duty * 10) * 0.01);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int samples = atoi(argv[3]);
@@ -149,6 +239,20 @@ int main(int argc, char **argv)
         k.bed_air = pick(0.6, 2.4);
         k.bed_tau = pick(0.3, 8);
 
+        if (argc > 4) {
+            plant_thermal_init(&t, 0);
+            t.fan_break = 1;
+            for (up = 0; part(&t) < (bed ? 60 : 200) && up < 600; up += 0.5) {
+                run(&t, true, 0.5);
+            }
+            printf("%.1f,%.1f", up, run(&t, true, bed ? 3000 : 1500));
+            for (int i = 0; i < 8; i++) {
+                printf(",%.0f", verify(&checks[bed][i]));
+            }
+            puts("");
+            continue;
+        }
+        up = 0;
         plant_thermal_init(&t, 0);
         t.fan_break = 1;
         for (total = 0; part(&t) < target && total < 400; total += 0.5) {

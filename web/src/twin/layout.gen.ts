@@ -52,6 +52,8 @@ export const Ad5mFault = {
   AD5M_FAULT_AXIS_BLOCKED: 256,
   AD5M_FAULT_FAN_HEATBREAK_DEAD: 512,
   AD5M_FAULT_EBOARD_UART_CUT: 1024,
+  AD5M_FAULT_THERM_HOTEND_LOOSE: 2048,
+  AD5M_FAULT_THERM_BED_LOOSE: 4096,
 } as const;
 export type Ad5mFaultValue = (typeof Ad5mFault)[keyof typeof Ad5mFault];
 
