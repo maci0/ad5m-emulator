@@ -1,0 +1,42 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# QEMU builds and checks that read vendor files run on a developer host only.
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --cwd web
+      - run: bun run --cwd web typecheck
+      - run: bun run --cwd web test
+      - run: bun run --cwd web build
+      - run: bun tools/verify/site-files.ts check dist
+      - run: bun tools/verify/scan-artifact.ts dist
+      - run: bun install --frozen-lockfile --cwd tests/e2e
+      - run: bun run --cwd tests/e2e typecheck
+      - run: bun run --cwd tests/e2e install-browser --with-deps
+      - run: bun run --cwd tests/e2e test
+
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --cwd tools
+      - run: bun run --cwd tools typecheck
+      - run: bun test tools/verify tools/bridge
+      - run: shellcheck tools/verify/gates.sh scripts/*.sh

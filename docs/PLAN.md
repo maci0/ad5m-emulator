@@ -1,0 +1,160 @@
+# Plan: AD5M Pro digital twin
+
+Goal: boot the official FlashForge Adventurer 5M Pro firmware on an emulated board, print a real job on emulated mechanics, and watch it in three.js, all inside a browser tab on GitHub Pages.
+
+Rule for realism: the picture is driven by step pulses, heater PWM and scanout memory from the emulated chips. G-code is never parsed to animate anything in live mode.
+
+## Architecture
+
+```
+ one qemu-system-arm 11.2.0 process (native or WASM), one virtual clock
+ +--------------------------------------------------------------------+
+ |  T113-S3: 2x Cortex-A7            N32G455 mainboard: Cortex-M4F    |
+ |  stock Linux 5.4.61, Qt UI,  UART5 stock Klipper 0.11 MCU image    |
+ |  Klipper host (klippy)     <-----> XYZ steps, bed, fans, sensors   |
+ |                              UART1                                 |
+ |  eMMC, DE2 + TCON, GT911,  <-----> N32G455 eboard: Cortex-M4F      |
+ |  USB, EMAC, PWM                    IAP bootloader, then Klipper    |
+ |                                    E steps, hotend, ADXL345        |
+ |                        pins, ADC, PWM  |                           |
+ |                    printer plant: motors, CoreXY, heat, sensors    |
+ +-------------------------------|------------------------------------+
+                          twin region (8 MiB shared memory)
+                                 |
+        wasm heap  |  mmap + WebSocket bridge  |  recorded trace
+                                 |
+              TwinBackend -> three.js scene, panels, audio
+```
+
+Decisions:
+
+1. **One process for three CPUs.** `target/arm` holds A- and M-profile cores together; QEMU's `fby35` machine did this with a Cortex-A7 and Cortex-M4. A shared virtual clock removes serial-link time drift between boards.
+2. **Virtual time under `-icount`.** When the host is too slow, the printer runs in slow motion instead of failing with "Timer too close". The page shows the ratio of virtual to wall time.
+3. **Physics in C, looks in TypeScript.** The plant sees every step edge at its exact virtual time. The page only draws.
+4. **No vendor bytes published.** OTA packages are plain tars nested in plain tars, so each vendor file is a contiguous byte range. The eMMC image is a recipe: extents point at our open-source base pack or at ranges of the official OTA, fetched by the visitor's browser. Source order: FlashForge's own server, then `maci0/ff5adm-fw-archive`, or a local file the visitor downloaded from FlashForge. Every source is checked against the same hashes.
+5. **Something to see at once.** A cold boot in WASM will take minutes. The page opens on a recorded native run and switches to the live machine when it is up. Replay and live are always labelled.
+
+## Verified starting facts (2026-12-22)
+
+- QEMU 11.2.0 is the current release. It has no T113, R528 or N32G455 model. Closest code: `allwinner-r40.c`, `allwinner-h3.c`, `stm32f405_soc.c`.
+- Upstream supports `wasm64` hosts through the TCI interpreter only. A JIT backend exists out of tree: `ktock/qemu-wasm`, branch `wasm64-tcg-b`, based on 10.2.50. `ericmigi/pebble-qemu-wasm` ships an M4 machine on that line and shows the page-side techniques.
+- OTA 5.2.0 and 5.1.9 contain the stock `uImage`, `sunxi.dtb`, `firmwareExe`, `Mainboard-20230831.bin`, `Eboard-20231012.hex` and `Cube-PLA-Test.gx`.
+- FlashForge's servers (`flashforge-resource.oss-us-east-1.aliyuncs.com`, `en.fss.flashforge.com`) answer range requests but send no `Access-Control-Allow-Origin`, so page scripts cannot read them. `raw.githubusercontent.com` answers ranges with `access-control-allow-origin: *`.
+- p2 to p7 start 4 sectors off a 4 KiB boundary. Recipe extents therefore count 512-byte sectors; with 4 KiB disk blocks no block of `firmwareExe` matches the OTA.
+- The eMMC is on SMHC0 (`0x4020000`), root is `/dev/mmcblk0p6`, console is `ttyS3`, the screen is 800x480 RGB behind DE2 `lowlevel_v2x`, touch is a GT9xx at address `0x14` on TWI3.
+
+## Inputs on this host (read-only)
+
+| What | Path |
+|---|---|
+| Stock DTS, U-Boot env, rootfs overlay | `~/Projects/ad5m-decomp/br-external/board/ad5m/stock/` |
+| Kernel config | `~/Projects/ad5m-decomp/docs/board-notes/stock-kernel-config-5.4.61.txt.gz` |
+| BSP kernel source (driver truth) | `~/Projects/flashforge/reforge/vendor/kernels/tina-bsp-kernel/` |
+| MCU source, matching stock byte for byte | `~/Projects/ad5m-decomp/lab/mcu-rebrew/src/` |
+| MCU images, OP-TEE, boot0, TOC1 | `~/Projects/ad5m-decomp-deps/` |
+| Pin map and config | `~/Projects/ad5m-decomp/docs/reverse-engineering/` |
+| Partition map, boot notes | `~/Projects/ad5m-decomp/docs/board-notes/` |
+| UI and LAN protocol notes | `~/Projects/ad5m-decomp/docs/reverse-engineering/stock-ui/` |
+| Rootfs and image builders | `~/Projects/ad5m-decomp/tools/build/` |
+| Earlier `-M virt` harness and MCU stand-in | `~/Projects/flashforge/reforge/tests/qemu-harness/` |
+| Factory rootfs (community dump, local use) | `~/Projects/flashforge/reforge/tools/recovery/archive/Adventurer5M-factory.tar.xz` |
+| Official OTA packages | `~/Projects/flashforge/fw-archive/blobs/stock/` |
+
+## Memory map and models
+
+Depth: **F** functional, **L** registers latch with the status bits drivers poll, **S** stub. Interrupt numbers come from the stock DTS.
+
+| Block | Base | Depth | Notes |
+|---|---|---|---|
+| BROM | `0x00000000` | F (native) | eGON loader for the full boot chain; skipped by direct kernel boot |
+| SRAM A1, C, DSP RAM | `0x00020000`, `0x00028000`, `0x00400000` | F | RAM |
+| VE (Cedar) | `0x01c0e000` | S | version register `0x1667` |
+| DSP cfg, MSGBOX | `0x01700000`, `0x03003000` | L | HiFi4 is not executed; mailbox never replies |
+| PIO | `0x02000000` | F | 0x30 bank stride, EINT, pin lines to GT911 and power |
+| PWM | `0x02000c00` | F | ch 7 backlight, ch 3 and 6 to buzzer candidates |
+| CCU | `0x02001000` | L | PLL lock bits always settle |
+| GPADC, THS, TPADC, LRADC | `0x02009000`.. | L | THS returns a plausible SoC temperature |
+| IOMMU | `0x02010000` | F | page walk for DE master reads |
+| Audio codec, DMIC, I2S | `0x02030000`.. | L | DMA drains at the sample rate, samples to the page |
+| Timer, WDT | `0x02050000` | F | watchdog reset works |
+| UART0..5 | `0x02500000` + n*0x400 | F | 1 eboard, 3 console, 5 mainboard |
+| TWI0..3 | `0x02502000` + n*0x400 | F | TWI3 to GT911 |
+| SYS_CTRL, SID | `0x03000000`, `0x03006000` | L | synthetic chip ID |
+| DMAC | `0x03002000` | F | linked descriptors |
+| GIC | `0x03020000` | F | QEMU `arm_gic` |
+| CE | `0x03040000` | L/F | whatever `sunxi-ce` needs to probe |
+| DRAM controller | `0x03102000` | L | training status for boot0 |
+| SMHC0..2 | `0x04020000`.. | F | v5p3x IDMAC, eMMC model |
+| SPI0, 1 | `0x04025000`.. | L | |
+| USB OTG, EHCI0/1, OHCI0/1 | `0x04100000`, `0x04101000`, `0x04200000` | F | USB stick for G-code and stock updates |
+| EMAC | `0x04500000` | F | `eth0`, isolated network |
+| DE2 | `0x05000000` | F | UI and video layers, blender |
+| G2D, DI, TVE, TVD | `0x05400000`.. | S | |
+| TCON-LCD, TCON-TV | `0x05461000`, `0x05470000` | F | vblank interrupt at panel rate |
+| R_CCU, PPU, RTC, S_CIR | `0x07010000`, `0x07001000`, `0x07090000` | L | RTC runs on virtual time |
+| DRAM | `0x40000000` | F | 128 MiB |
+
+N32G455, two instances, each with its own address space: flash `0x08000000`, SRAM `0x20000000` (144 KiB), RCC, PWR, BKP, AFIO, GPIOA..G, EXTI, USART1..3, UART4..7, SPI, I2C, ADC1..4, TIM1..8, DMA1/2, IWDG, plus the ARM system region with DWT.
+
+Plant:
+
+| Part | Model |
+|---|---|
+| TMC2209 x4 | bit-level single-wire UART decode with CRC, `CHOPCONF`, `IHOLD_IRUN`, `GSTAT`, `DRV_STATUS`, step counting |
+| CoreXY + Z + E | 40 mm, 8 mm, 4.7 mm rotation distance, 16 microsteps, end stops, torque limit with step loss |
+| Hotend, bed, chamber | lumped heat model with filament and fan loads; Generic 3950 thermistor and 4.7 k pull-up at the ADC pin |
+| Probe | servo deploy, bed surface with tilt and warp, load cell weight |
+| ADXL345 | software SPI, resonances near 47.4 Hz (X) and 46.2 Hz (Y) |
+| MAX31856, MAX31865 | weight and TVOC channels as the stock config reads them |
+| Fans, LEDs, filament sensor, door, lid, power button | duty or level |
+| Faults | the `Ad5mFault` list; the firmware must react by itself |
+
+## Workstreams and file ownership
+
+| ID | Branch | Scope | Owns |
+|---|---|---|---|
+| W1 | `feat/soc` | T113 SoC, `-M ad5m`, direct boot of the stock kernel to userspace | `t113-soc/ccu/pio/dmac/sysctl/smhc/misc.c`, `ad5m.c`, `scripts/run-native.sh` |
+| W2 | `feat/display` | DE2, TCON, IOMMU, TWI, GT911, PWM | those `t113-*.c`, `gt911.c` |
+| W3 | `feat/mcu` | N32G455 SoC, both stock MCU images, clean-room IAP | `n32g455-*.c`, `tests/mcu/` |
+| W4 | `feat/plant` | twin region and printer plant | `twin.c`, `plant*.c`, `tmc2209.c`, `adxl345.c`, `tests/plant/` |
+| W5 | `feat/wasm` | JIT port to 11.2.0, WASM build, page-side VM worker, block and console bridge | `qemu/patches/01xx-*`, `wasm/`, `web/src/vm/`, `web/src/twin/wasm-backend.ts` |
+| W6 | `feat/image` | eMMC recipe, base pack, OTA resolver, neutral identity | `tools/image/`, `web/src/disk/` |
+| W7 | `feat/panels`, then `feat/bridge` | memory map data, UART decoder, console, charts, synthetic and replay backends | `web/src/panels/` except `memory-map.ts`, `web/src/twin/{synthetic,replay}*.ts`, `scripts/gen-twin-layout.ts` |
+| W8 | `feat/scene` | printer model, print growth, page design, audio | `web/src/scene/`, `web/src/ui/`, `web/index.html`, `web/src/main.ts`, `web/src/styles/`, `web/src/audio/`, `web/src/panels/memory-map.ts` |
+| W10 | `feat/rootfs` | licence-clean root filesystem from pinned sources, with a manifest of licences and source URLs | `tools/rootfs/` |
+| W9 | `feat/bridge` | native twin bridge, trace recorder, path comparison, end-to-end tests, CI and Pages | `tools/bridge/`, `tools/verify/`, `tests/e2e/`, `.github/` |
+
+The leak scanner (`tools/verify/scan-artifact*`, `gen-vendor-hashes.ts`, the hash list) belongs to W6.
+
+The 3D printer must look like the real Adventurer 5M Pro: same parts, lights, materials and wear, driven by twin state. Acceptance is a side-by-side of reference photos and renders from matched cameras. Reference photos and third-party CAD stay out of the repo.
+
+Second wave, after the gates below: USB and EMAC, audio codec, full boot chain (BROM, boot0, U-Boot, OP-TEE), local snapshot resume, virtual webcam fed from the scene.
+
+## Gates
+
+| Gate | Evidence |
+|---|---|
+| G1 kernel | unmodified stock `uImage` + `sunxi.dtb` reach a login prompt on `ttyS3` from the emulated eMMC |
+| G2 UI | `firmwareExe` home screen in the twin framebuffer; a touch changes the page |
+| G3 MCUs | stock MCU images answer `identify` and `get_config` over UART |
+| G4 ready | stock klippy reports ready against both emulated MCUs |
+| G5 print | `Cube-PLA-Test.gx` starts from the stock UI and finishes; deposited path is within 0.05 mm of the G-code |
+| G6 safety | an open thermistor makes the firmware shut down without help from us |
+| G7 browser | the same machine boots in headless Chromium; virtual/wall ratio measured and shown |
+| G8 public | Pages site live; a scan of the deployed artifact finds no vendor file hashes |
+
+G3 passed on 2026-12-22.
+
+A gate passes only with a saved log or image and the command that produced it. Results go into `docs/provenance.md`.
+
+## Risks
+
+| Risk | Response |
+|---|---|
+| WASM too slow | JIT port, idle skip under icount, one display copy per vblank, replay as the opening view |
+| JIT patches do not port cleanly to 11.2.0 | ship TCI first, keep the JIT as a separate patch set |
+| Pages cannot send COOP/COEP | service worker adds them; reload once |
+| DE2 driver expects U-Boot's display state | direct boot passes no boot display, the driver then programs the panel itself |
+| `auto_run.sh` tries to flash the MCUs at first boot | recipe omits the `Update` flag; real ISP flashing is second wave |
+| Firmware calls vendor clouds | no route out: native user network is `restrict=on`, the browser has no network |
+| GPL duties for the published base pack | built from the pinned sources in `ad5m-decomp`; the page links them |

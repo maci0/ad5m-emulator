@@ -1,0 +1,420 @@
+#!/usr/bin/env bun
+// Native twin bridge: reads the shared twin region file via pread with the
+// seqlock protocol and serves it over a loopback-only WebSocket.
+//
+// Usage: bun tools/bridge/bridge.ts --twin PATH [--console SOCKET] [--port 8787]
+//        [--origin ORIGIN] [--token TOKEN] [--hz 60]
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { randomBytes } from 'node:crypto';
+import { closeSync, openSync, readSync, writeSync } from 'node:fs';
+import { connect, type Socket } from 'node:net';
+import type { ServerWebSocket } from 'bun';
+import {
+  AD5M_CMD_RING_LEN,
+  AD5M_DEP_RING_LEN,
+  AD5M_DRAM_PAGES,
+  AD5M_FB_BYTES,
+  AD5M_FB_HEIGHT,
+  AD5M_FB_WIDTH,
+  AD5M_MMIO_REGIONS,
+  AD5M_MMIO_RING_LEN,
+  AD5M_UART_RING_LEN,
+  CMD_RECORD_SIZE,
+  DEP_RECORD_SIZE,
+  HEADER_SIZE,
+  MMIO_COUNT_SIZE,
+  MMIO_DESC_SIZE,
+  MMIO_RECORD_SIZE,
+  parseHeader,
+  STATE_OFF,
+  STATE_SIZE,
+  type TwinHeader,
+  UART_RECORD_SIZE,
+} from './layout.ts';
+import { decodeFrame, encodeFrame, FrameType } from './protocol.ts';
+
+interface BridgeOptions {
+  twinPath: string;
+  consoleSocket: string | null;
+  port: number;
+  allowedOrigins: Set<string>;
+  token: string;
+  hz: number;
+}
+
+function parseArgs(argv: string[]): BridgeOptions {
+  let twinPath = '';
+  let consoleSocket: string | null = null;
+  let port = 8787;
+  const allowedOrigins = new Set<string>();
+  let token = randomBytes(16).toString('hex');
+  let hz = 60;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const next = argv[i + 1];
+    if (arg === '--twin' && next) {
+      twinPath = next;
+      i++;
+    } else if (arg === '--console' && next) {
+      consoleSocket = next;
+      i++;
+    } else if (arg === '--port' && next) {
+      port = Number.parseInt(next, 10);
+      i++;
+    } else if (arg === '--origin' && next) {
+      allowedOrigins.add(next);
+      i++;
+    } else if (arg === '--token' && next) {
+      token = next;
+      i++;
+    } else if (arg === '--hz' && next) {
+      hz = Math.max(1, Math.min(60, Number.parseInt(next, 10)));
+      i++;
+    }
+  }
+  if (!twinPath) {
+    throw new Error('Missing required --twin PATH');
+  }
+  if (allowedOrigins.size === 0) {
+    allowedOrigins.add('http://localhost:5173');
+    allowedOrigins.add('http://127.0.0.1:5173');
+    allowedOrigins.add('http://localhost:4173');
+    allowedOrigins.add('http://127.0.0.1:4173');
+  }
+  return { twinPath, consoleSocket, port, allowedOrigins, token, hz };
+}
+
+class TwinReader {
+  private readonly fd: number;
+  readonly header: TwinHeader;
+  private readonly stateBuf = new Uint8Array(STATE_SIZE);
+  private readonly stateDv = new DataView(this.stateBuf.buffer);
+  private readonly fbPrev = new Uint8Array(AD5M_FB_BYTES);
+  private readonly fbCur = new Uint8Array(AD5M_FB_BYTES);
+  private lastFbSeq = -1;
+  private depTail = 0;
+  private uartTail = 0;
+  private mmioTail = 0;
+  private lastVtimeNs = 0n;
+  private lastWallMs = 0;
+  private timeRatio = 0;
+  private initializedHeads = false;
+
+  constructor(path: string) {
+    this.fd = openSync(path, 'r+');
+    const hdrBuf = new Uint8Array(HEADER_SIZE);
+    readSync(this.fd, hdrBuf, 0, HEADER_SIZE, 0);
+    this.header = parseHeader(hdrBuf);
+  }
+
+  close(): void {
+    closeSync(this.fd);
+  }
+
+  readState(): { raw: Uint8Array; dv: DataView; timeRatio: number } | null {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      readSync(this.fd, this.stateBuf, 0, STATE_SIZE, this.header.offState);
+      const seq1 = this.stateDv.getUint32(STATE_OFF.seq, true);
+      if ((seq1 & 1) !== 0) continue;
+      const check = new Uint8Array(4);
+      readSync(this.fd, check, 0, 4, this.header.offState + STATE_OFF.seq);
+      const seq2 = new DataView(check.buffer).getUint32(0, true);
+      if (seq1 !== seq2) continue;
+
+      const vtimeNs = this.stateDv.getBigUint64(STATE_OFF.vtime_ns, true);
+      const now = performance.now();
+      if (this.lastWallMs > 0 && now > this.lastWallMs) {
+        const dtWall = (now - this.lastWallMs) / 1000;
+        const dtVirt = Number(vtimeNs - this.lastVtimeNs) / 1e9;
+        const inst = dtVirt / dtWall;
+        this.timeRatio = this.timeRatio === 0 ? inst : this.timeRatio * 0.8 + inst * 0.2;
+      }
+      this.lastVtimeNs = vtimeNs;
+      this.lastWallMs = now;
+
+      if (!this.initializedHeads) {
+        this.depTail = this.stateDv.getUint32(STATE_OFF.dep_head, true);
+        this.uartTail = this.stateDv.getUint32(STATE_OFF.uart_head, true);
+        this.mmioTail = this.stateDv.getUint32(STATE_OFF.mmio_head, true);
+        this.initializedHeads = true;
+      }
+
+      return { raw: this.stateBuf, dv: this.stateDv, timeRatio: this.timeRatio };
+    }
+    return null;
+  }
+
+  readMmioDesc(): Uint8Array {
+    const buf = new Uint8Array(MMIO_DESC_SIZE * AD5M_MMIO_REGIONS);
+    readSync(this.fd, buf, 0, buf.byteLength, this.header.offMmioDesc);
+    let count = 0;
+    for (let i = 0; i < AD5M_MMIO_REGIONS; i++) {
+      if (buf[i * MMIO_DESC_SIZE] === 0) break;
+      count++;
+    }
+    const out = new Uint8Array(4 + count * MMIO_DESC_SIZE);
+    new DataView(out.buffer).setUint32(0, count, true);
+    out.set(buf.subarray(0, count * MMIO_DESC_SIZE), 4);
+    return out;
+  }
+
+  readMmioCounts(): Uint8Array {
+    const buf = new Uint8Array(MMIO_COUNT_SIZE * AD5M_MMIO_REGIONS);
+    readSync(this.fd, buf, 0, buf.byteLength, this.header.offMmioCount);
+    return buf;
+  }
+
+  readDramHeat(): Uint8Array {
+    const buf = new Uint8Array(AD5M_DRAM_PAGES);
+    readSync(this.fd, buf, 0, buf.byteLength, this.header.offDramHeat);
+    return buf;
+  }
+
+  drainRing(
+    head: number,
+    tail: number,
+    ringLen: number,
+    recSize: number,
+    ringOff: number,
+  ): { payload: Uint8Array; nextTail: number; dropped: number } | null {
+    const avail = (head - tail) >>> 0;
+    if (avail === 0) return null;
+    let dropped = 0;
+    let count = avail;
+    let readTail = tail;
+    if (count > ringLen) {
+      dropped = count - ringLen;
+      readTail = (head - ringLen) >>> 0;
+      count = ringLen;
+    }
+    const payload = new Uint8Array(8 + count * recSize);
+    const dv = new DataView(payload.buffer);
+    dv.setUint32(0, dropped, true);
+    dv.setUint32(4, count, true);
+
+    const startIdx = readTail & (ringLen - 1);
+    const firstPart = Math.min(count, ringLen - startIdx);
+    const firstBytes = firstPart * recSize;
+    readSync(this.fd, payload, 8, firstBytes, ringOff + startIdx * recSize);
+    if (firstPart < count) {
+      const remBytes = (count - firstPart) * recSize;
+      readSync(this.fd, payload, 8 + firstBytes, remBytes, ringOff);
+    }
+    return { payload, nextTail: head, dropped };
+  }
+
+  drainDep(head: number) {
+    const res = this.drainRing(head, this.depTail, AD5M_DEP_RING_LEN, DEP_RECORD_SIZE, this.header.offDepRing);
+    if (res) this.depTail = res.nextTail;
+    return res;
+  }
+
+  drainUart(head: number) {
+    const res = this.drainRing(head, this.uartTail, AD5M_UART_RING_LEN, UART_RECORD_SIZE, this.header.offUartRing);
+    if (res) this.uartTail = res.nextTail;
+    return res;
+  }
+
+  drainMmio(head: number) {
+    const res = this.drainRing(head, this.mmioTail, AD5M_MMIO_RING_LEN, MMIO_RECORD_SIZE, this.header.offMmioRing);
+    if (res) this.mmioTail = res.nextTail;
+    return res;
+  }
+
+  readFbDirty(fbSeq: number, forceFull = false): Uint8Array | null {
+    if (!forceFull && fbSeq === this.lastFbSeq) return null;
+    readSync(this.fd, this.fbCur, 0, AD5M_FB_BYTES, this.header.offFb);
+    const first = this.lastFbSeq < 0 || forceFull;
+    this.lastFbSeq = fbSeq;
+
+    let minX = AD5M_FB_WIDTH;
+    let minY = AD5M_FB_HEIGHT;
+    let maxX = -1;
+    let maxY = -1;
+
+    if (first) {
+      minX = 0;
+      minY = 0;
+      maxX = AD5M_FB_WIDTH - 1;
+      maxY = AD5M_FB_HEIGHT - 1;
+    } else {
+      const prev32 = new Uint32Array(this.fbPrev.buffer);
+      const cur32 = new Uint32Array(this.fbCur.buffer);
+      for (let y = 0; y < AD5M_FB_HEIGHT; y++) {
+        const row = y * AD5M_FB_WIDTH;
+        for (let x = 0; x < AD5M_FB_WIDTH; x++) {
+          if (cur32[row + x] !== prev32[row + x]) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+    }
+
+    this.fbPrev.set(this.fbCur);
+    if (maxX < minX || maxY < minY) return null;
+
+    const w = maxX - minX + 1;
+    const h = maxY - minY + 1;
+    const out = new Uint8Array(12 + w * h * 4);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, fbSeq, true);
+    dv.setUint16(4, minX, true);
+    dv.setUint16(6, minY, true);
+    dv.setUint16(8, w, true);
+    dv.setUint16(10, h, true);
+
+    let dst = 12;
+    for (let y = minY; y <= maxY; y++) {
+      let src = (y * AD5M_FB_WIDTH + minX) * 4;
+      for (let x = 0; x < w; x++) {
+        // xRGB little-endian in guest memory: [B, G, R, X] -> RGBA
+        out[dst++] = this.fbCur[src + 2] ?? 0;
+        out[dst++] = this.fbCur[src + 1] ?? 0;
+        out[dst++] = this.fbCur[src] ?? 0;
+        out[dst++] = 255;
+        src += 4;
+      }
+    }
+    return out;
+  }
+
+  writeCommand(cmd: Uint8Array): boolean {
+    if (cmd.byteLength !== CMD_RECORD_SIZE) return false;
+    const headBuf = new Uint8Array(4);
+    readSync(this.fd, headBuf, 0, 4, this.header.offState + STATE_OFF.cmd_head);
+    const tailBuf = new Uint8Array(4);
+    readSync(this.fd, tailBuf, 0, 4, this.header.offState + STATE_OFF.cmd_tail);
+    const head = new DataView(headBuf.buffer).getUint32(0, true);
+    const tail = new DataView(tailBuf.buffer).getUint32(0, true);
+    if (((head - tail) >>> 0) >= AD5M_CMD_RING_LEN) {
+      return false;
+    }
+    const idx = head & (AD5M_CMD_RING_LEN - 1);
+    writeSync(this.fd, cmd, 0, CMD_RECORD_SIZE, this.header.offCmdRing + idx * CMD_RECORD_SIZE);
+    const nextHead = new Uint8Array(4);
+    new DataView(nextHead.buffer).setUint32(0, (head + 1) >>> 0, true);
+    writeSync(this.fd, nextHead, 0, 4, this.header.offState + STATE_OFF.cmd_head);
+    return true;
+  }
+}
+
+const opts = parseArgs(process.argv.slice(2));
+const reader = new TwinReader(opts.twinPath);
+const clients = new Set<ServerWebSocket<unknown>>();
+let consoleSock: Socket | null = null;
+let forceFb = false;
+
+function broadcast(frame: Uint8Array): void {
+  for (const ws of clients) {
+    ws.sendBinary(frame);
+  }
+}
+
+if (opts.consoleSocket) {
+  consoleSock = connect(opts.consoleSocket);
+  consoleSock.on('data', (chunk: Buffer) => {
+    broadcast(encodeFrame(FrameType.CONSOLE_OUT, new Uint8Array(chunk)));
+  });
+  consoleSock.on('error', (err) => {
+    console.error(`[bridge] console socket error: ${err.message}`);
+  });
+}
+
+const server = Bun.serve({
+  hostname: '127.0.0.1',
+  port: opts.port,
+  fetch(req, srv) {
+    const url = new URL(req.url);
+    const origin = req.headers.get('origin');
+    if (origin && !opts.allowedOrigins.has(origin)) {
+      return new Response('Forbidden origin', { status: 403 });
+    }
+    if (url.searchParams.get('token') !== opts.token) {
+      return new Response('Unauthorized', { status: 401 });
+    }
+    if (srv.upgrade(req)) {
+      return undefined;
+    }
+    return new Response('WebSocket upgrade required', { status: 426 });
+  },
+  websocket: {
+    open(ws) {
+      clients.add(ws);
+      ws.sendBinary(encodeFrame(FrameType.MMIO_DESC, reader.readMmioDesc()));
+      forceFb = true;
+    },
+    close(ws) {
+      clients.delete(ws);
+    },
+    message(ws, message) {
+      if (typeof message === 'string') return;
+      const frame = decodeFrame(message instanceof Uint8Array ? message : new Uint8Array(message));
+      if (!frame) return;
+      if (frame.type === FrameType.COMMAND) {
+        if (!reader.writeCommand(frame.payload)) {
+          const msg = new TextEncoder().encode('command ring full or invalid');
+          ws.sendBinary(encodeFrame(FrameType.ERROR, msg));
+        }
+      } else if (frame.type === FrameType.CONSOLE_IN) {
+        if (consoleSock && !consoleSock.destroyed) {
+          consoleSock.write(frame.payload);
+        }
+      } else if (frame.type === FrameType.REQUEST_FB) {
+        forceFb = true;
+      }
+    },
+  },
+});
+
+let tick = 0;
+const timer = setInterval(() => {
+  if (clients.size === 0) return;
+  const snap = reader.readState();
+  if (!snap) return;
+
+  const snapPayload = new Uint8Array(STATE_SIZE + 4);
+  snapPayload.set(snap.raw, 0);
+  new DataView(snapPayload.buffer).setFloat32(STATE_SIZE, snap.timeRatio, true);
+  broadcast(encodeFrame(FrameType.SNAPSHOT, snapPayload));
+
+  const depHead = snap.dv.getUint32(STATE_OFF.dep_head, true);
+  const dep = reader.drainDep(depHead);
+  if (dep) broadcast(encodeFrame(FrameType.DEP_RECORDS, dep.payload));
+
+  const uartHead = snap.dv.getUint32(STATE_OFF.uart_head, true);
+  const uart = reader.drainUart(uartHead);
+  if (uart) broadcast(encodeFrame(FrameType.UART_RECORDS, uart.payload));
+
+  const mmioHead = snap.dv.getUint32(STATE_OFF.mmio_head, true);
+  const mmio = reader.drainMmio(mmioHead);
+  if (mmio) broadcast(encodeFrame(FrameType.MMIO_RECORDS, mmio.payload));
+
+  const fbSeq = snap.dv.getUint32(STATE_OFF.fb_seq, true);
+  const fb = reader.readFbDirty(fbSeq, forceFb);
+  forceFb = false;
+  if (fb) broadcast(encodeFrame(FrameType.FB_DIRTY, fb));
+
+  if ((tick % 10) === 0) {
+    broadcast(encodeFrame(FrameType.MMIO_COUNTS, reader.readMmioCounts()));
+    broadcast(encodeFrame(FrameType.DRAM_HEAT, reader.readDramHeat()));
+  }
+  tick++;
+}, Math.round(1000 / opts.hz));
+
+const url = `ws://127.0.0.1:${server.port}/?token=${opts.token}`;
+console.log(`[bridge] listening on ${url}`);
+
+function shutdown(): void {
+  clearInterval(timer);
+  consoleSock?.destroy();
+  server.stop(true);
+  reader.close();
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

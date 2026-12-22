@@ -1,0 +1,15 @@
+config AD5M
+    bool
+    default y
+    depends on TCG && ARM
+    select ALLWINNER_H3
+    select ALLWINNER_R40
+    select ARM_V7M
+    select ARM_GIC
+    select SERIAL_MM
+    select SD
+    select SSI
+    select I2C
+    select UNIMP
+    select USB_EHCI_SYSBUS
+    select USB_OHCI_SYSBUS

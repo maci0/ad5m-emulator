@@ -1,0 +1,20 @@
+/* Names are the contract with the panels; the values belong to the design. */
+:root {
+  --bg: #0b0d10;
+  --surface: #14181d;
+  --surface-2: #1c2229;
+  --line: #2a323b;
+  --text: #e8ecef;
+  --muted: #8b98a5;
+  --accent: #ff7a1a;
+  --ok: #4cc38a;
+  --warn: #f5c542;
+  --danger: #ff5a52;
+  --hot: #ff5a1f;
+  --cold: #4aa8ff;
+  --read: #4aa8ff;
+  --write: #ff7a1a;
+  --font-ui: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+  --radius: 6px;
+}

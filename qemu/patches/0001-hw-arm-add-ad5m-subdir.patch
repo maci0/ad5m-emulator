@@ -1,0 +1,19 @@
+Subject: hw/arm: build the AD5M machine from hw/arm/ad5m
+
+--- a/hw/arm/meson.build	2026-12-22 21:45:07.357272273 +0800
++++ b/hw/arm/meson.build	2026-12-22 21:45:07.359701475 +0800
+@@ -120,4 +120,6 @@
+ 
+ arm_common_ss.add(files('boot.c'))
+ 
++subdir('ad5m')
++
+ hw_common_arch += {'arm': arm_common_ss}
+--- a/hw/arm/Kconfig	2026-12-22 21:45:07.357272273 +0800
++++ b/hw/arm/Kconfig	2026-12-22 21:45:07.359701475 +0800
+@@ -774,3 +774,5 @@
+     default y
+     depends on TCG && ARM
+     select AXIADO_SOC
++
++source ad5m/Kconfig

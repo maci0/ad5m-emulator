@@ -1,0 +1,782 @@
+#!/usr/bin/env python3
+"""Gate G3: both stock MCU images on the emulated N32G455.
+
+    uv run tests/mcu/test_mcu.py [-j JOBS] [-v] [CASE ...]
+
+Every case starts its own QEMU on unix sockets and has its own time limit.
+Inputs, read-only (override with the environment variable):
+    AD5M_QEMU       build/native/qemu-system-arm
+    AD5M_MCU_DIR    directory with the stock MCU images
+    AD5M_DECOMP     ad5m-decomp checkout, for identify_dict.json
+    AD5M_IAP        eboard bootloader, see build_iap()
+"""
+
+import argparse
+import concurrent.futures
+import itertools
+import json
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HOME = Path.home()
+QEMU = Path(os.environ.get("AD5M_QEMU", ROOT / "build/native/qemu-system-arm"))
+MCU_DIR = Path(
+    os.environ.get("AD5M_MCU_DIR", HOME / "Projects/ad5m-decomp-deps/mcu-rebrew")
+)
+DECOMP = Path(os.environ.get("AD5M_DECOMP", HOME / "Projects/ad5m-decomp"))
+CACHE = Path(os.environ.get("AD5M_CACHE", HOME / ".cache/ad5m-emulator"))
+IAP = Path(os.environ.get("AD5M_IAP", CACHE / "iap/eboard_iap_64k.bin"))
+MAINBOARD = MCU_DIR / "Mainboard-20230831.bin"
+EBOARD = MCU_DIR / "Eboard-20231012.hex"
+EBOARD_BIN = MCU_DIR / "Eboard-20231012.bin"
+DICT = DECOMP / "lab/mcu-rebrew/src/mcu_boot/identify_dict.json"
+
+CASE_TIMEOUT = 50.0
+CLOCK_HZ = 144_000_000
+Params = dict[str, int | bytes]
+
+
+def pin(name: str) -> int:
+    return (ord(name[0]) - ord("A")) * 16 + int(name[1:])
+
+
+def check(cond: bool, what: str) -> None:
+    if not cond:
+        raise AssertionError(what)
+
+
+# ---- Klipper protocol (klippy/msgproto.py, src/command.c) ----
+
+
+def crc16(buf: bytes) -> int:
+    crc = 0xFFFF
+    for data in buf:
+        data ^= crc & 0xFF
+        data ^= (data & 0x0F) << 4
+        crc = ((data << 8) | (crc >> 8)) ^ (data >> 4) ^ (data << 3)
+        crc &= 0xFFFF
+    return crc
+
+
+def vlq(v: int) -> bytes:
+    out = []
+    if v >= 0xC000000 or v < -0x4000000:
+        out.append((v >> 28) & 0x7F | 0x80)
+    if v >= 0x180000 or v < -0x80000:
+        out.append((v >> 21) & 0x7F | 0x80)
+    if v >= 0x3000 or v < -0x1000:
+        out.append((v >> 14) & 0x7F | 0x80)
+    if v >= 0x60 or v < -0x20:
+        out.append((v >> 7) & 0x7F | 0x80)
+    out.append(v & 0x7F)
+    return bytes(out)
+
+
+def unvlq(buf: bytes, pos: int) -> tuple[int, int]:
+    c = buf[pos]
+    pos += 1
+    v = c & 0x7F
+    if (c & 0x60) == 0x60:
+        v |= -0x20
+    while c & 0x80:
+        c = buf[pos]
+        pos += 1
+        v = (v << 7) | (c & 0x7F)
+    return v, pos
+
+
+class Message:
+    def __init__(self, fmt: str, msgid: int) -> None:
+        words = fmt.split()
+        self.name = words[0]
+        self.msgid = msgid & 0x7F
+        self.fields = [tuple(w.split("=")) for w in words[1:]]
+
+    def encode(self, args: Params) -> bytes:
+        check({n for n, _ in self.fields} == set(args), f"{self.name}: arguments")
+        out = bytes([self.msgid])
+        for name, _ in self.fields:
+            val = args[name]
+            if isinstance(val, bytes):
+                out += bytes([len(val)]) + val
+            else:
+                out += vlq(val)
+        return out
+
+    def decode(self, buf: bytes, pos: int) -> tuple[Params, int]:
+        out: Params = {}
+        for name, kind in self.fields:
+            if kind.endswith("s"):
+                n = buf[pos]
+                out[name] = buf[pos + 1 : pos + 1 + n]
+                pos += 1 + n
+            else:
+                val, pos = unvlq(buf, pos)
+                out[name] = val if kind in ("%i", "%hi") else val & 0xFFFFFFFF
+        return out, pos
+
+
+class Machine:
+    """One QEMU with its serial links and pin log."""
+
+    def __init__(self, tmp: Path, machine: str, *args: str, ports: int = 1) -> None:
+        self.deadline = time.monotonic() + CASE_TIMEOUT
+        self.log_path = tmp / "pins"
+        socks = [tmp / f"serial{i}" for i in range(ports)]
+        cmd = [
+            str(QEMU),
+            *("-M", f"{machine},pin-log={self.log_path},analog=0.25"),
+            *("-icount", "shift=3,sleep=on"),
+            *("-display", "none", "-monitor", "none", "-nodefaults"),
+            *("-qtest", f"unix:{tmp / 'qtest'},server=on,wait=off"),
+            *("-qtest-log", "none"),
+        ]
+        for s in socks:
+            cmd += ["-serial", f"unix:{s},server=on,wait=on"]
+        self.err = open(tmp / "stderr", "w+")  # noqa: SIM115 (closed in close)
+        self.proc = subprocess.Popen(
+            [*cmd, *args], stdin=subprocess.DEVNULL, stderr=self.err
+        )
+        self.socks = [self.connect(s) for s in socks]
+        self.qtest_path = tmp / "qtest"
+        self.link = b""
+        self.seq = 0
+        self.inbox: list[tuple[str, Params]] = []
+        self.messages = {
+            0: Message("identify_response offset=%u data=%.*s", 0),
+        }
+        self.commands = {"identify": Message("identify offset=%u count=%c", 1)}
+
+    def close(self) -> None:
+        for s in self.socks:
+            s.close()
+        self.proc.terminate()
+        try:
+            self.proc.wait(5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(5)
+        self.err.close()
+
+    def left(self, limit: float | None = None) -> float:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("case time limit")
+        return left if limit is None else min(left, limit)
+
+    def connect(self, path: Path) -> socket.socket:
+        while True:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.connect(str(path))
+                return s
+            except OSError:
+                s.close()
+                if self.proc.poll() is not None:
+                    self.err.seek(0)
+                    raise RuntimeError(f"QEMU exited: {self.err.read()}") from None
+                self.left()
+                time.sleep(0.02)
+
+    # -- raw serial --
+
+    def recv(self, port: int = 0) -> bytes:
+        s = self.socks[port]
+        if not select.select([s], [], [], self.left())[0]:
+            raise TimeoutError(f"no data on serial{port}")
+        data = s.recv(4096)
+        check(bool(data), "QEMU closed the serial link")
+        return data
+
+    def recv_until(self, want: bytes, port: int = 0) -> bytes:
+        data = b""
+        while want not in data:
+            data += self.recv(port)
+        return data
+
+    # -- Klipper link --
+
+    def pump(self, limit: float) -> bool:
+        """Read once and queue messages. Return True on a frame with our seq."""
+        if not select.select([self.socks[0]], [], [], self.left(limit))[0]:
+            return False
+        self.link += self.recv()
+        acked = False
+        while len(self.link) >= 5:
+            n = self.link[0]
+            if not 5 <= n <= 64 or self.link[1] & 0xF0 != 0x10:
+                self.link = self.link[1:]
+                continue
+            if len(self.link) < n:
+                break
+            frame, crc = self.link[: n - 3], self.link[n - 3 : n - 1]
+            if self.link[n - 1] != 0x7E or struct.pack(">H", crc16(frame)) != crc:
+                self.link = self.link[1:]
+                continue
+            self.link = self.link[n:]
+            acked |= frame[1] & 0x0F == self.seq
+            pos = 2
+            while pos < len(frame):
+                msg = self.messages.get(frame[pos])
+                if msg is None:
+                    break
+                args, pos = msg.decode(frame, pos + 1)
+                if msg.name in ("shutdown", "is_shutdown"):
+                    raise AssertionError(f"MCU shut down: {args}")
+                self.inbox.append((msg.name, args))
+        return acked
+
+    def frame(self, name: str, **args: int | bytes) -> bytes:
+        body = self.commands[name].encode(args)
+        frame = bytes([len(body) + 5, 0x10 | self.seq]) + body
+        self.seq = (self.seq + 1) & 0x0F
+        return frame + struct.pack(">H", crc16(frame)) + b"\x7e"
+
+    def send(self, name: str, **args: int | bytes) -> None:
+        frame = self.frame(name, **args)
+        while True:
+            self.socks[0].sendall(frame)
+            retry = time.monotonic() + 3.0
+            while time.monotonic() < retry:
+                if self.pump(0.5):
+                    return
+
+    def wait(self, name: str, limit: float | None = None) -> Params:
+        end = time.monotonic() + self.left(limit)
+        while True:
+            for i, (n, args) in enumerate(self.inbox):
+                if n == name:
+                    del self.inbox[i]
+                    return args
+            if time.monotonic() > end:
+                raise TimeoutError(f"no {name}")
+            self.pump(0.5)
+
+    def query(self, reply: str, command: str, **args: int | bytes) -> Params:
+        self.inbox = [m for m in self.inbox if m[0] != reply]
+        self.send(command, **args)
+        return self.wait(reply)
+
+    def identify(self) -> dict:
+        # Pick up the sequence number the MCU expects, as klippy does.
+        blob = b""
+        while True:
+            r = self.query("identify_response", "identify", offset=len(blob), count=40)
+            check(r["offset"] == len(blob), "identify offset")
+            data = r["data"]
+            assert isinstance(data, bytes)
+            blob += data
+            if len(data) < 40:
+                break
+        info = json.loads(zlib.decompress(blob))
+        self.commands = {
+            f.split()[0]: Message(f, i) for f, i in info["commands"].items()
+        }
+        self.messages = {i & 0x7F: Message(f, i) for f, i in info["responses"].items()}
+        return info
+
+    def clock(self) -> int:
+        val = self.query("clock", "get_clock")["clock"]
+        assert isinstance(val, int)
+        return val
+
+    # -- pins --
+
+    def pins(self, kind: str, name: str) -> list[tuple[int, list[float]]]:
+        """Logged events of a pin as (virtual ns, values)."""
+        text = self.log_path.read_text()
+        out = []
+        for line in text[: text.rfind("\n") + 1].splitlines():
+            t, k, p, *vals = line.split()
+            if k == kind and int(p) == pin(name):
+                out.append((int(t), [float(v) for v in vals]))
+        return out
+
+    def wait_pins(self, kind: str, name: str, n: int) -> list[tuple[int, list[float]]]:
+        while len(ev := self.pins(kind, name)) < n:
+            self.left()
+            self.pump(0.05)
+        return ev
+
+    def drive(self, name: str, level: int) -> None:
+        with self.connect(self.qtest_path) as s:
+            s.sendall(f"set_irq_in /machine/soc pin-in {pin(name)} {level}\n".encode())
+            s.settimeout(self.left(10))
+            check(s.recv(64).startswith(b"OK"), "qtest set_irq_in")
+
+    def configure(self, oids: int, *config: tuple[str, Params]) -> None:
+        self.send("allocate_oids", count=oids)
+        for name, args in config:
+            self.send(name, **args)
+        self.send("finalize_config", crc=0x1234)
+        r = self.query("config", "get_config")
+        check(r["is_config"] == 1 and r["crc"] == 0x1234, f"config: {r}")
+
+
+def mainboard(tmp: Path, ports: int = 1) -> Machine:
+    return Machine(tmp, "ad5m-mainboard", "-kernel", str(MAINBOARD), ports=ports)
+
+
+def eboard(tmp: Path, app: Path = EBOARD) -> Machine:
+    return Machine(tmp, "ad5m-eboard", "-bios", str(IAP), "-kernel", str(app))
+
+
+def both(tmp: Path) -> Machine:
+    args = ("-bios", str(IAP), "-kernel", str(MAINBOARD))
+    return Machine(tmp, f"ad5m-mcus,eboard-app={EBOARD}", *args, ports=8)
+
+
+def eboard_boot(m: Machine) -> None:
+    m.recv_until(b"Ready.\r\n")
+    m.socks[0].sendall(b"A")
+    m.recv_until(b"\x06")
+
+
+def check_dict(info: dict) -> None:
+    want = json.loads(DICT.read_text())
+    check(info == want, "identify dictionary differs from identify_dict.json")
+
+
+# ---- cases ----
+
+
+def case_mainboard_identify(tmp: Path, m: Machine) -> str:
+    info = m.identify()
+    check_dict(info)
+    r = m.query("config", "get_config")
+    check(r["is_config"] == 0 and r["is_shutdown"] == 0, f"config: {r}")
+    return f"{len(info['commands'])} commands, dictionary equal"
+
+
+def case_eboard_identify(tmp: Path, m: Machine) -> str:
+    """Bootloader handshake, identify, and a warm reset past the bootloader."""
+    eboard_boot(m)
+    check_dict(m.identify())
+    before = m.query("uptime", "get_uptime")
+    # The chip resets before it can acknowledge.
+    m.socks[0].sendall(m.frame("reset"))
+    m.seq = 0
+    m.link = b""
+    # The new "starting" frame must arrive without a "Ready." in between.
+    raw = m.recv_until(b"\x7e")
+    check(b"Ready" not in raw, "bootloader stayed after a warm reset")
+    m.identify()
+    after = m.query("uptime", "get_uptime")
+    check(int(after["clock"]) < int(before["clock"]) + CLOCK_HZ, f"{before} {after}")
+    return "handshake, dictionary equal, warm reset skips the bootloader"
+
+
+def case_clock(tmp: Path, m: Machine) -> str:
+    """Two edges 14.4 M clocks apart must be 100 ms of virtual time apart."""
+    m.identify()
+    up = m.query("uptime", "get_uptime")
+    p = pin("C14")
+    m.configure(
+        1,
+        (
+            "config_digital_out",
+            {"oid": 0, "pin": p, "value": 0, "default_value": 0, "max_duration": 0},
+        ),
+    )
+    start = m.clock() + CLOCK_HZ // 4
+    for i, on in enumerate((1, 0, 1)):
+        m.send(
+            "queue_digital_out",
+            oid=0,
+            clock=(start + i * CLOCK_HZ // 10) & 0xFFFFFFFF,
+            on_ticks=on,
+        )
+    ev = m.wait_pins("out", "C14", 3)
+    check([v[0] for _, v in ev] == [1, 0, 1], f"levels: {ev}")
+    gaps = [ev[i + 1][0] - ev[i][0] for i in range(2)]
+    check(all(abs(g - 100_000_000) < 5_000 for g in gaps), f"gaps in ns: {gaps}")
+    check(m.pins("oe", "C14")[0][0] < ev[0][0], "driven before enabled")
+    check(up["high"] == 0 and int(up["clock"]) > 0, f"uptime: {up}")
+    return f"144 MHz: 14.4 M clocks took {gaps} ns"
+
+
+def case_stepper(tmp: Path, m: Machine) -> str:
+    """X stepper of the stock config: PC1 step, PC0 dir."""
+    m.identify()
+    m.configure(
+        1,
+        (
+            "config_stepper",
+            {
+                "oid": 0,
+                "step_pin": pin("C1"),
+                "dir_pin": pin("C0"),
+                "invert_step": 0,
+                "step_pulse_ticks": 288,
+            },
+        ),
+    )
+    start = m.clock() + CLOCK_HZ // 4
+    m.send("reset_step_clock", oid=0, clock=start & 0xFFFFFFFF)
+    m.send("set_next_step_dir", oid=0, dir=1)
+    m.send("queue_step", oid=0, interval=14400, count=500, add=0)
+    m.send("set_next_step_dir", oid=0, dir=0)
+    m.send("queue_step", oid=0, interval=28800, count=100, add=-100)
+    ev = m.wait_pins("out", "C1", 1200)
+    time.sleep(0.2)
+    check(len(m.pins("out", "C1")) == 1200, "extra step edges")
+    check([v[0] for _, v in ev] == [1, 0] * 600, "step levels do not alternate")
+    rise = [t for t, v in ev if v[0] == 1]
+    gaps = [b - a for a, b in itertools.pairwise(rise[:500])]
+    check(abs(rise[499] - rise[0] - 499 * 100_000) < 5_000, "average step rate")
+    check(max(abs(g - 100_000) for g in gaps) < 15_000, f"jitter: {max(gaps)}")
+    widths = [ev[i + 1][0] - ev[i][0] for i in range(0, 1200, 2)]
+    check(min(widths) >= 2_000, f"pulse shorter than 2 us: {min(widths)}")
+    # interval_n = 28800 - 100 n: the ramp ends at 18900 clocks.
+    ramp = rise[599] - rise[500]
+    want = sum(28800 - 100 * n for n in range(1, 100)) * 1e9 / CLOCK_HZ
+    check(abs(ramp - want) < 15_000, f"ramp {ramp} ns, expected {want}")
+    dirs = [v[0] for _, v in m.pins("out", "C0")]
+    check(dirs == [1, 0], f"dir edges: {dirs}")
+    pos = m.query("stepper_position", "stepper_get_position", oid=0)
+    check(pos["pos"] == 400, f"position: {pos}")
+    jitter = max(abs(g - 100_000) for g in gaps)
+    return f"1200 edges, 10 kHz, worst jitter {jitter} ns, position 400"
+
+
+def case_adc(tmp: Path, m: Machine) -> str:
+    """Bed thermistor PC3 on ADC2; the test machine feeds 0.25 VREF."""
+    m.identify()
+    m.configure(1, ("config_analog_in", {"oid": 0, "pin": pin("C3")}))
+    m.send(
+        "query_analog_in",
+        oid=0,
+        clock=(m.clock() + CLOCK_HZ // 10) & 0xFFFFFFFF,
+        sample_ticks=CLOCK_HZ // 1000,
+        sample_count=8,
+        rest_ticks=CLOCK_HZ // 10,
+        min_value=0,
+        max_value=0xFFFF,
+        range_check_count=4,
+    )
+    vals = [m.wait("analog_in_state")["value"] for _ in range(2)]
+    check(vals == [8 * 1024] * 2, f"values: {vals}")
+    return "8 samples sum to 8192"
+
+
+def case_pwm(tmp: Path, m: Machine) -> str:
+    """Hardware PWM on PC9 (TIM3 channel 4) reaches the PWM sink."""
+    m.identify()
+    m.configure(
+        1,
+        (
+            "config_pwm_out",
+            {
+                "oid": 0,
+                "pin": pin("C9"),
+                "cycle_ticks": CLOCK_HZ // 1000,
+                "value": 51,
+                "default_value": 0,
+                "max_duration": 0,
+            },
+        ),
+    )
+    start = m.clock() + CLOCK_HZ // 5
+    m.send("queue_pwm_out", oid=0, clock=start & 0xFFFFFFFF, value=204)
+    ev = m.wait_pins("pwm", "C9", 2)
+    while ev[-1][1][0] < 0.79:
+        m.left()
+        time.sleep(0.05)
+        ev = m.pins("pwm", "C9")
+    check(any(abs(v[0] - 0.2) < 1e-3 for _, v in ev), f"no 20 % duty: {ev}")
+    check(abs(ev[-1][1][0] - 0.8) < 1e-3, f"final duty: {ev[-1]}")
+    check(not m.pins("out", "C9"), "carrier leaked to pin-out")
+    return f"duty 0.2 then 0.8 at {ev[-1][1][1]:.1f} Hz"
+
+
+def case_tmcuart(tmp: Path, m: Machine) -> str:
+    """The single-wire pin PC2 must turn around for the TMC2209 reply."""
+    m.identify()
+    p = pin("C2")
+    m.configure(
+        1,
+        (
+            "config_tmcuart",
+            {
+                "oid": 0,
+                "rx_pin": p,
+                "pull_up": 1,
+                "tx_pin": p,
+                "bit_time": CLOCK_HZ // 40000,
+            },
+        ),
+    )
+    start = len(m.pins("oe", "C2"))
+    # Read IFCNT with start and stop bits, as extras/tmc_uart.py sends it.
+    msg = bytes([0xF5, 0x00, 0x02])
+    crc = 0
+    for b in msg:
+        for _ in range(8):
+            crc = (crc << 1) ^ 0x07 if (crc >> 7) ^ (b & 1) else crc << 1
+            crc &= 0xFF
+            b >>= 1
+    bits = "".join("0" + f"{b:08b}"[::-1] + "1" for b in [*msg, crc])
+    data = bytes(int(bits[i : i + 8][::-1], 2) for i in range(0, 40, 8))
+    r = m.query("tmcuart_response", "tmcuart_send", oid=0, write=data, read=10)
+    check(r["read"] == b"", f"reply from nobody: {r}")
+    oe = [v[0] for _, v in m.pins("oe", "C2")[start:]]
+    check(oe == [0, 1], f"pin-oe while reading: {oe}")
+    check(len(m.pins("out", "C2")) > 10, "no bits on the wire")
+    return "pin-oe drops for the reply window"
+
+
+def case_sensor_uarts(tmp: Path, m: Machine) -> str:
+    """UART4 and UART5: DMA both ways and the idle interrupt."""
+    m.identify()
+    # The load cell gets "H7 " at boot. The air sensor is polled every 200 ms
+    # with ten bytes that start "12" (uart4_tx_buf) from DMA2 channel 5.
+    m.recv_until(b"H7 ", 4)
+    m.recv_until(b"12" + bytes(8), 3)
+    m.configure(
+        4,
+        (
+            "config_digital_out",
+            {
+                "oid": 3,
+                "pin": pin("G2"),
+                "value": 0,
+                "default_value": 0,
+                "max_duration": 0,
+            },
+        ),
+        ("config_spi_without_cs", {"oid": 0}),
+        ("config_thermocouple", {"oid": 1, "spi_oid": 0, "thermocouple_type": 1}),
+        ("config_thermocouple", {"oid": 2, "spi_oid": 0, "thermocouple_type": 2}),
+    )
+    start = m.clock() + CLOCK_HZ // 10
+    for oid in (1, 2):
+        m.send(
+            "query_thermocouple",
+            oid=oid,
+            clock=start & 0xFFFFFFFF,
+            rest_ticks=CLOCK_HZ // 10,
+            min_value=0,
+            max_value=0xFFFFFFFF,
+            max_invalid_count=0,
+        )
+    # Chip type 1 reports the second number of the load cell's H7 line, type 2
+    # the air sensor word as tenths of a degree on a PT100 (thermocouple.c).
+    tvoc = 291
+    ratio = 1 + 0.0039083 * (tvoc // 10) - 5.775e-7 * (tvoc // 10) ** 2
+    want = {1: 345 << 12, 2: int(ratio * 32768 / 4.3 + 0.5) << 1}
+    frame = bytes([0xFF, 0x86, 0, 0, tvoc >> 8, tvoc & 0xFF, 0, 0])
+    m.socks[3].sendall(frame + bytes([-sum(frame[1:]) & 0xFF]))
+    m.socks[4].sendall(b"xxxxxxxxH7 12 345 6 \r\n")
+    got: dict[int | bytes, int | bytes] = {}
+    end = time.monotonic() + 15
+    while got != want:
+        check(time.monotonic() < end, f"sensor values {got}, expected {want}")
+        r = m.wait("thermocouple_result", 5)
+        got[r["oid"]] = r["value"]
+    # The answer restarts the "H7 " poll. Setting PG2 sends "H1 "
+    # (gpio_out_write in ff_gpio_write.c).
+    m.recv_until(b"H7 ", 4)
+    m.send("update_digital_out", oid=3, value=1)
+    m.recv_until(b"H1 ", 4)
+    return f"load cell 345 and air sensor {tvoc} decoded, H7 and H1 sent"
+
+
+def case_power_button(tmp: Path, m: Machine) -> str:
+    """A PC15 falling edge latches through EXTI15 (button 0)."""
+    m.identify()
+    m.configure(
+        1,
+        ("config_buttons", {"oid": 0, "button_count": 1}),
+        ("buttons_add", {"oid": 0, "pos": 0, "pin": pin("C15"), "pull_up": 1}),
+    )
+    m.drive("C15", 1)
+    m.send(
+        "buttons_query",
+        oid=0,
+        clock=(m.clock() + CLOCK_HZ // 10) & 0xFFFFFFFF,
+        rest_ticks=CLOCK_HZ // 500,
+        retransmit_count=50,
+        invert=1,
+    )
+    try:
+        early = m.wait("buttons_state", 1.0)
+    except TimeoutError:
+        early = None
+    check(early is None, f"event before the edge: {early}")
+    m.drive("C15", 0)
+    m.drive("C15", 1)
+    r = m.wait("buttons_state")
+    check(r["state"] == b"\x00", f"state: {r}")
+    return "edge latched after the pin was released"
+
+
+def case_watchdog(tmp: Path, m: Machine) -> str:
+    """Hang the firmware in Default_Handler; the IWDG must reset the chip."""
+    eboard_boot(m)
+    m.identify()
+    # NVIC: enable the unused WWDG interrupt, then make it pending.
+    m.send("debug_write", order=2, addr=0xE000E100, val=1)
+    m.socks[0].sendall(m.frame("debug_write", order=2, addr=0xE000E200, val=1))
+    m.recv_until(b"Ready.\r\n")
+    return "reset into the bootloader"
+
+
+def case_both_mcus(tmp: Path, m: Machine) -> str:
+    """Two SoCs in one machine keep separate memories, clocks and resets."""
+    check_dict(m.identify())
+    main_link = (m.socks[0], m.link, m.seq)
+    m.socks[0], m.link, m.seq = m.socks[7], b"", 0
+    eboard_boot(m)
+    check_dict(m.identify())
+    m.socks[0].sendall(m.frame("reset"))
+    m.seq = 0
+    m.link = b""
+    m.recv_until(b"\x7e")
+    m.identify()
+    eboard_up = m.query("uptime", "get_uptime")
+    m.socks[7] = m.socks[0]
+    m.socks[0], m.link, m.seq = main_link
+    main_up = m.query("uptime", "get_uptime")
+    up = [(int(u["high"]) << 32) + int(u["clock"]) for u in (main_up, eboard_up)]
+    check(up[0] > up[1] + CLOCK_HZ // 20, f"mainboard was reset too: {up}")
+    return "both dictionaries equal, eboard reset leaves the mainboard running"
+
+
+def crc_xmodem(data: bytes) -> int:
+    crc = 0
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = (crc << 1) ^ 0x1021 if crc & 0x8000 else crc << 1
+        crc &= 0xFFFF
+    return crc
+
+
+def case_iap_flash(tmp: Path, m: Machine) -> str:
+    """Flash the stock eboard application through the bootloader."""
+    image = EBOARD_BIN.read_bytes()
+    m.recv_until(b"Ready.\r\n")
+    m.socks[0].sendall(b"C")
+    m.recv_until(b"\x06")
+    blocks = [image[i : i + 1024] for i in range(0, len(image), 1024)]
+    for seq, block in enumerate(blocks):
+        data = block.ljust(1024, b"\xff")
+        m.socks[0].sendall(
+            struct.pack("<BBH", 1, seq & 0xFF, len(block))
+            + data
+            + struct.pack("<H", crc_xmodem(data))
+        )
+        r = m.recv()
+        check(r == b"\x06", f"block {seq}: {r!r}")
+    m.socks[0].sendall(b"\x04")
+    m.recv_until(b"\x06")
+    m.socks[0].sendall(b"A")
+    m.recv_until(b"\x06")
+    check_dict(m.identify())
+    return f"{len(blocks)} blocks programmed, application answers"
+
+
+def empty_eboard(tmp: Path) -> Machine:
+    app = tmp / "empty"
+    app.write_bytes(b"")
+    return eboard(tmp, app)
+
+
+Case = tuple[Callable[[Path], Machine], Callable[[Path, Machine], str]]
+CASES: dict[str, Case] = {
+    "iap_flash": (empty_eboard, case_iap_flash),
+    "both_mcus": (both, case_both_mcus),
+    "eboard_identify": (eboard, case_eboard_identify),
+    "watchdog": (eboard, case_watchdog),
+    "mainboard_identify": (mainboard, case_mainboard_identify),
+    "clock": (mainboard, case_clock),
+    "stepper": (mainboard, case_stepper),
+    "adc": (mainboard, case_adc),
+    "pwm": (mainboard, case_pwm),
+    "tmcuart": (mainboard, case_tmcuart),
+    "sensor_uarts": (lambda tmp: mainboard(tmp, ports=5), case_sensor_uarts),
+    "power_button": (mainboard, case_power_button),
+}
+
+
+def run(name: str, verbose: bool) -> tuple[bool, str]:
+    start, body = CASES[name]
+    began = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="ad5m-mcu-") as d:
+        try:
+            m = start(Path(d))
+            try:
+                note = body(Path(d), m)
+            finally:
+                m.close()
+            ok = True
+        except Exception as e:  # noqa: BLE001 (a failed case is reported)
+            ok = False
+            note = traceback.format_exc() if verbose else f"{type(e).__name__}: {e}"
+    return (
+        ok,
+        f"{'ok  ' if ok else 'FAIL'} {name} ({time.monotonic() - began:.1f} s): {note}",
+    )
+
+
+def build_iap() -> None:
+    """Build the clean-room bootloader from ad5m-decomp into the cache."""
+    tc = CACHE / "toolchains/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-"
+    env = {
+        **os.environ,
+        "CROSS_COMPILE": str(tc),
+        "MCU_OUT_DIR": str(IAP.parent),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    script = DECOMP / "lab/mcu-rebrew/build-stock-mcu.py"
+    subprocess.run(
+        [sys.executable, str(script), "--target", "eboard_iap"],
+        env=env,
+        check=True,
+        timeout=60,
+        stdout=subprocess.DEVNULL,
+    )
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-j", type=int, default=4, help="cases in parallel")
+    ap.add_argument("-v", action="store_true", help="show tracebacks")
+    ap.add_argument("cases", nargs="*", metavar="CASE", help=", ".join(CASES))
+    opts = ap.parse_args()
+    names = opts.cases or list(CASES)
+    if bad := [n for n in names if n not in CASES]:
+        ap.error(f"unknown case: {', '.join(bad)}")
+    if not IAP.exists() and "AD5M_IAP" not in os.environ:
+        build_iap()
+    for f in (QEMU, MAINBOARD, EBOARD, EBOARD_BIN, DICT, IAP):
+        if not f.exists():
+            print(f"missing input: {f}", file=sys.stderr)
+            return 2
+    began = time.monotonic()
+    failed = 0
+    with concurrent.futures.ThreadPoolExecutor(opts.j) as pool:
+        jobs = [pool.submit(run, n, opts.v) for n in names]
+        for job in concurrent.futures.as_completed(jobs):
+            ok, line = job.result()
+            failed += not ok
+            print(line, flush=True)
+    print(
+        f"{len(names) - failed}/{len(names)} passed in {time.monotonic() - began:.1f} s"
+    )
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

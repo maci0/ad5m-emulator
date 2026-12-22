@@ -1,0 +1,106 @@
+// End-to-end checks of the built site. The server sends no COOP or COEP
+// headers, as on GitHub Pages.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { expect, test, type Page } from '@playwright/test';
+
+/** Collect console errors, page errors, failed requests and requests outside the base path. */
+function watch(page: Page, base: string): string[] {
+  const problems: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') problems.push(`console: ${m.text()} (${m.location().url})`);
+  });
+  page.on('pageerror', (e) => problems.push(`page: ${e.message}`));
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url()) && !r.url().startsWith(base)) problems.push(`outside base: ${r.url()}`);
+  });
+  page.on('response', (r) => {
+    if (r.status() >= 400) problems.push(`HTTP ${r.status()}: ${r.url()}`);
+  });
+  return problems;
+}
+
+/** Open a page and wait until the service worker reload has isolated it. */
+async function openIsolated(page: Page, path: string): Promise<void> {
+  await page.goto(path);
+  await page.waitForFunction(() => window.crossOriginIsolated, undefined, { timeout: 10_000 });
+  await page.waitForLoadState('load');
+}
+
+for (const path of ['./', './panels.html']) {
+  test(`${path} loads without console errors or requests outside the base path`, async ({ page, baseURL }) => {
+    const problems = watch(page, baseURL!);
+    await openIsolated(page, path);
+    await page.waitForLoadState('networkidle');
+    expect(problems).toEqual([]);
+  });
+
+  test(`${path} is isolated by the service worker, after exactly one reload`, async ({ page, baseURL }) => {
+    let loads = 0;
+    page.on('load', () => loads++);
+    const first = await page.goto(path);
+    expect(first!.headers()['cross-origin-embedder-policy']).toBeUndefined();
+    await page.waitForFunction(() => window.crossOriginIsolated);
+    await page.waitForTimeout(500);
+    expect(loads).toBe(2);
+    expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).scope)).toBe(baseURL!);
+    expect(await page.evaluate(() => new SharedArrayBuffer(8).byteLength)).toBe(8);
+  });
+}
+
+test('synthetic backend advances the clock', async ({ page }) => {
+  await openIsolated(page, './panels.html');
+  const vitals = page.getByRole('region', { name: 'Emulator vitals and boot timeline' });
+  const seconds = async () => Number(/Virtual time: ([\d.]+) s/.exec(await vitals.innerText())?.[1] ?? NaN);
+  await expect.poll(seconds).toBeGreaterThan(0);
+  const before = await seconds();
+  await expect.poll(seconds).toBeGreaterThan(before + 1);
+});
+
+for (const [name, region] of [
+  ['thermal', 'Thermal temperatures and heater duty'],
+  ['motion', 'Motion step rates and CoreXY position'],
+  ['MMIO trace', 'MMIO Trace'],
+  ['Klipper UART', 'UART Klipper protocol decoder'],
+] as const) {
+  test(`${name} panel values change`, async ({ page }) => {
+    await openIsolated(page, './panels.html');
+    const panel = page.getByRole('region', { name: region, exact: true });
+    await expect(panel).toContainText(/\d/);
+    await page.waitForTimeout(500);
+    const before = await panel.innerText();
+    await expect.poll(() => panel.innerText()).not.toBe(before);
+  });
+}
+
+test('memory map shows access heat', async ({ page }) => {
+  await openIsolated(page, './panels.html');
+  const map = page.getByRole('region', { name: 'Memory Map', exact: true });
+  const heat = () => map.evaluate((el) =>
+    [...el.querySelectorAll<HTMLElement>('button div')].filter((d) => parseFloat(d.style.width) > 0).length);
+  await expect.poll(heat).toBeGreaterThan(0);
+});
+
+test('a fault toggle reaches the backend', async ({ page }) => {
+  await openIsolated(page, './panels.html');
+  await page.getByLabel(/Axis blocked/).check();
+  await expect(page.getByRole('region', { name: 'Motion step rates and CoreXY position' })).toContainText('[STALL]');
+});
+
+test('input toggles show the backend state', async ({ page }) => {
+  await openIsolated(page, './panels.html');
+  for (const on of [/Filament present/, /Door closed/, /Lid closed/]) await expect(page.getByLabel(on)).toBeChecked();
+  for (const off of [/USB stick/, /Nozzle clog/]) await expect(page.getByLabel(off)).not.toBeChecked();
+});
+
+test.fixme('the main page moves the printer', async () => {
+  // Waits for feat/scene: web/src/main.ts must mount the 3D scene on a backend.
+});
+
+test.fixme('a touch on the printer screen reaches the backend', async () => {
+  // Waits for feat/scene (screen picking in main.ts) and feat/display (GT911).
+});
+
+test.fixme('the machine boots in the browser (G7)', async () => {
+  // Waits for feat/wasm: web/src/twin/wasm-backend.ts and the WASM build.
+});

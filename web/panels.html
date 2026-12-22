@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AD5M Pro Instrument Panels (Synthetic Dev)</title>
+    <link rel="stylesheet" href="./src/styles/tokens.css" />
+    <style>
+      body {
+        margin: 0;
+        padding: 12px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-ui);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+      }
+      .badge {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--accent);
+        border: 1px solid var(--accent);
+        border-radius: 3px;
+        padding: 2px 6px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+        gap: 12px;
+      }
+      .wide {
+        grid-column: 1 / -1;
+      }
+      #screen-preview {
+        width: 100%;
+        max-width: 400px;
+        height: auto;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1 style="margin:0;font-size:16px">AD5M Pro Instrument Panels</h1>
+        <div style="font-size:11px;color:var(--muted)">Standalone dev harness running synthetic backend</div>
+      </div>
+      <span class="badge">SYNTHETIC</span>
+    </header>
+    <main class="grid" id="panels-root"></main>
+    <script type="module" src="./src/panels-dev.ts"></script>
+  </body>
+</html>

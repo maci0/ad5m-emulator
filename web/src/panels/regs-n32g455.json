@@ -1,0 +1,464 @@
+{
+ "sources": {
+  "RCC": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (RCC_Module)",
+  "PWR": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (PWR_Module)",
+  "AFIO": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (AFIO_Module)",
+  "EXTI": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (EXTI_Module)",
+  "GPIO": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (GPIO_Module)",
+  "USART": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (USART_Module)",
+  "SPI": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (SPI_Module)",
+  "I2C": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (I2C_Module)",
+  "TIM": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (TIM_Module)",
+  "ADC": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (ADC_Module)",
+  "DMA": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (DMA_Module)",
+  "IWDG": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (IWDG_Module)",
+  "FLASH": "N32G45x-SDK@6e6de862c0dd firmware/CMSIS/device/n32g45x.h (FLASH_Module)"
+ },
+ "regions": {
+  "RCC": {
+   "0x000": "CTRL",
+   "0x004": "CFG",
+   "0x008": "CLKINT",
+   "0x00C": "APB2PRST",
+   "0x010": "APB1PRST",
+   "0x014": "AHBPCLKEN",
+   "0x018": "APB2PCLKEN",
+   "0x01C": "APB1PCLKEN",
+   "0x020": "BDCTRL",
+   "0x024": "CTRLSTS",
+   "0x028": "AHBPRST",
+   "0x02C": "CFG2",
+   "0x030": "CFG3"
+  },
+  "PWR": {
+   "0x000": "CTRL",
+   "0x004": "CTRLSTS",
+   "0x008": "CTRL2",
+   "0x00C": "CTRL3"
+  },
+  "AFIO": {
+   "0x000": "ECTRL",
+   "0x004": "RMP_CFG",
+   "0x008": "EXTI_CFG[0]",
+   "0x00C": "EXTI_CFG[1]",
+   "0x010": "EXTI_CFG[2]",
+   "0x014": "EXTI_CFG[3]",
+   "0x020": "RMP_CFG3",
+   "0x024": "RMP_CFG4",
+   "0x028": "RMP_CFG5"
+  },
+  "EXTI": {
+   "0x000": "IMASK",
+   "0x004": "EMASK",
+   "0x008": "RT_CFG",
+   "0x00C": "FT_CFG",
+   "0x010": "SWIE",
+   "0x014": "PEND",
+   "0x018": "TSSEL"
+  },
+  "GPIO": {
+   "0x000": "PL_CFG",
+   "0x004": "PH_CFG",
+   "0x008": "PID",
+   "0x00C": "POD",
+   "0x010": "PBSC",
+   "0x014": "PBC",
+   "0x018": "PLOCK_CFG",
+   "0x020": "DS_CFG",
+   "0x024": "SR_CFG"
+  },
+  "USART": {
+   "0x000": "STS",
+   "0x004": "DAT",
+   "0x008": "BRCF",
+   "0x00C": "CTRL1",
+   "0x010": "CTRL2",
+   "0x014": "CTRL3",
+   "0x018": "GTP"
+  },
+  "SPI": {
+   "0x000": "CTRL1",
+   "0x004": "CTRL2",
+   "0x008": "STS",
+   "0x00C": "DAT",
+   "0x010": "CRCPOLY",
+   "0x014": "CRCRDAT",
+   "0x018": "CRCTDAT",
+   "0x01C": "I2SCFG",
+   "0x020": "I2SPREDIV"
+  },
+  "I2C": {
+   "0x000": "CTRL1",
+   "0x004": "CTRL2",
+   "0x008": "OADDR1",
+   "0x00C": "OADDR2",
+   "0x010": "DAT",
+   "0x014": "STS1",
+   "0x018": "STS2",
+   "0x01C": "CLKCTRL",
+   "0x020": "TMRISE"
+  },
+  "TIM": {
+   "0x000": "CTRL1",
+   "0x004": "CTRL2",
+   "0x008": "SMCTRL",
+   "0x00C": "DINTEN",
+   "0x010": "STS",
+   "0x014": "EVTGEN",
+   "0x018": "CCMOD1",
+   "0x01C": "CCMOD2",
+   "0x020": "CCEN",
+   "0x024": "CNT",
+   "0x028": "PSC",
+   "0x02C": "AR",
+   "0x030": "REPCNT",
+   "0x034": "CCDAT1",
+   "0x038": "CCDAT2",
+   "0x03C": "CCDAT3",
+   "0x040": "CCDAT4",
+   "0x044": "BKDT",
+   "0x048": "DCTRL",
+   "0x04C": "DADDR",
+   "0x054": "CCMOD3",
+   "0x058": "CCDAT5",
+   "0x05C": "CCDAT6"
+  },
+  "ADC": {
+   "0x000": "STS",
+   "0x004": "CTRL1",
+   "0x008": "CTRL2",
+   "0x00C": "SAMPT1",
+   "0x010": "SAMPT2",
+   "0x014": "JOFFSET1",
+   "0x018": "JOFFSET2",
+   "0x01C": "JOFFSET3",
+   "0x020": "JOFFSET4",
+   "0x024": "WDGHIGH",
+   "0x028": "WDGLOW",
+   "0x02C": "RSEQ1",
+   "0x030": "RSEQ2",
+   "0x034": "RSEQ3",
+   "0x038": "JSEQ",
+   "0x03C": "JDAT1",
+   "0x040": "JDAT2",
+   "0x044": "JDAT3",
+   "0x048": "JDAT4",
+   "0x04C": "DAT",
+   "0x050": "DIFSEL",
+   "0x054": "CALFACT",
+   "0x058": "CTRL3",
+   "0x05C": "SAMPT3"
+  },
+  "DMA": {
+   "0x000": "INTSTS",
+   "0x004": "INTCLR",
+   "0x008": "DMA_Channel[0].CHCFG",
+   "0x00C": "DMA_Channel[0].TXNUM",
+   "0x010": "DMA_Channel[0].PADDR",
+   "0x014": "DMA_Channel[0].MADDR",
+   "0x018": "DMA_Channel[0].CHSEL",
+   "0x01C": "DMA_Channel[1].CHCFG",
+   "0x020": "DMA_Channel[1].TXNUM",
+   "0x024": "DMA_Channel[1].PADDR",
+   "0x028": "DMA_Channel[1].MADDR",
+   "0x02C": "DMA_Channel[1].CHSEL",
+   "0x030": "DMA_Channel[2].CHCFG",
+   "0x034": "DMA_Channel[2].TXNUM",
+   "0x038": "DMA_Channel[2].PADDR",
+   "0x03C": "DMA_Channel[2].MADDR",
+   "0x040": "DMA_Channel[2].CHSEL",
+   "0x044": "DMA_Channel[3].CHCFG",
+   "0x048": "DMA_Channel[3].TXNUM",
+   "0x04C": "DMA_Channel[3].PADDR",
+   "0x050": "DMA_Channel[3].MADDR",
+   "0x054": "DMA_Channel[3].CHSEL",
+   "0x058": "DMA_Channel[4].CHCFG",
+   "0x05C": "DMA_Channel[4].TXNUM",
+   "0x060": "DMA_Channel[4].PADDR",
+   "0x064": "DMA_Channel[4].MADDR",
+   "0x068": "DMA_Channel[4].CHSEL",
+   "0x06C": "DMA_Channel[5].CHCFG",
+   "0x070": "DMA_Channel[5].TXNUM",
+   "0x074": "DMA_Channel[5].PADDR",
+   "0x078": "DMA_Channel[5].MADDR",
+   "0x07C": "DMA_Channel[5].CHSEL",
+   "0x080": "DMA_Channel[6].CHCFG",
+   "0x084": "DMA_Channel[6].TXNUM",
+   "0x088": "DMA_Channel[6].PADDR",
+   "0x08C": "DMA_Channel[6].MADDR",
+   "0x090": "DMA_Channel[6].CHSEL",
+   "0x094": "DMA_Channel[7].CHCFG",
+   "0x098": "DMA_Channel[7].TXNUM",
+   "0x09C": "DMA_Channel[7].PADDR",
+   "0x0A0": "DMA_Channel[7].MADDR",
+   "0x0A4": "DMA_Channel[7].CHSEL",
+   "0x0A8": "CHMAPEN"
+  },
+  "IWDG": {
+   "0x000": "KEY",
+   "0x004": "PREDIV",
+   "0x008": "RELV",
+   "0x00C": "STS"
+  },
+  "FLASH": {
+   "0x000": "AC",
+   "0x004": "KEY",
+   "0x008": "OPTKEY",
+   "0x00C": "STS",
+   "0x010": "CTRL",
+   "0x014": "ADD",
+   "0x01C": "OBR",
+   "0x020": "WRP",
+   "0x02C": "RDN",
+   "0x030": "CAHR"
+  }
+ },
+ "windows": [
+  {
+   "block": "RCC",
+   "label": "RCC",
+   "base": 1073876992,
+   "size": 1024
+  },
+  {
+   "block": "PWR",
+   "label": "PWR",
+   "base": 1073770496,
+   "size": 1024
+  },
+  {
+   "block": "AFIO",
+   "label": "AFIO",
+   "base": 1073807360,
+   "size": 1024
+  },
+  {
+   "block": "EXTI",
+   "label": "EXTI",
+   "base": 1073808384,
+   "size": 1024
+  },
+  {
+   "block": "GPIO",
+   "label": "GPIOA",
+   "base": 1073809408,
+   "size": 1024
+  },
+  {
+   "block": "GPIO",
+   "label": "GPIOB",
+   "base": 1073810432,
+   "size": 1024
+  },
+  {
+   "block": "GPIO",
+   "label": "GPIOC",
+   "base": 1073811456,
+   "size": 1024
+  },
+  {
+   "block": "GPIO",
+   "label": "GPIOD",
+   "base": 1073812480,
+   "size": 1024
+  },
+  {
+   "block": "GPIO",
+   "label": "GPIOE",
+   "base": 1073813504,
+   "size": 1024
+  },
+  {
+   "block": "GPIO",
+   "label": "GPIOF",
+   "base": 1073814528,
+   "size": 1024
+  },
+  {
+   "block": "GPIO",
+   "label": "GPIOG",
+   "base": 1073815552,
+   "size": 1024
+  },
+  {
+   "block": "USART",
+   "label": "USART1",
+   "base": 1073821696,
+   "size": 1024
+  },
+  {
+   "block": "USART",
+   "label": "USART2",
+   "base": 1073759232,
+   "size": 1024
+  },
+  {
+   "block": "USART",
+   "label": "USART3",
+   "base": 1073760256,
+   "size": 1024
+  },
+  {
+   "block": "USART",
+   "label": "UART4",
+   "base": 1073761280,
+   "size": 1024
+  },
+  {
+   "block": "USART",
+   "label": "UART5",
+   "base": 1073762304,
+   "size": 1024
+  },
+  {
+   "block": "USART",
+   "label": "UART6",
+   "base": 1073827840,
+   "size": 1024
+  },
+  {
+   "block": "USART",
+   "label": "UART7",
+   "base": 1073828864,
+   "size": 1024
+  },
+  {
+   "block": "SPI",
+   "label": "SPI1",
+   "base": 1073819648,
+   "size": 1024
+  },
+  {
+   "block": "SPI",
+   "label": "SPI2",
+   "base": 1073756160,
+   "size": 1024
+  },
+  {
+   "block": "SPI",
+   "label": "SPI3",
+   "base": 1073757184,
+   "size": 1024
+  },
+  {
+   "block": "I2C",
+   "label": "I2C1",
+   "base": 1073763328,
+   "size": 1024
+  },
+  {
+   "block": "I2C",
+   "label": "I2C2",
+   "base": 1073764352,
+   "size": 1024
+  },
+  {
+   "block": "I2C",
+   "label": "I2C3",
+   "base": 1073824768,
+   "size": 1024
+  },
+  {
+   "block": "I2C",
+   "label": "I2C4",
+   "base": 1073825792,
+   "size": 1024
+  },
+  {
+   "block": "TIM",
+   "label": "TIM1",
+   "base": 1073818624,
+   "size": 1024
+  },
+  {
+   "block": "TIM",
+   "label": "TIM2",
+   "base": 1073741824,
+   "size": 1024
+  },
+  {
+   "block": "TIM",
+   "label": "TIM3",
+   "base": 1073742848,
+   "size": 1024
+  },
+  {
+   "block": "TIM",
+   "label": "TIM4",
+   "base": 1073743872,
+   "size": 1024
+  },
+  {
+   "block": "TIM",
+   "label": "TIM5",
+   "base": 1073744896,
+   "size": 1024
+  },
+  {
+   "block": "TIM",
+   "label": "TIM6",
+   "base": 1073745920,
+   "size": 1024
+  },
+  {
+   "block": "TIM",
+   "label": "TIM7",
+   "base": 1073746944,
+   "size": 1024
+  },
+  {
+   "block": "TIM",
+   "label": "TIM8",
+   "base": 1073820672,
+   "size": 1024
+  },
+  {
+   "block": "ADC",
+   "label": "ADC1",
+   "base": 1073874944,
+   "size": 1024
+  },
+  {
+   "block": "ADC",
+   "label": "ADC2",
+   "base": 1073875968,
+   "size": 1024
+  },
+  {
+   "block": "ADC",
+   "label": "ADC3",
+   "base": 1073879040,
+   "size": 1024
+  },
+  {
+   "block": "ADC",
+   "label": "ADC4",
+   "base": 1073880064,
+   "size": 1024
+  },
+  {
+   "block": "DMA",
+   "label": "DMA1",
+   "base": 1073872896,
+   "size": 1024
+  },
+  {
+   "block": "DMA",
+   "label": "DMA2",
+   "base": 1073873920,
+   "size": 1024
+  },
+  {
+   "block": "IWDG",
+   "label": "IWDG",
+   "base": 1073754112,
+   "size": 1024
+  },
+  {
+   "block": "FLASH",
+   "label": "FLASH",
+   "base": 1073881088,
+   "size": 1024
+  }
+ ]
+}
