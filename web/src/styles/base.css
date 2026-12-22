@@ -1,0 +1,396 @@
+@font-face {
+  font-family: "B612";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/b612-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "B612";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/b612-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "B612 Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/b612-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "B612 Mono";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/b612-mono-latin-700-normal.woff2") format("woff2");
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 14px / 1.45 var(--font-ui);
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+:where(#app, #app *)[hidden]:not(#none) {
+  display: none;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Bars above and below, so text never sits on the picture. */
+#app {
+  display: grid;
+  grid-template:
+    "head head" auto
+    "stage dock" minmax(0, 1fr)
+    "foot foot" auto / minmax(0, 1fr) auto;
+  height: 100dvh;
+}
+#view {
+  position: relative;
+  grid-area: stage;
+  overflow: hidden;
+}
+#stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+#stage:active {
+  cursor: grabbing;
+}
+#stage:focus-visible {
+  outline-offset: -4px;
+}
+
+.head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.head h1 {
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+.head h1 span {
+  display: block;
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--muted);
+}
+.label {
+  max-width: 46ch;
+  padding: 6px 10px;
+  background: var(--fill);
+  color: var(--on-fill);
+  font-size: 13px;
+  line-height: 1.35;
+  border-radius: var(--radius);
+}
+.open {
+  margin-left: auto;
+}
+
+button,
+.tool {
+  min-height: var(--tap, 34px);
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--text);
+}
+button[aria-pressed="true"],
+button[aria-selected="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+.read {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 0;
+  font-size: 13px;
+}
+.read div {
+  display: flex;
+  gap: 7px;
+}
+.read dt {
+  color: var(--muted);
+}
+.read dd {
+  margin: 0;
+  min-width: 7ch;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.legend {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  width: 220px;
+  padding: 8px 10px;
+  background: var(--veil);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+.legend i {
+  display: block;
+  height: 10px;
+  margin: 5px 0 3px;
+}
+.legend div {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+}
+
+.foot {
+  grid-area: foot;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 22px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.row {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+}
+.tool select {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.tool option {
+  background: var(--surface);
+  color: var(--text);
+}
+.tool input[type="range"] {
+  width: 92px;
+  accent-color: var(--text);
+}
+.note a {
+  color: inherit;
+}
+.note {
+  width: fit-content;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.wait {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240px;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  font-size: 13px;
+}
+.wait progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--text);
+}
+
+#dock {
+  grid-area: dock;
+  width: min(460px, 46vw);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+#dock[data-wide] {
+  width: min(760px, 56vw);
+}
+.dock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 8px;
+}
+.dock-head h2 {
+  font-size: 15px;
+}
+.dock-head button {
+  margin-left: auto;
+}
+.dock-head p {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 14px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  flex: none;
+}
+.panels {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.panels > div {
+  min-width: 0;
+}
+
+.more {
+  display: none;
+}
+
+@media (max-width: 1180px) {
+  .read {
+    order: 4;
+    flex-basis: 100%;
+  }
+  .head {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 760px) {
+  #app {
+    --tap: 40px;
+    grid-template: "head" auto "stage" minmax(0, 1fr) "dock" auto "foot" auto / minmax(0, 1fr);
+  }
+  #dock,
+  #dock[data-wide] {
+    width: auto;
+    height: 54dvh;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .head {
+    gap: 6px 12px;
+    padding: 8px 12px;
+  }
+  .head h1 {
+    font-size: 15px;
+  }
+  .label {
+    order: 3;
+    flex-basis: 100%;
+    max-width: none;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .read {
+    justify-content: space-between;
+    gap: 0 8px;
+    font-size: 12px;
+  }
+  .read div {
+    flex-direction: column;
+    gap: 0;
+  }
+  .read dd {
+    min-width: 0;
+  }
+  .foot {
+    gap: 6px;
+    padding: 8px 12px;
+  }
+  .row {
+    width: 100%;
+  }
+  .shots {
+    flex-wrap: nowrap;
+    width: calc(100% + 24px);
+    margin: 0 -12px;
+    padding: 3px 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .shots button {
+    flex: none;
+  }
+  .more {
+    display: inline-block;
+  }
+  .tools:not([data-open]) > :not(.more, .keep) {
+    display: none;
+  }
+  .legend {
+    width: 180px;
+  }
+  .note {
+    font-size: 11px;
+  }
+  /* The instrument sheet needs the height. */
+  #app:has(#dock:not([hidden])) :is(.read, .shots, .tools) {
+    display: none;
+  }
+}

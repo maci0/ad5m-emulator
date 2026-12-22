@@ -1,0 +1,7 @@
+# Evidence that files may be published in base.pack. Tab-separated columns:
+# path (relative to the rootfs, globs allowed), component, version, licence,
+# source (URL), and optionally sha256 of the file. "data/" is p7 and
+# "boot-resource/" is p1. A path in a dump of a printer is not evidence: list
+# only files whose origin was checked. A built rootfs brings its own manifest
+# (make_recipe.py --manifest).
+path	component	version	licence	source	sha256

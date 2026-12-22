@@ -1,0 +1,162 @@
+// Loads the generated model, assigns surfaces and exposes its named parts.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import modelUrl from './model/printer.glb?url';
+import aoBody from './model/ao-body.png?url';
+import aoSky from './model/ao-body-sky.png?url';
+import aoTool from './model/ao-tool.png?url';
+import aoBed from './model/ao-bed.png?url';
+import aoElec from './model/ao-elec.png?url';
+import { makeSurface, type Surface, type SurfaceTextures } from './materials';
+import type { DetailKind } from './textures';
+
+export interface PrinterModel {
+  root: THREE.Group;
+  /** Named empties of the generator script; animate these. */
+  parts: Map<string, THREE.Object3D>;
+  surfaces: Map<string, Surface>;
+  linkGeometry: THREE.BufferGeometry;
+  linkMaterial: Surface;
+  textures: SurfaceTextures;
+  triangles: number;
+}
+
+/** Undo KHR_mesh_quantization so geometry is plain millimetres. */
+function toMillimetres(mesh: THREE.Mesh, matrix: THREE.Matrix4): THREE.BufferGeometry {
+  const src = mesh.geometry;
+  const g = new THREE.BufferGeometry();
+  const grab = (name: string, n: number): THREE.BufferAttribute | null => {
+    const a = src.getAttribute(name);
+    if (!a) return null;
+    const out = new Float32Array(a.count * n);
+    for (let i = 0; i < a.count; i++) {
+      out[i * n] = a.getX(i);
+      out[i * n + 1] = a.getY(i);
+      if (n > 2) out[i * n + 2] = a.getZ(i);
+    }
+    return new THREE.BufferAttribute(out, n);
+  };
+  g.setAttribute('position', grab('position', 3)!);
+  g.setAttribute('normal', grab('normal', 3)!);
+  // Chip tops and the display carry a picture UV; the rest only the AO atlas.
+  const uv0 = grab('uv', 2);
+  const uv1 = grab('uv1', 2);
+  g.setAttribute('uv', uv0 ?? new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+  g.setAttribute('aoUv', uv1 ?? new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+  const idx = src.getIndex();
+  if (idx) g.setIndex(Array.from(idx.array));
+  g.applyMatrix4(matrix);
+  return g;
+}
+
+const aoTag = (o: THREE.Object3D): string | null => (o.userData['ao'] as string | undefined) ?? null;
+
+export async function loadPrinter(detail: Record<DetailKind, THREE.Texture>, onProgress: (f: number) => void): Promise<PrinterModel> {
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const tl = new THREE.TextureLoader();
+  const loadAo = async (url: string): Promise<THREE.Texture> => {
+    const t = await tl.loadAsync(url);
+    t.flipY = false;
+    t.anisotropy = 4;
+    t.generateMipmaps = true;
+    return t;
+  };
+  const [gltf, body, sky, tool, bed, elec] = await Promise.all([
+    loader.loadAsync(modelUrl, (e) => onProgress(e.total ? e.loaded / e.total : 0)),
+    loadAo(aoBody),
+    loadAo(aoSky),
+    loadAo(aoTool),
+    loadAo(aoBed),
+    loadAo(aoElec),
+  ]);
+  const textures: SurfaceTextures = {
+    detail,
+    sky,
+    ao: new Map([
+      ['body', body],
+      ['tool', tool],
+      ['bed', bed],
+      ['elec', elec],
+    ]),
+  };
+  const surfaces = new Map<string, Surface>();
+  const surfaceFor = (name: string, ao: string | null): Surface => {
+    const key = `${name}|${ao ?? ''}`;
+    let s = surfaces.get(key);
+    if (!s) {
+      s = makeSurface(name, textures, ao);
+      surfaces.set(key, s);
+    }
+    return s;
+  };
+
+  const root = new THREE.Group();
+  const parts = new Map<string, THREE.Object3D>();
+  let triangles = 0;
+  let linkGeometry = new THREE.BufferGeometry();
+
+  /**
+   * A named empty, or anything with an exploded offset, becomes an animated
+   * part. Meshes below it that are not parts themselves merge into one draw
+   * call per surface.
+   */
+  const convert = (src: THREE.Object3D, parent: THREE.Object3D): void => {
+    const o = new THREE.Group();
+    o.name = src.name;
+    if (src.userData['explode']) o.userData['explode'] = src.userData['explode'];
+    parent.add(o);
+    parts.set(src.name, o);
+    const buckets = new Map<Surface, THREE.BufferGeometry[]>();
+    const own = (g: THREE.BufferGeometry, s: Surface, name: string): void => {
+      triangles += (g.getIndex()?.count ?? 0) / 3;
+      const mesh = new THREE.Mesh(g, s);
+      mesh.name = name;
+      mesh.castShadow = !s.spec.glass;
+      mesh.receiveShadow = true;
+      if (s.spec.glass) mesh.renderOrder = 10;
+      o.add(mesh);
+    };
+    const walk = (node: THREE.Object3D, base: THREE.Matrix4, tag: string | null): void => {
+      node.updateMatrix();
+      const m = base.clone().multiply(node.matrix);
+      if (node instanceof THREE.Mesh) {
+        const name = (node.material as THREE.Material).name;
+        const s = surfaceFor(name, tag);
+        const g = toMillimetres(node, m);
+        if (name === 'chiptop' || name === 'lcd') own(g, s, node.name);
+        else buckets.set(s, [...(buckets.get(s) ?? []), g]);
+      }
+      for (const c of node.children) descend(c, m, tag);
+    };
+    const descend = (c: THREE.Object3D, base: THREE.Matrix4, tag: string | null): void => {
+      // The packer moves a mesh with children to an unnamed child node, and
+      // the loader splits meshes by material; both keep the tags of the node.
+      const split = c.userData['name'] === undefined;
+      if (!split && (c.userData['n'] === 1 || c.userData['explode'])) convert(c, o);
+      else walk(c, base, split ? tag : aoTag(c));
+    };
+    if (src instanceof THREE.Mesh) walk(src, new THREE.Matrix4(), aoTag(src));
+    else {
+      o.position.copy(src.position);
+      o.quaternion.copy(src.quaternion);
+      o.scale.copy(src.scale);
+      for (const c of src.children) descend(c, new THREE.Matrix4(), aoTag(src));
+    }
+    o.userData['rest'] = o.position.clone();
+    for (const [s, list] of buckets) {
+      const g = list.length === 1 ? list[0]! : mergeGeometries(list, false);
+      if (!g) throw new Error(`Cannot merge parts of ${src.name}`);
+      if (src.name === 'chain_link') linkGeometry = g;
+      else own(g, s, `${src.name}:${s.name}`);
+    }
+  };
+  const top = gltf.scene.children.find((c) => c.name === 'printer');
+  if (!top) throw new Error('printer.glb has no root node');
+  convert(top, root);
+  return { root, parts, surfaces, linkGeometry, linkMaterial: surfaceFor('wire', null), textures, triangles };
+}

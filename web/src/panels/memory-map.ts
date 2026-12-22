@@ -6,23 +6,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { MmioRegion, TwinBackend } from '../twin/backend';
+import { CORE_LABELS, EMMC_PARTITIONS } from './memory-data';
 import type { Panel } from './panel';
 import { fmtHex, fmtSize, isHostVisible } from './visibility';
-
-const EMMC_PARTITIONS = [
-  { name: 'boot0', size: '64 KiB', offset: '0x00002000', role: 'SPL' },
-  { name: 'toc1', size: '2 MiB', offset: '0x00100000', role: 'U-Boot' },
-  { name: 'env', size: '128 KiB', offset: '0x00300000', role: 'Env' },
-  { name: 'boot', size: '16 MiB', offset: '0x00400000', role: 'uImage/DTB' },
-  { name: 'rootfs', size: '256 MiB', offset: '0x01400000', role: 'mmcblk0p6' },
-  { name: 'data', size: '7.4 GiB', offset: '0x11400000', role: 'User data' },
-];
-
-const CORE_LABELS: Record<number, string> = {
-  0: 'T113-S3 (2x Cortex-A7)',
-  1: 'N32G455 Mainboard (M4F)',
-  2: 'N32G455 Eboard (M4F)',
-};
 
 export const memoryMapPanel: Panel = {
   id: 'memory-map',
@@ -96,10 +82,11 @@ export const memoryMapPanel: Panel = {
       const row = document.createElement('div');
       row.style.cssText =
         'display:flex;justify-content:space-between;padding:2px 4px;border:1px solid var(--line);border-radius:3px;background:var(--surface);';
-      row.textContent = `${p.name} (${p.role})`;
+      row.textContent = p.id === 'reserved' ? p.name : `${p.id} ${p.name}`;
+      row.title = `${p.role}. Starts at sector ${p.startLba}, ${p.fs}.`;
       const sz = document.createElement('span');
       sz.style.color = 'var(--muted)';
-      sz.textContent = p.size;
+      sz.textContent = `${p.sizeMib} MiB`;
       row.appendChild(sz);
       emmcList.appendChild(row);
     }

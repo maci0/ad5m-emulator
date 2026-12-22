@@ -1,0 +1,313 @@
+// Looks inside the file formats a site can ship, so the scanner sees content
+// and not only its compressed form. References: PNG (ISO/IEC 15948), WOFF2 (W3C),
+// APPNOTE.TXT for zip, glTF 2.0 with EXT_meshopt_compression.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { join } from 'node:path';
+import { brotliDecompressSync, inflateRawSync, inflateSync } from 'node:zlib';
+
+export const MAX_OUTPUT = 1 << 30;
+const LIMIT = { maxOutputLength: MAX_OUTPUT };
+
+/** A decoded piece. `whole` marks one that is a file of its own. */
+export interface Part {
+  label: string;
+  data: Buffer;
+  whole?: boolean;
+}
+
+/** A recognised container whose content cannot be decoded. */
+export class UndecodableError extends Error {}
+
+const PNG_MAGIC = Buffer.from('89504e470d0a1a0a', 'hex');
+// IHDR must come first (13 bytes). Image libraries hold the bare signature.
+const PNG_START = Buffer.concat([PNG_MAGIC, Buffer.from('0000000d49484452', 'hex')]);
+const ZIP_MAGIC = Buffer.from('504b0304', 'hex');
+
+function ascii(d: Buffer, start: number, end: number): string {
+  return d.toString('latin1', start, end);
+}
+
+export type FileType = 'plain' | 'container' | 'opaque' | 'unknown';
+
+/**
+ * plain: the bytes are the content. container: decoded by this module or by the
+ * stream search. opaque: known lossy or special coding that no decoder here
+ * reads. unknown: anything else.
+ */
+export function fileType(path: string, d: Buffer): { type: FileType; name: string } {
+  const head = ascii(d, 0, 12);
+  if (head.startsWith('\0asm')) return { type: 'plain', name: 'WebAssembly' };
+  if (head.startsWith('\x7fELF')) return { type: 'plain', name: 'ELF' };
+  if (d.subarray(0, 8).equals(PNG_MAGIC)) return { type: 'container', name: 'PNG' };
+  if (d.subarray(0, 4).equals(ZIP_MAGIC)) return { type: 'container', name: 'zip' };
+  if (head.startsWith('\x1f\x8b\x08')) return { type: 'container', name: 'gzip' };
+  if (head.startsWith('\x28\xb5\x2f\xfd')) return { type: 'container', name: 'zstd' };
+  if (/\.br$/i.test(path)) return { type: 'container', name: 'brotli' };
+  if (head.startsWith('wOF2')) return { type: 'container', name: 'WOFF2' };
+  if (head.startsWith('glTF')) return { type: 'container', name: 'GLB' };
+  if (head.startsWith('RIFF') && head.endsWith('WEBP')) return { type: 'opaque', name: 'WebP' };
+  if (head.startsWith('\xabKTX 20')) return { type: 'opaque', name: 'KTX2' };
+  if (head.startsWith('\xff\xd8\xff')) return { type: 'opaque', name: 'JPEG' };
+  if (head.startsWith('OggS')) return { type: 'opaque', name: 'Ogg' };
+  if (/^ftyp/.test(head.slice(4))) return { type: 'opaque', name: 'MP4 or AVIF' };
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(d);
+    if (!text.includes('\0')) return { type: 'plain', name: 'text' };
+  } catch {
+    // not text
+  }
+  return { type: 'unknown', name: 'unknown file type' };
+}
+
+const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+
+/**
+ * Decodes the PNG at pos: its text chunks, its samples, and the picture as a
+ * bottom-up BGR bitmap and a BGRA framebuffer, the two layouts stock images use.
+ */
+export function decodePng(d: Buffer, pos: number): Part[] {
+  const parts: Part[] = [];
+  const idat: Buffer[] = [];
+  let header: Buffer | undefined;
+  let palette: Buffer = Buffer.alloc(0);
+  let p = pos + 8;
+  for (;;) {
+    if (p + 12 > d.length) throw new UndecodableError('PNG is truncated');
+    const length = d.readUInt32BE(p);
+    const type = ascii(d, p + 4, p + 8);
+    const body = d.subarray(p + 8, p + 8 + length);
+    if (body.length !== length) throw new UndecodableError('PNG is truncated');
+    p += 12 + length;
+    if (type === 'IHDR') header = body;
+    else if (type === 'PLTE') palette = body;
+    else if (type === 'IDAT' || type === 'fdAT') idat.push(type === 'IDAT' ? body : body.subarray(4));
+    else if (type === 'zTXt' || type === 'iCCP') {
+      parts.push({ label: type, data: inflateSync(body.subarray(body.indexOf(0) + 2), LIMIT) });
+    } else if (type === 'iTXt' && body[body.indexOf(0) + 1] === 1) {
+      const language = body.indexOf(0) + 3;
+      const text = body.indexOf(0, body.indexOf(0, language) + 1) + 1;
+      parts.push({ label: type, data: inflateSync(body.subarray(text), LIMIT) });
+    } else if (type === 'acTL') throw new UndecodableError('animated PNG is not supported');
+    else if (type === 'IEND') break;
+  }
+  if (header?.length !== 13) throw new UndecodableError('PNG has no header');
+  const [width, height] = [header.readUInt32BE(0), header.readUInt32BE(4)];
+  const [depth, color, , , interlace] = [...header.subarray(8)] as [number, number, number, number, number];
+  const channels = CHANNELS[color];
+  if (!channels || ![1, 2, 4, 8, 16].includes(depth) || width * height * 4 > MAX_OUTPUT) {
+    throw new UndecodableError('PNG header is not supported');
+  }
+  const raw = inflateSync(Buffer.concat(idat), LIMIT);
+  const bits = channels * depth;
+  const bpp = Math.max(1, bits >> 3);
+  const samples: Buffer[] = [];
+  const bitmap = Buffer.alloc(width * height * 3);
+  const frame = Buffer.alloc(width * height * 4);
+  const passes: number[][] = interlace
+    ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+    : [[0, 0, 1, 1]];
+  let at = 0;
+  for (const [x0, y0, dx, dy] of passes as [number, number, number, number][]) {
+    const w = Math.ceil((width - x0) / dx);
+    const h = Math.ceil((height - y0) / dy);
+    if (w <= 0 || h <= 0) continue;
+    const stride = Math.ceil((w * bits) / 8);
+    let above = Buffer.alloc(stride);
+    for (let y = 0; y < h; y++) {
+      const filter = raw[at++];
+      const row = Buffer.from(raw.subarray(at, at + stride));
+      at += stride;
+      if (filter === undefined || filter > 4 || row.length !== stride) throw new UndecodableError('PNG data is damaged');
+      for (let i = 0; i < stride && filter; i++) {
+        const a = i >= bpp ? row[i - bpp]! : 0;
+        const b = above[i]!;
+        const c = i >= bpp ? above[i - bpp]! : 0;
+        let predicted = filter === 1 ? a : filter === 2 ? b : (a + b) >> 1;
+        if (filter === 4) {
+          const [pa, pb, pc] = [Math.abs(b - c), Math.abs(a - c), Math.abs(a + b - 2 * c)];
+          predicted = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+        }
+        row[i] = row[i]! + predicted;
+      }
+      above = row;
+      samples.push(row);
+      const sample = (i: number): number => {
+        if (depth === 8) return row[i]!;
+        if (depth === 16) return row[i * 2]!;
+        return (row[(i * depth) >> 3]! >> (8 - depth - ((i * depth) & 7))) & ((1 << depth) - 1);
+      };
+      const scale = color !== 3 && depth < 8 ? 255 / ((1 << depth) - 1) : 1;
+      for (let x = 0; x < w; x++) {
+        const s = x * channels;
+        let [r, g, b] = [sample(s) * scale, 0, 0];
+        if (color === 3) [r, g, b] = [palette[r * 3] ?? 0, palette[r * 3 + 1] ?? 0, palette[r * 3 + 2] ?? 0];
+        else if (color & 2) [g, b] = [sample(s + 1), sample(s + 2)];
+        else g = b = r;
+        const alpha = color & 4 ? sample(s + channels - 1) * scale : 255;
+        const [px, py] = [x0 + x * dx, y0 + y * dy];
+        const f = (py * width + px) * 4;
+        const m = ((height - 1 - py) * width + px) * 3;
+        frame[f] = bitmap[m] = b;
+        frame[f + 1] = bitmap[m + 1] = g;
+        frame[f + 2] = bitmap[m + 2] = r;
+        frame[f + 3] = alpha;
+      }
+    }
+  }
+  parts.push({ label: 'samples', data: Buffer.concat(samples) });
+  parts.push({ label: 'bitmap', data: bitmap }, { label: 'framebuffer', data: frame });
+  return parts;
+}
+
+/** Decodes the zip entry whose local header is at pos, or null if it is none. */
+export function decodeZipEntry(d: Buffer, pos: number): Part | null {
+  if (pos + 30 > d.length) return null;
+  const [version, flags, method] = [d.readUInt16LE(pos + 4), d.readUInt16LE(pos + 6), d.readUInt16LE(pos + 8)];
+  const [size, nameLength] = [d.readUInt32LE(pos + 18), d.readUInt16LE(pos + 26)];
+  const name = ascii(d, pos + 30, pos + 30 + nameLength);
+  const body = pos + 30 + nameLength + d.readUInt16LE(pos + 28);
+  // The magic also occurs in code that handles zip files.
+  if ((version & 0xff) > 63 || !nameLength || /[\0-\x1f]/.test(name) || body > d.length) return null;
+  if (name.endsWith('/')) return null;
+  if (flags & 1) throw new UndecodableError(`zip entry ${name} is encrypted`);
+  if (method === 8) return { label: name, data: inflateRawSync(d.subarray(body), LIMIT), whole: true };
+  const unknownSize = size === 0xffffffff || (flags & 8 && size === 0);
+  if (method === 0 && !unknownSize) return { label: name, data: d.subarray(body, body + size), whole: true };
+  throw new UndecodableError(`zip entry ${name} uses method ${method} or has no size`);
+}
+
+/** Decodes the table data of a WOFF2 font. */
+export function decodeWoff2(d: Buffer): Part {
+  const tables = d.readUInt16BE(12);
+  const compressed = d.readUInt32BE(20);
+  if (ascii(d, 4, 8) === 'ttcf') throw new UndecodableError('WOFF2 collections are not supported');
+  let p = 48;
+  const base128 = () => {
+    while (d[p++]! & 0x80);
+  };
+  for (let i = 0; i < tables; i++) {
+    const flags = d[p++];
+    if (flags === undefined) throw new UndecodableError('WOFF2 is truncated');
+    const tag = flags & 63;
+    const version = flags >> 6;
+    if (tag === 63) p += 4;
+    base128();
+    // glyf (10) and loca (11) are transformed in version 0, others elsewhere.
+    if (tag === 10 || tag === 11 ? version === 0 : version !== 0) base128();
+  }
+  return { label: 'tables', data: brotliDecompressSync(d.subarray(p, p + compressed), LIMIT) };
+}
+
+interface MeshoptDecoder {
+  ready: Promise<void>;
+  decodeGltfBuffer(out: Uint8Array, count: number, stride: number, src: Uint8Array, mode: string, filter?: string): void;
+}
+
+interface Compressed {
+  buffer: number;
+  byteOffset?: number;
+  byteLength: number;
+  byteStride: number;
+  count: number;
+  mode: string;
+  filter?: string;
+}
+
+interface Gltf {
+  buffers?: { uri?: string; extensions?: Record<string, { fallback?: boolean }> }[];
+  bufferViews?: { buffer: number; byteOffset?: number; byteLength: number; extensions?: Record<string, Compressed> }[];
+  images?: { bufferView?: number; name?: string }[];
+  extensionsUsed?: string[];
+}
+
+const MESHOPT = ['EXT_meshopt_compression', 'KHR_meshopt_compression'];
+let meshopt: Promise<MeshoptDecoder> | undefined;
+
+/** The decoder three.js ships. It is there wherever the site is built. */
+function loadMeshopt(): Promise<MeshoptDecoder> {
+  meshopt ??= (async () => {
+    const path = join(import.meta.dir, '../../web/node_modules/three/examples/jsm/libs/meshopt_decoder.module.js');
+    const { MeshoptDecoder } = (await import(path)) as { MeshoptDecoder: MeshoptDecoder };
+    await MeshoptDecoder.ready;
+    return MeshoptDecoder;
+  })().catch(() => {
+    throw new UndecodableError('GLB uses meshopt, and web/node_modules/three is not installed');
+  });
+  return meshopt;
+}
+
+/** Decodes the meshopt streams of a GLB and lists its images. */
+export async function decodeGlb(d: Buffer): Promise<Part[]> {
+  let json: Gltf | undefined;
+  let bin: Buffer = Buffer.alloc(0);
+  for (let p = 12; p + 8 <= d.length; ) {
+    const length = d.readUInt32LE(p);
+    const type = ascii(d, p + 4, p + 8);
+    const body = d.subarray(p + 8, p + 8 + length);
+    if (type === 'JSON') json = JSON.parse(body.toString('utf8')) as Gltf;
+    else if (type === 'BIN\0') bin = body;
+    else throw new UndecodableError('GLB has an unknown chunk');
+    p += 8 + length;
+  }
+  if (!json) throw new UndecodableError('GLB has no JSON chunk');
+  const known = [...MESHOPT, 'KHR_mesh_quantization'];
+  const other = (json.extensionsUsed ?? []).filter((e) => /compression|draco|spz/i.test(e) && !known.includes(e));
+  if (other.length) throw new UndecodableError(`GLB uses ${other.join(', ')}`);
+
+  const views = json.bufferViews ?? [];
+  const parts: Part[] = [];
+  const decoded: Buffer[] = [];
+  for (const view of views) {
+    const c = MESHOPT.map((e) => view.extensions?.[e]).find((e) => e !== undefined);
+    if (!c) continue;
+    if (c.buffer !== 0 || c.count * c.byteStride > MAX_OUTPUT) throw new UndecodableError('GLB has an odd meshopt view');
+    const out = Buffer.alloc(c.count * c.byteStride);
+    const start = c.byteOffset ?? 0;
+    const decoder = await loadMeshopt();
+    decoder.decodeGltfBuffer(out, c.count, c.byteStride, bin.subarray(start, start + c.byteLength), c.mode, c.filter);
+    decoded.push(out);
+  }
+  if (decoded.length) parts.push({ label: 'meshopt', data: Buffer.concat(decoded) });
+  (json.images ?? []).forEach((image, i) => {
+    const view = image.bufferView === undefined ? undefined : views[image.bufferView];
+    if (!view) return; // an external file, scanned on its own
+    const start = view.byteOffset ?? 0;
+    parts.push({ label: `image${i}`, data: bin.subarray(start, start + view.byteLength), whole: true });
+  });
+  return parts;
+}
+
+/** Offsets of every occurrence of magic. */
+function* occurrences(d: Buffer, magic: Buffer): Generator<number> {
+  for (let pos = d.indexOf(magic); pos >= 0; pos = d.indexOf(magic, pos + 1)) yield pos;
+}
+
+/**
+ * Yields what formats.ts can decode in d: PNG pictures and zip entries at any
+ * offset, long base64 runs, and WOFF2 or GLB if d is one. An UndecodableError
+ * or any other decoder error goes to `failed`.
+ */
+export async function* decodeFormats(d: Buffer, failed: (detail: string) => void): AsyncGenerator<Part> {
+  const attempt = async (label: string, decode: () => Part | Part[] | null | Promise<Part[]>): Promise<Part[]> => {
+    try {
+      const out = await decode();
+      return (Array.isArray(out) ? out : out ? [out] : []).map((p) => ({ ...p, label: `${label}:${p.label}` }));
+    } catch (err) {
+      failed(`${label}: ${(err as Error).message}`);
+      return [];
+    }
+  };
+  for (const pos of occurrences(d, PNG_START)) yield* await attempt(`png@${pos}`, () => decodePng(d, pos));
+  for (const pos of occurrences(d, ZIP_MAGIC)) yield* await attempt(`zip@${pos}`, () => decodeZipEntry(d, pos));
+  const head = ascii(d, 0, 4);
+  if (head === 'wOF2') yield* await attempt('woff2', () => decodeWoff2(d));
+  if (head === 'glTF') yield* await attempt('glb', () => decodeGlb(d));
+}
+
+/** Decodes base64 runs long enough to hold a 4 KiB block. */
+export function* decodeBase64(text: string): Generator<Part> {
+  for (const m of text.matchAll(/[A-Za-z0-9+/]{5461,}|[A-Za-z0-9_-]{5461,}/g)) {
+    yield { label: `base64@${m.index}`, data: Buffer.from(m[0], 'base64') };
+  }
+}

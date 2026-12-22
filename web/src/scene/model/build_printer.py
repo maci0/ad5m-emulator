@@ -1,0 +1,1433 @@
+# Builds the printer model and bakes its ambient occlusion.
+#
+#   blender -b --factory-startup --python web/src/scene/model/build_printer.py -- OUT_DIR [--no-bake]
+#
+# Writes OUT_DIR/printer-raw.glb and OUT_DIR/ao-*.png. scripts in package.json
+# compress them into web/src/scene/model/. Everything is generated here; no
+# vendor geometry is imported. Dimensions come from dims.json.
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+import json
+import math
+import os
+import sys
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else ["."]
+OUT = os.path.abspath(ARGS[0])
+BAKE = "--no-bake" not in ARGS
+REUSE = "--reuse-ao" in ARGS
+D = json.load(open(os.path.join(HERE, "dims.json")))
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+SCENE = bpy.context.scene
+COL = SCENE.collection
+KY = D["klipperY0"]
+NZ = D["nozzleZ"]
+S = D["shell"]
+
+# Base colours only matter for previews; the page assigns its own materials
+# by these names.
+MATS = {
+    "shell": (0.035, 0.037, 0.042), "liner": (0.028, 0.029, 0.032),
+    "frame": (0.05, 0.052, 0.056), "rod": (0.75, 0.76, 0.78),
+    "screw": (0.6, 0.6, 0.62), "fastener": (0.08, 0.08, 0.085),
+    "alu": (0.62, 0.63, 0.65), "strip": (0.75, 0.76, 0.78),
+    "pei": (0.03, 0.03, 0.032), "heater": (0.12, 0.075, 0.07),
+    "bedrim": (0.36, 0.37, 0.39), "toolgrey": (0.42, 0.44, 0.47),
+    "toolgrey2": (0.33, 0.35, 0.38), "black": (0.02, 0.02, 0.022),
+    "sock": (0.016, 0.016, 0.017), "clip": (0.62, 0.03, 0.07),
+    "brass": (0.72, 0.5, 0.2), "copper": (0.75, 0.33, 0.18),
+    "nozzle": (0.6, 0.56, 0.5), "glass": (0.1, 0.09, 0.08),
+    "lidglass": (0.3, 0.3, 0.3), "led": (1, 1, 1),
+    "pcbblack": (0.015, 0.016, 0.018), "pcbgreen": (0.02, 0.16, 0.06),
+    "chip": (0.02, 0.02, 0.022), "chiptop": (0.03, 0.03, 0.032),
+    "sink": (0.7, 0.7, 0.72), "white": (0.78, 0.78, 0.76),
+    "yellow": (0.85, 0.6, 0.03), "blue": (0.03, 0.12, 0.55),
+    "red": (0.6, 0.03, 0.03), "psu": (0.55, 0.56, 0.57),
+    "rubber": (0.02, 0.02, 0.02), "screenglass": (0.008, 0.008, 0.01),
+    "lcd": (0.1, 0.1, 0.1), "label": (0.85, 0.85, 0.83),
+    "motor": (0.025, 0.025, 0.027), "tape": (0.75, 0.55, 0.05),
+    "filament": (0.8, 0.75, 0.1), "filter": (0.7, 0.7, 0.66),
+    "wire": (0.03, 0.03, 0.03),
+}
+for name, rgb in MATS.items():
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    bsdf = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    bsdf.inputs["Base Color"].default_value = (*rgb, 1)
+    bsdf.inputs["Roughness"].default_value = 0.5
+
+
+# ---------------------------------------------------------------- helpers
+
+def node(name, parent=None, loc=(0, 0, 0), explode=None):
+    o = bpy.data.objects.new(name, None)
+    COL.objects.link(o)
+    o.location = loc
+    o.parent = parent
+    o["n"] = 1  # tells the loader this is a named part, not a mesh split
+    if explode:
+        o["explode"] = [float(v) for v in explode]
+    return o
+
+
+def from_bm(bm, name, mat, parent=None, loc=(0, 0, 0)):
+    me = bpy.data.meshes.new(name)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new(name, me)
+    COL.objects.link(o)
+    me.materials.append(bpy.data.materials[mat])
+    o.location = loc
+    o.parent = parent
+    return o
+
+
+def bevel_bm(bm, w, seg=2, angle=30, edges=None):
+    if w <= 0:
+        return
+    lim = math.radians(angle)
+    es = edges or [e for e in bm.edges if e.is_manifold and e.calc_face_angle(0) > lim]
+    bmesh.ops.bevel(bm, geom=es, offset=w, segments=seg, profile=0.5,
+                    affect="EDGES", clamp_overlap=True)
+
+
+def box(name, c, s, mat, bev=0.4, seg=2, parent=None):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1)
+    bmesh.ops.scale(bm, vec=s, verts=bm.verts)
+    bevel_bm(bm, min(bev, min(s) * 0.45), seg)
+    return from_bm(bm, name, mat, parent, c)
+
+
+AX = {"Z": Matrix.Identity(3), "X": Matrix.Rotation(math.pi / 2, 3, "Y"),
+      "Y": Matrix.Rotation(-math.pi / 2, 3, "X")}
+
+
+def cyl(name, c, r, h, mat, axis="Z", n=32, bev=0.0, r2=None, parent=None, seg=1):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=n, radius1=r,
+                          radius2=r if r2 is None else r2, depth=h)
+    if bev:
+        bevel_bm(bm, bev, seg, 50)
+    bmesh.ops.rotate(bm, matrix=AX[axis], verts=bm.verts)
+    return from_bm(bm, name, mat, parent, c)
+
+
+def rrect(w, h, r, n=6, cx=0.0, cy=0.0):
+    r = min(r, w / 2 - 1e-3, h / 2 - 1e-3)
+    pts = []
+    for qx, qy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)):
+        ox, oy = cx + qx * (w / 2 - r), cy + qy * (h / 2 - r)
+        for i in range(n + 1):
+            a = math.radians(a0 + 90 * i / n)
+            pts.append((ox + r * math.cos(a), oy + r * math.sin(a)))
+    return pts
+
+
+def round_poly(pts, radii, n=5):
+    """Fillet each corner of a closed polygon."""
+    out = []
+    m = len(pts)
+    for i in range(m):
+        p, a, b = Vector(pts[i]), Vector(pts[i - 1]), Vector(pts[(i + 1) % m])
+        r = radii[i] if isinstance(radii, (list, tuple)) else radii
+        da, db = (a - p), (b - p)
+        half = da.angle(db) / 2
+        t = min(r / math.tan(half), da.length * 0.49, db.length * 0.49) if r else 0
+        if t < 1e-4:
+            out.append(tuple(p))
+            continue
+        rr = t * math.tan(half)
+        ctr = p + (da.normalized() + db.normalized()).normalized() * (rr / math.sin(half))
+        s, e = p + da.normalized() * t - ctr, p + db.normalized() * t - ctr
+        ang = s.angle_signed(e)
+        for k in range(n + 1):
+            c, sn = math.cos(-ang * k / n), math.sin(-ang * k / n)
+            out.append((ctr.x + s.x * c - s.y * sn, ctr.y + s.x * sn + s.y * c))
+    return out
+
+
+def prism(name, pts, h, mat, plane="XY", at=0.0, bev=0.0, seg=2, angle=40,
+          loc=(0, 0, 0), parent=None):
+    """Extrude a polygon by h along the plane normal, starting at `at`."""
+    bm = bmesh.new()
+    put = {"XY": lambda u, v, w: (u, v, w), "XZ": lambda u, v, w: (u, w, v),
+           "YZ": lambda u, v, w: (w, u, v)}[plane]
+    lo = [bm.verts.new(put(u, v, at)) for u, v in pts]
+    hi = [bm.verts.new(put(u, v, at + h)) for u, v in pts]
+    n = len(pts)
+    bm.faces.new(lo)
+    bm.faces.new(hi[::-1])
+    for i in range(n):
+        bm.faces.new((lo[i], hi[i], hi[(i + 1) % n], lo[(i + 1) % n]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if bev:
+        bevel_bm(bm, bev, seg, angle)
+    return from_bm(bm, name, mat, parent, loc)
+
+
+def lathe(name, prof, mat, n=32, loc=(0, 0, 0), axis="Z", parent=None):
+    """Revolve (r, z) points around the axis."""
+    bm = bmesh.new()
+    rings = []
+    for r, z in prof:
+        if r < 1e-5:
+            rings.append([bm.verts.new((0, 0, z))])
+        else:
+            rings.append([bm.verts.new((r * math.cos(2 * math.pi * i / n),
+                                        r * math.sin(2 * math.pi * i / n), z))
+                          for i in range(n)])
+    for a, b in zip(rings, rings[1:]):
+        for i in range(n):
+            j = (i + 1) % n
+            q = [a[i % len(a)], a[j % len(a)], b[j % len(b)], b[i % len(b)]]
+            q = list(dict.fromkeys(q))
+            if len(q) > 2:
+                bm.faces.new(q)
+    bmesh.ops.rotate(bm, matrix=AX[axis], verts=bm.verts)
+    return from_bm(bm, name, mat, parent, loc)
+
+
+def tube(name, pts, r, mat, n=8, parent=None):
+    """Sweep a circle along a polyline smoothed with Catmull-Rom."""
+    P = [Vector(p) for p in pts]
+    path = []
+    for i in range(len(P) - 1):
+        a, b, c, d = P[max(i - 1, 0)], P[i], P[i + 1], P[min(i + 2, len(P) - 1)]
+        for k in range(8):
+            t = k / 8
+            path.append(0.5 * ((2 * b) + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t
+                               + (3 * b - a - 3 * c + d) * t ** 3))
+    path.append(P[-1])
+    bm = bmesh.new()
+    rings, up = [], Vector((0.13, 0.31, 0.94)).normalized()
+    for i, p in enumerate(path):
+        t = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]).normalized()
+        u = t.cross(up).normalized()
+        up = u.cross(t)
+        rings.append([bm.verts.new(p + r * (math.cos(2 * math.pi * k / n) * u
+                                            + math.sin(2 * math.pi * k / n) * up))
+                      for k in range(n)])
+    for a, b in zip(rings, rings[1:]):
+        for k in range(n):
+            bm.faces.new((a[k], a[(k + 1) % n], b[(k + 1) % n], b[k]))
+    bm.faces.new(rings[0])
+    bm.faces.new(rings[-1][::-1])
+    return from_bm(bm, name, mat, parent)
+
+
+def bake_down(o):
+    """Apply modifiers and the object transform's location stays."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+    o.modifiers.clear()
+    old = o.data
+    o.data = me
+    bpy.data.meshes.remove(old)
+    return o
+
+
+def kill(o):
+    me = o.data
+    bpy.data.objects.remove(o)
+    if me and me.users == 0:
+        bpy.data.meshes.remove(me)
+
+
+def merge(objs, name=None):
+    """Join meshes into the first one, keeping its parent and origin."""
+    base = objs[0]
+    if len(objs) == 1:
+        if name:
+            base.name = name
+        return base
+    bpy.context.view_layer.update()
+    inv = base.matrix_world.inverted()
+    bm = bmesh.new()
+    mats = []
+    for o in objs:
+        tmp = o.data.copy()
+        tmp.transform(inv @ o.matrix_world)
+        remap = []
+        for m in o.data.materials:
+            if m not in mats:
+                mats.append(m)
+            remap.append(mats.index(m))
+        n0 = len(bm.faces)
+        bm.from_mesh(tmp)
+        bm.faces.ensure_lookup_table()
+        for f in bm.faces[n0:]:
+            f.material_index = remap[f.material_index] if remap else 0
+        bpy.data.meshes.remove(tmp)
+    bm.to_mesh(base.data)
+    bm.free()
+    base.data.materials.clear()
+    for m in mats:
+        base.data.materials.append(m)
+    for o in objs[1:]:
+        kill(o)
+    if name:
+        base.name = name
+    return base
+
+
+def boolean(o, cutters, op="DIFFERENCE", keep=False):
+    c = merge(cutters) if len(cutters) > 1 else cutters[0]
+    if o.parent and not c.parent:
+        # Cutters are written in the target's own frame.
+        c.parent = o.parent
+        print("CUT in parent frame:", o.name)
+    bpy.context.view_layer.update()
+    mod = o.modifiers.new("b", "BOOLEAN")
+    mod.operation = op
+    mod.solver = "MANIFOLD"
+    mod.object = c
+    bake_down(o)
+    if not keep:
+        kill(c)
+    return o
+
+
+def soften(o, w=0.5, seg=2, angle=35):
+    mod = o.modifiers.new("v", "BEVEL")
+    mod.width = w
+    mod.segments = seg
+    mod.limit_method = "ANGLE"
+    mod.angle_limit = math.radians(angle)
+    mod.use_clamp_overlap = True
+    return bake_down(o)
+
+
+def dup(o, name, parent=None):
+    c = o.copy()
+    c.data = o.data.copy()
+    c.name = name
+    COL.objects.link(c)
+    c.parent = parent if parent else o.parent
+    return c
+
+
+def screw_head(c, r=2.7, axis="Z", mat="fastener", parent=None):
+    """Button head with a hex socket, facing +axis."""
+    o = lathe("screw", [(0, 0.2), (r * 0.42, 0.2), (r * 0.46, 1.5), (r * 0.8, 1.35),
+                        (r, 0.7), (r, 0)], mat, 14, c, axis, parent)
+    return o
+
+
+ROOT = node("printer")
+
+# ---------------------------------------------------------------- enclosure
+
+W = S["x"]
+F, R, B, T = S["front"], S["rear"], S["bottom"], S["top"]
+STRIP = S["stripZ"]
+TILT = S["tilt"]
+
+
+def shell_solid(name, inset, mat):
+    i = inset
+    top_y = F + 4 + (T - STRIP) * math.tan(TILT)
+    pts = [(F + i, B + i), (F + i, STRIP), (F + 4 + i, STRIP + 0.01),
+           (top_y + i, T - i), (R - i, T - i), (R - i, B + i)]
+    pts = round_poly(pts, [10 - i * 0.5, 0, 0, 24 - i, 26 - i, 10 - i * 0.5], 7)
+    o = prism(name, pts, 2 * (W - i), mat, "YZ", -(W - i))
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    side = [e for e in bm.edges if abs(abs(e.verts[0].co.x) - (W - i)) < 1e-3
+            and abs(e.verts[0].co.x - e.verts[1].co.x) < 1e-3]
+    bmesh.ops.bevel(bm, geom=side, offset=20 - i, segments=8, profile=0.5,
+                    affect="EDGES", clamp_overlap=False)
+    bm.to_mesh(o.data)
+    bm.free()
+    return o
+
+
+outer = shell_solid("outer", 0, "shell")
+inner = shell_solid("inner", 3, "liner")
+boolean(outer, [inner])
+
+# Openings: door bay, lid, chamber lamp slot.
+boolean(outer, [
+    box("c", (0, F - 10, (22 + STRIP) / 2), (2 * 174.5, 60, STRIP - 22), "liner", 9, 5),
+])
+boolean(outer, [prism("c", rrect(312, 296, 16, 6, 0, 2), 60, "liner", "XY", T - 40)])
+
+
+def piece(name, lo, hi, explode, keep=True):
+    c = [(a + b) / 2 for a, b in zip(lo, hi)]
+    s = [b - a for a, b in zip(lo, hi)]
+    k = box("k", c, s, "shell", 0)
+    o = dup(outer, name, ROOT)
+    boolean(o, [k], "INTERSECT")
+    soften(o, 0.45, 2, 40)
+    o["explode"] = explode
+    return o
+
+
+G = 0.3
+COVER_Z = 386
+FP = 172
+shell_parts = [
+    piece("cover_top", (-300, -300, COVER_Z + G), (300, 300, 500), (0, 0, 190)),
+    piece("panel_left", (-300, -172 + G, 48 + G), (-FP - G, 300, COVER_Z - G), (-170, 0, 0)),
+    piece("panel_right", (FP + G, -172 + G, 48 + G), (300, 300, COVER_Z - G), (170, 0, 0)),
+    piece("panel_rear", (-FP + G, 0, 48 + G), (FP - G, 300, COVER_Z - G), (0, 215, 0)),
+    piece("panel_front", (-300, -300, 48 + G), (300, -172 - G, COVER_Z - G), (0, -170, 0)),
+    piece("base_skirt", (-300, -300, 0), (300, 300, 48 - G), (0, 0, -60)),
+]
+
+# Lips behind the joints, as on the moulded parts: no light passes a seam.
+lip = shell_solid("lip", 1.5, "black")
+boolean(lip, [shell_solid("li", 3.25, "black")])
+boolean(lip, [box("c", (0, F - 10, (22 + STRIP) / 2), (2 * 174.5, 60, STRIP - 22), "black", 9, 5)])
+boolean(lip, [prism("c", rrect(312, 296, 16, 6, 0, 2), 60, "black", "XY", T - 40)])
+
+
+def add_lip(target, lo, hi):
+    c = [(a + b) / 2 for a, b in zip(lo, hi)]
+    o = dup(lip, "lip", ROOT)
+    boolean(o, [box("k", c, [b - a for a, b in zip(lo, hi)], "black", 0)], "INTERSECT")
+    merge([target, o], target.name)
+
+
+kill(outer)
+COVER, PLEFT, PRIGHT, PREAR, PFRONT, SKIRT = shell_parts
+add_lip(COVER, (-300, -300, COVER_Z - 6), (300, 300, COVER_Z + 6))
+add_lip(SKIRT, (-300, -300, 42), (300, 300, 54))
+add_lip(PFRONT, (-300, -178, 54), (300, -166, COVER_Z - 6))
+add_lip(PREAR, (-178, 0, 54), (-166, 300, COVER_Z - 6))
+add_lip(PREAR, (166, 0, 54), (178, 300, COVER_Z - 6))
+kill(lip)
+
+# Rear panel: louvres, outlet grilles, belt tension slots, cable window.
+cut = []
+for col in range(3):
+    for row in range(13):
+        cut.append(box("c", (-88 + 0 + col * 42 - 42, R, 300 - row * 13), (34, 12, 4.2), "liner", 2, 2))
+for gx, gz, gr in ((118, 82, 19),):
+    for ring in range(5):
+        k = max(1, ring * 7)
+        for i in range(k):
+            a = 2 * math.pi * i / k
+            cut.append(cyl("c", (gx + ring * gr / 4.4 * math.cos(a), R,
+                                 gz + ring * gr / 4.4 * math.sin(a)), 1.3, 12, "liner", "Y", 8))
+for sx in (-122, 122):
+    cut.append(prism("c", rrect(30, 11, 5.4, 5, sx, 358), 14, "liner", "XZ", R - 7))
+for i in range(7):
+    for j in range(4):
+        cut.append(box("c", (40 + i * 5, R, 232 + j * 5), (3.4, 12, 3.4), "liner", 0.8, 1))
+boolean(PREAR, cut)
+rear = [PREAR]
+for sx in (-122, 122):
+    for k in (-6, 6):
+        rear.append(screw_head((sx + k, R - 5, 358), 3.1, "Y", "alu"))
+for sx, sz in ((-164, 372), (164, 372), (-164, 210), (164, 210), (-164, 62), (164, 62), (0, 378)):
+    rear.append(screw_head((sx, R, sz), 2.7, "Y"))
+rear.append(box("lbl", (-108, R + 0.05, 92), (52, 0.3, 34), "label", 0.1, 1))
+merge(rear, "panel_rear")
+
+# Inlet block, Ethernet and switch in the skirt.
+inl = [box("inlet", (32, R - 2, 34), (104, 9, 26), "black", 3, 3, SKIRT),
+       box("i", (62, R + 2.6, 34), (28, 1.2, 20), "rubber", 0.5, 1),
+       box("i", (62, R + 3, 34), (22, 1.4, 14), "chip", 2, 2),
+       box("i", (34, R + 2.8, 34), (13, 2.4, 19), "black", 1, 2),
+       box("i", (12, R + 2.6, 34), (9, 0.8, 22), "tape", 0.2, 1),
+       box("i", (-6, R + 2.6, 32), (17, 1.2, 14), "alu", 0.4, 1),
+       box("i", (-6, R + 2.9, 32), (12.5, 1.2, 10), "chip", 0.4, 1)]
+merge(inl, "inlet")
+for fx in (-150, 150):
+    for fy in (-160, 146):
+        lathe("foot", [(0, 0), (12, 0), (13, 1), (14, 9), (14, 12), (0, 12)], "rubber", 24,
+              (fx, fy, 0), "Z", SKIRT)
+
+# Header parts live in a frame tilted with the panel face.
+HEAD = node("header", PFRONT)
+HEAD.location = (0, F + 4, STRIP)
+HEAD.rotation_euler = (-TILT, 0, 0)
+
+
+def head(z):
+    """Height above the table to distance along the tilted face."""
+    return (z - STRIP) / math.cos(TILT)
+
+
+# The header face is split between cover and front panel by the seam plane;
+# a proud fascia hides that line the way the real moulded front does.
+fas = prism("fascia", round_poly([(-FP + 1, 3), (FP - 1, 3), (FP - 1, 84), (-FP + 1, 84)],
+                                 [1, 1, 15, 15], 8), 3.2, "shell", "XZ", -2.6, 0.9, 3, 40, parent=HEAD)
+sx, sz = D["screen"]["x"], head(401.5)
+boolean(fas, [prism("c", rrect(106.4, 66.4, 3.4, 5, sx, sz), 20, "black", "XZ", -10),
+              cyl("c", (151, 0, head(417)), 11.4, 20, "black", "Y", 48),
+              box("c", (151.5, 0, head(385)), (15.6, 20, 8.6), "black", 1, 2)])
+soften(fas, 0.7, 3, 40)
+box("strip", (0, -1.6, 0.6), (2 * FP - 2, 3.4, 4.6), "strip", 0.6, 2, HEAD)
+prism("bezel", rrect(105.6, 65.6, 3, 5, sx, sz), 2.4, "black", "XZ", -1.4, 0.7, 3, 40, parent=HEAD)
+prism("screen_glass", rrect(100.4, 61.6, 1.6, 4, sx, sz), 0.6, "screenglass", "XZ", -1.62, parent=HEAD)
+lcd = bpy.data.meshes.new("lcd")
+w2, h2 = D["screen"]["w"] / 2, D["screen"]["h"] / 2
+lcd.from_pydata([(sx - w2, -1.72, sz - h2), (sx + w2, -1.72, sz - h2),
+                 (sx + w2, -1.72, sz + h2), (sx - w2, -1.72, sz + h2)], [], [(0, 1, 2, 3)])
+uv = lcd.uv_layers.new(name="UVMap")
+for i, c in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
+    uv.data[i].uv = c
+lcd.materials.append(bpy.data.materials["lcd"])
+lo = bpy.data.objects.new("lcd", lcd)
+COL.objects.link(lo)
+lo.parent = HEAD
+lathe("power_ring", [(11.2, -2), (11.2, 1), (10.4, 1.5), (9.6, 1), (9.4, -2)], "black", 48,
+      (151, -0.6, head(417)), "Y", HEAD).scale = (1, -1, 1)
+pb = lathe("power_button", [(0, 1.0), (6, 1.2), (8.6, 1.6), (9.1, 1.1), (9.2, -2), (0, -2)],
+           "shell", 48, (151, -0.8, head(417)), "Y", HEAD)
+pb.scale = (1, -1, 1)
+merge([box("usb", (151.5, 1.4, head(385)), (15, 3, 8), "black", 0.6, 2, HEAD),
+       box("u", (151.5, 3 + (-3.6), head(385)), (13, 2.4, 5.4), "alu", 0.5, 2, HEAD),
+       box("u", (151.5, -1.9, head(385)), (11.6, 0.4, 4.2), "chip", 0.1, 1, HEAD),
+       box("u", (151.5, -2.1, head(385) + 0.7), (10.6, 0.3, 1.5), "white", 0.1, 1, HEAD)], "usb")
+
+# Door frame behind the door, magnets and hinges.
+fr = prism("door_frame", rrect(343, STRIP - 23, 8, 5, 0, (24 + STRIP) / 2), 5, "shell", "XZ", F + 15)
+boolean(fr, [prism("c", rrect(300, 286, 10, 5, 0, 200), 40, "liner", "XZ", F)])
+soften(fr, 0.8, 3, 40)
+fr.parent = PFRONT
+ledbar = [box("led_house", (0, -176, 354), (236, 13, 9), "liner", 1.2, 2, PFRONT)]
+merge(ledbar)
+box("led_bar", (0, -174.5, 349.1), (220, 7, 1.4), "led", 0.5, 2, PFRONT)
+cam = [cyl("camera", (0, -181, 341), 7.5, 10, "black", "Y", 32, 1, parent=PFRONT),
+       cyl("c", (0, -175.6, 341), 4.2, 1.6, "screenglass", "Y", 24, 0.4)]
+merge(cam)
+
+dx, dy = D["door"]["hingeX"], D["door"]["hingeY"]
+DOOR = node("door", ROOT, (dx, dy, 0), (-60, -150, 0))
+dz0, dz1 = 20, STRIP - 3.5
+dw = 2 * 174
+prism("door_glass", rrect(dw, dz1 - dz0, 9, 6, 174 + 2, (dz0 + dz1) / 2), 4, "glass", "XZ", -5,
+      0.7, 3, 40, parent=DOOR)
+band = prism("door_band", rrect(dw - 3, dz1 - dz0 - 3, 8, 6, 176, (dz0 + dz1) / 2), 0.5, "black",
+             "XZ", -0.95, parent=DOOR)
+boolean(band, [prism("c", rrect(dw - 34, dz1 - dz0 - 58, 6, 5, 176, (dz0 + dz1) / 2 + 16), 6,
+                     "black", "XZ", -4)])
+band.parent = DOOR
+hinges = []
+for hz in (78, 296):
+    hinges += [box("hinge", (8, -1.2, hz), (18, 9.5, 30), "black", 1.6, 3, DOOR),
+               cyl("h", (0.5, -1.4, hz), 4, 36, "black", "Z", 24, 0.8, parent=DOOR),
+               screw_head((11, -6, hz + 8), 2.4, "Y", "fastener", DOOR),
+               screw_head((11, -6, hz - 8), 2.4, "Y", "fastener", DOOR)]
+merge(hinges, "hinges")
+merge([box("door_grip", (343, 1.4, 190), (7, 5, 62), "black", 1.8, 3, DOOR)], "door_grip")
+
+LID = node("lid", ROOT, (0, 152, T - 5), (0, 0, 300))
+prism("lid_glass", rrect(309, 293, 14.5, 6, 0, -150), 4, "lidglass", "XY", 0.6, 0.7, 3, 40, parent=LID)
+seat = prism("lid_seat", rrect(322, 306, 18, 6, 0, 2), 3, "liner", "XY", T - 9)
+boolean(seat, [prism("c", rrect(296, 280, 10, 6, 0, 2), 30, "liner", "XY", T - 20)])
+soften(seat, 0.5, 2, 40)
+seat.parent = COVER
+
+# ---------------------------------------------------------------- frame
+
+FRAME = node("frame", ROOT)
+
+
+def ring_part(name, z0, z1, boxes):
+    o = prism(name, rrect(363, 363, 20, 8), z1 - z0, "frame", "XY", z0)
+    boolean(o, [prism("c", rrect(360, 360, 18.5, 8), z1 - z0 + 20, "frame", "XY", z0 - 10)])
+    if boxes:
+        boolean(o, [box("k", c, s, "frame", 0) for c, s in boxes], "INTERSECT")
+    return o
+
+
+posts = ring_part("posts", 46, 418, [((x, y, 232), (91, 91, 400))
+                                     for x in (-181.5, 181.5) for y in (-181.5, 181.5)])
+soften(posts, 0.35, 2, 40)
+top = ring_part("top_ring", 385, 420, None)
+plate = prism("tp", rrect(362, 362, 19.5, 8), 1.4, "frame", "XY", 418.5)
+boolean(plate, [prism("c", rrect(304, 262, 8, 5, 0, -12), 20, "frame", "XY", 410)])
+top = merge([top, plate], "top_ring")
+soften(top, 0.3, 1, 40)
+rails = []
+for x in (-178.5, 178.5):
+    rails += [box("rail", (x, -4, 305), (2.4, 290, 25), "frame", 0.5, 2),
+              box("r", (x * 0.958, -4, 317), (15, 290, 1.6), "frame", 0.4, 2)]
+for x in (-180, 180):
+    for y in (-152, 148):
+        for z in (75, 190, 285, 392, 412):
+            rails.append(screw_head((x * 1.008, y, z), 2.7, "X"))
+            if x < 0:
+                rails[-1].scale = (-1, 1, 1)
+fm = merge([posts, top] + rails, "frame_mesh")
+fm.parent = FRAME
+
+base = prism("tray", rrect(364, 366, 21, 8), 38, "frame", "XY", 12)
+boolean(base, [prism("c", rrect(356, 358, 17, 8), 30, "frame", "XY", 14.5 - 5 + 0)])
+ribs = [base]
+for k in range(-3, 4):
+    ribs += [box("rib", (k * 48, 0, 34), (2, 352, 18), "frame", 0), box("rib", (0, k * 48, 34), (352, 2, 18), "frame", 0)]
+base = merge(ribs, "tray")
+base.parent = FRAME
+soften(base, 0.4, 1, 50)
+
+# Chamber liner: side walls, rear wall with channel, filter covers.
+LINER = node("liner_group", ROOT)
+lin = [box("liner", (-175, -4, 170), (2, 290, 240), "liner", 0.4),
+       box("l", (175, -4, 170), (2, 290, 240), "liner", 0.4),
+       box("l", (-107, 128, 170), (138, 2, 240), "liner", 0.4),
+       box("l", (107, 128, 170), (138, 2, 240), "liner", 0.4),
+       box("l", (0, 133, 170), (80, 2, 240), "liner", 0.4),
+       box("l", (-38.5, 130.5, 170), (2.4, 7, 240), "liner", 0.5),
+       box("l", (38.5, 130.5, 170), (2.4, 7, 240), "liner", 0.5),
+       box("l", (0, 154, 291), (352, 54, 2), "liner", 0.5),
+       box("l", (0, 181, 340), (352, 2, 96), "liner", 0.5)]
+lin += [box("l", (0, 113, 372), (64, 26, 6), "black", 1.5, 2),
+        box("l", (0, 118, 290), (70, 18, 8), "black", 1.5, 2)]
+for sx_ in (-1, 1):
+    lin += [prism("l", round_poly([(sx_ * 178, -152), (sx_ * 142, -152), (sx_ * 142, -98), (sx_ * 178, -98)],
+                                  [0, 6, 6, 0]), 10, "black", "XY", 292, 1, 2)]
+for wx in (-130, -72):
+    for wz in (120, 230):
+        lin.append(lathe("l", [(0, -1), (3.6, -1), (4.6, 0.2), (5, 0.2), (5, -1)], "black", 16,
+                         (wx, 127, wz), "Y"))
+        lin[-1].scale = (1, -1, 1)
+for k in range(5):
+    lin.append(box("l", (56, 126.4, 214 + k * 5), (26, 2.4, 2.4), "liner", 0.7, 2))
+merge(lin, "liner")
+bpy.data.objects["liner"].parent = LINER
+
+for i, fz in enumerate((108, 232)):
+    fg = node(f"filter_{i}", LINER, (96, 126.5, fz), (0, -70, 0))
+    g = box("filter_cover", (0, -2, 0), (52, 4, 100), "liner", 1.2, 3, None)
+    holes = [cyl("c", (-18 + 6 * a, -2, -39 + 6 * b), 2.1, 12, "liner", "Y", 10)
+             for a in range(7) for b in range(14)]
+    boolean(g, holes)
+    g.parent = fg
+    box("filter_paper", (0, 1.4, 0), (46, 1, 92), "filter", 0.1, 1, fg)
+    merge([box("latch", (-30, -1.6, 4), (12, 3.6, 16), "liner", 1, 2, fg),
+           box("l", (-31, -3.4, 4), (7, 1.4, 10), "black", 0.5, 2, fg)], "latch")
+
+# Chamber blower on the left wall.
+CF = node("chamber_fan", ROOT, (-172, -4, 205), (70, 0, 0))
+hs = prism("blower", round_poly([(-52, -56), (50, -56), (56, 44), (8, 58), (-34, 96), (-52, 96)],
+                                [6, 6, 12, 10, 8, 6], 6), 24, "liner", "YZ", 0, 2.4, 3, 40)
+boolean(hs, [cyl("c", (24, 2, -4), 29, 20, "liner", "X", 48)])
+hs.parent = CF
+lathe("blower_ring", [(29, 0), (33, 0), (33.4, 1.4), (31, 2.2), (29, 1.2)], "liner", 48,
+      (23.4, 2, -4), "X", CF)
+CR = node("chamber_rotor", CF, (17, 2, -4))
+
+
+def rotor(parent, r, hub, h, blades, axis, mat="black", squirrel=True):
+    parts = [lathe("rotor", [(0, h * 0.5), (hub * 0.8, h * 0.5), (hub, h * 0.36), (hub, -h * 0.5), (0, -h * 0.5)],
+                   mat, 32)]
+    for i in range(blades):
+        a = 2 * math.pi * i / blades
+        if squirrel:
+            b = box("b", (0, 0, 0), (r * 0.2, 0.7, h * 0.86), mat, 0)
+            b.matrix_world = Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((r * 0.88, 0, 0)) \
+                @ Matrix.Rotation(0.75, 4, "Z")
+        else:
+            b = box("b", (0, 0, 0), ((r - hub) * 1.04, h * 0.9, 0.8), mat, 0)
+            b.matrix_world = Matrix.Rotation(a, 4, "Z") @ Matrix.Translation(((r + hub) / 2, 0, 0)) \
+                @ Matrix.Rotation(0.65, 4, "X")
+        parts.append(b)
+    o = merge(parts, "rotor")
+    o.data.transform(AX[axis].to_4x4())
+    o.parent = parent
+    return o
+
+
+rotor(CR, 28, 16, 12, 34, "X")
+merge([box("clip", (12, -56, dz), (18, 9, 14), "black", 1.4, 2, CF) for dz in (-34, 26)], "clip")
+
+for i, (gx, gz) in enumerate(((96, 108), (96, 232))):
+    E = node(("external_fan", "internal_fan")[i], ROOT, (gx, 150, gz), (0, 60, 0))
+    fb = prism("fan_body", rrect(50, 50, 4, 4), 15, "black", "XZ", -7, 0.8, 2, 40)
+    boolean(fb, [cyl("c", (0, 0, 0), 23.4, 40, "black", "Y", 40)])
+    fb.parent = E
+    merge([fb, box("s", (0, 7, 0), (48, 1.6, 4), "black", 0.4, 1, E),
+           box("s", (0, 7, 0), (4, 1.6, 48), "black", 0.4, 1, E)])
+    fr_ = node(("external_rotor", "internal_rotor")[i], E)
+    rotor(fr_, 22.6, 10.5, 11, 7, "Y", squirrel=False)
+
+# ---------------------------------------------------------------- Z drive
+
+ZG = node("zdrive", ROOT)
+zr = []
+for x, y in D["zRods"]:
+    zr.append(cyl("zrods", (x, y, 210), 4, 322, "rod", "Z", 24, 0.5))
+    zr.append(lathe("c", [(4.2, 0), (8, 0), (8, 3), (7, 4), (4.2, 4)], "black", 20, (x, y, 49.8)))
+merge(zr, "zrods")
+bpy.data.objects["zrods"].parent = ZG
+
+
+def lead_screw(name, x, y):
+    n, z0, z1, dz = 12, 16, 366, 0.5
+    bm = bmesh.new()
+    rows = int((z1 - z0) / dz)
+    prev = None
+    for k in range(rows + 1):
+        z = z0 + k * dz
+        ring = []
+        for i in range(n):
+            t = (z / 2 - 4 * i / n) % 1
+            tri = abs(t - 0.5) * 2
+            ring.append(bm.verts.new(((3.35 + 0.65 * min(1, tri * 1.7)) * math.cos(2 * math.pi * i / n),
+                                      (3.35 + 0.65 * min(1, tri * 1.7)) * math.sin(2 * math.pi * i / n),
+                                      z)))
+        if prev:
+            for i in range(n):
+                bm.faces.new((prev[i], prev[(i + 1) % n], ring[(i + 1) % n], ring[i]))
+        else:
+            bm.faces.new(ring[::-1])
+        prev = ring
+    bm.faces.new(prev)
+    g = node(name, ZG, (x, y, 0))
+    o = from_bm(bm, name + "_mesh", "screw", g)
+    p = lathe("zpulley", [(4, 0), (11, 0), (11, 1.4), (9.4, 1.4), (9.4, 8.6), (11, 8.6), (11, 10),
+                          (6, 10), (6, 15), (4, 15)], "alu", 30, (0, 0, 13), "Z", g)
+    return g, o, p
+
+
+for i, (x, y) in enumerate(D["zScrews"]):
+    lead_screw(f"zscrew_{i}", x, y)
+    lathe("zbearing", [(4.6, 0), (11, 0), (11, 2.2), (10, 2.8), (6, 2.8), (4.6, 2.2)], "alu", 28,
+          (x, y, 49.6), "Z", ZG)
+
+
+def nema17(name, parent, loc, length=40, up=True):
+    g = node(name, parent, loc)
+    s = 1 if up else -1
+    oct_ = [(15.5 + 5.6, -15.5), (21.1, 15.5), (15.5, 21.1), (-15.5, 21.1), (-21.1, 15.5),
+            (-21.1, -15.5), (-15.5, -21.1), (15.5, -21.1)]
+    parts = [prism("m", oct_, length * 0.52, "motor", "XY", -length * 0.76, 0.5, 2, 30, parent=g),
+             prism("m", oct_, length * 0.24, "alu", "XY", -length * 0.24, 0.9, 2, 30, parent=g),
+             prism("m", oct_, length * 0.24, "alu", "XY", -length, 0.9, 2, 30, parent=g),
+             lathe("m", [(0, 0), (11, 0), (11, 1.6), (10.2, 2), (0, 2)], "alu", 32, (0, 0, 0), "Z", g)]
+    for a in (-15.5, 15.5):
+        for b in (-15.5, 15.5):
+            parts.append(screw_head((a, b, 0), 2.6, "Z", "fastener", g))
+    parts.append(box("m", (0, -22.6, -length * 0.8), (15, 7, 9), "white", 0.8, 1, g))
+    o = merge(parts, name + "_body")
+    if s < 0:
+        o.rotation_euler = (math.pi, 0, 0)
+    return g
+
+
+def pulley(parent, name, z, r, w=7.4, mat="brass", teeth=20, bore=2.5):
+    """GT2 pulley; its tooth count matches the 40 mm rotation distance."""
+    n = teeth * 4
+    pts = []
+    for i in range(n):
+        q = r - 0.25 if i % 4 in (0, 1) else r - 1.0
+        a = 2 * math.pi * i / n
+        pts.append((q * math.cos(a), q * math.sin(a)))
+    parts = [prism(name, pts, w, mat, "XY", z - w / 2, parent=parent)]
+    for zz in (z - w / 2 - 0.9, z + w / 2 + 0.9):
+        parts.append(cyl("f", (0, 0, zz), r + 1.3, 1.6, mat, "Z", 32, 0.3, parent=parent))
+    parts.append(cyl("h", (0, 0, z - w / 2 - 4.6), r + 0.4, 6, mat, "Z", 32, 0.4, parent=parent))
+    parts.append(cyl("s", (0, 0, z - w / 2 - 6), bore, 24 + w, "rod", "Z", 16, 0.4, parent=parent))
+    parts.append(cyl("g", (r + 0.3, 0, z - w / 2 - 4.6), 1.3, 1.4, "chip", "X", 12, parent=parent))
+    return merge(parts, name)
+
+
+zm = nema17("motor_z", ZG, (*D["zMotor"], 51), 40, True)
+bpy.data.objects["motor_z_body"].rotation_euler = (math.pi, 0, 0)
+bpy.data.objects["motor_z_body"].location = (0, 0, 0)
+ZP = node("zmotor_pulley", ZG, (*D["zMotor"], 0))
+pulley(ZP, "zmp", 22, 9.55, teeth=30)
+merge([box("tensioner", (10, 62, 24), (24, 26, 14), "alu", 1.2, 2, ZG),
+       cyl("t", (10, 52, 24), 8, 9, "alu", "Z", 28, 0.6, parent=ZG)], "tensioner")
+
+# ---------------------------------------------------------------- gantry
+
+b = D["belt"]
+FIX = node("gantry_fixed", ROOT)
+yr = [cyl("yrods", (sx_ * D["yRod"]["x"], 0, D["yRod"]["z"]), 4, 336, "rod", "Y", 24, 0.5, parent=FIX)
+      for sx_ in (-1, 1)]
+merge(yr, "yrods")
+mount = []
+rI = b["r"]
+MX = b["inner"] + rI
+for sx_ in (-1, 1):
+    # Front corner blocks with the smooth return idler.
+    mount += [box("mount", (sx_ * 160, -167, 375), (34, 16, 19), "black", 1.4, 2, FIX),
+              box("m", (sx_ * MX, -157, 370), (30, 26, 3), "black", 0.8, 2, FIX),
+              box("m", (sx_ * MX, -157, 335), (30, 26, 3), "black", 0.8, 2, FIX),
+              cyl("m", (sx_ * MX, b["front"], 352), 2, 38, "alu", "Z", 12, parent=FIX),
+              box("m", (sx_ * MX, -168.6, 352), (30, 3, 36), "black", 0.8, 2, FIX)]
+    # Rear motor plates.
+    mount += [box("m", (sx_ * 156, 152, 331.6), (44, 48, 3), "black", 0.9, 2, FIX),
+              box("m", (sx_ * 156, 170, 375), (34, 14, 19), "black", 1.4, 2, FIX),
+              box("m", (sx_ * 175.4, 152, 352), (3, 48, 40), "black", 0.8, 2, FIX),
+              cyl("m", (sx_ * (b["inner"] - rI), b["rear"] - rI, 352), 2, 40, "alu", "Z", 12, parent=FIX),
+              box("m", (sx_ * 146, 150, 371), (26, 24, 3), "black", 0.8, 2, FIX)]
+merge(mount, "gantry_mounts")
+
+MA = nema17("motor_a", FIX, (-MX, b["rear"] - rI, 330), 40)
+MB = nema17("motor_b", FIX, (MX, b["rear"] - rI, 330), 40)
+PA = node("pulley_a", FIX, (-MX, b["rear"] - rI, 0))
+pulley(PA, "pa", b["zA"], rI)
+PB = node("pulley_b", FIX, (MX, b["rear"] - rI, 0))
+pulley(PB, "pb", b["zB"], rI)
+
+
+def idler(name, parent, x, y, z, smooth):
+    g = node(name, parent, (x, y, z))
+    rr = rI - (0.2 if smooth else 0.6)
+    parts = [lathe("i", [(2, 4.4), (rr + 1.4, 4.4), (rr + 1.6, 3.9), (rr, 3.4), (rr, -3.4),
+                         (rr + 1.6, -3.9), (rr + 1.4, -4.4), (2, -4.4)], "alu", 32, (0, 0, 0), "Z", g)]
+    for i in range(3):
+        a = 2 * math.pi * i / 3
+        parts.append(cyl("i", (4 * math.cos(a), 4 * math.sin(a), 4.4), 0.8, 0.5, "chip", "Z", 10, parent=g))
+    merge(parts, name + "_mesh")
+    return g
+
+
+idler("idler_fa", FIX, -MX, b["front"], b["zA"], True)
+idler("idler_fb", FIX, MX, b["front"], b["zB"], True)
+idler("idler_ra", FIX, b["inner"] - rI, b["rear"] - rI, b["zA"], False)
+idler("idler_rb", FIX, -(b["inner"] - rI), b["rear"] - rI, b["zB"], False)
+
+# Moving in Y. Origin at the X rods' axis plane.
+GX = node("gantry", ROOT, (0, KY + D["xRod"]["dy"], 0), (0, 0, 0))
+merge([cyl("xrods", (0, 0, z), 4, 306, "rod", "X", 24, 0.5, parent=GX)
+       for z in (D["xRod"]["zTop"], D["xRod"]["zBottom"])], "xrods")
+for sx_, nm in ((-1, "l"), (1, "r")):
+    blk = box("xend_" + nm, (sx_ * 156, 0, 353), (34, 36, 66), "black", 2.2, 3)
+    boolean(blk, [box("c", (sx_ * 148, 0, 352.5), (30, 60, 31), "black", 1.2, 2),
+                  box("c", (sx_ * 166, 0, 340), (12, 24, 24), "black", 1.2, 2)])
+    soften(blk, 0.5, 2, 40)
+    blk.parent = GX
+    ps = [blk, cyl("x", (sx_ * D["yRod"]["x"], 0, D["yRod"]["z"]), 7.6, 40, "alu", "Y", 28, 0.8, parent=GX)]
+    for q in (-12, 12):
+        for z in (330, 376):
+            ps.append(screw_head((sx_ * 173, q, z), 2.6, "X", "fastener", GX))
+            if sx_ < 0:
+                ps[-1].scale = (-1, 1, 1)
+    merge(ps, "xend_" + nm)
+# Belt A enters the left X end from the front and leaves the right one to the
+# rear; belt B is its mirror image.
+idler("idler_xla", GX, -(b["inner"] - rI), -rI, b["zA"], False)
+idler("idler_xra", GX, b["inner"] - rI, rI, b["zA"], False)
+idler("idler_xlb", GX, -(b["inner"] - rI), rI, b["zB"], False)
+idler("idler_xrb", GX, b["inner"] - rI, -rI, b["zB"], False)
+
+# ---------------------------------------------------------------- toolhead
+# Origin at the nozzle tip.
+
+TH = node("toolhead", ROOT, (0, KY, NZ))
+
+FS = node("th_front", TH, (0, 0, 0), (0, -95, 0))
+prof = [(-31, 24), (-31, 112), (31, 112), (31, 24), (27, 4), (17, 3), (14.4, 10),
+        (14.4, 26), (9, 33), (-9, 33), (-14.4, 26), (-14.4, 10), (-17, 3), (-27, 4)]
+rad = [10, 11, 11, 10, 6, 2.5, 3, 6, 5, 5, 6, 3, 2.5, 6]
+fs = prism("front_shell", round_poly(prof, rad, 5), 40, "toolgrey", "XZ", -30, 0)
+bm = bmesh.new()
+bm.from_mesh(fs.data)
+fe = [e for e in bm.edges if all(abs(v.co.y + 30) < 1e-3 for v in e.verts)]
+bmesh.ops.bevel(bm, geom=fe, offset=5, segments=5, profile=0.5, affect="EDGES", clamp_overlap=True)
+bm.to_mesh(fs.data)
+bm.free()
+cav = prism("c", round_poly([(-28, 36), (-28, 109), (28, 109), (28, 36)], 8), 40, "black", "XZ", -26.5)
+boolean(fs, [cav])
+FZ, FR = 79, 25.5
+slots = [cyl("c", (0, -30, FZ), 14.6, 14, "black", "Y", 48)]
+for i in range(46):
+    a0 = 2 * math.pi * i / 46
+    pts = []
+    for side in (1, -1):
+        rng = range(6) if side > 0 else range(5, -1, -1)
+        for k in rng:
+            q = 16.2 + (FR - 16.2) * k / 5
+            a = a0 + 0.5 * (k / 5) ** 1.1 + side * 0.62 / q
+            pts.append((q * math.cos(a), FZ + q * math.sin(a)))
+    slots.append(prism("c", pts, 14, "black", "XZ", -37))
+boolean(fs, slots)
+# The parting line between the upper cowl and the duct.
+seam = []
+for k in range(14):
+    x0, x1 = -33 + k * 66 / 14, -33 + (k + 1) * 66 / 14
+    f = lambda x: 45 - 5.5 * (1 - (x / 31) ** 2)
+    pts = [(x0 - 0.02, f(x0) - 0.35), (x1 + 0.02, f(x1) - 0.35), (x1 + 0.02, f(x1) + 0.35), (x0 - 0.02, f(x0) + 0.35)]
+    seam.append(prism("c", pts, 1.3, "black", "XZ", -31))
+for s_ in seam:
+    boolean(fs, [s_])
+soften(fs, 0.3, 2, 45)
+fs.parent = FS
+lathe("fan_ring", [(14.4, 0), (15.6, 0), (15.8, 1), (15, 1.5), (14.4, 1.2)], "toolgrey2", 48,
+      (0, -29.6, FZ), "Y", FS).scale = (1, -1, 1)
+lb = prism("warn_label", rrect(33, 9.6, 1.6, 4, 0, 53.4), 0.4, "label", "XZ", -30.35, parent=FS)
+tri = []
+for k in (-1, 0, 1):
+    cx = k * 9.6
+    tri.append(prism("warn", round_poly([(cx - 4, 50), (cx + 4, 50), (cx, 57)], 0.7, 3), 0.25, "chip",
+                     "XZ", -30.55, parent=FS))
+    tri.append(prism("w", round_poly([(cx - 3, 50.5), (cx + 3, 50.5), (cx, 55.8)], 0.5, 3), 0.25, "yellow",
+                     "XZ", -30.7, parent=FS))
+    tri.append(box("w", (cx, -30.7, 52.6), (0.8, 0.25, 2.4), "chip", 0, parent=FS))
+merge(tri, "warn")
+# Duct outlets either side of the nozzle.
+for sx_ in (-1, 1):
+    prism("duct", round_poly([(-14, 5), (6, 5), (9, 22), (-16, 22)], 3), 4, "toolgrey2", "YZ",
+          sx_ * 17 - 2, 0.8, 2, 40, parent=FS)
+
+PFR = node("part_fan", TH, (0, -14, FZ), (0, -62, 0))
+vol = lathe("part_fan_case", [(27, -9), (27.4, -8.4), (27.4, 8.4), (27, 9), (24.6, 9), (24.6, -7.6), (0, -7.6), (0, -9)],
+            "black", 48, (0, 0, 0), "Y", PFR)
+PFROT = node("part_fan_rotor", PFR, (0, -1.5, 0))
+r_ = rotor(PFROT, 24, 13.6, 13, 38, "Y")
+r_.scale = (1, -1, 1)
+
+BS = node("th_back", TH, (0, 0, 0), (0, 0, 78))
+bs = prism("back_shell", round_poly([(-31, 28), (-31, 112), (31, 112), (31, 28)], [3, 11, 11, 3], 6), 46,
+           "toolgrey", "XZ", 10.4)
+bm = bmesh.new()
+bm.from_mesh(bs.data)
+be = [e for e in bm.edges if all(abs(v.co.y - 56.4) < 1e-3 for v in e.verts)]
+bmesh.ops.bevel(bm, geom=be, offset=3, segments=4, profile=0.5, affect="EDGES", clamp_overlap=True)
+bm.to_mesh(bs.data)
+bm.free()
+cuts = [prism("c", round_poly([(-28.6, 20), (-28.6, 109.4), (28.6, 109.4), (28.6, 20)], [0, 9, 9, 0], 5), 60,
+              "black", "XZ", 5),
+        prism("c", round_poly([(-11, 0), (11, 0), (11, 30), (-11, 30)], [10, 10, 2, 2], 6, ), 20, "black", "XY", 100),
+        box("c", (0, 60, 60), (64, 26, 76), "black", 0)]
+for z in (D["xRod"]["zTop"] - NZ, D["xRod"]["zBottom"] - NZ):
+    cuts.append(cyl("c", (0, D["xRod"]["dy"], z), 5, 90, "black", "X", 24))
+boolean(bs, [cuts[1]])
+boolean(bs, [cuts[0]])
+boolean(bs, [cuts[2]])
+boolean(bs, [merge(cuts[3:])])
+vents = [box("c", (30, 23, 62 + k * 7), (8, 12, 2.6), "black", 1.2, 2) for k in range(5)]
+vents += [box("c", (-30, 23, 62 + k * 7), (8, 12, 2.6), "black", 1.2, 2) for k in range(5)]
+boolean(bs, [merge(vents)])
+soften(bs, 0.3, 2, 45)
+bs.parent = BS
+for sx_ in (-1, 1):
+    merge([prism("clip", rrect(8, 9, 3, 4, sx_ * 33, 34.5), 13, "clip", "XZ", -1, 1.1, 3, 40, parent=TH),
+           cyl("k", (sx_ * 33, 5.5, 34.5), 2.2, 16, "alu", "Y", 16, 0.4, parent=TH)], "clip")
+
+boss = [prism("cable_boss", rrect(24, 22, 8, 6, -14, 44), 8, "black", "XY", 111.4, 1.6, 3, 40, parent=BS),
+        screw_head((-6, 44, 119.4), 3, "Z", "alu", BS),
+        lathe("k", [(3, 0), (5.4, 0), (5.4, 7), (4.6, 8), (3, 8)], "black", 24, (0, 8, 104), "Z", BS)]
+merge(boss, "cable_boss")
+
+CA = node("th_carriage", TH, (0, D["xRod"]["dy"], 0), (0, 62, 0))
+cz = (D["xRod"]["zTop"] + D["xRod"]["zBottom"]) / 2 - NZ
+cr = box("carriage", (0, 2, cz), (56, 22, 74), "toolgrey", 2, 3)
+boolean(cr, [cyl("c", (0, 0, cz), 18.6, 60, "black", "Y", 48),
+             cyl("c", (0, 0, D["xRod"]["zTop"] - NZ), 7.6, 80, "black", "X", 28),
+             cyl("c", (0, 0, D["xRod"]["zBottom"] - NZ), 7.6, 80, "black", "X", 28)])
+soften(cr, 0.6, 2, 40)
+cr.parent = CA
+ps = [cr]
+for z in (D["xRod"]["zTop"] - NZ, D["xRod"]["zBottom"] - NZ):
+    ps.append(cyl("c", (0, 0, z), 7.4, 48, "alu", "X", 28, 0.8, parent=CA))
+for zz, s_ in ((cz + 26, 1), (cz - 26, -1)):
+    ps.append(prism("c", round_poly([(-22, zz - 8), (22, zz - 8), (17, zz + 8), (-17, zz + 8)][::1], 2), 1.6, "frame",
+                    "XZ", 13, 0.4, parent=CA))
+    for q in (-17, 17):
+        ps.append(screw_head((q, 14.6, zz - 3), 2.5, "Y", "fastener", CA))
+merge(ps, "carriage")
+
+EM = node("e_motor", TH, (0, 57, cz), (0, 118, 0))
+merge([lathe("e_motor_body", [(0, -9), (17.6, -9), (18, -8.4), (18, 8.4), (17.4, 9), (0, 9)], "motor", 48, (0, 0, 0), "Y", EM),
+       cyl("e", (0, 9.4, 0), 5, 1, "alu", "Y", 24, 0.2, parent=EM),
+       box("e", (0, 9.2, -11), (16, 0.3, 5), "label", 0, parent=EM)], "e_motor_body")
+ER = node("e_shaft", EM)
+merge([cyl("e_shaft_mesh", (0, 0, 0), 2.5, 24, "rod", "Y", 16, 0.4, parent=ER),
+       box("s", (1.5, 9.9, 0), (2.4, 0.6, 0.8), "red", 0, parent=ER)], "e_shaft_mesh")
+
+EX = node("extruder", TH, (0, 8, 78), (52, -10, 26))
+eh = box("extruder_body", (0, 6, 2), (38, 24, 26), "toolgrey2", 2.4, 3)
+boolean(eh, [box("c", (0, -4, 1), (28, 12, 17), "black", 1.5, 2), cyl("c", (0, 0, 0), 2, 60, "black", "Z", 16)])
+soften(eh, 0.5, 2, 40)
+eh.parent = EX
+merge([eh, cyl("e", (0, 0, 18), 4.4, 10, "toolgrey2", "Z", 28, 0.6, parent=EX),
+       cyl("e", (0, 0, -16), 7.4, 14, "toolgrey2", "Z", 28, 0.6, parent=EX),
+       screw_head((14, -6.2, 10), 2.4, "Y", "fastener", EX)], "extruder_body")
+
+
+def spur(name, parent, r, h, teeth, mat, loc):
+    pts = []
+    for i in range(teeth * 4):
+        q = r + (0.55 if i % 4 in (0, 1) else -0.55)
+        a = 2 * math.pi * i / (teeth * 4)
+        pts.append((q * math.cos(a), q * math.sin(a)))
+    g = node(name, parent, loc)
+    merge([prism(name + "_m", pts, h, mat, "XZ", -h / 2, 0.15, 1, 40, parent=g),
+           cyl("a", (0, 0, 0), r * 0.42, h + 3, "rod", "Y", 16, 0.3, parent=g)], name + "_m")
+    return g
+
+
+spur("e_gear_drive", EX, 5.6, 7, 17, "screw", (-6.6, -4, 1))
+spur("e_gear_idle", EX, 5.6, 7, 17, "screw", (6.6, -4, 1))
+
+HE = node("hotend", TH, (0, 0, 0), (0, 0, -64))
+fins = [(0, 34), (3.2, 34)]
+for k in range(13):
+    z = 36 + k * 2.5
+    fins += [(3.4, z), (7.6, z), (7.6, z + 0.9), (3.4, z + 0.9)]
+fins += [(3.4, 70), (6.6, 70), (6.6, 74), (0, 74)]
+lathe("heatsink", fins, "copper", 36, (0, 0, 0), "Z", HE)
+cyl("heatbreak", (0, 0, 33), 2.4, 5, "alu", "Z", 20, parent=HE)
+sk = prism("sock", round_poly([(-10.6, 31), (10.6, 31), (10.8, 18), (8.4, 9), (4.8, 6.4), (-4.8, 6.4), (-8.4, 9), (-10.8, 18)],
+                              [1.5, 1.5, 2, 3, 2, 2, 3, 2], 4), 19, "sock", "XZ", -9.5, 2.6, 4, 40, parent=HE)
+merge([sk, box("s", (0, -9.7, 15.4), (13, 1.4, 2.4), "sock", 0.6, 2, HE),
+       box("s", (0, -9.4, 11.6), (11, 1.4, 1.8), "sock", 0.6, 2, HE)], "sock")
+hex_ = [(3.6 * math.cos(math.pi * i / 3), 3.6 * math.sin(math.pi * i / 3)) for i in range(6)]
+merge([lathe("nozzle", [(0, 0), (0.42, 0), (0.5, 0.05), (2.6, 2.5), (3.0, 2.7), (3.0, 3.4), (0, 3.4)], "nozzle", 36, (0, 0, 0), "Z", HE),
+       prism("n", hex_, 3.4, "nozzle", "XY", 3.2, 0.35, 2, 20, parent=HE)], "nozzle")
+
+HF = node("hb_fan", TH, (-23.5, 14, 52), (-58, 0, -8))
+hf = prism("hb_case", rrect(26, 26, 2.4, 4), 8, "black", "YZ", -4, 0.6, 2, 40)
+boolean(hf, [cyl("c", (0, 0, 0), 12.2, 30, "black", "X", 36)])
+hf.parent = HF
+HR = node("hb_rotor", HF)
+rotor(HR, 11.6, 5.6, 6, 7, "X", squirrel=False)
+
+EB = node("eboard", TH, (0, 30, 101), (0, 0, 122))
+pb = prism("eboard_pcb", round_poly([(-26, -24), (-9, -24), (-9, -6), (9, -6), (9, -24), (26, -24), (26, 22), (-26, 22)],
+                                    [1.5, 1, 3, 3, 1, 1.5, 2, 2], 4), 1.6, "pcbgreen", "XY", -0.8, parent=EB)
+
+
+def comp(parent, name, x, y, w, h, z, mat, bev=0.12, z0=0.8):
+    return box(name, (x, y, z0 + z / 2), (w, h, z), mat, bev, 1, parent)
+
+
+def ic(parent, name, x, y, w, h, z=1.1, legs=0, z0=0.8):
+    g = node(name, parent, (x, y, z0))
+    parts = [box(name + "_m", (0, 0, z / 2 + 0.08), (w, h, z), "chip", 0.16, 1, g)]
+    if legs:
+        for k in range(legs):
+            t = (k - (legs - 1) / 2) * (w - 1.8) / max(1, legs - 1)
+            for s_ in (-1, 1):
+                parts.append(box("l", (t, s_ * (h / 2 + 0.45), 0.12), (0.2, 1.1, 0.16), "alu", 0, 1, g))
+                t2 = (k - (legs - 1) / 2) * (h - 1.8) / max(1, legs - 1)
+                parts.append(box("l", (s_ * (w / 2 + 0.45), t2, 0.12), (1.1, 0.2, 0.16), "alu", 0, 1, g))
+    merge(parts, name + "_m")
+    # Marking face, textured by the page.
+    me = bpy.data.meshes.new(name + "_top")
+    q = z + 0.1
+    me.from_pydata([(-w / 2 + .3, -h / 2 + .3, q), (w / 2 - .3, -h / 2 + .3, q), (w / 2 - .3, h / 2 - .3, q), (-w / 2 + .3, h / 2 - .3, q)],
+                   [], [(0, 1, 2, 3)])
+    u = me.uv_layers.new(name="UVMap")
+    for i, c in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
+        u.data[i].uv = c
+    me.materials.append(bpy.data.materials["chiptop"])
+    t = bpy.data.objects.new(name + "_top", me)
+    COL.objects.link(t)
+    t.parent = g
+    return g
+
+
+ic(EB, "mcu_tool", 14, 6, 10, 10, 1.1, 12)
+ic(EB, "tmc_e", -15, 4, 5, 5, 0.9)
+ic(EB, "adxl345", 0, 14, 5, 3, 0.9)
+eb = [comp(EB, "eb_parts", -15, 4, 8.6, 8.6, 5, "sink", 0.2, 1.8)]
+eb += [comp(EB, "c", -2, -1.5, 22, 6, 6.5, "white", 0.5)]
+for (x, y, w, h, z, m) in [(20, -16, 7, 8, 6, "white"), (-19, -16, 9, 7, 6, "white"), (-20, 15, 6, 6, 4, "chip"),
+                           (22, 16, 4, 3, 1, "chip"), (-6, 17, 3, 2, 1, "chip"), (6, 6, 2, 3, 1, "chip"),
+                           (3, 9, 2, 1.2, .8, "white"), (-6, 8, 2, 1.2, .8, "chip"), (22, 0, 1.2, 2, .8, "chip"),
+                           (-24, -4, 1.2, 2, .8, "white"), (10, 17, 2, 1.2, .8, "chip"), (15, 17, 2, 1.2, .8, "white")]:
+    eb.append(comp(EB, "c", x, y, w, h, z, m))
+for k in range(8):
+    eb.append(box("c", (-11 + k * 2.54, -1.5, 7.6), (0.8, 3, 0.8), "alu", 0, 1, EB))
+merge(eb, "eb_parts")
+
+# ---------------------------------------------------------------- bed
+# Origin at the plate surface centre.
+
+BED = node("bed", ROOT, (0, KY, NZ))
+H = D["bed"]["half"]
+pl = node("build_plate", BED, (0, 0, 0), (0, 0, 60))
+pts = round_poly([(-H, -H), (-42, -H), (-38, -H - 13), (38, -H - 13), (42, -H), (H, -H), (H, H), (-H, H)],
+                 [4, 3, 4, 4, 3, 4, 4, 4], 4)
+prism("plate", pts, 0.8, "pei", "XY", -0.8, 0.15, 1, 40, parent=pl)
+prism("plate_grip", rrect(72, 13, 3, 4, 0, -H - 8.5), 5, "black", "XY", -3.4, 1.2, 3, 40, parent=pl)
+hp = node("heat_plate", BED, (0, 0, 0), (0, 0, 28))
+prism("heater", rrect(2 * H - 2, 2 * H - 2, 4, 4), 4, "heater", "XY", -4.9, 0.3, 1, 40, parent=hp)
+hs_ = []
+for x in (-98, 98):
+    for y in (-98, 0, 98):
+        hs_.append(screw_head((x, y, -1.75), 3.4, "Z", "alu", hp))
+        hs_[-1].scale = (1, 1, 0.6)
+merge(hs_, "heater_screws")
+rim = prism("bed_rim", rrect(2 * H + 7, 2 * H + 7, 6, 5), 14, "bedrim", "XY", -15.4)
+boolean(rim, [prism("c", rrect(2 * H + 0.6, 2 * H + 0.6, 4, 5), 40, "bedrim", "XY", -13),
+              prism("c", rrect(2 * H - 24, 2 * H - 24, 10, 5), 60, "bedrim", "XY", -40)])
+soften(rim, 0.6, 3, 40)
+rim.parent = BED
+arm = [box("bed_arms", (0, 0, -19), (150, 200, 3), "frame", 0.6, 2, BED)]
+for sx_ in (-1, 1):
+    y0 = -108.6 - KY
+    arm += [box("a", (sx_ * 108, y0 - 6, -19), (90, 34, 3), "frame", 0.6, 2, BED),
+            box("a", (sx_ * 154, y0 - 15, -17), (32, 58, 13), "black", 1.8, 3, BED),
+            box("a", (sx_ * 134, y0 - 4, -11), (16, 24, 9), "black", 1, 2, BED),
+            cyl("a", (sx_ * 153, -138.9 - KY, -20), 7.8, 28, "black", "Z", 28, 0.8, parent=BED),
+            lathe("a", [(4.2, 0), (11, 0), (11, 3), (5.6, 3), (5.6, 12), (4.2, 12)], "brass", 28,
+                  (sx_ * 158, -108.6 - KY, -10.6), "Z", BED)]
+    for q in (-8, 8):
+        arm.append(screw_head((sx_ * 134, y0 - 4 + q, -6.5), 2.4, "Z", "alu", BED))
+    ar = prism("a", [(sx_ * 122, y0 + 12), (sx_ * 128, y0 + 16), (sx_ * 128, y0 + 8)], 0.4, "yellow", "XY", -6.4, parent=BED)
+    arm.append(ar)
+yb = 113.1 - KY
+arm += [box("a", (0, yb - 14, -19), (70, 40, 3), "frame", 0.6, 2, BED),
+        box("a", (0, yb, -17), (72, 20, 13), "black", 1.8, 3, BED),
+        lathe("a", [(4.2, 0), (11, 0), (11, 3), (5.6, 3), (5.6, 12), (4.2, 12)], "brass", 28, (0, yb, -10.6), "Z", BED)]
+for sx_ in (-1, 1):
+    arm.append(cyl("a", (sx_ * 25, yb, -20), 7.8, 28, "black", "Z", 28, 0.8, parent=BED))
+    arm.append(prism("a", [(sx_ * 10 - 3, yb - 14), (sx_ * 10 + 3, yb - 14), (sx_ * 10, yb - 19)], 0.4, "yellow", "XY", -5, parent=BED))
+merge(arm, "bed_arms")
+
+# Position of the levelling servo is not documented. It is drawn as a small
+# arm at the rear of the bed frame and only shows the reported angle.
+SV = node("servo", BED, (52, yb - 16, -10), (0, 40, 0))
+merge([box("servo_body", (0, 0, -6), (12, 23, 14), "blue", 0.8, 2, SV),
+       box("s", (0, 0, -3), (12, 32, 2), "blue", 0.4, 1, SV),
+       cyl("s", (0, -5, 2.5), 5, 4, "blue", "Z", 24, 0.4, parent=SV)], "servo_body")
+SH = node("servo_horn", SV, (0, -5, 5.4))
+merge([prism("horn", round_poly([(-3.4, -3.4), (3.4, -3.4), (1.8, 17), (-1.8, 17)], 1.7, 4), 1.6, "white", "XY", 0, 0.3, 1, 40, parent=SH),
+       cyl("h", (0, 0, 1.4), 1.6, 1.4, "alu", "Z", 16, 0.2, parent=SH)], "horn")
+
+# ---------------------------------------------------------------- electronics
+# Board coordinates: u to the right and v up as seen from the rear.
+
+EL = node("electronics", ROOT)
+MBD = node("mainboard", EL, (86, 160, 182), (0, 120, 0))
+# u,v,w -> x=-u, y=+w, z=v
+MBD.rotation_euler = (math.pi / 2, 0, math.pi)
+BWX, BWY = 124, 134
+prism("mb_pcb", rrect(BWX, BWY, 3, 4), 1.6, "pcbblack", "XY", -0.8, parent=MBD)
+ic(MBD, "soc_t113", -14, 34, 14, 14, 1.2, 20)
+ic(MBD, "emmc", 8, 34, 11.5, 13, 1.0)
+ic(MBD, "mcu_main", -12, -14, 14, 14, 1.2, 18)
+ic(MBD, "wifi", -44, 6, 13, 15, 2.2)
+ic(MBD, "pmic", -36, 26, 6, 6, 0.9)
+ic(MBD, "max31856", 26, -4, 5, 4.4, 0.9)
+ic(MBD, "max31865", 26, -14, 5, 5, 0.9)
+for k, nm in enumerate(("tmc_x", "tmc_y", "tmc_z")):
+    ic(MBD, nm, 30, 48 - k * 15, 5, 5, 0.9)
+mb = []
+for k in range(3):
+    y = 48 - k * 15
+    mb.append(comp(MBD, "mb_parts", 30, y, 9, 9, 1.6, "sink", 0.2, 1.8))
+    for q in range(5):
+        mb.append(comp(MBD, "f", 26.4 + q * 1.8, y, 0.8, 9, 4.4, "sink", 0.1, 3.3))
+for (x, y, w, h, z, m) in [
+        (54, 52, 9, 14, 9, "yellow"), (54, 36, 9, 14, 9, "blue"), (54, 20, 9, 14, 9, "red"),
+        (54, 2, 8, 18, 8, "white"), (54, -18, 8, 18, 8, "white"), (54, -38, 8, 14, 8, "white"),
+        (-55, 48, 5, 24, 3, "white"), (-56, 18, 6, 12, 6, "white"), (-56, -20, 6, 12, 6, "white"),
+        (-50, -58, 12, 9, 9, "red"), (-34, -59, 14, 8, 9, "yellow"), (-14, -59, 18, 8, 8, "white"),
+        (8, -59, 18, 8, 8, "white"), (30, -59, 16, 8, 8, "white"), (4, 6, 8, 13, 5, "sink"),
+        (-30, 52, 9, 4, 3, "white"), (-8, 58, 26, 5, 3, "white")]:
+    mb.append(comp(MBD, "c", x, y, w, h, z, m, 0.5))
+    if m in ("yellow", "blue", "red", "white") and z >= 8:
+        n_ = int(max(w, h) // 3)
+        for q in range(n_):
+            t = (q - (n_ - 1) / 2) * 2.5
+            p = (x + (t if w > h else 0), y + (0 if w > h else t), z + 0.4)
+            mb.append(box("p", p, (0.9, 0.9, 2), "alu", 0, 1, MBD))
+for (x, y, r, h) in [(-34, -30, 4, 8), (-24, -34, 4, 8), (-14, -36, 4, 8), (18, -30, 5, 10), (30, -34, 5, 10),
+                     (40, 8, 3, 6), (40, -6, 3, 6), (-34, 40, 2.4, 4), (-46, 30, 2.4, 4), (20, 14, 3, 6)]:
+    mb.append(lathe("cap", [(0, h), (r - 0.7, h), (r, h - 0.6), (r, 0.6), (r + 0.3, 0.5), (r + 0.3, 0), (0, 0)],
+                    "alu", 24, (x, y, 0.8), "Z", MBD))
+    mb.append(box("k", (x - r * 0.55, y, 0.82 + h), (r * 0.7, r * 1.1, 0.12), "chip", 0, 1, MBD))
+# Toroidal choke.
+tor = lathe("choke", [(5.4 + 3.4 * math.cos(2 * math.pi * k / 12) + 2, 3.4 * math.sin(2 * math.pi * k / 12)) for k in range(13)],
+            "chip", 40, (34, -48, 4.6), "Z", MBD)
+wnd = [tor]
+for k in range(17):
+    a = 2 * math.pi * k / 19
+    pp = []
+    for q in range(9):
+        t = 2 * math.pi * q / 8
+        rr = 7.4 + 4.3 * math.cos(t)
+        aa = a + 0.05 * math.sin(t)
+        pp.append((34 + rr * math.cos(aa), -48 + rr * math.sin(aa), 4.7 + 4.3 * math.sin(t)))
+    wnd.append(tube("w", pp, 0.62, "copper", 6, MBD))
+mb += wnd
+bz = lathe("buzzer", [(0, 5.4), (1.2, 5.4), (1.2, 4.6), (1.3, 6), (5.6, 6), (6, 5.5), (6, 0), (0, 0)], "chip", 32, (-40, -14, 0.8), "Z", MBD)
+import random
+rnd = random.Random(7)
+keep = [(-14, 34, 11), (8, 34, 10), (-12, -14, 11), (-44, 6, 11), (-40, -14, 8), (34, -48, 14), (30, 33, 22), (4, 6, 9),
+        (26, -9, 9), (54, 0, 9)]
+cnt = 0
+while cnt < 260:
+    x, y = rnd.uniform(-58, 48), rnd.uniform(-52, 62)
+    if any(math.hypot(x - a, y - q) < r for a, q, r in keep):
+        continue
+    x, y = round(x / 1.6) * 1.6, round(y / 1.6) * 1.6
+    s_ = rnd.choice(((1.6, 0.8, 0.5), (1.0, 0.5, 0.4), (2, 1.25, 0.6)))
+    w, h = (s_[0], s_[1]) if rnd.random() < 0.6 else (s_[1], s_[0])
+    mb.append(comp(MBD, "r", x, y, w, h, s_[2], rnd.choice(("chip", "chip", "copper", "white")), 0))
+    cnt += 1
+merge(mb, "mb_parts")
+for q in ((-58, 63), (58, 63), (-58, -63), (58, -63)):
+    screw_head((q[0], q[1], 0.8), 2.8, "Z", "alu", MBD)
+
+PSU = node("psu", EL, (-88, 156, 165), (-40, 175, 0))
+pc = box("psu_case", (0, 0, 0), (115, 48, 215), "psu", 1.2, 2)
+vc = []
+for ring, n_, w_ in ((9, 5, 5), (16, 8, 7.5), (23, 10, 9)):
+    for k in range(n_):
+        a = 2 * math.pi * k / n_
+        o = prism("c", rrect(w_, 4, 1.9, 4), 8, "psu", "XZ", 20)
+        o.matrix_world = Matrix.Translation((6, 0, 58)) @ Matrix.Rotation(-a, 4, "Y") @ Matrix.Translation((0, 0, ring))
+        vc.append(o)
+for k in range(2):
+    for q in range(4):
+        vc.append(box("c", (-28 + k * 52, 24, -48 - q * 7), (34, 8, 2.6), "psu", 1.2, 2))
+boolean(pc, vc)
+soften(pc, 0.35, 1, 45)
+pc.parent = PSU
+PF = node("psu_rotor", PSU, (6, 17, 58))
+rotor(PF, 26, 11, 8, 9, "Y", squirrel=False)
+ps = [box("psu_term", (0, 14, -101), (108, 18, 12), "black", 1, 2, PSU),
+      box("t", (0, 24.2, -72), (84, 0.3, 15), "label", 0, 1, PSU)]
+for k in range(9):
+    ps.append(box("t", (-46 + k * 11.5, 23, -101), (8, 3, 8), "red" if k > 3 else "alu", 0.6, 1, PSU))
+merge(ps, "psu_term")
+
+# Wiring looms between supply, board and motors.
+loom = []
+rn = random.Random(3)
+for k in range(9):
+    m = ("red", "wire", "yellow", "blue", "white")[k % 5]
+    x0 = 24 + rn.uniform(-3, 3)
+    loom.append(tube("loom", [(32, 170 + rn.uniform(-2, 2), 250 - k * 15), (x0, 176, 236 - k * 14),
+                              (x0 - 3 + k * 0.7, 174, 160 - k * 7), (x0 - 8, 172, 90), (-30 - k * 7, 179, 66)],
+                     0.8, m, 6, EL))
+for k in range(4):
+    m = ("red", "blue", "yellow", "wire")[k]
+    loom.append(tube("l", [(-140, 128 + k, 300), (-120, 150 + k * 1.6, 290), (-40, 166 + k * 1.4, 283),
+                           (22, 172 + k, 268), (31, 170, 238 - k * 2)], 0.7, m, 6, EL))
+    loom.append(tube("l", [(140, 128 + k, 300), (120, 152 + k, 285), (60, 172 + k, 262), (34, 172, 222 - k * 2)], 0.7, m, 6, EL))
+merge(loom, "loom")
+
+# ---------------------------------------------------------------- filament path
+
+sp = D["spool"]
+SH_ = node("spool_holder", ROOT, (sp["x"], R, sp["z"]), (0, 120, 0))
+merge([box("holder", (0, 3, 0), (60, 6, 26), "black", 1.4, 2, SH_),
+       box("h", (0, 40, 8), (44, 76, 5), "black", 1.4, 2, SH_),
+       box("h", (0, 40, 1), (5, 76, 12), "black", 1, 2, SH_),
+       box("h", (0, 77, 14), (44, 4, 18), "black", 1.4, 2, SH_)], "holder")
+SPG = node("spool", SH_, (0, sp["y"] - R, -12))
+fl = []
+for s_ in (-1, 1):
+    rim_ = lathe("spool_mesh", [(26, 0), (100, 0), (100.4, 0.8), (100, 2.6), (97, 3), (26, 3)], "black", 72,
+                 (0, s_ * (sp["width"] / 2), 0), "Y")
+    wins = []
+    for k in range(6):
+        a0 = math.pi / 3 * k + 0.10
+        a1 = math.pi / 3 * (k + 1) - 0.10
+        pts = [(88 * math.cos(a0 + (a1 - a0) * q / 8), 88 * math.sin(a0 + (a1 - a0) * q / 8)) for q in range(9)]
+        pts += [(38 * math.cos(a1 - (a1 - a0) * q / 5), 38 * math.sin(a1 - (a1 - a0) * q / 5)) for q in range(6)]
+        wins.append(prism("c", round_poly(pts, 3, 3), 20, "black", "XZ", s_ * sp["width"] / 2 - 10))
+    boolean(rim_, wins)
+    soften(rim_, 0.5, 2, 40)
+    fl.append(rim_)
+fl.append(lathe("s", [(26, -30), (30, -30), (30, 30), (26, 30), (26, -30)], "black", 48, (0, 0, 0), "Y"))
+sm = merge(fl, "spool_mesh")
+sm.parent = SPG
+wd = []
+rr = sp["wind"]
+prof = [(30, -29)]
+nw = 33
+for k in range(nw):
+    z = -29 + 58 * (k + 0.5) / nw
+    prof += [(rr - 0.7, z - 0.88), (rr, z - 0.4), (rr, z + 0.4), (rr - 0.7, z + 0.88)]
+prof.append((30, 29))
+lathe("spool_wind", prof, "filament", 72, (0, 0, 0), "Y", SPG)
+
+FSN = node("filament_sensor", ROOT, (150, 168, 424), (0, 0, 150))
+merge([box("fsensor", (0, 0, 4), (30, 22, 16), "black", 1.6, 3, FSN),
+       cyl("f", (0, 14, 4), 4.4, 8, "black", "Y", 24, 0.6, parent=FSN),
+       cyl("f", (-17, 0, 4), 4.4, 8, "black", "X", 24, 0.6, parent=FSN)], "fsensor")
+CM = node("chain_mount", ROOT, tuple(D["chain"]["anchor"]))
+merge([box("chain_bracket", (6, 6, -3), (34, 14, 3), "frame", 0.6, 2, CM),
+       box("c", (6, 13, -10), (34, 2, 16), "frame", 0.5, 2, CM)], "chain_bracket")
+
+# One cable chain link, instanced by the page. Pitch 10 mm along +X.
+LK = node("chain_link", ROOT)
+lk = []
+for s_ in (-1, 1):
+    lk.append(prism("link", round_poly([(-6.4, -4.2), (6.4, -4.2), (6.4, 4.2), (-6.4, 4.2)], 3.6, 4), 1.4, "wire", "XY",
+                    s_ * 5.2 - 0.7, 0.3, 1, 40, parent=LK))
+    lk.append(cyl("l", (5, 0, s_ * 6), 1.7, 0.6, "wire", "Z", 12, 0.1, parent=LK))
+lk += [box("l", (0, -4.1, 0), (4.4, 1.2, 10), "wire", 0.3, 1, LK), box("l", (0, 4.1, 0), (4.4, 1.2, 10), "wire", 0.3, 1, LK)]
+merge(lk, "link")
+
+# ---------------------------------------------------------------- finish
+
+bpy.context.view_layer.update()
+for o in list(bpy.data.objects):
+    if o.type != "MESH":
+        continue
+    me = o.data
+    for p in me.polygons:
+        p.use_smooth = True
+    me.set_sharp_from_angle(angle=math.radians(38))
+    mod = o.modifiers.new("n", "WEIGHTED_NORMAL")
+    mod.keep_sharp = True
+    mod.weight = 80
+tris = 0
+for o in bpy.data.objects:
+    if o.type == "MESH":
+        o.data.calc_loop_triangles()
+        tris += len(o.data.loop_triangles)
+print("BUILD objects", len(bpy.data.objects), "tris", tris)
+
+# ---------------------------------------------------------------- AO bake
+
+NO_AO = {"door_band", "door_glass", "lid_glass", "lcd", "led_bar", "screen_glass", "link", "loom", "strip"}
+
+
+def under(o, names):
+    while o:
+        if o.name in names:
+            return True
+        o = o.parent
+    return False
+
+
+GROUPS = {
+    "tool": ({"toolhead"}, 1024),
+    "bed": ({"bed"}, 1024),
+    "elec": ({"electronics"}, 1024),
+    "body": ({"printer"}, 2048),
+}
+
+
+def prepare_uv(objs):
+    for o in bpy.data.objects:
+        o.select_set(False)
+    for o in objs:
+        if not o.data.uv_layers:
+            o.data.uv_layers.new(name="UVMap")
+        ao = o.data.uv_layers.new(name="AO")
+        o.data.uv_layers.active = ao
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0, area_weight=0.6,
+                             correct_aspect=True, scale_to_bounds=False)
+    bpy.ops.uv.select_all(action="SELECT")
+    bpy.ops.uv.average_islands_scale()
+    bpy.ops.uv.pack_islands(margin=0.0015, rotate=True, shape_method="AABB")
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+if BAKE:
+    for m in bpy.data.materials:
+        m.use_nodes = True
+    SCENE.render.engine = "CYCLES"
+    SCENE.cycles.samples = 48
+    SCENE.cycles.device = "CPU"
+    SCENE.render.threads_mode = "FIXED"
+    SCENE.render.threads = 4
+    if SCENE.world is None:
+        SCENE.world = bpy.data.worlds.new("w")
+    SCENE.world.light_settings.distance = 90
+    SCENE.render.bake.margin = 6
+    SCENE.render.bake.use_clear = False
+    taken = set()
+    glassy = [o for o in bpy.data.objects if o.name in {"door_glass", "lid_glass", "door_band", "link"}]
+    for o in glassy:
+        o.hide_render = True
+    for g, (roots, size) in GROUPS.items():
+        objs = [o for o in bpy.data.objects if o.type == "MESH" and o not in taken
+                and under(o, roots) and o.name not in NO_AO and not o.name.endswith("_top")]
+        taken.update(objs)
+        prepare_uv(objs)
+        img = bpy.data.images.new("ao-" + g, size, size, alpha=False)
+        img.colorspace_settings.name = "Non-Color"
+        img.generated_color = (1, 1, 1, 1)
+        for m in bpy.data.materials:
+            nt = m.node_tree
+            t = nt.nodes.get("AOT") or nt.nodes.new("ShaderNodeTexImage")
+            t.name = "AOT"
+            t.image = img
+            nt.nodes.active = t
+        # Parts that move against each other must not shade each other.
+        hidden = []
+        for o in bpy.data.objects:
+            if o.type == "MESH" and o not in objs and not o.hide_render:
+                o.hide_render = True
+                hidden.append(o)
+        for o in bpy.data.objects:
+            o.select_set(o in objs)
+        bpy.context.view_layer.objects.active = objs[0]
+        reuse = os.path.join(OUT, f"ao-{g}.png")
+        if REUSE and os.path.exists(reuse):
+            # UV layout is deterministic, so an earlier bake still fits.
+            for o in hidden:
+                o.hide_render = False
+            for o in objs:
+                o["ao"] = g
+            continue
+        bpy.ops.object.bake(type="AO", margin=6, use_clear=False)
+        if g == "body":
+            # Green: how much of the room a point sees. The chamber sees little.
+            import numpy as np
+            near = np.empty(size * size * 4, dtype=np.float32)
+            img.pixels.foreach_get(near)
+            SCENE.world.light_settings.distance = 4000
+            bpy.ops.object.bake(type="AO", margin=6, use_clear=False)
+            SCENE.world.light_settings.distance = 90
+            far = np.empty(size * size * 4, dtype=np.float32)
+            img.pixels.foreach_get(far)
+            near[1::4] = far[0::4]
+            near[2::4] = 0
+            img.pixels.foreach_set(near)
+        for o in hidden:
+            o.hide_render = False
+        img.filepath_raw = os.path.join(OUT, f"ao-{g}.png")
+        img.file_format = "PNG"
+        img.save()
+        for o in objs:
+            o["ao"] = g
+        print("BAKED", g, len(objs))
+    # Contact shadow on the table, 1400 mm square.
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=700, calc_uvs=True)
+    gnd = from_bm(bm, "ground", "white", None, (0, 0, 0))
+    if not gnd.data.uv_layers:
+        u = gnd.data.uv_layers.new(name="UVMap")
+        for lp in gnd.data.loops:
+            v = gnd.data.vertices[lp.vertex_index].co
+            u.data[lp.index].uv = (v.x / 1400 + 0.5, v.y / 1400 + 0.5)
+    img = bpy.data.images.new("ao-ground", 512, 512, alpha=False)
+    img.colorspace_settings.name = "Non-Color"
+    for m in bpy.data.materials:
+        m.node_tree.nodes["AOT"].image = img
+    for o in bpy.data.objects:
+        o.select_set(o == gnd)
+    bpy.context.view_layer.objects.active = gnd
+    SCENE.world.light_settings.distance = 900
+    SCENE.cycles.samples = 96
+    bpy.ops.object.bake(type="AO", margin=2, use_clear=True)
+    img.filepath_raw = os.path.join(OUT, "ao-ground.png")
+    img.file_format = "PNG"
+    img.save()
+    kill(gnd)
+    for m in bpy.data.materials:
+        t = m.node_tree.nodes.get("AOT")
+        if t:
+            m.node_tree.nodes.remove(t)
+    for o in glassy:
+        o.hide_render = False
+
+os.makedirs(OUT, exist_ok=True)
+bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, "printer-raw.glb"), export_format="GLB",
+                          export_yup=True, export_apply=True, export_extras=True, export_animations=False,
+                          export_skins=False, export_morph=False, export_texcoords=True, export_normals=True,
+                          export_materials="EXPORT", export_cameras=False, export_lights=False)
+print("DONE", os.path.getsize(os.path.join(OUT, "printer-raw.glb")))

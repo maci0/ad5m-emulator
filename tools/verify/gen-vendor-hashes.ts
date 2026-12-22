@@ -1,225 +1,144 @@
 #!/usr/bin/env bun
-// Generates tools/verify/vendor-hashes.json from local official OTA archives
-// and ~/Projects/ad5m-decomp-deps/. Stores hashes only, never vendor content.
+// Writes tools/verify/vendor-hashes.bin from official OTA packages and the boot
+// chain images. Lists every block of every file, including files in nested
+// tars and archives. Fails if an archive cannot be unpacked.
 //
-// Usage: bun tools/verify/gen-vendor-hashes.ts [--out PATH]
+// Usage: bun tools/verify/gen-vendor-hashes.ts [--out FILE]
+//   AD5M_OTA_FILES  packages to list, separated by ':'
+//   AD5M_DEPS_DIR   directory with boot0, TOC1, OP-TEE, DSP and MCU images
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { BLOCK_SIZE, emptySets, encodeHashList, isFillBlock, rollingHashInit, shortSha, type HashSets } from './hash-list.ts';
 
-export const BLOCK_SIZE = 4096;
-const ROLL_BASE = 131;
+// Shorter files and tails are too common to identify anything.
+const MIN_CONTENT = 64;
 
-// Compute ROLL_BASE^BLOCK_SIZE mod 2^32
-export const ROLL_POW = (() => {
-  let p = 1;
-  for (let i = 0; i < BLOCK_SIZE; i++) {
-    p = Math.imul(p, ROLL_BASE) >>> 0;
-  }
-  return p;
-})();
-
-export function rollingHashInit(buf: Uint8Array, offset = 0): number {
-  let h = 0;
-  for (let i = 0; i < BLOCK_SIZE; i++) {
-    h = (Math.imul(h, ROLL_BASE) + buf[offset + i]!) >>> 0;
-  }
-  return h;
+/** Built from GPL source: reported as a notice, since they may be published with it. */
+export function isGplFile(path: string): boolean {
+  const name = basename(path).toLowerCase();
+  return /^uimage(-|$)/.test(name) || name === '8821cu.ko' || /^(mainboard|eboard)-\d+\.(bin|hex|elf)$/.test(name);
 }
 
-export function rollingHashStep(h: number, oldByte: number, newByte: number): number {
-  return (Math.imul(h, ROLL_BASE) - Math.imul(oldByte, ROLL_POW) + newByte) >>> 0;
+export function addFile(sets: HashSets, name: string, data: Uint8Array, blocksToo = true): void {
+  if (data.length < MIN_CONTENT) return;
+  const gpl = isGplFile(name);
+  (gpl ? sets.gplFiles : sets.files).add(shortSha(data));
+  if (!blocksToo) return;
+  const blocks = gpl ? sets.gplBlocks : sets.blocks;
+  for (let off = 0; data.length - off >= MIN_CONTENT; off += BLOCK_SIZE) {
+    let block = data.subarray(off, off + BLOCK_SIZE);
+    if (block.length < BLOCK_SIZE) {
+      // A filesystem pads the last block with zeros.
+      const padded = new Uint8Array(BLOCK_SIZE);
+      padded.set(block);
+      block = padded;
+    }
+    if (!isFillBlock(block)) blocks.set(shortSha(block), rollingHashInit(block));
+  }
 }
 
-export function isConstantBlock(buf: Uint8Array, offset = 0): boolean {
-  const first = buf[offset];
-  for (let i = 1; i < BLOCK_SIZE; i++) {
-    if (buf[offset + i] !== first) return false;
+function hasBytes(data: Uint8Array, offset: number, bytes: number[]): boolean {
+  return bytes.every((b, i) => data[offset + i] === b);
+}
+
+/** Unpacks an archive or a compressed file into dest. Returns false for other files. */
+function unpack(path: string, data: Uint8Array, dest: string): boolean {
+  const run = (cmd: string, args: string[]) => execFileSync(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  if (hasBytes(data, 257, [0x75, 0x73, 0x74, 0x61, 0x72])) {
+    run('tar', ['--no-same-permissions', '-xf', path, '-C', dest]);
+    return true;
+  }
+  if (hasBytes(data, 0, [0x50, 0x4b, 3, 4])) {
+    run('unzip', ['-q', '-o', path, '-d', dest]);
+    return true;
+  }
+  if (hasBytes(data, 0, [0x52, 0x61, 0x72, 0x21])) {
+    run('unrar', ['x', '-o+', '-idq', path, `${dest}/`]);
+    return true;
+  }
+  const filters: [string, number[]][] = [
+    ['gzip', [0x1f, 0x8b, 8]],
+    ['xz', [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0]],
+    ['zstd', [0x28, 0xb5, 0x2f, 0xfd]],
+    ['bzip2', [0x42, 0x5a, 0x68]],
+  ];
+  const filter = filters.find(([, magic]) => hasBytes(data, 0, magic));
+  if (!filter) return false;
+  const out = openSync(join(dest, basename(path).replace(/\.(gz|xz|zst|bz2)$/i, '')), 'w');
+  try {
+    execFileSync(filter[0], ['-dc', path], { stdio: ['ignore', out, 'pipe'] });
+  } finally {
+    closeSync(out);
   }
   return true;
 }
 
-function sha256Hex(buf: Uint8Array): string {
-  return createHash('sha256').update(buf).digest('hex');
+function listFiles(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && !`${e.parentPath}/`.includes('/.git/'))
+    .map((e) => join(e.parentPath, e.name))
+    .sort();
 }
 
-// GPL components that may be published later with source.
-// Tracked separately so scan-artifact.ts reports them as a NOTICE.
-function isGplFile(path: string): boolean {
-  const name = basename(path).toLowerCase();
-  if (name === 'uimage' || name.startsWith('uimage-')) return true;
-  if (name === '8821cu.ko' || name.endsWith('.ko')) return true;
-  if (name.startsWith('mainboard-') && name.endsWith('.bin')) return true;
-  if (name.startsWith('eboard-') && (name.endsWith('.hex') || name.endsWith('.bin'))) return true;
-  if (name.includes('klipper') && (name.endsWith('.bin') || name.endsWith('.elf'))) return true;
-  return false;
+function requireEnv(name: string, what: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`set ${name} to the ${what}`);
+  return value;
 }
 
-// Binaries whose 4 KiB blocks should be indexed for sliding-window detection.
-function shouldIndexBlocks(path: string): boolean {
-  const name = basename(path).toLowerCase();
-  if (name === 'firmwareexe' || name.startsWith('firmwareexe')) return true;
-  if (name.startsWith('libnim') && name.includes('.so')) return true;
-  if (name.includes('boot0') || name.includes('toc1') || name.includes('optee')) return true;
-  if (name.startsWith('dsp') && (name.endsWith('.bin') || name.endsWith('.fex'))) return true;
-  return false;
-}
-
-function walkFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir)) {
-    if (entry === '.git') continue;
-    const full = join(dir, entry);
-    let st;
-    try {
-      st = statSync(full);
-    } catch {
-      continue;
-    }
-    if (st.isDirectory()) walkFiles(full, out);
-    else if (st.isFile()) out.push(full);
-  }
-  return out;
-}
-
-function tryExtract(archive: string, dest: string): boolean {
-  const lower = archive.toLowerCase();
-  try {
-    if (lower.endsWith('.tgz') || lower.endsWith('.tar.gz') || lower.endsWith('.tar')) {
-      execFileSync('tar', ['-xf', archive, '-C', dest], { stdio: 'ignore' });
-      return true;
-    }
-    if (lower.endsWith('.zip')) {
-      execFileSync('unzip', ['-q', '-o', archive, '-d', dest], { stdio: 'ignore' });
-      return true;
-    }
-    if (lower.endsWith('.rar')) {
-      execFileSync('unrar', ['x', '-o+', '-idq', archive, dest + '/'], { stdio: 'ignore' });
-      return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
-}
-
-export interface HashManifest {
-  version: 2;
-  gplExcludedPatterns: string[];
-  files: string[];
-  gplFiles: string[];
-  blocks4k: Array<[number, string]>;
-  gplBlocks4k: Array<[number, string]>;
-}
-
-function main(): void {
-  const argv = process.argv.slice(2);
-  let outPath = join(import.meta.dir, 'vendor-hashes.json');
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--out' && argv[i + 1]) outPath = argv[++i]!;
+function main(argv: string[]): void {
+  const out = argv[0] === '--out' && argv[1] ? argv[1] : join(import.meta.dir, 'vendor-hashes.bin');
+  const packages = requireEnv('AD5M_OTA_FILES', "OTA packages to list, separated by ':'").split(':');
+  const deps = requireEnv('AD5M_DEPS_DIR', 'directory with the boot chain, OP-TEE, DSP and MCU images');
+  for (const path of [...packages, deps]) {
+    if (!existsSync(path)) throw new Error(`no such input: ${path}`);
   }
 
-  const realHome = process.env.REAL_HOME;
-  if (!realHome) throw new Error('set REAL_HOME to the directory that holds Projects/');
-  const otaDir = join(realHome, 'Projects/flashforge/fw-archive/blobs/stock');
-  const depsDir = join(realHome, 'Projects/ad5m-decomp-deps');
+  const sets = emptySets();
+  const seen = new Set<string>();
+  const work = mkdtempSync(join(tmpdir(), 'ad5m-genhash-'));
 
-  const files = new Set<string>();
-  const gplFiles = new Set<string>();
-  const blocks4k = new Map<string, number>();
-  const gplBlocks4k = new Map<string, number>();
-  const extracted = new Set<string>();
-
-  const processFile = (path: string, workRoot: string, depth: number) => {
-    let data: Uint8Array;
-    try {
-      data = readFileSync(path);
-    } catch {
-      return;
-    }
-    const gpl = isGplFile(path);
-    const fullHash = sha256Hex(data);
-    if (gpl) gplFiles.add(fullHash);
-    else files.add(fullHash);
-
-    if (shouldIndexBlocks(path) && data.byteLength >= BLOCK_SIZE) {
-      // Sample non-constant 4 KiB blocks (every 4 KiB; cap per file to keep JSON compact).
-      const maxBlocksPerFile = 256;
-      const totalBlocks = Math.floor(data.byteLength / BLOCK_SIZE);
-      const stride = Math.max(1, Math.floor(totalBlocks / maxBlocksPerFile));
-      let added = 0;
-      for (let bi = 0; bi < totalBlocks && added < maxBlocksPerFile; bi += stride) {
-        const off = bi * BLOCK_SIZE;
-        if (isConstantBlock(data, off)) continue;
-        const bh = sha256Hex(data.subarray(off, off + BLOCK_SIZE));
-        const roll = rollingHashInit(data, off);
-        if (gpl) gplBlocks4k.set(bh, roll);
-        else blocks4k.set(bh, roll);
-        added++;
-      }
-    }
-
-    // Recurse into nested archives (e.g. nim.tar, *.tar, *.tgz, *.zip, *.rar)
-    const lower = path.toLowerCase();
-    const isArch =
-      lower.endsWith('.tar') ||
-      lower.endsWith('.tgz') ||
-      lower.endsWith('.tar.gz') ||
-      lower.endsWith('.zip') ||
-      lower.endsWith('.rar');
-    if (isArch && depth < 3 && !extracted.has(fullHash)) {
-      extracted.add(fullHash);
-      const sub = mkdtempSync(join(workRoot, 'ex-'));
-      if (tryExtract(path, sub)) {
-        for (const inner of walkFiles(sub)) {
-          processFile(inner, workRoot, depth + 1);
-        }
-      }
-      rmSync(sub, { recursive: true, force: true });
-    }
+  const visit = (path: string): void => {
+    const data = readFileSync(path);
+    const key = `${isGplFile(path)} ${shortSha(data)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const dest = mkdtempSync(join(work, 'x-'));
+    // The blocks of a plain archive are those of its members, so only files
+    // that do not unpack are listed block by block.
+    const unpacked = unpack(path, data, dest);
+    addFile(sets, path, data, !unpacked);
+    if (unpacked) for (const inner of listFiles(dest)) visit(inner);
+    rmSync(dest, { recursive: true, force: true });
   };
 
-  const workRoot = mkdtempSync(join(tmpdir(), 'ad5m-genhash-'));
   try {
-    // Only index the latest Pro + non-Pro OTAs to keep runtime fast and JSON compact,
-    // while covering every unique member across the archive.
-    if (existsSync(otaDir)) {
-      const otaFiles = readdirSync(otaDir).sort();
-      for (const name of otaFiles) {
-        processFile(join(otaDir, name), workRoot, 0);
-      }
-    }
-    if (existsSync(depsDir)) {
-      for (const f of walkFiles(depsDir)) {
-        processFile(f, workRoot, 0);
-      }
-    }
+    for (const path of packages) visit(path);
+    for (const path of listFiles(deps)) visit(path);
   } finally {
-    rmSync(workRoot, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true });
   }
+  // The same bytes can be in a GPL file and in an archive with another name.
+  for (const sha of sets.gplFiles) sets.files.delete(sha);
+  for (const sha of sets.gplBlocks.keys()) sets.blocks.delete(sha);
 
-  const manifest: HashManifest = {
-    version: 2,
-    gplExcludedPatterns: ['uImage', '8821cu.ko', '*.ko', 'Mainboard-*.bin', 'Eboard-*.hex', 'klipper*.bin'],
-    files: Array.from(files).sort(),
-    gplFiles: Array.from(gplFiles).sort(),
-    blocks4k: Array.from(blocks4k.entries())
-      .map(([h, r]): [number, string] => [r, h])
-      .sort((a, b) => a[1].localeCompare(b[1])),
-    gplBlocks4k: Array.from(gplBlocks4k.entries())
-      .map(([h, r]): [number, string] => [r, h])
-      .sort((a, b) => a[1].localeCompare(b[1])),
-  };
-
-  writeFileSync(outPath, JSON.stringify(manifest));
+  const encoded = encodeHashList(sets);
+  writeFileSync(out, encoded);
   console.log(
-    `[gen-vendor-hashes] wrote ${outPath}: ${manifest.files.length} files, ${manifest.gplFiles.length} gplFiles, ${manifest.blocks4k.length} blocks4k, ${manifest.gplBlocks4k.length} gplBlocks4k`,
+    `[gen-vendor-hashes] ${encoded.length} bytes: ${sets.files.size} files, ${sets.gplFiles.size} GPL files, ` +
+      `${sets.blocks.size} blocks, ${sets.gplBlocks.size} GPL blocks`,
   );
 }
 
 if (import.meta.main) {
-  main();
+  try {
+    main(process.argv.slice(2));
+  } catch (err) {
+    console.error(`[gen-vendor-hashes] FAIL: ${(err as Error).message}`);
+    process.exit(2);
+  }
 }

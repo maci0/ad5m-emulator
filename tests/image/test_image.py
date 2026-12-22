@@ -1,0 +1,337 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zlib
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "image"))
+
+import build_disk  # noqa: E402
+import geometry as geo  # noqa: E402
+import make_recipe  # noqa: E402
+import verify_recipe  # noqa: E402
+
+FSTAB = "/dev/root / ext2 rw 0 1\nproc /proc proc defaults 0 0\ntmpfs /dev/shm tmpfs mode=0777 0 0\ntmpfs /tmp tmpfs mode=1777 0 0\n"
+MANIFEST = (
+    "path\tcomponent\tversion\tlicence\tsource\n"
+    "bin/*\tbusybox\t1.36\tGPL-2.0-only\thttps://busybox.net/\n"
+    "etc/fstab\tbuildroot\t2024\tGPL-2.0-or-later\thttps://buildroot.org/\n"
+)
+ROOTFS_OFFSET = geo.PARTITION_BY_NAME["rootfs"][0] * geo.SECTOR_SIZE
+
+
+def pattern(size: int, seed: int) -> bytes:
+    """Bytes that do not repeat, standing in for a vendor file."""
+    out = b"".join(hashlib.sha256(f"{seed}:{i}".encode()).digest() for i in range(size // 32 + 1))
+    return out[:size]
+
+
+def tar_bytes(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:") as tf:
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"./{name}")
+            info.size, info.mode, info.uid, info.gid = len(data), 0o775, 1000, 1000
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def write_rootfs(path: Path, skip: tuple[str, ...] = (), extra: dict[str, bytes] | None = None) -> None:
+    """A minimal rootfs tar without /proc, /sys, /dev and /tmp, as in the dump."""
+    with tarfile.open(path, "w:") as tf:
+        for name in ("bin", "etc", "etc/sub", "data", "mnt", "run", "root"):
+            if name not in skip:
+                info = tarfile.TarInfo(f"./{name}")
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                tf.addfile(info)
+        files = {"bin/su": pattern(9000, 1), "bin/owned": b"owned", "etc/fstab": FSTAB.encode(), **(extra or {})}
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"./{name}")
+            info.size, info.mode = len(data), 0o4755 if name == "bin/su" else 0o644
+            if name == "bin/owned":
+                info.uid, info.gid = 123, 45
+            tf.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("./bin/su-link")
+        link.type, link.linkname = tarfile.LNKTYPE, "./bin/su"
+        tf.addfile(link)
+
+
+def debugfs(disk: Path, command: str) -> str:
+    res = subprocess.run(
+        ["debugfs", "-R", command, f"{disk}?offset={ROOTFS_OFFSET}"], capture_output=True, text=True, timeout=60, check=True
+    )
+    return res.stdout + res.stderr
+
+
+def inode(disk: Path, path: str) -> tuple[str, int, int, int]:
+    """Return (type, mode, uid, gid) as debugfs reads them from the image."""
+    words = debugfs(disk, f"stat {path}").replace("\n", " ").split()
+    value = {key: words[words.index(key) + 1] for key in ("Type:", "Mode:", "User:", "Group:") if key in words}
+    if len(value) != 4:
+        raise AssertionError(f"{path} is not in the image")
+    return value["Type:"], int(value["Mode:"], 8), int(value["User:"]), int(value["Group:"])
+
+
+class TestGeometry(unittest.TestCase):
+    def test_partition_bounds_and_gpt_crc(self) -> None:
+        self.assertEqual(geo.DISK_TOTAL_SIZE, 7818182656)
+        primary = geo.build_primary_gpt()
+        backup = geo.build_backup_gpt()
+        self.assertEqual(primary[0x1FE:0x200], b"\x55\xaa")
+        self.assertEqual(primary[512:520], b"EFI PART")
+        self.assertEqual(len(backup), 33 * geo.SECTOR_SIZE)
+        self.assertEqual(backup[-512:-504], b"EFI PART")
+
+    def test_uboot_env_crc(self) -> None:
+        env = geo.build_uboot_env(flag=1, part_size=1048576)
+        self.assertEqual(len(env), 1048576)
+        stored_crc = int.from_bytes(env[0:4], "little")
+        calc_crc = zlib.crc32(env[5 : geo.ENV_REDUND_SLOT_SIZE]) & 0xFFFFFFFF
+        self.assertEqual(stored_crc, calc_crc)
+        self.assertEqual(env[4], 1)
+
+
+class TestBuildAndRecipe(unittest.TestCase):
+    def test_patch_printer_config_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "Adventurer5M.json"
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "general": {
+                            "printerSerialNumber": "SNTEST0000042",
+                            "printerName": "SNTEST0000042",
+                            "lanCode": "deadc0de",
+                            "printerLanguage": "russian",
+                            "guide": True,
+                            "firstBuild": True,
+                        },
+                        "flashcloud": {"flashCloudStatus": True, "flashCloudAccount": "alice"},
+                        "polarcloud": {"polarCloudStatus": True, "polarCloudAccount": "bob"},
+                        "network": {"wifiStationStatus": True, "wifiHotspotStatus": True},
+                        "webConsole": {"isFirstLogin": False},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            build_disk._patch_printer_config(cfg)
+            out = json.loads(cfg.read_text(encoding="utf-8"))
+            self.assertEqual(out["general"]["printerSerialNumber"], "AD5MTWIN0001")
+            self.assertEqual(out["general"]["printerName"], "AD5M Twin")
+            self.assertEqual(out["general"]["printerLanguage"], "english")
+            self.assertEqual(out["general"]["lanCode"], "00000000")
+            self.assertFalse(out["general"]["guide"])
+            self.assertFalse(out["general"]["firstBuild"])
+            self.assertFalse(out["flashcloud"]["flashCloudStatus"])
+            self.assertEqual(out["flashcloud"]["flashCloudAccount"], "")
+            self.assertFalse(out["polarcloud"]["polarCloudStatus"])
+            self.assertFalse(out["network"]["wifiStationStatus"])
+
+    def test_personal_path_filter(self) -> None:
+        for path in (
+            "etc/MAC",
+            "etc/wifi/wpa_supplicant.conf",
+            "opt/private.pem",
+            "data/logFiles/foo.log",
+            "run/blkid/blkid.tab",
+            "THIS_IS_NOT_YOUR_ROOT_FILESYSTEM",
+        ):
+            self.assertTrue(build_disk._is_personal_path(path), path)
+        for path in ("bin/busybox", "data", "run"):
+            self.assertFalse(build_disk._is_personal_path(path), path)
+
+    def test_classify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.tsv"
+            sha = hashlib.sha256(b"good").hexdigest()
+            path.write_text(
+                "path\tcomponent\tversion\tlicence\tsource\tsha256\n"
+                "bin/*\tbusybox\t1\tGPL-2.0-only\thttps://busybox.net/\t\n"
+                f"lib/a.so\ta\t1\tMIT\thttps://example.org/\t{sha}\n"
+                "opt/**\tx\t1\tMIT\thttps://example.org/\t\n",
+                encoding="utf-8",
+            )
+            c = make_recipe.Classifier(make_recipe.load_manifest(path))
+        self.assertEqual(c.classify("bin/busybox"), ("busybox", "open-source"))
+        self.assertEqual(c.classify("lib/a.so", b"good")[1], "open-source")
+        self.assertEqual(c.classify("lib/a.so", b"patched")[1], "unknown")
+        self.assertEqual(c.classify("lib/b.so")[1], "unknown")
+        # A manifest cannot clear a vendor file.
+        self.assertEqual(c.classify("opt/PROGRAM/software/5.2.0/firmwareExe")[1], "FlashForge")
+        self.assertEqual(c.classify("opt/nim/lib/libnim.so")[1], "NetEase")
+        # Generated files are recognised by content, not by name.
+        self.assertEqual(c.classify("etc/hostname", b"ad5m-twin\n")[1], "generated")
+        self.assertEqual(c.classify("etc/hostname", b"other\n")[1], "unknown")
+
+    def test_every_known_ota_has_both_sources(self) -> None:
+        self.assertIn(geo.DEFAULT_OTA_VERSION, geo.KNOWN_OTA_SHA256)
+        for version, sha256 in geo.KNOWN_OTA_SHA256.items():
+            sources = make_recipe.ota_sources(sha256)
+            self.assertEqual([s["kind"] for s in sources], ["vendor", "archive"], version)
+            self.assertTrue(all(f"Adventurer5MPro-{version}" in s["url"] for s in sources), version)
+        self.assertEqual(make_recipe.ota_sources("0" * 64), [])
+
+    def test_manifest_needs_complete_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.tsv"
+            for row in ("bin/a\ta\t1\t\thttps://example.org/", "bin/a\ta\t1\tMIT\tsomewhere", "**\ta\t1\tMIT\thttps://e.org/"):
+                path.write_text(f"path\tcomponent\tversion\tlicence\tsource\n{row}\n", encoding="utf-8")
+                with self.assertRaises(ValueError, msg=row):
+                    make_recipe.load_manifest(path)
+
+    def test_make_recipe_refuses_without_allow_local(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            disk, ota, out = Path(tmp) / "disk.img", Path(tmp) / "ota.tgz", Path(tmp) / "out"
+            disk.write_bytes(bytes(4096) + pattern(4096, 9))
+            ota.write_bytes(tar_bytes({"a": b"a"}))
+            with self.assertRaises(PermissionError) as ctx:
+                make_recipe.make_recipe(disk, ota, out)
+            self.assertIn("4096", str(ctx.exception))
+            self.assertEqual(list(out.iterdir()), [])
+            self.assertTrue(make_recipe.make_recipe(disk, ota, out, allow_local=True)["local_only"])
+
+    def test_missing_mount_point_stops_the_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ota = Path(tmp) / "ota.tgz"
+            ota.write_bytes(tar_bytes({"a": b"a"}))
+            for skip, extra, name in (
+                (("mnt",), {}, "/mnt"),
+                ((), {"etc/fstab": FSTAB.encode() + b"tmpfs /var/spool tmpfs defaults 0 0\n"}, "/var/spool"),
+            ):
+                write_rootfs(Path(tmp) / "r.tar", skip, extra)
+                with self.assertRaisesRegex(ValueError, f"mount points: {name}"):
+                    build_disk.build_disk(Path(tmp) / "r.tar", ota, Path(tmp) / "disk.img")
+                self.assertFalse((Path(tmp) / "disk.img").exists())
+
+
+@unittest.skipUnless(shutil.which("mke2fs") and shutil.which("mformat"), "needs e2fsprogs and mtools")
+class TestFinishedImage(unittest.TestCase):
+    """Builds one full-size sparse image from invented inputs and measures it."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        root = Path(cls.tmp.name)
+        cls.vendor = {"firmwareExe": pattern(3 * 4096 + 1, 2), "run.sh": pattern(700, 3), "auto_run.sh": pattern(5000, 4)}
+        nim = tar_bytes({"nim/lib/libnim.so": pattern(20000, 5)})
+        cls.ota = root / "ota.tgz"
+        cls.ota.write_bytes(
+            tar_bytes(
+                {
+                    "software-9.9.9.tar.xz": tar_bytes(cls.vendor),
+                    "kernel-1.0.0.tar.xz": tar_bytes({"uImage": pattern(10000, 6)}),
+                    "library-1.0.0.tar.xz": tar_bytes({"nim.tar": nim}),
+                }
+            )
+        )
+        cls.rootfs = root / "rootfs.tar"
+        write_rootfs(cls.rootfs, extra={"run/utmp": b"stale", "THIS_IS_NOT_YOUR_ROOT_FILESYSTEM": b"note"})
+        cls.manifest = root / "manifest.tsv"
+        cls.manifest.write_text(MANIFEST, encoding="utf-8")
+        cls.disk = root / "disk.img"
+        cls.again = root / "elsewhere" / "other-name.img"
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda d: build_disk.build_disk(cls.rootfs, cls.ota, d), (cls.disk, cls.again)))
+        cls.out = root / "recipe"
+        cls.summary = make_recipe.make_recipe(cls.disk, cls.ota, cls.out, manifests=(cls.manifest,))
+
+    def test_mount_points(self) -> None:
+        for path, mode in (("/proc", 0o755), ("/sys", 0o755), ("/dev", 0o755), ("/tmp", 0o1777), ("/dev/shm", 0o1777)):
+            self.assertEqual(inode(self.disk, path), ("directory", mode, 0, 0), path)
+        for path in ("/data", "/mnt", "/run", "/root"):
+            self.assertEqual(inode(self.disk, path), ("directory", 0o755, 0, 0), path)
+        for path in ("/THIS_IS_NOT_YOUR_ROOT_FILESYSTEM", "/run/utmp"):
+            self.assertIn("File not found", debugfs(self.disk, f"stat {path}"))
+
+    def test_ownership(self) -> None:
+        self.assertEqual(inode(self.disk, "/bin/su"), ("regular", 0o4755, 0, 0))
+        self.assertEqual(inode(self.disk, "/bin/su-link"), ("regular", 0o4755, 0, 0))
+        self.assertEqual(inode(self.disk, "/bin/owned"), ("regular", 0o644, 123, 45))
+        self.assertEqual(inode(self.disk, "/opt/PROGRAM/software/9.9.9/firmwareExe"), ("regular", 0o775, 0, 0))
+
+    def test_vendor_files_come_from_the_ota_to_the_last_sector(self) -> None:
+        _, extents = verify_recipe.load_recipe(self.out)
+        names = [*self.vendor, "uImage", "libnim.so", "nim.tar"]
+        rows = verify_recipe.file_sources(self.disk, extents, names)
+        self.assertGreaterEqual(len(rows), 9)
+        for path, blocks, ota, base, zero in rows:
+            self.assertEqual((ota + zero, base), (blocks, 0), path)
+            if not path.endswith("nim.tar"):  # a tar ends in zero blocks
+                self.assertEqual(ota, blocks, path)
+        # 700 bytes: 2 OTA sectors, 6 zero. 5,000 bytes: 8 + 2 OTA, 6 zero.
+        raw = self.ota.read_bytes()
+        for name, sectors in (("run.sh", 2), ("auto_run.sh", 10)):
+            off = raw.index(self.vendor[name])
+            i = next(i for i, e in enumerate(extents) if e.src == "ota" and e.off <= off < e.off + e.length)
+            tail = extents[i]
+            self.assertEqual(tail.off + tail.length, off + sectors * 512, name)
+            self.assertEqual(extents[i + 1].src, "zero", name)
+
+    def test_pack_holds_no_vendor_bytes(self) -> None:
+        self.assertFalse(self.summary["local_only"])
+        raw = gzip.decompress((self.out / "base.pack").read_bytes())
+        self.assertIn(pattern(9000, 1), raw)
+        for name, data in self.vendor.items():
+            self.assertNotIn(data[:64], raw, name)
+            self.assertNotIn(data[-64:], raw, name)
+
+    def test_unlisted_file_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(make_recipe.NotPublishable, "rootfs:/bin/su"):
+                make_recipe.make_recipe(self.disk, self.ota, Path(tmp) / "o")
+
+    def test_verifier_accepts_the_disk_and_finds_changes(self) -> None:
+        _, bad, _ = verify_recipe.verify(self.disk, self.out, self.ota, jobs=2)
+        self.assertEqual(bad, {"zero": 0, "base": 0, "ota": 0})
+        _, extents = verify_recipe.load_recipe(self.out)
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "disk.img"
+            subprocess.run(["cp", "--sparse=always", str(self.disk), str(changed)], check=True, timeout=60)
+            with changed.open("r+b") as fh:
+                for src in ("zero", "base", "ota"):
+                    ext = next(e for e in extents if e.src == src and e.start > ROOTFS_OFFSET)
+                    fh.seek(ext.start + ext.length - 1)
+                    byte = fh.read(1)[0]
+                    fh.seek(-1, os.SEEK_CUR)
+                    fh.write(bytes([byte ^ 0xFF]))
+            _, bad, _ = verify_recipe.verify(changed, self.out, self.ota, jobs=2)
+        self.assertEqual(bad, {"zero": 1, "base": 1, "ota": 1})
+
+    def test_second_build_is_identical(self) -> None:
+        with ThreadPoolExecutor(2) as pool:
+            first, second = pool.map(build_disk.sha256_file, (self.disk, self.again))
+        self.assertEqual(first, second)
+
+
+class TestRealInputs(unittest.TestCase):
+    def test_double_build(self) -> None:
+        """Set AD5M_ROOTFS and AD5M_OTA to run it; takes some minutes."""
+        rootfs, ota = os.environ.get("AD5M_ROOTFS"), os.environ.get("AD5M_OTA")
+        if not rootfs or not ota or not Path(rootfs).exists() or not Path(ota).exists():
+            self.skipTest("AD5M_ROOTFS or AD5M_OTA is unset or missing")
+        scratch = ROOT / ".scratch"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            disks = [Path(tmp) / "a.img", Path(tmp) / "b" / "b.img"]
+            with ThreadPoolExecutor(2) as pool:
+                list(pool.map(lambda d: build_disk.build_disk(Path(rootfs), Path(ota), d), disks))
+                hashes = list(pool.map(build_disk.sha256_file, disks))
+        print(f"double build: {hashes[0]} {hashes[1]}", file=sys.stderr)
+        self.assertEqual(hashes[0], hashes[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,80 @@
+# tools/image
+
+Builds the emulated AD5M Pro eMMC image (`disk.img`) and the recipe (`recipe.json` and `base.pack`) the browser rebuilds it from. The recipe format is in [docs/PLAN.md](../../docs/PLAN.md).
+
+| File | Purpose |
+|---|---|
+| `build_disk.py` | rootfs + OTA to `disk.img` |
+| `make_recipe.py` | `disk.img` + OTA to `recipe.json` and `base.pack` |
+| `verify_recipe.py` | rebuilds every sector from the recipe and compares it with `disk.img` |
+| `fsmap.py` | GPT, FAT32 and ext4 block maps, read from the image |
+| `geometry.py` | partition table, GPT and U-Boot environment |
+| `open-source.tsv` | publishing evidence for files in `base.pack` |
+
+## Build a disk image
+
+Needs e2fsprogs 1.47.1 or later with libarchive, and mtools.
+
+```sh
+uv run tools/image/build_disk.py --rootfs ROOTFS.tar --ota Adventurer5MPro-5.2.0.tgz --out .scratch/disk.img
+```
+
+- The OTA must be 5.2.0, checked by SHA-256. Use `--ota-version 5.1.9` for the older one, or `--ota-sha256` for a version `geometry.py` does not list.
+- The output is a sparse raw image of 7,818,182,656 bytes. Equal inputs give equal bytes.
+- `p1` is FAT32 with the kernel, device tree and boot logos of the OTA. `p2` and `p3` are U-Boot environments. `p4` and `p5` are zero. `p6` is the ext4 rootfs with the OTA installed. `p7` is the ext4 user partition.
+- `--rootfs` takes a tar, whose owners and modes are kept, or a directory, whose files all become 0:0 because its owner is whoever unpacked it. OTA files are installed as 0:0. No root is needed: `mke2fs -d` reads a tar.
+- `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm` and `/tmp` are created if missing. The build stops if a mount point in the image's `/etc/fstab`, or `/data`, `/mnt`, `/run` or `/root`, does not exist.
+- Files with personal or unit data are left out, the printer identity is neutral, and the build stops if the serial, name or LAN code of the source unit is in the image.
+- The MCU `Update` flag is removed, so the first boot does not flash the MCUs.
+- `/opt/private.pem`, `/opt/key.priv` and `/opt/key.pub` are absent, and no boot step makes them. In `firmwareExe` 5.1.9 and 5.2.0 only `PolarClient::registerDevice` and `PolarClient::handleCmdWelcome` refer to the keys, both after Polar Cloud's server sends `welcome`, and only the Factory Reset button (`MachineInfo::on_btnReset_clicked`) runs `create-rsa.sh /opt/`. A USB update makes them too, in `flashforge_init.sh`. This is read from the code, not tried on a running machine. `--generate-key` adds a random pair for local use, which ends reproducibility.
+
+## Build and check a recipe
+
+```sh
+uv run tools/image/make_recipe.py --disk .scratch/disk.img --ota OTA.tgz --out-dir .scratch/recipe --manifest ROOTFS-manifest.tsv
+uv run tools/image/verify_recipe.py --disk .scratch/disk.img --recipe-dir .scratch/recipe --ota OTA.tgz --file firmwareExe
+```
+
+Files identical to an OTA member are mapped to the OTA. Every other non-zero block goes to `base.pack` and needs one of:
+
+- filesystem metadata, taken from the filesystem's own structures;
+- bytes `build_disk.py` generates, compared by content;
+- a manifest entry.
+
+FlashForge and NetEase names are refused even if a manifest lists them. If anything is left, the tool writes nothing, prints a table of every blocking file and exits 1. `--allow-local` packs it anyway and sets `local_only`.
+
+A manifest is a tab-separated file with the header `path component version licence source` and optionally `sha256`. `path` is relative to the rootfs and may be a glob (`*` also matches `/`), `source` is a URL, `version` may be empty. With `sha256`, the file on the disk must match. `data/` stands for `p7` and `boot-resource/` for `p1`.
+
+`ota.sources` lists FlashForge's server and the public archive for every version in `geometry.py`; the URLs are in `make_recipe.py`.
+
+## Reading the disk in the page
+
+`web/src/disk/ota-source.ts` picks where the OTA comes from, `web/src/disk/resolver.ts` serves disk reads.
+
+```ts
+const ota = createOtaReader(recipe.ota);
+const disk = createResolver(recipe, { ota, fetchBaseRange });
+ota.subscribe(({ active, refused }) => {
+  // active: { id, label, url, kind } or null; refused: [{ source, reason }]
+});
+await ota.useFile(file, file.name); // picked or dropped by the visitor
+await disk.read(offset, length);
+```
+
+- Sources are tried in order with one 512-byte range request. A refusal lasts for the session and does not fail the read while another source is left. `retry()` clears refusals.
+- For the manual route, link to `recipe.ota.sources[0].url` with a normal `<a>`: a download by navigation needs no CORS.
+- Every chunk is checked against `ota.chunks`, whatever its source. A source that sends wrong bytes is dropped and named in `refused`.
+- `useFile` rejects with a readable message if the size, the first or the last chunk is wrong, and leaves the current source in place. The file is read with `Blob.slice`, one 1 MiB chunk at a time.
+- When no source is left, reads reject with `OtaUnavailableError`, which lists each source and its reason.
+
+## Checks
+
+```sh
+uvx ty check --extra-search-path tools/image tools/image tests/image
+uv run --no-project --with pytest pytest -rs tests/image
+(cd web && bun test src/disk && bun run typecheck)
+```
+
+`web/src/disk/ota-source.live.test.ts` reads two chunks from every live source and compares them with the recipes in `AD5M_RECIPES`. It needs the network and is not for CI.
+
+`test_double_build` builds the real image twice and compares SHA-256. It is skipped unless `AD5M_ROOTFS` and `AD5M_OTA` name existing inputs.

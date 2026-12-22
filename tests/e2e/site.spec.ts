@@ -93,8 +93,15 @@ test('input toggles show the backend state', async ({ page }) => {
   for (const off of [/USB stick/, /Nozzle clog/]) await expect(page.getByLabel(off)).not.toBeChecked();
 });
 
-test.fixme('the main page moves the printer', async () => {
-  // Waits for feat/scene: web/src/main.ts must mount the 3D scene on a backend.
+test('the main page prints a simulated part and says so', async ({ page }) => {
+  await openIsolated(page, './');
+  await expect(page.getByText('The official printer firmware is not running in this version yet.')).toBeVisible();
+  await expect(page.getByText('Not affiliated with or endorsed by FlashForge.')).toBeVisible();
+  const view = page.locator('#view');
+  await expect(view).toHaveAttribute('data-x', /\d/, { timeout: 25_000 });
+  const x = await view.getAttribute('data-x');
+  await expect(view).not.toHaveAttribute('data-x', x!, { timeout: 15_000 });
+  expect(Number(await view.getAttribute('data-beads'))).toBeGreaterThan(100);
 });
 
 test.fixme('a touch on the printer screen reaches the backend', async () => {

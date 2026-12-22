@@ -3,11 +3,35 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AD5M digital twin</title>
+    <title>AD5M digital twin, simulated demo</title>
+    <meta name="description" content="A 3D model of the FlashForge Adventurer 5M Pro running a simulated print. Independent project, not affiliated with FlashForge." />
+    <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/styles/tokens.css" />
+    <link rel="stylesheet" href="/src/styles/base.css" />
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <header class="head">
+        <h1>Adventurer 5M Pro <span>digital twin, first version</span></h1>
+        <p class="label">Simulated demo. The official printer firmware is not running in this version yet.</p>
+        <dl class="read" id="read" hidden></dl>
+        <button type="button" class="open" id="dock-toggle" aria-expanded="false" aria-controls="dock">Instruments</button>
+      </header>
+      <main id="view">
+        <p class="sr" id="live" role="status"></p>
+        <div class="wait" id="wait">
+          <p id="wait-text">Loading the printer model</p>
+          <progress id="wait-bar" max="1" value="0" aria-labelledby="wait-text"></progress>
+        </div>
+        <div class="legend" id="legend" hidden></div>
+      </main>
+      <aside id="dock" aria-label="Instruments" hidden></aside>
+      <footer class="foot">
+        <fieldset class="row shots" id="shots" aria-label="Camera views" hidden></fieldset>
+        <fieldset class="row tools" id="tools" aria-label="Printer and view controls" hidden></fieldset>
+        <p class="note" id="note">Independent project. Not affiliated with or endorsed by FlashForge.</p>
+      </footer>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

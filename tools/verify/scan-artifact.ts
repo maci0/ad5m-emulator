@@ -1,234 +1,298 @@
 #!/usr/bin/env bun
-// Scans a built/deployed directory for vendor files, 4 KiB vendor blocks at
-// ANY byte offset (via rolling hash filter + SHA-256 confirmation), compressed
-// streams (gzip, brotli, zstd), and secret strings (private keys, Wi-Fi creds).
+// Scans a built or deployed directory for vendor bytes and secrets:
+//   - whole vendor files;
+//   - any 4 KiB vendor block, at any byte offset, so any 8,191 consecutive
+//     bytes of a listed file are found;
+//   - the same inside gzip members, zstd frames, PNG pictures, zip entries and
+//     long base64 runs wherever they start, and in .br, WOFF2 and GLB files,
+//     nested up to MAX_DEPTH;
+//   - private keys and Wi-Fi credentials.
+// A file it cannot look into fails, unless reviewed-files.tsv lists its hash.
+// Blocks of upstream open source (open-blocks.tsv) give a NOTICE.
 //
-// Fails closed: missing, empty, or malformed hash list exits 2.
-// GPL components (uImage, 8821cu.ko, Klipper MCU images) are reported as NOTICE.
+// Exit codes: 0 clean or notices only, 1 a finding, 2 no usable lists or
+// nothing to scan.
 //
 // Usage: bun tools/verify/scan-artifact.ts DIR [--hashes FILE]
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { gunzipSync, brotliDecompressSync } from 'node:zlib';
-import {
-  BLOCK_SIZE,
-  isConstantBlock,
-  rollingHashInit,
-  rollingHashStep,
-  type HashManifest,
-} from './gen-vendor-hashes.ts';
+import { brotliDecompressSync, constants, crc32, inflateRawSync, zstdDecompressSync } from 'node:zlib';
+import { decodeBase64, decodeFormats, fileType, MAX_OUTPUT } from './formats.ts';
+import { HashIndex, parseOpenList, type Severity } from './hash-list.ts';
 
-export { BLOCK_SIZE };
+const MAX_DEPTH = 4;
+const TEXT_WINDOW = 1 << 20;
+const TEXT_OVERLAP = 4096;
 
 export interface ScanFinding {
   path: string;
-  kind: 'file-sha256' | 'block-4k' | 'secret-string';
-  severity: 'fail' | 'notice';
+  kind: 'file' | 'block-4k' | 'open-source' | 'secret-string' | 'unchecked' | 'file-type';
+  severity: Severity;
   detail: string;
 }
 
-const SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
-  { name: 'private-key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
+const SECRET_PATTERNS: { name: string; re: RegExp }[] = [
+  { name: 'private-key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/ },
   { name: 'wpa-psk', re: /psk\s*=\s*"[^"]{8,}"/ },
   { name: 'wifi-ssid', re: /ssid\s*=\s*"[^"]{2,}"/ },
 ];
 
-function sha256Hex(buf: Uint8Array): string {
-  return createHash('sha256').update(buf).digest('hex');
+/** Files no decoder here can read, accepted by hash: SHA-256 -> origin. */
+export type Reviewed = Map<string, string>;
+
+/** Reads reviewed-files.tsv: sha256, name, origin, licence. */
+export function parseReviewed(text: string): Reviewed {
+  const [header, ...rows] = text.split('\n').filter((l) => l && !l.startsWith('#'));
+  if (header !== 'sha256\tname\torigin\tlicence') throw new Error('reviewed list has an unknown header');
+  return new Map(
+    rows.map((row) => {
+      const f = row.split('\t');
+      if (f.length !== 4 || !f.every((v) => v.trim()) || !/^[0-9a-f]{64}$/.test(f[0]!)) {
+        throw new Error(`reviewed entry is incomplete: ${row}`);
+      }
+      return [f[0]!, `${f[2]}, ${f[3]}`];
+    }),
+  );
 }
 
-function walkFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir)) {
+function walkFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((entry) => {
     const full = join(dir, entry);
     const st = statSync(full);
-    if (st.isDirectory()) walkFiles(full, out);
-    else if (st.isFile()) out.push(full);
-  }
-  return out;
+    return st.isDirectory() ? walkFiles(full) : st.isFile() ? [full] : [];
+  });
 }
 
-function validateManifest(raw: unknown): HashManifest {
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('hash list is not an object');
+/** Offset of the deflate data of a gzip member at pos, or -1 (RFC 1952). */
+function gzipBody(d: Uint8Array, pos: number): number {
+  const flags = d[pos + 3];
+  if (flags === undefined || flags & 0xe0) return -1;
+  let p = pos + 10;
+  if (flags & 4) p += 2 + (d[p] ?? 0) + (d[p + 1] ?? 0) * 256;
+  for (const bit of [8, 16]) {
+    if (flags & bit) {
+      p = d.indexOf(0, p) + 1;
+      if (p === 0) return -1;
+    }
   }
-  const m = raw as Partial<HashManifest>;
-  if (!Array.isArray(m.files) || !Array.isArray(m.blocks4k)) {
-    throw new Error('hash list missing files or blocks4k arrays');
+  if (flags & 2) p += 2;
+  return p < d.length ? p : -1;
+}
+
+/** End offset of the zstd frame at pos, or -1 (RFC 8878). */
+function zstdEnd(d: Uint8Array, pos: number): number {
+  const desc = d[pos + 4];
+  if (desc === undefined) return -1;
+  const single = (desc >> 5) & 1;
+  const sizeCode = desc >> 6;
+  let p = pos + 5 + (single ? 0 : 1) + [0, 1, 2, 4][desc & 3]! + (sizeCode ? 1 << sizeCode : single);
+  for (;;) {
+    if (p + 3 > d.length) return -1;
+    const header = d[p]! | (d[p + 1]! << 8) | (d[p + 2]! << 16);
+    const type = (header >> 1) & 3;
+    if (type === 3) return -1;
+    p += 3 + (type === 1 ? 1 : header >> 3);
+    if (header & 1) break;
   }
-  if (m.files.length === 0 && m.blocks4k.length === 0) {
-    throw new Error('hash list is empty (fail closed)');
-  }
-  return {
-    version: 2,
-    gplExcludedPatterns: Array.isArray(m.gplExcludedPatterns) ? m.gplExcludedPatterns : [],
-    files: m.files,
-    gplFiles: Array.isArray(m.gplFiles) ? m.gplFiles : [],
-    blocks4k: m.blocks4k,
-    gplBlocks4k: Array.isArray(m.gplBlocks4k) ? m.gplBlocks4k : [],
+  p += desc & 4 ? 4 : 0;
+  return p <= d.length ? p : -1;
+}
+
+/** End offset of the gzip member whose deflate data starts at body, or -1. */
+function gzipEnd(d: Buffer, body: number, out: Uint8Array): number {
+  const trailer = Buffer.alloc(8);
+  trailer.writeUInt32LE(crc32(out));
+  trailer.writeUInt32LE(out.length % 2 ** 32, 4);
+  const at = d.indexOf(trailer, body);
+  return at < 0 ? -1 : at + 8;
+}
+
+interface Stream {
+  label: string;
+  start: number;
+  end: number;
+  data: Buffer;
+}
+
+/**
+ * Decodes every compressed stream in data. Members and frames that follow each
+ * other directly are one stream, as gzip and zstd define it, so content that
+ * crosses a member border stays whole. Oversized ones go to `failed`.
+ */
+function* streams(path: string, data: Buffer, failed: (detail: string) => void): Generator<Stream> {
+  const attempt = (label: string, decode: () => Uint8Array): Uint8Array | null => {
+    try {
+      return decode();
+    } catch (err) {
+      if ((err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') failed(`${label} expands to more than ${MAX_OUTPUT} bytes`);
+      return null; // a chance match of the magic bytes
+    }
   };
+  /** Returns the output and end of the member at pos; end is -1 if cut off. */
+  type Member = (pos: number) => { out: Uint8Array; end: number } | null;
+  const gzip: Member = (pos) => {
+    const body = gzipBody(data, pos);
+    if (body < 0) return null;
+    // SYNC_FLUSH returns what a truncated member still holds.
+    const options = { maxOutputLength: MAX_OUTPUT, finishFlush: constants.Z_SYNC_FLUSH };
+    const out = attempt(`gzip@${pos}`, () => inflateRawSync(data.subarray(body), options));
+    return out && { out, end: gzipEnd(data, body, out) };
+  };
+  const zstd: Member = (pos) => {
+    const end = zstdEnd(data, pos);
+    if (end < 0) return null;
+    const out = attempt(`zstd@${pos}`, () => zstdDecompressSync(data.subarray(pos, end), { maxOutputLength: MAX_OUTPUT }));
+    return out && { out, end };
+  };
+  for (const [name, magic, decode] of [
+    ['gzip', Buffer.from([0x1f, 0x8b, 8]), gzip],
+    ['zstd', Buffer.from([0x28, 0xb5, 0x2f, 0xfd]), zstd],
+  ] as const) {
+    let pos = data.indexOf(magic);
+    while (pos >= 0) {
+      const start = pos;
+      const label = `${name}@${start}`;
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      let end = start;
+      while (end >= 0 && data.subarray(end, end + magic.length).equals(magic)) {
+        const member = decode(end);
+        if (!member) break;
+        parts.push(member.out);
+        size += member.out.length;
+        end = member.end;
+        if (size > MAX_OUTPUT) {
+          failed(`${label} expands to more than ${MAX_OUTPUT} bytes`);
+          parts.length = 0;
+          break;
+        }
+      }
+      if (parts.length) yield { label, start, end, data: Buffer.concat(parts) };
+      pos = data.indexOf(magic, Math.max(end, start + 1));
+    }
+  }
+  if (/\.br$/i.test(path)) {
+    const out = attempt('brotli', () => brotliDecompressSync(data, { maxOutputLength: MAX_OUTPUT }));
+    if (out) yield { label: 'brotli', start: 0, end: data.length, data: Buffer.from(out) };
+  }
 }
 
-function tryDecompress(path: string, data: Uint8Array): Uint8Array | null {
-  const lower = path.toLowerCase();
-  try {
-    if (lower.endsWith('.gz') || (data.byteLength >= 2 && data[0] === 0x1f && data[1] === 0x8b)) {
-      return new Uint8Array(gunzipSync(data));
-    }
-    if (lower.endsWith('.br')) {
-      return new Uint8Array(brotliDecompressSync(data));
-    }
-    if (
-      lower.endsWith('.zst') ||
-      (data.byteLength >= 4 && data[0] === 0x28 && data[1] === 0xb5 && data[2] === 0x2f && data[3] === 0xfd)
-    ) {
-      const out = execFileSync('zstd', ['-d', '-c'], { input: data, maxBuffer: 64 * 1024 * 1024 });
-      return new Uint8Array(out);
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-export function scanDirectory(dir: string, hashes: HashManifest): ScanFinding[] {
-  const fileSet = new Set(hashes.files.map((h) => h.toLowerCase()));
-  const gplFileSet = new Set(hashes.gplFiles.map((h) => h.toLowerCase()));
-
-  const rollMap = new Map<number, Set<string>>();
-  for (const [roll, h] of hashes.blocks4k) {
-    let s = rollMap.get(roll);
-    if (!s) {
-      s = new Set();
-      rollMap.set(roll, s);
-    }
-    s.add(h.toLowerCase());
-  }
-
-  const gplRollMap = new Map<number, Set<string>>();
-  for (const [roll, h] of hashes.gplBlocks4k) {
-    let s = gplRollMap.get(roll);
-    if (!s) {
-      s = new Set();
-      gplRollMap.set(roll, s);
-    }
-    s.add(h.toLowerCase());
-  }
-
+export async function scanDirectory(
+  dir: string,
+  index: HashIndex,
+  reviewed: Reviewed = new Map(),
+): Promise<ScanFinding[]> {
   const findings: ScanFinding[] = [];
-  const decoder = new TextDecoder('latin1');
 
-  const scanBuffer = (label: string, data: Uint8Array, depth: number) => {
-    const fullHash = sha256Hex(data);
-    if (fileSet.has(fullHash)) {
-      findings.push({ path: label, kind: 'file-sha256', severity: 'fail', detail: fullHash });
-    } else if (gplFileSet.has(fullHash)) {
-      findings.push({ path: label, kind: 'file-sha256', severity: 'notice', detail: `GPL: ${fullHash}` });
-    }
+  /** whole: data is a file, not a stretch of a disk or a decoded stream. */
+  const scanBuffer = async (path: string, data: Buffer, depth: number, whole: boolean): Promise<void> => {
+    const add = (kind: ScanFinding['kind'], severity: Severity, detail: string) =>
+      findings.push({ path, kind, severity, detail });
 
-    if ((rollMap.size > 0 || gplRollMap.size > 0) && data.byteLength >= BLOCK_SIZE) {
-      let h = rollingHashInit(data, 0);
-      let foundVendor = false;
-      let foundGpl = false;
-      const limit = data.byteLength - BLOCK_SIZE;
-      for (let off = 0; off <= limit; off++) {
-        if (off > 0) {
-          h = rollingHashStep(h, data[off - 1]!, data[off + BLOCK_SIZE - 1]!);
-        }
-        if (!foundVendor) {
-          const cand = rollMap.get(h);
-          if (cand && !isConstantBlock(data, off)) {
-            const bh = sha256Hex(data.subarray(off, off + BLOCK_SIZE));
-            if (cand.has(bh)) {
-              findings.push({ path: label, kind: 'block-4k', severity: 'fail', detail: `offset=${off} sha256=${bh}` });
-              foundVendor = true;
-            }
-          }
-        }
-        if (!foundGpl) {
-          const gcand = gplRollMap.get(h);
-          if (gcand && !isConstantBlock(data, off)) {
-            const bh = sha256Hex(data.subarray(off, off + BLOCK_SIZE));
-            if (gcand.has(bh)) {
-              findings.push({
-                path: label,
-                kind: 'block-4k',
-                severity: 'notice',
-                detail: `GPL offset=${off} sha256=${bh}`,
-              });
-              foundGpl = true;
-            }
-          }
-        }
-        if (foundVendor && foundGpl) break;
+    if (whole) {
+      const { type, name } = fileType(path, data);
+      if (type === 'opaque' || type === 'unknown') {
+        const origin = reviewed.get(createHash('sha256').update(data).digest('hex'));
+        add('file-type', origin ? 'notice' : 'fail', `${name}, ${origin ? `reviewed: ${origin}` : 'cannot be looked into'}`);
       }
     }
 
-    const text = decoder.decode(data);
-    for (const pat of SECRET_PATTERNS) {
-      if (pat.re.test(text)) {
-        findings.push({ path: label, kind: 'secret-string', severity: 'fail', detail: pat.name });
+    const file = index.file(data);
+    if (file) add('file', file, 'whole file');
+
+    // One finding per severity and open-source component.
+    const groups = new Map<string, { kind: ScanFinding['kind']; severity: Severity; what: string; first: number; count: number }>();
+    index.scan(data, ({ offset, severity, open }) => {
+      const what = open ? `${open.component} ${open.version} (${open.licence}), ` : '';
+      const key = severity + what;
+      const group = groups.get(key);
+      if (group) group.count++;
+      else groups.set(key, { kind: open ? 'open-source' : 'block-4k', severity, what, first: offset, count: 1 });
+    });
+    for (const g of [...groups.values()].sort((a, b) => (a.severity < b.severity ? -1 : 1))) {
+      add(g.kind, g.severity, `${g.what}${g.count} blocks, first at offset ${g.first}`);
+    }
+
+    const missing = new Set(SECRET_PATTERNS);
+    for (let pos = 0; pos < data.length && missing.size; pos += TEXT_WINDOW) {
+      const text = data.toString('latin1', pos, pos + TEXT_WINDOW + TEXT_OVERLAP);
+      for (const pattern of missing) {
+        if (pattern.re.test(text)) {
+          missing.delete(pattern);
+          add('secret-string', 'fail', pattern.name);
+        }
       }
     }
 
-    if (depth < 2) {
-      const inner = tryDecompress(label, data);
-      if (inner) {
-        scanBuffer(`${label}#decompressed`, inner, depth + 1);
+    const unchecked = (detail: string) => add('unchecked', 'fail', detail);
+    const tooDeep = () => {
+      if (depth < MAX_DEPTH) return false;
+      unchecked(`content nested deeper than ${MAX_DEPTH}`);
+      return true;
+    };
+    let covered = 0;
+    for (const stream of streams(path, data, unchecked)) {
+      if (stream.start === 0) covered = stream.end < 0 ? data.length : stream.end;
+      if (tooDeep()) return;
+      await scanBuffer(`${path}#${stream.label}`, stream.data, depth + 1, false);
+    }
+    if (depth === 0 && !covered && /\.(gz|br|zst)$/i.test(path)) unchecked('cannot be decompressed');
+
+    // Pictures and archives in compressed bytes are fragments of the content
+    // decoded above.
+    if (covered < data.length) {
+      const archive = whole && ['zip', 'GLB'].includes(fileType(path, data).name);
+      for await (const part of decodeFormats(data, unchecked)) {
+        if (tooDeep()) return;
+        await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, archive && part.whole === true);
+      }
+    }
+    if (whole && fileType(path, data).name === 'text') {
+      for (const part of decodeBase64(data.toString('latin1'))) {
+        if (tooDeep()) return;
+        await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, false);
       }
     }
   };
 
-  for (const file of walkFiles(dir)) {
-    scanBuffer(file, readFileSync(file), 0);
-  }
+  for (const path of walkFiles(dir)) await scanBuffer(path, readFileSync(path), 0, true);
   return findings;
 }
 
-if (import.meta.main) {
-  const argv = process.argv.slice(2);
-  let targetDir = '';
-  let hashPath = join(import.meta.dir, 'vendor-hashes.json');
-
+async function main(argv: string[]): Promise<number> {
+  let dir = '';
+  let hashPath = join(import.meta.dir, 'vendor-hashes.bin');
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--hashes' && argv[i + 1]) {
-      hashPath = argv[++i]!;
-    } else if (!targetDir) {
-      targetDir = argv[i]!;
-    }
+    if (argv[i] === '--hashes') hashPath = argv[++i] ?? '';
+    else dir = argv[i]!;
   }
-  if (!targetDir) {
+  if (!dir) {
     console.error('Usage: scan-artifact.ts DIR [--hashes FILE]');
-    process.exit(2);
+    return 2;
   }
-  if (!existsSync(hashPath)) {
-    console.error(`[scan-artifact] FAIL: missing hash list ${hashPath}`);
-    process.exit(2);
-  }
-
-  let manifest: HashManifest;
+  let index: HashIndex;
+  let count: number;
+  let reviewed: Reviewed;
   try {
-    manifest = validateManifest(JSON.parse(readFileSync(hashPath, 'utf8')));
+    const open = parseOpenList(readFileSync(join(import.meta.dir, 'open-blocks.tsv'), 'utf8'));
+    index = new HashIndex(readFileSync(hashPath), open);
+    reviewed = parseReviewed(readFileSync(join(import.meta.dir, 'reviewed-files.tsv'), 'utf8'));
+    count = walkFiles(dir).length;
+    if (count === 0) throw new Error(`${dir} has no files`);
   } catch (err) {
-    console.error(`[scan-artifact] FAIL: invalid hash list ${hashPath}: ${(err as Error).message}`);
-    process.exit(2);
+    console.error(`[scan-artifact] FAIL: ${(err as Error).message}`);
+    return 2;
   }
-
-  const findings = scanDirectory(targetDir, manifest);
-  let failed = false;
+  const findings = await scanDirectory(dir, index, reviewed);
   for (const f of findings) {
-    if (f.severity === 'notice') {
-      console.warn(`[scan-artifact] NOTICE ${f.kind}: ${f.path} (${f.detail})`);
-    } else {
-      console.error(`[scan-artifact] FAIL ${f.kind}: ${f.path} (${f.detail})`);
-      failed = true;
-    }
+    console.error(`[scan-artifact] ${f.severity === 'fail' ? 'FAIL' : 'NOTICE'} ${f.kind}: ${f.path} (${f.detail})`);
   }
-  if (failed) process.exit(1);
-  console.log(
-    `[scan-artifact] OK ${targetDir} (${manifest.files.length} files, ${manifest.blocks4k.length} blocks4k, ${manifest.gplFiles.length} gplFiles)`,
-  );
+  if (findings.some((f) => f.severity === 'fail')) return 1;
+  console.log(`[scan-artifact] OK ${dir}: ${count} files against ${index.fileCount} file and ${index.blockCount} block hashes`);
+  return 0;
 }
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

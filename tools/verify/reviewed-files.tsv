@@ -1,0 +1,4 @@
+# Files the scanner cannot look into (WebP, KTX2, JPEG, audio), accepted by hash.
+# Add a row only for a file whose origin you know: the script or release it comes
+# from, and its licence. Vendor matches in the file still fail.
+sha256	name	origin	licence

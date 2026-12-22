@@ -31,8 +31,23 @@ Decisions:
 1. **One process for three CPUs.** `target/arm` holds A- and M-profile cores together; QEMU's `fby35` machine did this with a Cortex-A7 and Cortex-M4. A shared virtual clock removes serial-link time drift between boards.
 2. **Virtual time under `-icount`.** When the host is too slow, the printer runs in slow motion instead of failing with "Timer too close". The page shows the ratio of virtual to wall time.
 3. **Physics in C, looks in TypeScript.** The plant sees every step edge at its exact virtual time. The page only draws.
-4. **No vendor bytes published.** OTA packages are plain tars nested in plain tars, so each vendor file is a contiguous byte range. The eMMC image is a recipe: extents point at our open-source base pack or at ranges of the official OTA, fetched by the visitor's browser. Source order: FlashForge's own server, then `maci0/ff5adm-fw-archive`, or a local file the visitor downloaded from FlashForge. Every source is checked against the same hashes.
+4. **No vendor bytes published.** OTA packages are plain tars nested in plain tars, so each vendor file is a contiguous byte range. The eMMC image is a recipe (format below): extents point at our open-source base pack or at ranges of the official OTA, fetched by the visitor's browser. Source order: FlashForge's own server, then `maci0/ff5adm-fw-archive`, or a local file the visitor downloaded from FlashForge. Every source is checked against the same hashes.
 5. **Something to see at once.** A cold boot in WASM will take minutes. The page opens on a recorded native run and switches to the live machine when it is up. Replay and live are always labelled.
+
+### eMMC recipe, version 2
+
+`tools/image/make_recipe.py` writes `recipe.json` and `base.pack`; `web/src/disk/` reads them.
+
+| Field | Meaning |
+|---|---|
+| `version`, `sector_size`, `disk_size` | 2, 512, bytes |
+| `local_only` | true if `base.pack` holds files without publishing evidence; never deploy it |
+| `ota.size`, `ota.sha256`, `ota.chunk_bytes`, `ota.chunks` | the package and the SHA-256 of each 1 MiB chunk |
+| `ota.sources` | ordered `{id, label, url, kind}`, kind `vendor` or `archive` |
+| `base.chunk_bytes`, `base.pack_size`, `base.chunks` | raw chunk size and, per gzip member, `{id, off, comp_len, raw_len, raw_sha256, comp_sha256}` |
+| `extents` | sorted `{start, count, src, off}` without gaps: `start` and `count` in sectors, `src` is `zero`, `base` or `ota`, `off` in bytes of the OTA or of the raw base data |
+
+Extents count sectors, not 4 KiB disk blocks, for two reasons: p2 to p7 start 2 KiB off a 4 KiB boundary, and tar pads members to 512 bytes, so the end of every vendor file is a run of OTA sectors followed by zeros.
 
 ## Verified starting facts (2026-12-22)
 
