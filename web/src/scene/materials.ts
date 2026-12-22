@@ -122,6 +122,7 @@ const SPECS: Record<string, SurfaceSpec> = {
   filter: { color: 0xc9c7bb, rough: 0.9, kind: 'rubber', tile: 8, bump: 0.8, inside: true },
   screenglass: { color: 0x050506, rough: 0.06, smudge: 0.3 },
   lcd: { color: 0x000000, rough: 0.1 },
+  chain: { color: 0x3d3d3a, rough: 0.58, kind: 'grain', tile: 9, bump: 0.22, roughVar: 0.14, smudge: 0.08, dust: 0.5, inside: true },
   wire: { color: 0x17171a, rough: 0.46, kind: 'grain', tile: 9, bump: 0.12, roughVar: 0.12, dust: 0.3, inside: true },
   filament: { color: 0xe3d51c, rough: 0.34, inside: true },
 };

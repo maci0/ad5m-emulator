@@ -54,7 +54,7 @@ MATS = {
     "lcd": (0.1, 0.1, 0.1), "label": (0.85, 0.85, 0.83),
     "motor": (0.025, 0.025, 0.027), "tape": (0.75, 0.55, 0.05),
     "filament": (0.8, 0.75, 0.1), "filter": (0.7, 0.7, 0.66),
-    "wire": (0.03, 0.03, 0.03),
+    "wire": (0.03, 0.03, 0.03), "chain": (0.035, 0.034, 0.032),
 }
 for name, rgb in MATS.items():
     m = bpy.data.materials.new(name)
@@ -549,7 +549,7 @@ posts = ring_part("posts", 46, 418, [((x, y, 232), (91, 91, 400))
 soften(posts, 0.35, 2, 40)
 top = ring_part("top_ring", 385, 420, None)
 plate = prism("tp", rrect(362, 362, 19.5, 8), 1.4, "frame", "XY", 418.5)
-boolean(plate, [prism("c", rrect(304, 262, 8, 5, 0, -12), 20, "frame", "XY", 410)])
+boolean(plate, [prism("c", rrect(304, 286, 8, 5, 0, 0), 20, "frame", "XY", 410)])
 top = merge([top, plate], "top_ring")
 soften(top, 0.3, 1, 40)
 rails = []
@@ -562,6 +562,8 @@ for x in (-180, 180):
             rails.append(screw_head((x * 1.008, y, z), 2.7, "X"))
             if x < 0:
                 rails[-1].scale = (-1, 1, 1)
+# Wall behind the head; the motors and the rear belt run are behind it.
+rails.append(box("rear_wall", (0, 148, 370), (262, 1.8, 99), "frame", 0.4, 2))
 fm = merge([posts, top] + rails, "frame_mesh")
 fm.parent = FRAME
 
@@ -826,7 +828,7 @@ TH = node("toolhead", ROOT, (0, KY, NZ))
 FS = node("th_front", TH, (0, 0, 0), (0, -95, 0))
 prof = [(-31, 24), (-31, 112), (31, 112), (31, 24), (27, 4), (17, 3), (14.4, 10),
         (14.4, 26), (9, 33), (-9, 33), (-14.4, 26), (-14.4, 10), (-17, 3), (-27, 4)]
-rad = [10, 11, 11, 10, 6, 2.5, 3, 6, 5, 5, 6, 3, 2.5, 6]
+rad = [10, 4.5, 4.5, 10, 6, 2.5, 3, 6, 5, 5, 6, 3, 2.5, 6]
 fs = prism("front_shell", round_poly(prof, rad, 5), 40, "toolgrey", "XZ", -30, 0)
 bm = bmesh.new()
 bm.from_mesh(fs.data)
@@ -836,6 +838,12 @@ bm.to_mesh(fs.data)
 bm.free()
 cav = prism("c", round_poly([(-28, 36), (-28, 109), (28, 109), (28, 36)], 8), 40, "black", "XZ", -26.5)
 boolean(fs, [cav])
+# The cowl behind this line, with the opening for the tube, is the rear part.
+COWL_Y, COWL_Z = -13.3, 48
+boolean(fs, [box("c", (0, COWL_Y + 20, COWL_Z + 40), (80, 40, 80), "black", 0)])
+boolean(fs, [cyl("c", (sx_ * 23, -17.6, 112), 2.2, 0.8, "toolgrey", "Z", 20) for sx_ in (-1, 1)])
+for sx_ in (-1, 1):
+    cyl("front_plug", (sx_ * 23, -17.6, 111.7), 1.8, 0.5, "toolgrey", "Z", 20, 0.12, parent=FS)
 FZ, FR = 79, 25.5
 slots = [cyl("c", (0, -30, FZ), 14.6, 14, "black", "Y", 48)]
 for i in range(46):
@@ -885,24 +893,29 @@ r_ = rotor(PFROT, 24, 13.6, 13, 38, "Y")
 r_.scale = (1, -1, 1)
 
 BS = node("th_back", TH, (0, 0, 0), (0, 0, 78))
-bs = prism("back_shell", round_poly([(-31, 28), (-31, 112), (31, 112), (31, 28)], [3, 11, 11, 3], 6), 46,
-           "toolgrey", "XZ", 10.4)
+bs = prism("back_shell", round_poly([(-31, 28), (-31, 112), (31, 112), (31, 28)], [3, 4.5, 4.5, 3], 6), 56.2 - COWL_Y,
+           "toolgrey", "XZ", COWL_Y + 0.2)
 bm = bmesh.new()
 bm.from_mesh(bs.data)
 be = [e for e in bm.edges if all(abs(v.co.y - 56.4) < 1e-3 for v in e.verts)]
 bmesh.ops.bevel(bm, geom=be, offset=3, segments=4, profile=0.5, affect="EDGES", clamp_overlap=True)
 bm.to_mesh(bs.data)
 bm.free()
-cuts = [prism("c", round_poly([(-28.6, 20), (-28.6, 109.4), (28.6, 109.4), (28.6, 20)], [0, 9, 9, 0], 5), 60,
-              "black", "XZ", 5),
-        prism("c", round_poly([(-11, 0), (11, 0), (11, 30), (-11, 30)], [10, 10, 2, 2], 6, ), 20, "black", "XY", 100),
-        box("c", (0, 60, 60), (64, 26, 76), "black", 0)]
+# The filament tube enters through an arch that is open to the front; the
+# outline to its right is a shallow recess.
+cuts = [prism("c", round_poly([(-28.6, 20), (-28.6, 109.4), (28.6, 109.4), (28.6, 20)], [0, 3, 3, 0], 5), 85,
+              "black", "XZ", -20),
+        prism("c", round_poly([(-10.3, -30), (10.3, -30), (10.3, 15.4), (-10.3, 15.4)], [0, 0, 10.2, 10.2], 10), 40, "black", "XY", 90),
+        merge([box("c", (0, 60, 60), (64, 26, 76), "black", 0),
+               box("c", (0, COWL_Y, 20), (80, 2 * (10.4 - COWL_Y), 2 * COWL_Z + 0.4 - 40), "black", 0)])]
 for z in (D["xRod"]["zTop"] - NZ, D["xRod"]["zBottom"] - NZ):
     cuts.append(cyl("c", (0, D["xRod"]["dy"], z), 5, 90, "black", "X", 24))
 boolean(bs, [cuts[1]])
 boolean(bs, [cuts[0]])
 boolean(bs, [cuts[2]])
 boolean(bs, [merge(cuts[3:])])
+boolean(bs, [prism("c", rrect(24, 15, 7.4, 8, 5, 29), 3, "toolgrey", "XY", 111.6)])
+boolean(bs, [cyl("c", (29.6, 24.6, 112), 2.4, 8, "black", "Z", 20)])
 vents = [box("c", (30, 23, 62 + k * 7), (8, 12, 2.6), "black", 1.2, 2) for k in range(5)]
 vents += [box("c", (-30, 23, 62 + k * 7), (8, 12, 2.6), "black", 1.2, 2) for k in range(5)]
 boolean(bs, [merge(vents)])
@@ -912,10 +925,33 @@ for sx_ in (-1, 1):
     merge([prism("clip", rrect(8, 9, 3, 4, sx_ * 33, 34.5), 13, "clip", "XZ", -1, 1.1, 3, 40, parent=TH),
            cyl("k", (sx_ * 33, 5.5, 34.5), 2.2, 16, "alu", "Y", 16, 0.4, parent=TH)], "clip")
 
-boss = [prism("cable_boss", rrect(24, 22, 8, 6, -14, 44), 8, "black", "XY", 111.4, 1.6, 3, 40, parent=BS),
-        screw_head((-6, 44, 119.4), 3, "Z", "alu", BS),
-        lathe("k", [(3, 0), (5.4, 0), (5.4, 7), (4.6, 8), (3, 8)], "black", 24, (0, 8, 104), "Z", BS)]
-merge(boss, "cable_boss")
+# Block with the funnel that the filament tube is pushed into.
+seat = box("tube_seat", (0, 1, 99), (19.4, 26, 9), "toolgrey2", 1.2, 2)
+boolean(seat, [cyl("c", (*D["chain"]["tubeHole"][:2], 103), 4.4, 6, "black", "Z", 24),
+               box("c", (0, -12, 103), (12, 14, 5), "black", 0.6, 2)])
+soften(seat, 0.4, 2, 40)
+seat.parent = BS
+lathe("tube_collar", [(2.2, 0), (4.2, 0), (4.2, 5.4), (3.6, 6), (2.2, 6)], "black", 24,
+      (*D["chain"]["tubeHole"][:2], 100), "Z", BS)
+lathe("cable_gland", [(2.7, 0), (4.4, 0), (4.4, 1.6), (3.8, 2.2), (2.7, 2.2)], "black", 24,
+      (*D["chain"]["cableHole"][:2], 111.8), "Z", BS)
+
+# Strap between the last chain link and the top cover: a frame of flat walls
+# with a tab for the screw in its rear corner. It turns on the screw, so the
+# origin is the screw, and +X is the direction in which the chain ends.
+C_ = D["chain"]
+CB = node("cable_bracket", TH, (C_["screw"][0], C_["screw"][1], C_["anchor"][2] - NZ), (0, 0, 78))
+pin = (-C_["bracket"] * math.cos(C_["bracketSkew"]), -C_["bracket"] * math.sin(C_["bracketSkew"]))
+zb = 112.2 - (C_["anchor"][2] - NZ)
+strap = prism("strap", round_poly([(-23.5, 8.2), (2.6, 5.2), (5, -1.5), (0.6, -7.2), (-19.7, -11.6), (-24.6, -7.6)],
+                                  [4, 3, 3, 4, 4, 4], 6), 2.5 - zb, "chain", "XY", zb, 0, parent=CB)
+boolean(strap, [prism("c", round_poly([(-21.2, 6), (1.2, 3.4), (2.8, -1.3), (-0.6, -5.3), (-19.2, -9.2), (-22.4, -6.6)],
+                                      [2.4, 1.2, 1.2, 2.4, 2.4, 2.4], 5), 60, "chain", "XY", zb + 1.7),
+                box("c", (-15.4, -2, zb), (18, 30, 20), "chain", 0)])
+soften(strap, 0.4, 2, 40)
+merge([strap, screw_head((0, 0, zb + 1.7), 2.9, "Z", "alu", CB),
+       prism("p", rrect(12, 10, 4.6, 5, pin[0] + 2, pin[1]), 1.3, "chain", "XY", 4.5, 0.2, 1, 40, parent=CB),
+       prism("p", rrect(12, 10, 4.6, 5, pin[0] + 2, pin[1]), 1.3, "chain", "XY", -5.8, 0.2, 1, 40, parent=CB)], "strap")
 
 CA = node("th_carriage", TH, (0, D["xRod"]["dy"], 0), (0, 62, 0))
 cz = (D["xRod"]["zTop"] + D["xRod"]["zBottom"]) / 2 - NZ
@@ -1251,17 +1287,26 @@ merge([box("fsensor", (0, 0, 4), (30, 22, 16), "black", 1.6, 3, FSN),
        cyl("f", (0, 14, 4), 4.4, 8, "black", "Y", 24, 0.6, parent=FSN),
        cyl("f", (-17, 0, 4), 4.4, 8, "black", "X", 24, 0.6, parent=FSN)], "fsensor")
 CM = node("chain_mount", ROOT, tuple(D["chain"]["anchor"]))
-merge([box("chain_bracket", (6, 6, -3), (34, 14, 3), "frame", 0.6, 2, CM),
-       box("c", (6, 13, -10), (34, 2, 16), "frame", 0.5, 2, CM)], "chain_bracket")
+mt = [box("chain_bracket", (12, 1, -8.6), (34, 17, 1.8), "frame", 0.5, 2, CM),
+      box("c", (9, 0, 0), (12, 12, 15), "chain", 1, 2, CM),
+      screw_head((24, 0, -7.8), 2.7, "Z", "alu", CM)]
+merge(mt, "chain_bracket").rotation_euler.z = math.radians(D["chain"]["anchorTurn"])
 
-# One cable chain link, instanced by the page. Pitch 10 mm along +X.
+# One drag chain link, instanced by the page. Origin at the first pin, the next
+# pin at +X. The round end of each plate lies over the tongue of the next link.
 LK = node("chain_link", ROOT)
+P_, W_, H_ = C_["pitch"], C_["halfWidth"] - 0.2, C_["halfHeight"]
 lk = []
+a0 = math.asin(W_ / (W_ + 0.5))
+back = [((W_ + 0.5) * math.cos(a0 - 2 * a0 * k / 8), (W_ + 0.5) * math.sin(a0 - 2 * a0 * k / 8)) for k in range(9)]
+nose = [(P_ + W_ * math.cos(math.radians(-90 + 15 * k)), W_ * math.sin(math.radians(-90 + 15 * k))) for k in range(13)]
 for s_ in (-1, 1):
-    lk.append(prism("link", round_poly([(-6.4, -4.2), (6.4, -4.2), (6.4, 4.2), (-6.4, 4.2)], 3.6, 4), 1.4, "wire", "XY",
-                    s_ * 5.2 - 0.7, 0.3, 1, 40, parent=LK))
-    lk.append(cyl("l", (5, 0, s_ * 6), 1.7, 0.6, "wire", "Z", 12, 0.1, parent=LK))
-lk += [box("l", (0, -4.1, 0), (4.4, 1.2, 10), "wire", 0.3, 1, LK), box("l", (0, 4.1, 0), (4.4, 1.2, 10), "wire", 0.3, 1, LK)]
+    lk.append(prism("link", back + nose, 1.5, "chain", "XY", H_ - 1.5 if s_ > 0 else -H_, 0.35, 2, 50, parent=LK))
+    lk.append(prism("l", rrect(15, 2 * W_ - 1.6, 5, 5, 2.4, 0), 1.3, "chain", "XY",
+                    H_ - 2.9 if s_ > 0 else -H_ + 1.6, 0.2, 1, 50, parent=LK))
+    lk.append(cyl("l", (P_, 0, s_ * (H_ + 0.05)), 1.9, 0.5, "chain", "Z", 16, 0.15, parent=LK))
+    lk.append(box("l", (P_ * 0.52, 0, s_ * (H_ + 0.02)), (0.9, 2.4, 0.3), "chain", 0.1, 1, LK))
+    lk.append(box("l", (P_ * 0.5 + 0.6, s_ * (W_ - 0.7), 0), (6.4, 1.3, 2 * H_ - 4.4), "chain", 0.3, 1, LK))
 merge(lk, "link")
 
 # ---------------------------------------------------------------- finish
@@ -1317,10 +1362,11 @@ def prepare_uv(objs):
     bpy.context.view_layer.objects.active = objs[0]
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
+    # Islands come out at true scale. Averaging them again would blow up the
+    # zero-area slivers that boolean cuts leave.
     bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0, area_weight=0.6,
                              correct_aspect=True, scale_to_bounds=False)
     bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.average_islands_scale()
     bpy.ops.uv.pack_islands(margin=0.0015, rotate=True, shape_method="AABB")
     bpy.ops.object.mode_set(mode="OBJECT")
 

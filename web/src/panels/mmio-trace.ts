@@ -59,11 +59,12 @@ export const mmioTracePanel: Panel = {
     root.append(header, list);
     host.appendChild(root);
 
-    const regions = twin.mmioRegions();
     const ring: MmioEvent[] = [];
 
     const render = () => {
       if (!isHostVisible(host)) return;
+      // The opening view changes its source while the panel is open.
+      const regions = twin.mmioRegions();
       const q = filter.value.trim().toLowerCase();
       const frag = document.createDocumentFragment();
       let shown = 0;

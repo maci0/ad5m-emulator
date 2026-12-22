@@ -1,6 +1,7 @@
 // Replay TwinBackend: plays back a recorded AD5M trace (docs/trace-format.md).
 // Decodes chunks in a Web Worker using DecompressionStream('gzip').
-// Supports play, pause, seek and speed.
+// Plays in virtual time: every record is released with the snapshot it belongs
+// to. Supports play, pause, seek and speed.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type {
@@ -14,7 +15,15 @@ import type {
   UartEvent,
 } from './backend';
 import { AD5M_FB_HEIGHT, AD5M_FB_WIDTH } from './layout.gen';
-import type { DecodedChunk, TraceManifest } from './replay-codec';
+import type { DecodedChunk, SnapshotMark } from './replay-codec';
+import { drawRect } from './screen-codec';
+import { parseManifest, type TraceManifest } from './trace-records';
+
+const TICK_MS = 1000 / 60;
+/** A background tab gets few timer calls; do not leap ahead after one. */
+const MAX_STEP_MS = 250;
+const LOAD_TIMEOUT_MS = 30_000;
+const NO_MARK: SnapshotMark = { depositions: 0, uart: 0, mmio: 0, fbRects: 0, mmioCounts: 0, dramHeat: 0, consoleBytes: 0 };
 
 export class ReplayBackend implements TwinBackend {
   readonly kind = 'replay' as const;
@@ -35,15 +44,27 @@ export class ReplayBackend implements TwinBackend {
   private chunkIdx = 0;
   private snapIdx = 0;
   private curChunk: DecodedChunk | null = null;
+  private released = NO_MARK;
+  private playNs = 0n;
+  private lastTickMs = 0;
+  private ahead: { idx: number; chunk: Promise<DecodedChunk> } | null = null;
+  /** Changes whenever playback moves to another chunk or place. */
+  private place = 0;
+  private entering = false;
   private latest: TwinSnapshot | null = null;
   private fb = new Uint8ClampedArray(AD5M_FB_WIDTH * AD5M_FB_HEIGHT * 4);
   private counts: Uint32Array | null = null;
   private dram: Uint8Array | null = null;
   private speed = 1;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private disposed = false;
+  /** Called after a seek has loaded, before the records of the new place. */
+  onSeek: (() => void) | null = null;
 
   constructor(baseUrl: string) {
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    // Absolute, because the worker would resolve it against its own script.
+    const page = typeof document === 'undefined' ? undefined : document.baseURI;
+    this.baseUrl = new URL(baseUrl, page).href.replace(/\/+$/, '');
   }
 
   status(): BackendStatus {
@@ -63,9 +84,10 @@ export class ReplayBackend implements TwinBackend {
   async start(): Promise<void> {
     this.setStatus({ phase: 'loading', label: 'Loading trace manifest', done: 0, total: 1 });
     try {
-      const res = await fetch(`${this.baseUrl}/manifest.json`);
+      const res = await fetch(`${this.baseUrl}/manifest.json`, { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) });
       if (!res.ok) throw new Error(`HTTP ${res.status} loading manifest.json`);
-      this.manifest = (await res.json()) as TraceManifest;
+      this.manifest = parseManifest(await res.json());
+      if (this.disposed) return;
       this.worker = new Worker(new URL('./replay-worker.ts', import.meta.url), { type: 'module' });
       this.worker.onmessage = (ev: MessageEvent<{ id: number; ok: boolean; decoded?: DecodedChunk; error?: string }>) => {
         const p = this.pending.get(ev.data.id);
@@ -74,95 +96,129 @@ export class ReplayBackend implements TwinBackend {
         if (ev.data.ok && ev.data.decoded) p.resolve(ev.data.decoded);
         else p.reject(new Error(ev.data.error ?? 'Worker decode failed'));
       };
-      await this.loadChunk(0);
+      this.worker.onerror = (ev) => {
+        for (const p of this.pending.values()) p.reject(new Error(`Trace worker failed: ${ev.message}`));
+        this.pending.clear();
+      };
+      await this.enter(0, null);
+      if (this.disposed) return;
       this.setStatus({ phase: 'running' });
       this.startLoop();
     } catch (err) {
+      if (this.disposed) return;
       this.setStatus({ phase: 'error', message: err instanceof Error ? err.message : String(err) });
     }
   }
 
-  private loadChunk(idx: number): Promise<DecodedChunk> {
-    if (!this.manifest || !this.worker) return Promise.reject(new Error('Replay not initialized'));
-    const entry = this.manifest.chunks[idx];
-    if (!entry) return Promise.reject(new Error(`Chunk index out of range: ${idx}`));
+  private fetchChunk(idx: number): Promise<DecodedChunk> {
+    if (this.ahead?.idx === idx) return this.ahead.chunk;
+    const entry = this.manifest?.chunks[idx];
+    if (!entry || !this.worker) return Promise.reject(new Error(`No trace chunk ${idx}`));
     const id = this.nextReqId++;
-    const url = `${this.baseUrl}/${entry.file}`;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.worker!.postMessage({ id, url });
-    }).then((d) => {
-      const decoded = d as DecodedChunk;
-      this.curChunk = decoded;
-      this.chunkIdx = idx;
-      this.snapIdx = 0;
-      this.applyChunkSideData(decoded);
-      return decoded;
-    });
+    this.worker.postMessage({ id, url: `${this.baseUrl}/${entry.file}` });
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
   }
 
-  private applyChunkSideData(d: DecodedChunk): void {
-    if (d.mmioCounts) this.counts = d.mmioCounts;
-    if (d.dramHeat) this.dram = d.dramHeat;
-    for (const r of d.fbRects) {
-      for (let row = 0; row < r.h; row++) {
-        const dstStart = ((r.y + row) * AD5M_FB_WIDTH + r.x) * 4;
-        const srcStart = row * r.w * 4;
-        this.fb.set(r.rgba.subarray(srcStart, srcStart + r.w * 4), dstStart);
-      }
-    }
-    for (const b of d.depositions) {
+  /** The chunks from the last keyframe up to, not including, `idx`. */
+  private sinceKeyframe(idx: number): number[] {
+    if (this.manifest!.framebuffer === 'omitted') return [];
+    const list: number[] = [];
+    for (let i = idx; i > 0 && !this.manifest!.chunks[i]!.keyframe; i--) list.unshift(i - 1);
+    return list;
+  }
+
+  /** Continue in chunk `idx`, at `targetNs` or at its start, and fetch the next one. */
+  private async enter(idx: number, targetNs: bigint | null): Promise<void> {
+    const place = ++this.place;
+    this.entering = true;
+    // Playing on, the screen is already there.
+    const before = targetNs === null ? [] : this.sinceKeyframe(idx);
+    const [chunk, ...earlier] = await Promise.all([idx, ...before].map((i) => this.fetchChunk(i)));
+    if (place !== this.place || !chunk) return;
+    this.entering = false;
+    for (const c of earlier) for (const r of c.fbRects) drawRect(this.fb, AD5M_FB_WIDTH, r);
+    if (chunk.snapshots.length === 0) throw new Error(`Trace chunk ${idx} has no state`);
+    this.curChunk = chunk;
+    this.chunkIdx = idx;
+    this.released = NO_MARK;
+    if (targetNs !== null) this.onSeek?.();
+    const at = targetNs === null ? 0 : chunk.snapshots.findIndex((s) => s.vtimeNs >= targetNs);
+    this.show(at >= 0 ? at : chunk.snapshots.length - 1);
+    this.playNs = chunk.snapshots[this.snapIdx]!.vtimeNs;
+    if (idx + 1 < this.manifest!.chunks.length) {
+      const next = this.fetchChunk(idx + 1);
+      // A failure is reported when the chunk is entered.
+      next.catch(() => {});
+      this.ahead = { idx: idx + 1, chunk: next };
+    } else this.ahead = null;
+  }
+
+  /** Make snapshot `idx` current and release everything recorded up to it. */
+  private show(idx: number): void {
+    const d = this.curChunk!;
+    this.snapIdx = idx;
+    this.latest = { ...d.snapshots[idx]!, timeRatio: this.speed };
+    const from = this.released;
+    const to = d.marks[idx]!;
+    this.released = to;
+    if (to.mmioCounts > from.mmioCounts) this.counts = d.mmioCounts[to.mmioCounts - 1]!;
+    if (to.dramHeat > from.dramHeat) this.dram = d.dramHeat[to.dramHeat - 1]!;
+    for (const r of d.fbRects.slice(from.fbRects, to.fbRects)) drawRect(this.fb, AD5M_FB_WIDTH, r);
+    for (const b of d.depositions.slice(from.depositions, to.depositions)) {
       for (const fn of this.depListeners) fn(b);
     }
-    if (d.uart.length > 0) {
-      for (const fn of this.uartListeners) fn(d.uart);
+    if (to.uart > from.uart) {
+      for (const fn of this.uartListeners) fn(d.uart.slice(from.uart, to.uart));
     }
-    if (d.mmio.length > 0) {
-      for (const fn of this.mmioListeners) fn(d.mmio);
+    if (to.mmio > from.mmio) {
+      for (const fn of this.mmioListeners) fn(d.mmio.slice(from.mmio, to.mmio));
     }
-    for (const c of d.consoleBytes) {
+    for (const c of d.consoleBytes.slice(from.consoleBytes, to.consoleBytes)) {
       for (const fn of this.consoleListeners) fn(c);
     }
   }
 
   private startLoop(): void {
     if (this.timer !== null) clearInterval(this.timer);
-    const hz = this.manifest?.snapshotHz ?? 60;
-    this.timer = setInterval(() => {
-      if (this.st.phase !== 'running' || !this.curChunk || !this.manifest) return;
-      const snaps = this.curChunk.snapshots;
-      if (this.snapIdx < snaps.length) {
-        this.latest = { ...snaps[this.snapIdx]!, timeRatio: this.speed };
-        this.snapIdx++;
-      } else if (this.chunkIdx + 1 < this.manifest.chunks.length) {
-        this.loadChunk(this.chunkIdx + 1).catch((err) => {
-          this.setStatus({ phase: 'error', message: String(err) });
-        });
-      } else {
-        this.setStatus({ phase: 'paused' });
-      }
-    }, Math.max(8, Math.round(1000 / (hz * this.speed))));
+    this.lastTickMs = performance.now();
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+  }
+
+  private tick(): void {
+    const now = performance.now();
+    const ms = Math.min(MAX_STEP_MS, now - this.lastTickMs);
+    this.lastTickMs = now;
+    if (this.st.phase !== 'running' || !this.curChunk || !this.manifest) return;
+    this.playNs += BigInt(Math.round(ms * this.speed * 1e6));
+    const snaps = this.curChunk.snapshots;
+    let idx = this.snapIdx;
+    while (idx + 1 < snaps.length && snaps[idx + 1]!.vtimeNs <= this.playNs) idx++;
+    if (idx !== this.snapIdx) this.show(idx);
+    if (idx + 1 < snaps.length) return;
+    if (this.chunkIdx + 1 >= this.manifest.chunks.length) {
+      this.setStatus({ phase: 'paused' });
+      return;
+    }
+    const next = this.chunkIdx + 1;
+    if (this.entering || this.playNs < BigInt(this.manifest.chunks[next]!.startNs)) return;
+    this.enter(next, null).catch((err) => {
+      if (!this.disposed) this.setStatus({ phase: 'error', message: err instanceof Error ? err.message : String(err) });
+    });
   }
 
   setSpeed(speed: number): void {
     this.speed = Math.max(0.1, Math.min(16, speed));
-    if (this.st.phase === 'running') this.startLoop();
   }
 
+  /**
+   * Jump to the first state at or after `targetNs`. Records from the start of
+   * its chunk on are delivered again. The screen is rebuilt from the last
+   * keyframe.
+   */
   async seek(targetNs: bigint): Promise<void> {
     if (!this.manifest) return;
-    let targetChunk = 0;
-    for (let i = 0; i < this.manifest.chunks.length; i++) {
-      const c = this.manifest.chunks[i]!;
-      if (BigInt(c.startNs) <= targetNs) targetChunk = i;
-      else break;
-    }
-    await this.loadChunk(targetChunk);
-    if (this.curChunk) {
-      const idx = this.curChunk.snapshots.findIndex((s) => s.vtimeNs >= targetNs);
-      this.snapIdx = idx >= 0 ? idx : 0;
-      this.latest = this.curChunk.snapshots[this.snapIdx] ?? null;
-    }
+    const idx = this.manifest.chunks.findIndex((c) => BigInt(c.endNs) >= targetNs);
+    await this.enter(idx >= 0 ? idx : this.manifest.chunks.length - 1, targetNs);
   }
 
   pause(): void {
@@ -174,6 +230,7 @@ export class ReplayBackend implements TwinBackend {
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
@@ -182,8 +239,14 @@ export class ReplayBackend implements TwinBackend {
       this.worker.terminate();
       this.worker = null;
     }
+    for (const p of this.pending.values()) p.reject(new Error('Playback was closed'));
     this.pending.clear();
     this.setStatus({ phase: 'idle' });
+  }
+
+  /** The manifest, once it has loaded. */
+  trace(): TraceManifest | null {
+    return this.manifest;
   }
 
   snapshot(): TwinSnapshot | null {
@@ -191,7 +254,7 @@ export class ReplayBackend implements TwinBackend {
   }
 
   framebuffer(): Uint8ClampedArray | null {
-    return this.fb;
+    return this.manifest?.framebuffer === 'recorded' ? this.fb : null;
   }
 
   onDeposition(fn: (batch: DepositionBatch) => void): () => void {

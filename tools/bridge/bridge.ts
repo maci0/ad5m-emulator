@@ -3,7 +3,9 @@
 // seqlock protocol and serves it over a loopback-only WebSocket.
 //
 // Usage: bun tools/bridge/bridge.ts --twin PATH [--console SOCKET] [--port 8787]
-//        [--origin ORIGIN] [--token TOKEN] [--hz 60]
+//        [--origin ORIGIN] [--token TOKEN] [--hz 60] [--read-only]
+//
+// --read-only opens the twin file without write access and refuses commands.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { randomBytes } from 'node:crypto';
@@ -41,6 +43,7 @@ interface BridgeOptions {
   allowedOrigins: Set<string>;
   token: string;
   hz: number;
+  readOnly: boolean;
 }
 
 function parseArgs(argv: string[]): BridgeOptions {
@@ -50,6 +53,7 @@ function parseArgs(argv: string[]): BridgeOptions {
   const allowedOrigins = new Set<string>();
   let token = randomBytes(16).toString('hex');
   let hz = 60;
+  let readOnly = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -72,6 +76,8 @@ function parseArgs(argv: string[]): BridgeOptions {
     } else if (arg === '--hz' && next) {
       hz = Math.max(1, Math.min(60, Number.parseInt(next, 10)));
       i++;
+    } else if (arg === '--read-only') {
+      readOnly = true;
     }
   }
   if (!twinPath) {
@@ -83,7 +89,7 @@ function parseArgs(argv: string[]): BridgeOptions {
     allowedOrigins.add('http://localhost:4173');
     allowedOrigins.add('http://127.0.0.1:4173');
   }
-  return { twinPath, consoleSocket, port, allowedOrigins, token, hz };
+  return { twinPath, consoleSocket, port, allowedOrigins, token, hz, readOnly };
 }
 
 class TwinReader {
@@ -102,8 +108,8 @@ class TwinReader {
   private timeRatio = 0;
   private initializedHeads = false;
 
-  constructor(path: string) {
-    this.fd = openSync(path, 'r+');
+  constructor(path: string, readonly readOnly: boolean) {
+    this.fd = openSync(path, readOnly ? 'r' : 'r+');
     const hdrBuf = new Uint8Array(HEADER_SIZE);
     readSync(this.fd, hdrBuf, 0, HEADER_SIZE, 0);
     this.header = parseHeader(hdrBuf);
@@ -284,7 +290,7 @@ class TwinReader {
   }
 
   writeCommand(cmd: Uint8Array): boolean {
-    if (cmd.byteLength !== CMD_RECORD_SIZE) return false;
+    if (this.readOnly || cmd.byteLength !== CMD_RECORD_SIZE) return false;
     const headBuf = new Uint8Array(4);
     readSync(this.fd, headBuf, 0, 4, this.header.offState + STATE_OFF.cmd_head);
     const tailBuf = new Uint8Array(4);
@@ -304,7 +310,7 @@ class TwinReader {
 }
 
 const opts = parseArgs(process.argv.slice(2));
-const reader = new TwinReader(opts.twinPath);
+const reader = new TwinReader(opts.twinPath, opts.readOnly);
 const clients = new Set<ServerWebSocket<unknown>>();
 let consoleSock: Socket | null = null;
 let forceFb = false;
@@ -357,7 +363,7 @@ const server = Bun.serve({
       if (!frame) return;
       if (frame.type === FrameType.COMMAND) {
         if (!reader.writeCommand(frame.payload)) {
-          const msg = new TextEncoder().encode('command ring full or invalid');
+          const msg = new TextEncoder().encode(opts.readOnly ? 'the bridge is read-only' : 'command ring full or invalid');
           ws.sendBinary(encodeFrame(FrameType.ERROR, msg));
         }
       } else if (frame.type === FrameType.CONSOLE_IN) {
@@ -377,6 +383,12 @@ const timer = setInterval(() => {
   const snap = reader.readState();
   if (!snap) return;
 
+  // The screen goes first, so whoever handles a state already has its picture.
+  const fbSeq = snap.dv.getUint32(STATE_OFF.fb_seq, true);
+  const fb = reader.readFbDirty(fbSeq, forceFb);
+  forceFb = false;
+  if (fb) broadcast(encodeFrame(FrameType.FB_DIRTY, fb));
+
   const snapPayload = new Uint8Array(STATE_SIZE + 4);
   snapPayload.set(snap.raw, 0);
   new DataView(snapPayload.buffer).setFloat32(STATE_SIZE, snap.timeRatio, true);
@@ -393,11 +405,6 @@ const timer = setInterval(() => {
   const mmioHead = snap.dv.getUint32(STATE_OFF.mmio_head, true);
   const mmio = reader.drainMmio(mmioHead);
   if (mmio) broadcast(encodeFrame(FrameType.MMIO_RECORDS, mmio.payload));
-
-  const fbSeq = snap.dv.getUint32(STATE_OFF.fb_seq, true);
-  const fb = reader.readFbDirty(fbSeq, forceFb);
-  forceFb = false;
-  if (fb) broadcast(encodeFrame(FrameType.FB_DIRTY, fb));
 
   if ((tick % 10) === 0) {
     broadcast(encodeFrame(FrameType.MMIO_COUNTS, reader.readMmioCounts()));

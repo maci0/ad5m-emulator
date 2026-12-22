@@ -1,0 +1,17 @@
+Clear the reload bit of the Allwinner timer control register.
+
+The hardware clears TMRn_CTRL bit 1 (reload) once the interval value has
+been loaded. U-Boot waits for that in add_timer()
+(arch/arm/cpu/armv7/sunxi/timer.c) and never returns if it stays set.
+
+--- a/hw/timer/allwinner-a10-pit.c
++++ b/hw/timer/allwinner-a10-pit.c
+@@ -122,6 +122,8 @@
+             a10_pit_set_freq(s, index);
+             if (s->control[index] & AW_A10_PIT_TIMER_RELOAD) {
+                 ptimer_set_count(s->timer[index], s->interval[index]);
++                /* The bit clears itself when the load is done. */
++                s->control[index] &= ~AW_A10_PIT_TIMER_RELOAD;
+             }
+             if (s->control[index] & AW_A10_PIT_TIMER_EN) {
+                 int oneshot = 0;

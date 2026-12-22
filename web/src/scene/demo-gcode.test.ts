@@ -15,7 +15,7 @@ test('the demo part stays on the plate and grows by one layer height', () => {
     if (y) expect(Math.abs(Number(y[1]))).toBeLessThanOrEqual(110);
     const zz = /Z([\d.]+)/.exec(line);
     if (zz) z = Number(zz[1]);
-    if (/ E/.test(line) && !/F16800|F13200|F10800|F12000/.test(line)) seen.add(z);
+    if (/ E/.test(line)) seen.add(z);
   }
   expect(seen.size).toBe(DEMO.layers);
 });
@@ -42,8 +42,7 @@ test('the simulated run extrudes the volume in the G-code', () => {
     for (let i = 0; i < b.count; i++) {
       const p: [number, number, number] = [b.f32[i * 6]!, b.f32[i * 6 + 1]!, b.f32[i * 6 + 2]!];
       const d = last ? Math.hypot(p[0] - last[0], p[1] - last[1]) : 0;
-      // Skip travels, which carry a trace of filament in this G-code.
-      if (p[2] > 0.5 && (b.f32[i * 6 + 3]! * FILAMENT_AREA) / d > 0.008) {
+      if (p[2] > 0.5 && b.f32[i * 6 + 3]! > 0) {
         e += b.f32[i * 6 + 3]!;
         len += d;
       }

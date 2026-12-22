@@ -1,0 +1,24 @@
+Subject: util/qemu-timer: do not notify timer lists without timers
+
+qemu_clock_notify() makes waiters compute their deadline again. A list without
+timers has none. With icount the round-robin thread calls it at each deadline
+and woke the main loop every time.
+
+--- a/util/qemu-timer.c
++++ b/util/qemu-timer.c
+@@ -145,7 +145,14 @@
+     QEMUTimerList *timer_list;
+     QEMUClock *clock = qemu_clock_ptr(type);
+     QLIST_FOREACH(timer_list, &clock->timerlists, list) {
+-        timerlist_notify(timer_list);
++        /*
++         * Without timers the waiter has no deadline to compute again. With
++         * icount this runs at each deadline, and the wakeups of the main
++         * loop cost more than the guest code between two deadlines.
++         */
++        if (timerlist_has_timers(timer_list)) {
++            timerlist_notify(timer_list);
++        }
+     }
+ }
+ 

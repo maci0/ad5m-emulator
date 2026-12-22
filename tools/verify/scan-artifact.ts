@@ -8,19 +8,24 @@
 //     nested up to MAX_DEPTH;
 //   - private keys and Wi-Fi credentials.
 // A file it cannot look into fails, unless reviewed-files.tsv lists its hash.
-// Blocks of upstream open source (open-blocks.tsv) give a NOTICE.
+// Blocks of upstream open source (open-blocks.tsv) give a NOTICE. So do blocks
+// of stock start screens, but only in the screen records of a trace chunk that
+// approved-recordings.tsv lists; other chunks with screen records fail. So does
+// a file that is named like a chunk, or listed in a trace manifest next to it,
+// but cannot be read as one.
 //
 // Exit codes: 0 clean or notices only, 1 a finding, 2 no usable lists or
 // nothing to scan.
 //
-// Usage: bun tools/verify/scan-artifact.ts DIR [--hashes FILE]
+// Usage: bun tools/verify/scan-artifact.ts DIR [--hashes FILE] [--approved FILE]
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { brotliDecompressSync, constants, crc32, inflateRawSync, zstdDecompressSync } from 'node:zlib';
-import { decodeBase64, decodeFormats, fileType, MAX_OUTPUT } from './formats.ts';
+import { parseManifest } from '../../web/src/twin/trace-records.ts';
+import { decodeBase64, decodeFormats, decodeTrace, fileType, MAX_OUTPUT } from './formats.ts';
 import { HashIndex, parseOpenList, type Severity } from './hash-list.ts';
 
 const MAX_DEPTH = 4;
@@ -29,7 +34,7 @@ const TEXT_OVERLAP = 4096;
 
 export interface ScanFinding {
   path: string;
-  kind: 'file' | 'block-4k' | 'open-source' | 'secret-string' | 'unchecked' | 'file-type';
+  kind: 'file' | 'block-4k' | 'open-source' | 'start-screen' | 'recording' | 'secret-string' | 'unchecked' | 'file-type';
   severity: Severity;
   detail: string;
 }
@@ -52,6 +57,25 @@ export function parseReviewed(text: string): Reviewed {
       const f = row.split('\t');
       if (f.length !== 4 || !f.every((v) => v.trim()) || !/^[0-9a-f]{64}$/.test(f[0]!)) {
         throw new Error(`reviewed entry is incomplete: ${row}`);
+      }
+      return [f[0]!, `${f[2]}, ${f[3]}`];
+    }),
+  );
+}
+
+/** Trace chunks that may show stock start screens: SHA-256 -> decision. */
+export type Approved = Map<string, string>;
+
+/** Reads approved-recordings.tsv. */
+export function parseApproved(text: string): Approved {
+  const [header, ...rows] = text.split('\n').filter((l) => l && !l.startsWith('#'));
+  if (header !== 'sha256\tname\tdecision_date\tdecided_by\treason') throw new Error('approved list has an unknown header');
+  return new Map(
+    rows.map((row) => {
+      const f = row.split('\t');
+      const complete = f.length === 5 && f.every((v) => v.trim());
+      if (!complete || !/^[0-9a-f]{64}$/.test(f[0]!) || !/^\d{4}-\d\d-\d\d$/.test(f[2]!)) {
+        throw new Error(`approved entry is incomplete: ${row}`);
       }
       return [f[0]!, `${f[2]}, ${f[3]}`];
     }),
@@ -180,15 +204,53 @@ function* streams(path: string, data: Buffer, failed: (detail: string) => void):
   }
 }
 
+/**
+ * A recording the scanner cannot read would hide its screen records, so every
+ * file that claims to be a chunk must be in `chunks`, and a manifest that
+ * promises a screen must have screen records.
+ */
+function checkRecordings(files: string[], chunks: ReadonlyMap<string, number>): ScanFinding[] {
+  const findings: ScanFinding[] = [];
+  const fail = (path: string, detail: string) => findings.push({ path, kind: 'recording', severity: 'fail', detail });
+  const claimed = new Set(files.filter((f) => /^chunk-\d+\.bin\.gz$/i.test(basename(f))));
+  for (const path of files.filter((f) => /\.json$/i.test(f))) {
+    const text = readFileSync(path, 'utf8');
+    if (!text.includes('ad5m-trace')) continue;
+    try {
+      const manifest = parseManifest(JSON.parse(text));
+      const listed = manifest.chunks.map((c) => join(dirname(path), c.file));
+      for (const file of listed) {
+        if (files.includes(file)) claimed.add(file);
+        else fail(path, `unreadable recording: ${basename(file)} is missing`);
+      }
+      if (manifest.framebuffer === 'recorded' && !listed.some((file) => chunks.get(file))) {
+        fail(path, 'unreadable recording: the manifest promises a screen, but no screen record was found');
+      }
+    } catch (err) {
+      fail(path, `unreadable recording: ${(err as Error).message}`);
+    }
+  }
+  for (const path of claimed) if (!chunks.has(path)) fail(path, 'unreadable recording: not a well-formed trace chunk');
+  return findings;
+}
+
 export async function scanDirectory(
   dir: string,
   index: HashIndex,
   reviewed: Reviewed = new Map(),
+  approved: Approved = new Map(),
 ): Promise<ScanFinding[]> {
   const findings: ScanFinding[] = [];
+  /** Files that decode as a trace chunk, with their number of screen records. */
+  const chunks = new Map<string, number>();
 
-  /** whole: data is a file, not a stretch of a disk or a decoded stream. */
-  const scanBuffer = async (path: string, data: Buffer, depth: number, whole: boolean): Promise<void> => {
+  /**
+   * whole: data is a file, not a stretch of a disk or a decoded stream.
+   * decision: data is the pixels of an approved recording.
+   */
+  const scanBuffer = async (
+    path: string, data: Buffer, depth: number, whole: boolean, decision?: string,
+  ): Promise<void> => {
     const add = (kind: ScanFinding['kind'], severity: Severity, detail: string) =>
       findings.push({ path, kind, severity, detail });
 
@@ -203,14 +265,16 @@ export async function scanDirectory(
     const file = index.file(data);
     if (file) add('file', file, 'whole file');
 
-    // One finding per severity and open-source component.
+    // One finding per severity, open-source component and approval.
     const groups = new Map<string, { kind: ScanFinding['kind']; severity: Severity; what: string; first: number; count: number }>();
-    index.scan(data, ({ offset, severity, open }) => {
-      const what = open ? `${open.component} ${open.version} (${open.licence}), ` : '';
+    index.scan(data, ({ offset, severity: listed, open, screen }) => {
+      const accepted = screen && !open && decision !== undefined;
+      const severity = accepted ? 'notice' : listed;
+      const what = accepted ? `approved ${decision}, ` : open ? `${open.component} ${open.version} (${open.licence}), ` : '';
       const key = severity + what;
       const group = groups.get(key);
       if (group) group.count++;
-      else groups.set(key, { kind: open ? 'open-source' : 'block-4k', severity, what, first: offset, count: 1 });
+      else groups.set(key, { kind: accepted ? 'start-screen' : open ? 'open-source' : 'block-4k', severity, what, first: offset, count: 1 });
     });
     for (const g of [...groups.values()].sort((a, b) => (a.severity < b.severity ? -1 : 1))) {
       add(g.kind, g.severity, `${g.what}${g.count} blocks, first at offset ${g.first}`);
@@ -237,7 +301,20 @@ export async function scanDirectory(
     for (const stream of streams(path, data, unchecked)) {
       if (stream.start === 0) covered = stream.end < 0 ? data.length : stream.end;
       if (tooDeep()) return;
-      await scanBuffer(`${path}#${stream.label}`, stream.data, depth + 1, false);
+      const inner = `${path}#${stream.label}`;
+      // Only a file that is one gzip stream from end to end can be a chunk.
+      const isFile = depth === 0 && stream.start === 0 && stream.end === data.length;
+      const trace = isFile && stream.label === 'gzip@0' ? decodeTrace(stream.data) : null;
+      if (trace) chunks.set(path, trace.rects);
+      if (!trace?.rects) {
+        await scanBuffer(inner, stream.data, depth + 1, false);
+        continue;
+      }
+      const consent = approved.get(createHash('sha256').update(data).digest('hex'));
+      if (!consent) add('recording', 'fail', `${trace.rects} screen records, not in approved-recordings.tsv`);
+      for (const part of trace.pixels) await scanBuffer(`${inner}:${part.label}`, part.data, depth + 1, false, consent);
+      await scanBuffer(inner, trace.rest, depth + 1, false);
+      for (const part of trace.payloads) await scanBuffer(`${inner}:${part.label}`, part.data, depth + 1, false);
     }
     if (depth === 0 && !covered && /\.(gz|br|zst)$/i.test(path)) unchecked('cannot be decompressed');
 
@@ -258,35 +335,41 @@ export async function scanDirectory(
     }
   };
 
-  for (const path of walkFiles(dir)) await scanBuffer(path, readFileSync(path), 0, true);
+  const files = walkFiles(dir);
+  for (const path of files) await scanBuffer(path, readFileSync(path), 0, true);
+  findings.push(...checkRecordings(files, chunks));
   return findings;
 }
 
 async function main(argv: string[]): Promise<number> {
   let dir = '';
   let hashPath = join(import.meta.dir, 'vendor-hashes.bin');
+  let approvedPath = join(import.meta.dir, 'approved-recordings.tsv');
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--hashes') hashPath = argv[++i] ?? '';
+    else if (argv[i] === '--approved') approvedPath = argv[++i] ?? '';
     else dir = argv[i]!;
   }
   if (!dir) {
-    console.error('Usage: scan-artifact.ts DIR [--hashes FILE]');
+    console.error('Usage: scan-artifact.ts DIR [--hashes FILE] [--approved FILE]');
     return 2;
   }
   let index: HashIndex;
   let count: number;
   let reviewed: Reviewed;
+  let approved: Approved;
   try {
     const open = parseOpenList(readFileSync(join(import.meta.dir, 'open-blocks.tsv'), 'utf8'));
     index = new HashIndex(readFileSync(hashPath), open);
     reviewed = parseReviewed(readFileSync(join(import.meta.dir, 'reviewed-files.tsv'), 'utf8'));
+    approved = parseApproved(readFileSync(approvedPath, 'utf8'));
     count = walkFiles(dir).length;
     if (count === 0) throw new Error(`${dir} has no files`);
   } catch (err) {
     console.error(`[scan-artifact] FAIL: ${(err as Error).message}`);
     return 2;
   }
-  const findings = await scanDirectory(dir, index, reviewed);
+  const findings = await scanDirectory(dir, index, reviewed, approved);
   for (const f of findings) {
     console.error(`[scan-artifact] ${f.severity === 'fail' ? 'FAIL' : 'NOTICE'} ${f.kind}: ${f.path} (${f.detail})`);
   }

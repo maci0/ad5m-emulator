@@ -1,0 +1,39 @@
+// Test page of the firmware source picker. ?case= names a server behaviour in
+// vite.config.ts, "none" a page without a firmware pack, "nomachine" one without
+// a live machine, ?room=dark the page's dark colours.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import '../../../web/src/styles/tokens.css';
+import '../../../web/src/styles/base.css';
+import { mountSourcePicker, type PickedDisk } from '../../../web/src/disk/source-picker';
+import { openPickedDisk } from '../../../web/src/disk/recipe-disk';
+
+export interface PickerTestHooks {
+  disks: PickedDisk[];
+  released: number;
+  /** Reads the disk that was handed over last, as the VM's worker does. */
+  read(offset: number, length: number): Promise<number[]>;
+}
+
+const query = new URLSearchParams(location.search);
+const name = query.get('case') ?? 'ok';
+if (query.get('room') === 'dark') document.documentElement.dataset.room = 'dark';
+
+const hooks: PickerTestHooks = {
+  disks: [],
+  released: 0,
+  async read(offset, length) {
+    const disk = hooks.disks.at(-1);
+    if (!disk) throw new Error('no disk');
+    return [...await (await openPickedDisk(disk)).read(offset, length)];
+  },
+};
+(window as unknown as { hooks: PickerTestHooks }).hooks = hooks;
+
+mountSourcePicker(document.getElementById('place')!, {
+  machineAvailable: name !== 'nomachine',
+  firmware: name.startsWith('no') ? [] : ['5.2.0', '5.1.9'].map((version) => ({ version, recipeUrl: `/fw/${name}/${version}/recipe.json` })),
+  allowLocalOnly: query.has('local'),
+  onDisk: (disk) => hooks.disks.push(disk),
+  onRelease: () => { hooks.released++; },
+});

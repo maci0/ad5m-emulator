@@ -21,6 +21,23 @@ FlashForge's and NetEase's binaries include open-source code, so a match alone d
 
 First entry: one block of the CRC tables of zlib 1.3.1, which `qemu-system-arm.wasm` and `libnim.so` share.
 
+## Approved screen recordings
+
+A recorded run may show FlashForge's start screens (owner decision, 2026-12-22). The scanner decodes trace chunks (`docs/trace-format.md`) and splits them into the pixels of the screen records and everything else.
+
+- A start screen match gives a NOTICE only if it lies in a screen record and the chunk's SHA-256 is in `approved-recordings.tsv` with the decision date and owner. Start screens are `boot.img`, `start.img`, `end.img`, `bootlogo.bmp` and `fastbootlogo.bmp`; blocks that other vendor files hold too do not count, except those `mcu.img` shares with them.
+- Any other match in the pixels fails, as does every match or secret in console, UART and all other records. The start screens fail as files of their own.
+- A chunk with screen records that is not listed fails even without a match. Partial, scaled or composed pictures do not match block by block, so a person has to look at them.
+- A chunk with an unknown record, a wrong length or trailing bytes gets no exception.
+- A file named `chunk-NNNN.bin.gz`, or listed in a trace manifest in the same directory, that does not read as a chunk fails as "unreadable recording". So does a manifest that is malformed, lists a missing file, or says `"framebuffer": "recorded"` while its chunks hold no screen record.
+
+Recorder, player and scanner share one definition of the records, `web/src/twin/trace-records.ts`.
+
+UI pictures are stored compressed in `firmwareExe`; as displayed they match nothing in the list. The approval row covers them, not a comparison.
+
+To approve a recording, watch it, then add one row per chunk with screen records. Any change to a chunk needs a new row.
+To see what a list would do before you change the real one, pass it with `--approved FILE`.
+
 ## The vendor list
 
 `vendor-hashes.bin` (layout in `hash-list.ts`) holds truncated hashes of all blocks of all listed packages, nested archives included, and no vendor bytes. Blocks that repeat one 1-, 2- or 4-byte value are left out: they are plain screen fills. To rebuild it:

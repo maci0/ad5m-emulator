@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { TwinBackend } from '../twin/backend';
+import { OpeningView } from '../twin/opening';
 import type { Panel } from './panel';
 import { isHostVisible } from './visibility';
 
@@ -55,7 +56,8 @@ export const vitalsPanel: Panel = {
       if (!isHostVisible(host)) return;
       const snap = twin.snapshot();
       if (!snap) return;
-      const vSec = Number(snap.vtimeNs) / 1e9;
+      badge.textContent = twin.kind.toUpperCase();
+      const vSec = Number((twin instanceof OpeningView ? twin.machineTimeNs() : null) ?? snap.vtimeNs) / 1e9;
       metrics.textContent =
         `Virtual time: ${vSec.toFixed(2)} s | ` +
         `Speed vs wall clock: ${snap.timeRatio.toFixed(2)}x | ` +

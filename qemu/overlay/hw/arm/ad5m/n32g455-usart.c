@@ -4,9 +4,12 @@
  * Bytes take one frame time of virtual time in both directions, from BRCF and
  * the bus clock. Bytes the far end sent wait on a virtual wire and arrive back
  * to back. If the firmware is late reading DAT, the next byte is held instead
- * of raising an overrun, so a stalled host does not lose data. The far end's
+ * of raising an overrun, so a stalled host does not lose data; "-d
+ * guest_errors" reports each case. The far end's
  * baud rate is unknown and never causes framing errors. Bytes that finish
- * while the receiver is off are lost, as on the board.
+ * while the receiver is off are lost, as on the board. So are sent bytes that
+ * the far end does not take, except on the host link: there the machine waits,
+ * since the host may be slower than virtual time.
  *
  * Layout: USART_Module in regs.h. Flags: USART_GetIntStatus() users in
  * ff_uart_dma.c and USART1_IRQHandler() in ff_main.c.
@@ -134,7 +137,11 @@ static void n32_usart_tx_done(void *opaque)
     }
     n32_usart_update_irq(s);
     /* Last: an in-process peer may answer from inside this call. */
-    qemu_chr_fe_write_all(&s->chr, &byte, 1);
+    if (s->lossless) {
+        qemu_chr_fe_write_all(&s->chr, &byte, 1);
+    } else {
+        qemu_chr_fe_write(&s->chr, &byte, 1);
+    }
 }
 
 /* ---- receive ---- */
@@ -197,6 +204,8 @@ static void n32_usart_rx_done(void *opaque)
     }
     if (s->sts & R_STS_RXDNE_MASK) {
         s->rx_held = true;
+        qemu_log_mask(LOG_GUEST_ERROR, "n32-usart: byte not read in time, "
+                      "the board loses the next one\n");
         return;
     }
     n32_usart_deliver(s);

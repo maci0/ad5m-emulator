@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Run the ad5m machine natively. The UART3 console is on stdio; Ctrl-A X quits.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/run-native.sh [options] [-- QEMU arguments]
+
+  --kernel FILE   uImage (default: .scratch/ota519/x-kernel-2.1.6/uImage)
+  --dtb FILE      device tree (default: sunxi.dtb next to the kernel)
+  --disk FILE     raw eMMC image; without it the kernel finds no root
+  --write         keep changes to the disk (default: discard them)
+  --append ARGS   kernel command line instead of the stock one
+  --mcus DIR      emulate both controller boards with the images in DIR,
+                  an unpacked OTA control package
+  --iap FILE      eboard bootloader for --mcus
+                  (default: ~/.cache/ad5m-emulator/iap/eboard_iap_64k.bin)
+  --icount        deterministic instruction counting, shift 3
+  --gdb           wait for gdb on 127.0.0.1:1234
+  --headless      no display window
+  --log FILE      write the console to FILE instead of stdio
+  --twin FILE     back the twin region with FILE
+  --net           user-mode network on the EMAC (default: no network)
+  -h, --help      this text
+
+QEMU selects the binary (default: build/native/qemu-system-arm).
+EOF
+}
+
+die() { echo "run-native.sh: $*" >&2; exit 2; }
+
+qemu=${QEMU:-$root/build/native/qemu-system-arm}
+kernel=$root/.scratch/ota519/x-kernel-2.1.6/uImage
+dtb='' disk='' log='' machine=ad5m snapshot=on net=0 headless=0 mcus=''
+iap=${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/iap/eboard_iap_64k.bin
+args=()
+
+while (($#)); do
+    case $1 in
+    --kernel | --dtb | --disk | --append | --log | --twin | --mcus | --iap)
+        (($# >= 2)) || die "$1 needs a value"
+        case $1 in
+        --kernel) kernel=$2 ;;
+        --dtb) dtb=$2 ;;
+        --disk) disk=$2 ;;
+        --append) args+=(-append "$2") ;;
+        --log) log=$2 ;;
+        --mcus) mcus=$2 ;;
+        --iap) iap=$2 ;;
+        --twin) machine+=",twin=${2//,/,,}" ;;
+        esac
+        shift
+        ;;
+    --write) snapshot=off ;;
+    --icount) args+=(-icount "shift=3,sleep=off") ;;
+    --gdb) args+=(-S -gdb tcp:127.0.0.1:1234) ;;
+    --headless) headless=1 ;;
+    --net) net=1 ;;
+    -h | --help) usage; exit 0 ;;
+    --) shift; break ;;
+    *) die "unknown option $1 (see --help)" ;;
+    esac
+    shift
+done
+
+dtb=${dtb:-$(dirname "$kernel")/sunxi.dtb}
+[[ -x $qemu ]] || die "$qemu not found: run scripts/build-native.sh"
+[[ -r $kernel ]] || die "kernel $kernel not readable"
+[[ -r $dtb ]] || die "device tree $dtb not readable"
+
+if [[ -n $disk ]]; then
+    [[ -r $disk ]] || die "disk $disk not readable"
+    args+=(-drive "if=sd,index=0,format=raw,snapshot=$snapshot,file=${disk//,/,,}")
+fi
+if [[ -n $mcus ]]; then
+    main_fw=$(find "$mcus" -maxdepth 1 -name 'Mainboard-*.bin' | sort | tail -n 1)
+    eboard_fw=$(find "$mcus" -maxdepth 1 -name 'Eboard-*.hex' | sort | tail -n 1)
+    [[ -r $main_fw && -r $eboard_fw ]] || die "no MCU images in $mcus"
+    [[ -r $iap ]] || die "eboard bootloader $iap not readable (see --iap)"
+    machine+=",mainboard-fw=${main_fw//,/,,},eboard-fw=${eboard_fw//,/,,}"
+    machine+=",eboard-boot=${iap//,/,,}"
+fi
+if ((net)); then
+    args+=(-nic "user,model=emac")
+else
+    args+=(-nic none)
+fi
+((headless)) && args+=(-display none)
+if [[ -n $log ]]; then
+    args+=(-serial "file:${log//,/,,}" -monitor none)
+else
+    args+=(-serial mon:stdio)
+fi
+
+exec "$qemu" -M "$machine" -kernel "$kernel" -dtb "$dtb" "${args[@]}" "$@"

@@ -1,0 +1,5 @@
+# Trace chunks (docs/trace-format.md) whose screen records may show stock start
+# screens. One row per chunk-NNNN.bin.gz that holds screen records, added after a
+# person has looked at the recording. Everything else in the chunk is checked as
+# in any other file. A changed chunk needs a new row.
+sha256	name	decision_date	decided_by	reason

@@ -320,6 +320,7 @@ static void n32_flash_erase(N32FlashState *s, uint32_t off, uint32_t len)
         return;
     }
     memset(p + off, 0xff, len);
+    s->changed = true;
     memory_region_flush_rom_device(&s->array, off, len);
     s->sts |= R_FLASH_STS_EOP_MASK;
 }
@@ -346,6 +347,7 @@ static void n32_flash_array_write(void *opaque, hwaddr addr, uint64_t val,
     }
     /* Programming only clears bits. */
     stn_le_p(p, size, ldn_le_p(p, size) & val);
+    s->changed = true;
     memory_region_flush_rom_device(&s->array, addr, size);
     s->sts |= R_FLASH_STS_EOP_MASK;
 }
@@ -403,6 +405,10 @@ static void n32_flash_write(void *opaque, hwaddr addr, uint64_t val,
             break;
         }
         s->ctrl = val & ~R_FLASH_CTRL_START_MASK;
+        if (FIELD_EX32(val, FLASH_CTRL, LOCK) && s->changed) {
+            s->changed = false;
+            s->relocked(s->relocked_opaque);
+        }
         if (!FIELD_EX32(val, FLASH_CTRL, START)) {
             break;
         }

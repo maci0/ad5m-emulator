@@ -11,7 +11,7 @@ interface DecodeRequest {
 self.onmessage = async (ev: MessageEvent<DecodeRequest>) => {
   const { id, url } = ev.data;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
     const gz = await res.arrayBuffer();
     const raw = await gunzip(gz);

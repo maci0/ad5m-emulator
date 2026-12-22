@@ -18,8 +18,10 @@ A trace is a directory (or static HTTP prefix) containing:
 {
   "format": "ad5m-trace",
   "version": 1,
-  "snapshotHz": 60,
+  "snapshotHz": 30,
   "durationNs": "12345000000",
+  "framebuffer": "recorded",
+  "lost": { "deposition": 0, "uart": 0, "mmio": 0 },
   "fbWidth": 800,
   "fbHeight": 480,
   "mmioRegions": [
@@ -29,20 +31,33 @@ A trace is a directory (or static HTTP prefix) containing:
     {
       "file": "chunk-0000.bin.gz",
       "startNs": "0",
-      "endNs": "2000000000",
+      "endNs": "10000000000",
       "byteLength": 148203,
       "keyframe": true
     }
-  ]
+  ],
+  "chapters": [{ "id": "home", "ns": "150610147223" }]
 }
 ```
 
 - `durationNs`, `startNs`, `endNs`: decimal strings of unsigned 64-bit
   virtual nanoseconds (JSON cannot safely represent `uint64` as numbers).
-- `snapshotHz`: nominal snapshot rate (60 Hz or lower).
-- `chunks`: sorted by `startNs`, non-overlapping. A `keyframe: true` chunk
-  starts with a full `SNAPSHOT` and full framebuffer state so seeking only
-  needs to decode from the nearest preceding keyframe chunk.
+- `snapshotHz`: most states per virtual second. A slow guest or a busy host
+  gives fewer.
+- `framebuffer`: `recorded`, or `omitted` if the screen was left out on
+  purpose. `ReplayBackend.framebuffer()` then returns `null` and the page shows
+  a neutral screen.
+- `lost`: ring records that were overwritten before the bridge read them.
+- `chunks`: sorted by `startNs`, non-overlapping. Each starts with a `SNAPSHOT`.
+  A `keyframe: true` chunk also starts with the whole screen. Seeking draws the
+  screen updates from the last keyframe on, and reads everything else from the
+  target chunk alone.
+- `chapters` (optional): found in the records by `web/src/twin/chapters.ts`, in
+  order of time. `kernel`: first kernel line on the console. `start-screen`:
+  first picture with more than four colours. `home`: first stock home page.
+  `print`: first extrusion. A chapter that did not happen is left out.
+  `record.ts` writes them; `bun tools/bridge/chapters.ts DIR` adds them to an
+  older recording.
 
 ## Chunk Binary Format
 
@@ -51,9 +66,13 @@ Each decompressed chunk is a sequence of little-endian tagged records:
 | Field | Type | Description |
 |---|---|---|
 | `tag` | `uint8` | Record type (table below) |
-| `flags` | `uint8` | Type-specific flags (0 if unused) |
+| `flags` | `uint8` | Always 0 |
 | `len` | `uint32` | Byte length of `payload` |
 | `payload` | `uint8[len]` | Record body |
+
+`web/src/twin/trace-records.ts` defines these records and the manifest for the
+recorder, the player and the leak scanner. All three reject a chunk with an
+unknown tag, a wrong length, or bytes that belong to no record.
 
 ### Record Tags
 
@@ -63,16 +82,76 @@ Each decompressed chunk is a sequence of little-endian tagged records:
 | `2` | `DEPOSITION` | `count: uint32`, followed by `count` raw `Ad5mDepRecord` structs |
 | `3` | `UART` | `count: uint32`, followed by `count` raw `Ad5mUartRecord` structs |
 | `4` | `MMIO` | `count: uint32`, followed by `count` raw `Ad5mMmioRecord` structs |
-| `5` | `FB_RECT` | `fbSeq: uint32`, `x: uint16`, `y: uint16`, `w: uint16`, `h: uint16`, followed by `w * h * 4` RGBA8 pixels |
+| `5` | `FB_RECT` | `x: uint16`, `y: uint16`, `w: uint16`, `h: uint16`, followed by `w * h * 4` RGBA8 pixels |
 | `6` | `MMIO_COUNTS` | `count: uint32` (number of regions), followed by `count` pairs of `(reads: uint32, writes: uint32)` |
 | `7` | `DRAM_HEAT` | `AD5M_DRAM_PAGES` (4096) raw `uint8` saturating heat buckets |
 | `8` | `CONSOLE` | Raw UTF-8/VT100 bytes emitted on UART3 |
 
-### Seeking and Compression
+### Order and thinning
 
-- Snapshots are recorded at 60 Hz or lower.
-- All deposition records in the chunk time range are preserved.
-- UART and MMIO records may be sampled by the recorder.
-- Framebuffer changes are encoded as dirty rectangles (`FB_RECT`).
+- Records follow the first `SNAPSHOT` that includes them. The player releases
+  them together with that state, at the pace of virtual time.
+- All deposition and UART records are kept. States, counters and heat are
+  thinned by virtual time; the last state is always kept.
+- `FB_RECT` holds 16x16 tiles that changed since the last recorded picture,
+  joined into rectangles, at most 10 pictures per virtual second.
+- MMIO records exist only while the trace is switched on (`AD5M_CMD_MMIO_TRACE`).
 - Whole chunks are gzip-compressed; the browser decompresses them with the
   standard `DecompressionStream('gzip')` API inside `replay-worker.ts`.
+
+## Recording
+
+`tools/bridge/record.ts` records from a running bridge. Defaults: 10 s chunks,
+30 states/s, counters and heat once per second, 10 pictures/s, a keyframe every
+30 s.
+
+The opening recording, from power on to a page change, takes one command:
+
+```sh
+bun tools/bridge/record-boot.ts IMAGE .scratch/opening --qemu FILE --mcus DIR
+bun tools/bridge/inspect-trace.ts .scratch/opening/trace .scratch/opening/look --private FILE
+bun tools/bridge/trace-size.ts .scratch/opening/trace
+```
+
+The first command compares the recording with the live run: first and last state
+field by field, and the screen after 15 seeks. It exits 1 on a difference. With
+`--flash-boot` the machine starts from the eMMC without `-kernel`. A busy host
+leaves gaps in the virtual time; `--icount 3` counts instructions instead and
+runs at about a tenth of real time (a full recording that way is untested).
+
+`inspect-trace.ts` looks for identity data in the console text, the UART bytes,
+the manifest, the raw chunks and the text in the pictures, and writes each distinct
+picture as PNG. Look at all of them before you publish: it reads text only as
+well as tesseract does. `--private` takes the personal values of the unit the
+image was built from, one per line; keep that file in `.scratch/`.
+
+Use only the neutral image for a recording that will be published.
+
+## Playback on the page
+
+`OpeningView` in `web/src/twin/opening.ts` is a `TwinBackend` that plays a
+recording, and is the one object the page needs:
+
+```ts
+const twin = new OpeningView('./opening', { fallback: () => demo.twin });
+twin.onReset(() => { /* drop the plastic and the records not drawn yet */ });
+twin.onState((s) => { /* s.label, s.playing, s.recording?.chapters, s.problem */ });
+void twin.start();
+// play(), pause(), seek(ns), setSpeed(x); later:
+twin.attachLive(new NativeTwinBackend(url));
+```
+
+- Always show `state().label`. It is "Recording of a native run", "Simulated
+  run, no firmware" or "Live machine".
+- A recording that is missing, malformed, or fails while it plays is replaced by
+  the simulated run; `problem` holds the reason.
+- `attachLive` starts the machine and takes over with its first state while
+  running. The recording plays until then, and plays on if the machine fails.
+  The page must call `snapshot()` regularly, as the 3D view does every frame: the
+  change happens there.
+- On a change of source, pose, temperatures, fans and lights glide to the new
+  source in 1.2 s. `snapshot().vtimeNs` runs on across sources; the machine's own
+  time is `machineTimeNs()`.
+- A recording ignores commands (`interactive` is false).
+- A seek delivers deposition records from the start of the target chunk only, so
+  a seek into a print does not show the plastic of earlier chunks.

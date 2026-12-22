@@ -7,10 +7,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliCompressSync, crc32, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
+import { AD5M_TWIN_STATE_SIZE, Ad5mTwinStateLayout } from '../../web/src/twin/layout.gen.ts';
+import { encodeRecord, encodeRect, type TraceTag } from '../../web/src/twin/trace-records.ts';
+import { encodeFrame, FrameType } from '../bridge/protocol.ts';
 import { deriveOpenList, isCached } from './derive-open-blocks.ts';
-import { addFile } from './gen-vendor-hashes.ts';
+import { addFile, isScreenFile } from './gen-vendor-hashes.ts';
 import { BLOCK_SIZE, emptySets, encodeHashList, HashIndex, parseOpenList } from './hash-list.ts';
-import { parseReviewed, scanDirectory, type Reviewed, type ScanFinding } from './scan-artifact.ts';
+import { parseApproved, parseReviewed, scanDirectory, type Approved, type Reviewed, type ScanFinding } from './scan-artifact.ts';
 
 /** Bytes that do not repeat or compress. */
 function noise(size: number, seed: string): Buffer {
@@ -214,7 +217,7 @@ describe('open-source allowlist', () => {
   if (!canDerive) console.warn('skipped: open-blocks.tsv is not re-derived; needs clang, llvm-objcopy and a cached archive');
   test.skipIf(!canDerive)('open-blocks.tsv is reproduced from the upstream releases', async () => {
     expect(await deriveOpenList(new HashIndex(real))).toBe(readFileSync(here('open-blocks.tsv'), 'utf8'));
-  });
+  }, 60_000);
 });
 
 function pngChunk(type: string, body: Buffer): Buffer {
@@ -357,5 +360,195 @@ describe('file formats', () => {
     ]);
     expect(() => parseReviewed('sha256\tname\torigin\tlicence\nabc\ta\tb\tc')).toThrow('incomplete');
     expect(await types('index.html', Buffer.from('<p>clean</p>'))).toEqual([]);
+  });
+});
+
+describe('approved screen recordings', () => {
+  const FRAME = 800 * 480 * 4;
+  /** Any tag and flags, valid or not. */
+  const record = (tag: number, payload: Uint8Array, flags = 0) => {
+    const out = Buffer.from(encodeRecord(tag as TraceTag, payload));
+    out[1] = flags;
+    return out;
+  };
+  const rect = (w: number, h: number, rgba: Uint8Array) => record(5, encodeRect({ x: 0, y: 0, w, h, rgba }));
+  /** BGRA to RGBA, or back. */
+  const swap = (d: Buffer) => Buffer.from(d).map((_, i) => d[i % 4 === 3 ? i : i - (i % 4) + 2 - (i % 4)]!);
+
+  // Two frames of invented artwork, stored as the stock start screens are.
+  const screen = Buffer.concat([noise(FRAME, 'art'), noise(FRAME, 'art2')]);
+  const stock = emptySets();
+  addFile(stock, 'ota/start.img', screen);
+  addFile(stock, 'ota/firmwareExe', vendor);
+  const hashes = new HashIndex(encodeHashList(stock));
+  const startScreen = rect(800, 480, swap(screen.subarray(0, FRAME)));
+  const planted = Buffer.concat([lateBlock, Buffer.alloc(800 * 4 * 2 - BLOCK_SIZE)]);
+  const console_ = record(8, Buffer.from('login: '));
+
+  const row = (d: Uint8Array) => `${createHash('sha256').update(d).digest('hex')}\tchunk-0000.bin.gz\t2026-12-22\towner\topening view`;
+  const approve = (d: Uint8Array): Approved =>
+    parseApproved(`sha256\tname\tdecision_date\tdecided_by\treason\n${row(d)}\n`);
+  const chunk = async (records: Uint8Array[], approved = true, name = 'chunk-0000.bin.gz') => {
+    const data = gzipSync(Buffer.concat(records), { level: 1 });
+    writeFileSync(join(dir, 'site', name), data);
+    return report(await scanDirectory(join(dir, 'site'), hashes, undefined, approved ? approve(data) : undefined));
+  };
+  const manifest = (chunks: string[], framebuffer: string) => JSON.stringify({
+    format: 'ad5m-trace', version: 1, durationNs: '0', framebuffer, mmioRegions: [],
+    chunks: chunks.map((file) => ({ file, startNs: '0', endNs: '0', byteLength: 0, keyframe: true })),
+  });
+  const fails = (found: string[]) => found.filter((f) => f.startsWith('fail'));
+
+  test('a start screen in a screen record passes with a notice', async () => {
+    expect(await chunk([console_, startScreen])).toEqual([
+      'notice start-screen chunk-0000.bin.gz#gzip@0:screen:framebuffer approved 2026-12-22, owner, 375 blocks, first at offset 0',
+    ]);
+  });
+
+  test('a firmwareExe block in a screen record fails, in either channel order', async () => {
+    for (const pixels of [planted, swap(planted)]) {
+      const found = fails(await chunk([startScreen, rect(800, 2, pixels)]));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toMatch(/^fail block-4k .*:screen/);
+    }
+  });
+
+  test('a firmwareExe block split over two screen records fails', async () => {
+    const parts = [rect(400, 1, lateBlock.subarray(0, 1600)), rect(8, 78, lateBlock.subarray(1600))];
+    expect(fails(await chunk(parts))).toHaveLength(1);
+  });
+
+  test('a firmwareExe block or a start screen in a console record fails', async () => {
+    for (const bytes of [lateBlock, screen.subarray(0, BLOCK_SIZE)]) {
+      expect(fails(await chunk([startScreen, record(8, bytes)])).join()).toContain('block-4k chunk-0000.bin.gz#gzip@0:console');
+      const split = [record(8, bytes.subarray(0, 999)), startScreen, record(8, bytes.subarray(999))];
+      expect(fails(await chunk(split))).toHaveLength(1);
+    }
+  });
+
+  test('a secret in a console record of an approved chunk fails', async () => {
+    const found = fails(await chunk([startScreen, record(8, Buffer.from('ssid="home net"'))]));
+    expect(found.join()).toContain('secret-string');
+  });
+
+  test('a start screen as its own file fails, also next to an approved chunk', async () => {
+    writeFileSync(join(dir, 'site', 'start.img'), screen);
+    const found = fails(await chunk([startScreen]));
+    expect(found.some((f) => f.startsWith('fail block-4k start.img'))).toBe(true);
+    expect(found.every((f) => f.includes(' start.img '))).toBe(true);
+  });
+
+  test('a chunk with screen records that is not listed fails, even without a match', async () => {
+    expect(fails(await chunk([startScreen], false)).map((f) => f.split(' ')[1])).toEqual(['recording', 'block-4k']);
+    expect(await chunk([rect(1, 1, Buffer.alloc(4))], false)).toEqual([
+      'fail recording chunk-0000.bin.gz 1 screen records, not in approved-recordings.tsv',
+    ]);
+    expect(await chunk([console_], false)).toEqual([]);
+  });
+
+  test('a listed file that is no well-formed chunk gets no exception', async () => {
+    const bad = [
+      [startScreen, Buffer.from([8])],
+      [startScreen, record(9, Buffer.alloc(4))],
+      [startScreen, record(8, Buffer.alloc(4), 1)],
+      [startScreen, record(5, Buffer.alloc(12))],
+      [record(5, Buffer.concat([Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 0x20, 3, 0xe0, 1]), swap(screen.subarray(0, FRAME))]))],
+      [startScreen, record(1, Buffer.alloc(255))],
+      [startScreen, record(3, Buffer.from([2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]))],
+      [record(8, Buffer.alloc(3)), screen.subarray(0, FRAME)],
+    ];
+    for (const records of bad) {
+      const frame = [...records, record(8, screen.subarray(0, BLOCK_SIZE))];
+      const found = fails(await chunk(frame)).join();
+      expect(found).toContain('block-4k');
+      expect(found).toContain('fail recording chunk-0000.bin.gz unreadable recording');
+    }
+  });
+
+  test('a file that claims to be a chunk must be readable as one', async () => {
+    const unreadable = 'fail recording chunk-0000.bin.gz unreadable recording: not a well-formed trace chunk';
+    const site = join(dir, 'site');
+    for (const data of [Buffer.from('no gzip'), gzipSync(''), Buffer.concat([gzipSync(console_), Buffer.from([0])])]) {
+      writeFileSync(join(site, 'chunk-0000.bin.gz'), data);
+      expect(report(await scanDirectory(site, hashes))).toContain(unreadable);
+    }
+    rmSync(join(site, 'chunk-0000.bin.gz'));
+    writeFileSync(join(site, 'other.gz'), gzipSync('no record'));
+    expect(report(await scanDirectory(site, hashes))).toEqual([]);
+    writeFileSync(join(site, 'manifest.json'), manifest(['other.gz'], 'omitted'));
+    expect(report(await scanDirectory(site, hashes))).toEqual([unreadable.replace('chunk-0000.bin.gz', 'other.gz')]);
+  });
+
+  test('a manifest must be readable, and its chunks and screen must exist', async () => {
+    const site = join(dir, 'site');
+    writeFileSync(join(site, 'chunk-0000.bin.gz'), gzipSync(console_));
+    const check = async (text: string) => {
+      writeFileSync(join(site, 'manifest.json'), text);
+      return report(await scanDirectory(site, hashes));
+    };
+    expect(await check(manifest(['chunk-0000.bin.gz'], 'omitted'))).toEqual([]);
+    expect(await check('{"name":"a web app"}')).toEqual([]);
+    expect((await check(manifest(['chunk-0000.bin.gz'], 'recorded'))).join()).toContain('no screen record was found');
+    expect((await check(manifest(['chunk-0000.bin.gz', 'gone.gz'], 'omitted'))).join()).toContain('gone.gz is missing');
+    expect((await check(manifest(['../chunk-0000.bin.gz'], 'omitted'))).join()).toContain('unreadable recording');
+    expect((await check('{"format":"ad5m-trace"')).join()).toContain('unreadable recording');
+  });
+
+  test('a recording written by the recorder is recognised', async () => {
+    const site = join(dir, 'site');
+    const state = (ms: number) => {
+      const d = new Uint8Array(AD5M_TWIN_STATE_SIZE + 4);
+      new DataView(d.buffer).setBigUint64(Ad5mTwinStateLayout.vtime_ns, BigInt(ms) * 1_000_000n, true);
+      return encodeFrame(FrameType.SNAPSHOT, d);
+    };
+    const picture = (offset: number) => {
+      const d = Buffer.alloc(12 + FRAME);
+      d.writeUInt16LE(800, 8);
+      d.writeUInt16LE(480, 10);
+      d.set(swap(screen.subarray(offset, offset + FRAME)), 12);
+      return encodeFrame(FrameType.FB_DIRTY, d);
+    };
+    const server = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch: (req, s) => (s.upgrade(req) ? undefined : new Response(null, { status: 400 })),
+      websocket: {
+        open(ws) {
+          const text = encodeFrame(FrameType.CONSOLE_OUT, Buffer.from('login: '));
+          for (const f of [picture(0), state(0), text, state(500), picture(FRAME), state(1500), state(1600)]) ws.send(f);
+          ws.close();
+        },
+        message() {},
+      },
+    });
+    try {
+      const recorder = Bun.spawn(['bun', join(import.meta.dir, '../bridge/record.ts'), '--url', `ws://127.0.0.1:${server.port}`,
+        '--out', site, '--chunk-s', '1'], { timeout: 60_000, stdout: 'ignore', stderr: 'inherit' });
+      expect(await recorder.exited).toBe(0);
+    } finally {
+      await server.stop(true);
+    }
+    const names = ['chunk-0000.bin.gz', 'chunk-0001.bin.gz'];
+    const kinds = async (approved?: Approved) =>
+      (await scanDirectory(site, hashes, undefined, approved)).map((f) => `${f.severity} ${f.kind} ${f.path.split('/').pop()!.split('#')[0]}`);
+    expect(await kinds()).toEqual(names.flatMap((n) => [`fail recording ${n}`, `fail block-4k ${n}`]));
+    const rows = names.map((n) => row(readFileSync(join(site, n))));
+    const listed = parseApproved(`sha256\tname\tdecision_date\tdecided_by\treason\n${rows.join('\n')}\n`);
+    expect(await kinds(listed)).toEqual(names.map((n) => `notice start-screen ${n}`));
+  }, 90_000);
+
+  test('only full-size stock pictures count as start screens', () => {
+    const image = screen;
+    expect(isScreenFile('ota/start.img', image)).toBe(true);
+    expect(isScreenFile('ota/mcu.img', image)).toBe(false);
+    expect(isScreenFile('ota/boot.img', image.subarray(1))).toBe(false);
+    expect(isScreenFile('ota/bootlogo.bmp', image)).toBe(false);
+  });
+
+  test('an approval without a date or a decision owner is rejected', () => {
+    const good = `sha256\tname\tdecision_date\tdecided_by\treason\n${row(screen)}\n`;
+    expect(parseApproved(good).size).toBe(1);
+    expect(() => parseApproved(good.replace('2026-12-22', ''))).toThrow('incomplete');
+    expect(() => parseApproved(good.replace('\towner', '\t'))).toThrow('incomplete');
+    expect(parseApproved(readFileSync(join(import.meta.dir, 'approved-recordings.tsv'), 'utf8'))).toBeInstanceOf(Map);
   });
 });

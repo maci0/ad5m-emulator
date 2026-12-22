@@ -5,6 +5,7 @@
 
 import { join } from 'node:path';
 import { brotliDecompressSync, inflateRawSync, inflateSync } from 'node:zlib';
+import { decodeRect, TRACE_TAG, type TraceRecord, traceRecords } from '../../web/src/twin/trace-records.ts';
 
 export const MAX_OUTPUT = 1 << 30;
 const LIMIT = { maxOutputLength: MAX_OUTPUT };
@@ -158,6 +159,75 @@ export function decodePng(d: Buffer, pos: number): Part[] {
   parts.push({ label: 'samples', data: Buffer.concat(samples) });
   parts.push({ label: 'bitmap', data: bitmap }, { label: 'framebuffer', data: frame });
   return parts;
+}
+
+/** A trace chunk (docs/trace-format.md), split into screen pixels and the rest. */
+export interface TraceParts {
+  rects: number;
+  /** All pixels in the layouts of the stock images, as decodePng gives them. */
+  pixels: Part[];
+  /** Every other byte, record headers included. */
+  rest: Buffer;
+  /** The payloads of each other record type, joined. */
+  payloads: Part[];
+}
+
+const TRACE_NAMES = new Map<number, string>(
+  Object.entries(TRACE_TAG).map(([name, tag]) => [tag, name.toLowerCase().replace('_', '-')]),
+);
+
+/** Returns null unless every byte of d belongs to a well-formed record. */
+export function decodeTrace(d: Buffer): TraceParts | null {
+  let records: TraceRecord[];
+  try {
+    records = traceRecords(d);
+  } catch {
+    return null;
+  }
+  const rgba: Uint8Array[] = [];
+  const frame: Buffer[] = [];
+  const bitmap: Buffer[] = [];
+  const rest: Buffer[] = [];
+  const payloads = new Map<string, Uint8Array[]>();
+  let start = 0;
+  for (const { tag, payload } of records) {
+    const end = payload.byteOffset - d.byteOffset + payload.length;
+    if (tag === TRACE_TAG.FB_RECT) {
+      const { w, h, rgba: pixels } = decodeRect(payload);
+      const swapped = Buffer.from(pixels);
+      const rows = Buffer.alloc(w * h * 3);
+      for (let i = 0; i < w * h; i++) {
+        const [r, g, b] = [pixels[i * 4]!, pixels[i * 4 + 1]!, pixels[i * 4 + 2]!];
+        swapped[i * 4] = b;
+        swapped[i * 4 + 2] = r;
+        const up = ((h - 1 - Math.floor(i / w)) * w + (i % w)) * 3;
+        rows[up] = b;
+        rows[up + 1] = g;
+        rows[up + 2] = r;
+      }
+      rgba.push(pixels);
+      frame.push(swapped);
+      bitmap.push(rows);
+      rest.push(d.subarray(start, end - pixels.length));
+    } else {
+      const name = TRACE_NAMES.get(tag)!;
+      const same = payloads.get(name);
+      if (same) same.push(payload);
+      else payloads.set(name, [payload]);
+      rest.push(d.subarray(start, end));
+    }
+    start = end;
+  }
+  return {
+    rects: rgba.length,
+    pixels: [
+      { label: 'screen', data: Buffer.concat(rgba) },
+      { label: 'screen:framebuffer', data: Buffer.concat(frame) },
+      { label: 'screen:bitmap', data: Buffer.concat(bitmap) },
+    ],
+    rest: Buffer.concat(rest),
+    payloads: [...payloads].map(([label, parts]) => ({ label, data: Buffer.concat(parts) })),
+  };
 }
 
 /** Decodes the zip entry whose local header is at pos, or null if it is none. */

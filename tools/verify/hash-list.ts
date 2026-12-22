@@ -2,17 +2,20 @@
 // block in them. It holds no vendor bytes.
 //
 // Layout, little endian:
-//   8 bytes   magic "AD5MVH03"
-//   4 x u32   counts: files, GPL files, blocks, GPL blocks
+//   8 bytes   magic "AD5MVH04"
+//   5 x u32   counts: files, GPL files, blocks, GPL blocks, screen blocks
 //   files     8-byte truncated SHA-256 each, sorted
 //   blocks    u32 rolling hash and 8-byte truncated SHA-256 each, sorted
+//
+// Screen blocks occur only in the stock start screens (gen-vendor-hashes.ts).
+// They fail like other blocks, except in an approved recording.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
 
 export const BLOCK_SIZE = 4096;
-const MAGIC = 'AD5MVH03';
-const HEADER_SIZE = 24;
+const MAGIC = 'AD5MVH04';
+const HEADER_SIZE = 28;
 const FILE_RECORD = 8;
 const BLOCK_RECORD = 12;
 const ROLL_BASE = 131;
@@ -52,15 +55,16 @@ export interface HashSets {
   /** Short SHA-256 -> rolling hash. */
   blocks: Map<string, number>;
   gplBlocks: Map<string, number>;
+  screenBlocks: Map<string, number>;
 }
 
 export function emptySets(): HashSets {
-  return { files: new Set(), gplFiles: new Set(), blocks: new Map(), gplBlocks: new Map() };
+  return { files: new Set(), gplFiles: new Set(), blocks: new Map(), gplBlocks: new Map(), screenBlocks: new Map() };
 }
 
 export function encodeHashList(sets: HashSets): Uint8Array {
   const fileLists = [sets.files, sets.gplFiles].map((s) => [...s].sort());
-  const blockLists = [sets.blocks, sets.gplBlocks].map((m) =>
+  const blockLists = [sets.blocks, sets.gplBlocks, sets.screenBlocks].map((m) =>
     [...m].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)),
   );
   const count = (lists: unknown[][]) => lists.reduce((n, l) => n + l.length, 0);
@@ -125,6 +129,8 @@ export interface BlockHit {
   sha: string;
   /** Set if the block is upstream open source. */
   open?: OpenEntry;
+  /** The block occurs only in stock start screens. */
+  screen: boolean;
 }
 
 /** Lookup structure for scanning. Throws on a damaged or empty list. */
@@ -133,6 +139,7 @@ export class HashIndex {
   readonly blockCount: number;
   private readonly files = new Map<string, Severity>();
   private readonly open: Map<string, OpenEntry>;
+  private readonly screens = new Set<string>();
   private readonly blocks = new Map<number, Map<string, Severity>>();
   // One bit per value of the top 24 bits of the rolling hash.
   private readonly filter = new Uint8Array(1 << 21);
@@ -141,9 +148,9 @@ export class HashIndex {
     this.open = new Map(open.map((e) => [e.block, e]));
     const buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
     if (buf.length < HEADER_SIZE || buf.toString('latin1', 0, 8) !== MAGIC) throw new Error('not a vendor hash list');
-    const counts = [0, 1, 2, 3].map((i) => buf.readUInt32LE(8 + i * 4)) as [number, number, number, number];
+    const counts = [0, 1, 2, 3, 4].map((i) => buf.readUInt32LE(8 + i * 4)) as [number, number, number, number, number];
     this.fileCount = counts[0] + counts[1];
-    this.blockCount = counts[2] + counts[3];
+    this.blockCount = counts[2] + counts[3] + counts[4];
     if (counts[0] === 0 || counts[2] === 0) throw new Error('hash list is empty');
     if (buf.length !== HEADER_SIZE + this.fileCount * FILE_RECORD + this.blockCount * BLOCK_RECORD) {
       throw new Error('hash list is truncated');
@@ -156,7 +163,10 @@ export class HashIndex {
       const roll = buf.readUInt32LE(pos);
       let same = this.blocks.get(roll);
       if (!same) this.blocks.set(roll, (same = new Map()));
-      same.set(buf.toString('hex', pos + 4, pos + 12), i < counts[2] ? 'fail' : 'notice');
+      const sha = buf.toString('hex', pos + 4, pos + 12);
+      const gpl = i >= counts[2] && i < counts[2] + counts[3];
+      same.set(sha, gpl ? 'notice' : 'fail');
+      if (i >= counts[2] + counts[3]) this.screens.add(sha);
       this.filter[roll >>> 11]! |= 1 << ((roll >>> 8) & 7);
     }
   }
@@ -178,7 +188,8 @@ export class HashIndex {
           const sha = shortSha(data.subarray(off, off + BLOCK_SIZE));
           const severity = same.get(sha);
           const open = this.open.get(sha);
-          if (severity) hit(open ? { offset: off, severity: 'notice', sha, open } : { offset: off, severity, sha });
+          const screen = this.screens.has(sha);
+          if (severity) hit(open ? { offset: off, severity: 'notice', sha, open, screen } : { offset: off, severity, sha, screen });
         }
       }
       if (off === last) return;

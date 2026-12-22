@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Boot ROM, DRAM controller and full boot tests.
+
+    python3 tests/bootchain/test_bootchain.py [CASE ...]
+
+The ROM cases use a small test boot0 (probe.S) and no vendor file. The full
+boot runs only when these name readable files:
+    AD5M_DISK   raw eMMC image from tools/image, never written
+    AD5M_AREA   boot area directory from tools/bootchain
+AD5M_BOOT_LIMIT is the time limit of the full boot in seconds (default 300).
+AD5M_QEMU selects the binary (default: build/native/qemu-system-arm).
+"""
+
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/bootchain"))
+
+from boot import make_overlay
+from bootarea import STAMP, check_boot0, word_sum
+from machine import QEMU_IO, Machine
+
+DISK = os.environ.get("AD5M_DISK", "")
+AREA = os.environ.get("AD5M_AREA", "")
+
+SRAM = 0x20000
+COPIES = (16 * 512, 256 * 512)
+ENTRY = 0x60
+
+# probe.S, assembled
+PROBE = struct.pack(
+    "<66I",
+    *(
+        0xEE105FB0,
+        0xE2055003,
+        0xE59F40EC,
+        0xE3A06802,
+        0xE28F00B8,
+        0xEB00001E,
+        0xE1A00005,
+        0xEB000021,
+        0xE28F00AD,
+        0xEB00001A,
+        0xE5960028,
+        0xEB00001D,
+        0xE28F00A5,
+        0xEB000016,
+        0xE10F0000,
+        0xEB000019,
+        0xE28F009C,
+        0xEB000012,
+        0xEE110F10,
+        0xEB000015,
+        0xE28F0094,
+        0xEB00000E,
+        0xEE110F11,
+        0xEB000011,
+        0xE28F008A,
+        0xEB00000A,
+        0xE3550000,
+        0x1A000006,
+        0xE24F0078,
+        0xE59F1084,
+        0xE5810000,
+        0xE59F1080,
+        0xE5910000,
+        0xE3800002,
+        0xE5810000,
+        0xE320F003,
+        0xEAFFFFFD,
+        0xE4D01001,
+        0xE3510000,
+        0x012FFF1E,
+        0xE5841000,
+        0xEAFFFFFA,
+        0xE3A02008,
+        0xE1A01E20,
+        0xE351000A,
+        0xB2811030,
+        0xA2811057,
+        0xE5841000,
+        0xE1A00200,
+        0xE2522001,
+        0x1AFFFFF7,
+        0xE12FFF1E,
+        0x20555043,
+        0x656D2000,
+        0x20616964,
+        0x70632000,
+        0x00207273,
+        0x74637320,
+        0x0020726C,
+        0x72637320,
+        0x65200020,
+        0x0A0D646E,
+        0x00000000,
+        0x02500C00,
+        0x070005C8,
+        0x09010000,
+    ),
+)
+
+
+def egon(size: int = 0x2000) -> bytes:
+    """A test boot0 with a correct header."""
+    img = bytearray(size)
+    struct.pack_into("<I8s", img, 0, 0xEA000000 | (ENTRY - 8) // 4, b"eGON.BT0")
+    struct.pack_into("<II", img, 0x0C, STAMP, size)
+    img[ENTRY : ENTRY + len(PROBE)] = PROBE
+    struct.pack_into("<I", img, 0x0C, word_sum(img))
+    check_boot0(bytes(img))
+    return bytes(img)
+
+
+def broken(img: bytes, offset: int, value: int) -> bytes:
+    b = bytearray(img)
+    b[offset] ^= value
+    return bytes(b)
+
+
+class RomCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def machine(self, *copies: bytes) -> Machine:
+        disk = self.dir / "disk.img"
+        with disk.open("wb") as f:
+            f.truncate(16 << 20)
+            for offset, data in zip(COPIES, copies):
+                f.seek(offset)
+                f.write(data)
+        return Machine(self.dir / "out", disk, drive_format="raw", snapshot=True)
+
+    def check_fel(self, m: Machine, *reasons: str) -> None:
+        """Both copies refused: CPU 0 waits in the ROM's download mode."""
+        m.qmp("query-status")
+        for _ in range(100):
+            pc = m.regs()[15]
+            if 0x20 <= pc < 0x2C:
+                break
+        self.assertTrue(0x20 <= pc < 0x2C, hex(pc))
+        self.assertEqual(m.text(), "")
+        for offset, why in zip(COPIES, reasons):
+            self.assertIn(f"boot0 at eMMC offset 0x{offset:x}: {why}", m.errors())
+
+    def test_first_copy(self) -> None:
+        """Handover state: header media code, secure SVC, MMU and caches off."""
+        with self.machine(egon(), egon()) as m:
+            m.wait(r"CPU 00000001 .* end", 20)
+            for cpu in (0, 1):
+                line = re.search(
+                    rf"CPU {cpu:08x} media (\w+) cpsr (\w+) "
+                    r"sctlr (\w+) scr (\w+) end",
+                    m.text(),
+                )
+                assert line, m.text()
+                media, cpsr, sctlr, scr = (int(x, 16) for x in line.groups())
+                self.assertEqual(media, 0)
+                self.assertEqual(cpsr & 0xDF, 0xD3)
+                self.assertEqual(sctlr & 0x1005, 0)
+                self.assertEqual(scr & 1, 0)
+            self.assertEqual(m.errors(), "")
+
+    def test_second_copy(self) -> None:
+        with self.machine(broken(egon(), 0x100, 1), egon()) as m:
+            m.wait(r"CPU 00000000 media 00000010 ", 20)
+            self.assertIn("offset 0x2000: bad checksum", m.errors())
+
+    def test_refused(self) -> None:
+        with self.machine(broken(egon(), 4, 1), broken(egon(), 0x0C, 1)) as m:
+            self.check_fel(m, "no eGON header", "bad checksum")
+
+    def test_bad_length(self) -> None:
+        with self.machine(broken(egon(), 0x10, 1), broken(egon(), 0x12, 0xFF)) as m:
+            self.check_fel(m, "bad length", "bad length")
+
+    def test_reset_starts_again(self) -> None:
+        """The ROM reads the eMMC again after a machine reset."""
+        with self.machine(egon(), b"") as m:
+            m.wait(r"CPU 00000001 .* end", 20)
+            m.qmp("system_reset")
+            m.wait(r"(?s)CPU 00000001 .* end.*CPU 00000001 .* end", 20)
+
+    def test_empty_disk(self) -> None:
+        with self.machine() as m:
+            self.check_fel(m, "no eGON header", "no eGON header")
+
+
+class DramCase(unittest.TestCase):
+    def test_training_status(self) -> None:
+        """Without a guest: initialization, self refresh and the size field."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "soc"))
+        from test_soc import Qtest
+
+        q = Qtest()
+        self.addCleanup(q.close)
+        com, ctl = 0x03102000, 0x03103000
+
+        def rd(addr: int) -> int:
+            return int(q.cmd(f"readl 0x{addr:x}")[0], 16)
+
+        self.assertEqual(rd(ctl + 0x10), 0)
+        self.assertEqual(rd(ctl + 0x18), 0)
+        q.cmd(f"writel 0x{ctl:x} 0x1f3")
+        self.assertEqual(rd(ctl + 0x10), 1)
+        self.assertEqual(rd(ctl) & 1, 0)
+        self.assertEqual(rd(ctl + 0x18), 1)
+        q.cmd(f"writel 0x{ctl + 4:x} 1")
+        self.assertEqual(rd(ctl + 0x18), 3)
+        q.cmd(f"writel 0x{com:x} 0x4308c4")
+        self.assertEqual(rd(com), 0x4308C4)
+
+
+class ResetCase(unittest.TestCase):
+    def test_soft_reset(self) -> None:
+        """The watchdog register that U-Boot's reset_cpu() writes."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "soc"))
+        from test_soc import Qtest
+
+        q = Qtest()
+        self.addCleanup(q.close)
+        srst, mark = 0x020500A8, 0x03102000
+        q.cmd(f"writel 0x{mark:x} 0x5a")
+        q.cmd(f"writel 0x{srst:x} 1")
+        self.assertEqual(int(q.cmd(f"readl 0x{mark:x}")[0], 16), 0x5A)
+        q.cmd(f"writel 0x{srst:x} 0x16aa0001")
+        for _ in range(50):
+            if int(q.cmd(f"readl 0x{mark:x}")[0], 16) == 0:
+                return
+            time.sleep(0.1)
+        self.fail("no reset")
+
+
+@unittest.skipUnless(
+    os.access(DISK, os.R_OK) and os.access(AREA, os.R_OK),
+    "AD5M_DISK and AD5M_AREA not set",
+)
+class FullBoot(unittest.TestCase):
+    """Power on to login with the stock software, no -kernel and no -dtb."""
+
+    LIMIT = float(os.environ.get("AD5M_BOOT_LIMIT", "300"))
+    STAGES = (
+        r"HELLO! BOOT0 is starting",
+        r"dram size =128",
+        r"Loading boot-pkg Succeed\(index=0\)",
+        r"OP-TEE version: 53fe17e2",
+        r"U-Boot 2018\.05",
+        r"DRAM: +128 MiB",
+        r"bmp_name=bootlogo\.bmp",
+        r"Loading Environment from SUNXI_FLASH\.\.\. OK",
+        r"Hit any key to stop autoboot",
+        r"Verifying Checksum \.\.\. OK",
+        r"Starting kernel",
+        r"login:",
+    )
+
+    def boot(self, spoil: int | None, stages: tuple[str, ...]) -> str:
+        """Check the stages in order; spoil breaks the boot0 at that offset."""
+        with tempfile.TemporaryDirectory() as tmp:
+            disk = Path(tmp) / "disk.qcow2"
+            make_overlay(Path(DISK), Path(AREA), disk)
+            if spoil is not None:
+                subprocess.run(
+                    [QEMU_IO, "-c", f"write -P 0 {spoil + 0x100} 512", disk],
+                    check=True,
+                    timeout=30,
+                    stdout=subprocess.DEVNULL,
+                )
+            with Machine(Path(tmp) / "out", disk) as m:
+                end = time.monotonic() + self.LIMIT
+                for stage in stages:
+                    m.wait(stage, max(end - time.monotonic(), 0))
+                text, errors = m.text(), m.errors()
+        at = -1
+        for stage in stages:
+            found = re.compile(stage).search(text, at + 1)
+            self.assertIsNotNone(found, f"{stage!r} out of order")
+            at = found.start() if found else at
+        return errors
+
+    def test_reset_to_login(self) -> None:
+        self.assertEqual(self.boot(None, self.STAGES), "")
+
+    def test_second_boot0(self) -> None:
+        # boot0 prints the copy it came from, out of the header's media byte.
+        stages = (*self.STAGES[:2], r"Succeed\(index=1\)", *self.STAGES[3:5])
+        errors = self.boot(COPIES[0], stages)
+        self.assertIn("offset 0x2000: bad checksum", errors)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

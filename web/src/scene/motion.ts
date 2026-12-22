@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { DIMS, KY } from './dims';
+import { HeadLines } from './headlines';
 import type { Surface } from './materials';
 
 const B = DIMS.belt;
@@ -203,90 +204,43 @@ export function makeZBelt(mat: THREE.Material): Belt {
   return b;
 }
 
-/** Cable chain lying flat above the gantry, solved as a pinned link chain. */
+/** Drag chain, filament tube and head cable above the gantry. */
 export class CableChain {
   readonly links: THREE.InstancedMesh;
-  readonly n: number;
-  readonly px: Float32Array;
-  readonly py: Float32Array;
-  private readonly pitch: number;
+  readonly group = new THREE.Group();
+  readonly lines = new HeadLines();
+  private readonly hose: LiveTube;
+  private readonly cable: LiveTube;
   private readonly tmp = new THREE.Matrix4();
-  private settled = false;
+  private at = [NaN, NaN];
 
-  constructor(geo: THREE.BufferGeometry, mat: THREE.Material) {
-    const c = DIMS.chain;
-    this.pitch = 10;
-    this.n = Math.round(c.length / this.pitch) + 1;
-    this.px = new Float32Array(this.n);
-    this.py = new Float32Array(this.n);
-    for (let i = 0; i < this.n; i++) {
-      const t = i / (this.n - 1);
-      const a = Math.PI * t;
-      this.px[i] = -60 - 80 * Math.sin(a) - 30;
-      this.py[i] = 158 - 130 * t;
-    }
-    this.links = new THREE.InstancedMesh(geo, mat, this.n - 1);
+  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, hoseMat: THREE.Material, cableMat: THREE.Material) {
+    this.links = new THREE.InstancedMesh(geo, mat, this.lines.links);
     this.links.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.links.castShadow = this.links.receiveShadow = true;
     this.links.frustumCulled = false;
+    this.hose = new LiveTube(150, 10, 2, hoseMat);
+    this.cable = new LiveTube(120, 9, 2.6, cableMat);
+    this.group.add(this.links, this.hose.mesh, this.cable.mesh);
   }
 
-  update(toolX: number, toolY: number): void {
-    const { px, py, n, pitch } = this;
-    const ax = DIMS.chain.anchor[0]!;
-    const ay = DIMS.chain.anchor[1]!;
-    const it = this.settled ? 14 : 400;
-    this.settled = true;
-    const pin = () => {
-      px[0] = ax;
-      py[0] = ay;
-      px[1] = ax - pitch;
-      py[1] = ay;
-      px[n - 1] = toolX;
-      py[n - 1] = toolY;
-      px[n - 2] = toolX - pitch;
-      py[n - 2] = toolY;
-    };
-    for (let k = 0; k < it; k++) {
-      pin();
-      // Bending stiffness: pull each joint towards the middle of its
-      // neighbours when the fold is tighter than the chain allows.
-      for (let i = 1; i < n - 1; i++) {
-        const mx = (px[i - 1]! + px[i + 1]!) / 2 - px[i]!;
-        const my = (py[i - 1]! + py[i + 1]!) / 2 - py[i]!;
-        const d = Math.hypot(mx, my);
-        const g = 0.12 + 0.6 * Math.min(1, Math.max(0, d - 1.3));
-        px[i] = px[i]! + mx * g;
-        py[i] = py[i]! + my * g;
-        if (px[i]! < -158) px[i] = -158;
-        if (py[i]! > 164) py[i] = 164;
-        if (py[i]! < -140) py[i] = -140;
-      }
-      for (let pass = 0; pass < 6; pass++) {
-        pin();
-        const fwd = pass % 2 === 0;
-        for (let q = 0; q < n - 1; q++) {
-          const i = fwd ? q : n - 2 - q;
-          const dx = px[i + 1]! - px[i]!;
-          const dy = py[i + 1]! - py[i]!;
-          const l = Math.hypot(dx, dy) || 1e-3;
-          const e = ((l - pitch) / l) * 0.5;
-          px[i] = px[i]! + dx * e;
-          py[i] = py[i]! + dy * e;
-          px[i + 1] = px[i + 1]! - dx * e;
-          py[i + 1] = py[i + 1]! - dy * e;
-        }
-      }
-    }
-    pin();
+  /** Shape for a head position in Klipper coordinates. */
+  update(x: number, y: number): void {
+    if (x === this.at[0] && y === this.at[1]) return;
+    this.at = [x, y];
+    const L = this.lines;
+    L.solve(x, y);
+    const q = L.joints;
     const z = DIMS.chain.anchor[2]!;
-    for (let i = 0; i < n - 1; i++) {
-      const a = Math.atan2(py[i + 1]! - py[i]!, px[i + 1]! - px[i]!);
-      this.tmp.makeRotationY(a);
-      this.tmp.setPosition((px[i]! + px[i + 1]!) / 2, z, -(py[i]! + py[i + 1]!) / 2);
+    for (let i = 0; i < L.links; i++) {
+      // The link's origin is its first pin.
+      this.tmp.makeRotationY(Math.atan2(q[2 * i + 3]! - q[2 * i + 1]!, q[2 * i + 2]! - q[2 * i]!));
+      this.tmp.setPosition(q[2 * i]!, z, -q[2 * i + 1]!);
       this.links.setMatrixAt(i, this.tmp);
     }
     this.links.instanceMatrix.needsUpdate = true;
+    this.hose.follow(L.tubeLine);
+    this.cable.follow(L.cableLine);
   }
 }
 
@@ -320,6 +274,12 @@ export class LiveTube {
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = this.mesh.receiveShadow = true;
   }
+  /** Control points as x, y, z in Blender axes. */
+  follow(line: Float64Array): void {
+    for (let i = 0; i * 3 < line.length; i++) (this.own[i] ??= new THREE.Vector3()).set(line[3 * i]!, line[3 * i + 2]!, -line[3 * i + 1]!);
+    this.update(this.own);
+  }
+  private readonly own: THREE.Vector3[] = [];
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Vector3();
   private readonly t = new THREE.Vector3();

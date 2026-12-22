@@ -2,7 +2,7 @@
 
 An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T113-S3 and both N32G455 boards, a simulated printer attached to their pins, and a three.js view of the result.
 
-**Status: in development.** Of the gates in [docs/PLAN.md](docs/PLAN.md#gates), G3 has passed: both stock MCU images run and answer Klipper. The full machine does not run yet.
+**Status: in development.** Of the gates in [docs/PLAN.md](docs/PLAN.md#gates), G1, G2 and G3 have passed in the native build: the stock kernel boots, the stock UI shows and reacts to touch, and both stock MCU images answer Klipper. A complete print and the browser build are still open.
 
 Preview with simulated data: <https://maci0.github.io/ad5m-emulator/>. The official firmware is not running in it yet.
 

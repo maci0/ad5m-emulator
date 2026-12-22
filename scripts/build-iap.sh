@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Build the eboard bootloader from firmware/eboard_iap.
+# Usage: scripts/build-iap.sh [OUT_DIR] [CFLAGS...]
+# Output: OUT_DIR/eboard_iap_64k.bin (default: build/iap), padded with 0xFF to
+# the 64 KiB slot. The Arm toolchain is pinned and kept in the cache.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+name=gcc-arm-none-eabi-10.3-2021.10
+url=https://developer.arm.com/-/media/Files/downloads/gnu-rm/10.3-2021.10/$name-x86_64-linux.tar.bz2
+sha256=97dbb4f019ad1650b732faffcc881689cedc14e2b7ee863d390e0a41ef16c9a3
+
+cache=${AD5M_CACHE:-$HOME/.cache/ad5m-emulator}/toolchains
+bin=$cache/$name/bin
+src=$root/firmware/eboard_iap
+out=${1:-$root/build/iap}
+(($#)) && shift
+
+if [[ ! -x $bin/arm-none-eabi-gcc ]]; then
+    mkdir -p "$cache"
+    tmp=$(mktemp -d "$cache/tmp.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL --max-time 600 -o "$tmp/tc.tar.bz2" "$url"
+    echo "$sha256  $tmp/tc.tar.bz2" | sha256sum -c --quiet -
+    tar -xf "$tmp/tc.tar.bz2" -C "$tmp"
+    mv "$tmp/$name" "$cache/"
+fi
+
+mkdir -p "$out"
+"$bin/arm-none-eabi-gcc" -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=softfp \
+    -mthumb -Os -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -fno-common -ffreestanding "$@" \
+    -T "$src/eboard_iap.ld" -nostdlib -nostartfiles -Wl,--gc-sections \
+    -Wl,--build-id=none "$src/eboard_iap.c" -lgcc -o "$out/eboard_iap.elf"
+"$bin/arm-none-eabi-objcopy" -O binary "$out/eboard_iap.elf" "$out/eboard_iap.bin"
+size=$(stat -c %s "$out/eboard_iap.bin")
+{
+    cat "$out/eboard_iap.bin"
+    head -c $((65536 - size)) /dev/zero | tr '\0' '\377'
+} >"$out/eboard_iap_64k.bin"
+echo "$out/eboard_iap_64k.bin"

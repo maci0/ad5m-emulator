@@ -5,13 +5,11 @@
 import type {
   DepositionBatch,
   MmioEvent,
-  MmioRegion,
   TwinSnapshot,
   UartEvent,
 } from './backend';
 import {
   AD5M_DEP_RECORD_SIZE,
-  AD5M_DRAM_PAGES,
   AD5M_MMIO_RECORD_SIZE,
   AD5M_UART_RECORD_SIZE,
   Ad5mDepRecordLayout as DepL,
@@ -19,54 +17,29 @@ import {
   Ad5mTwinStateLayout as StL,
   Ad5mUartRecordLayout as UartL,
 } from './layout.gen';
+import { decodeRect, type ScreenRect, TRACE_TAG, traceRecords } from './trace-records';
 
-export interface TraceChunkIndex {
-  file: string;
-  startNs: string;
-  endNs: string;
-  byteLength: number;
-  keyframe: boolean;
-}
-
-export interface TraceManifest {
-  format: 'ad5m-trace';
-  version: 1;
-  snapshotHz: number;
-  durationNs: string;
-  fbWidth: number;
-  fbHeight: number;
-  mmioRegions: MmioRegion[];
-  chunks: TraceChunkIndex[];
-}
-
-export const TRACE_TAG = {
-  SNAPSHOT: 1,
-  DEPOSITION: 2,
-  UART: 3,
-  MMIO: 4,
-  FB_RECT: 5,
-  MMIO_COUNTS: 6,
-  DRAM_HEAT: 7,
-  CONSOLE: 8,
-} as const;
-
-export interface FbRect {
-  fbSeq: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  rgba: Uint8ClampedArray;
+/** How many entries of each list belong to a snapshot or an earlier one. */
+export interface SnapshotMark {
+  depositions: number;
+  uart: number;
+  mmio: number;
+  fbRects: number;
+  mmioCounts: number;
+  dramHeat: number;
+  consoleBytes: number;
 }
 
 export interface DecodedChunk {
   snapshots: TwinSnapshot[];
+  /** One per snapshot. */
+  marks: SnapshotMark[];
   depositions: DepositionBatch[];
   uart: UartEvent[];
   mmio: MmioEvent[];
-  fbRects: FbRect[];
-  mmioCounts: Uint32Array | null;
-  dramHeat: Uint8Array | null;
+  fbRects: ScreenRect[];
+  mmioCounts: Uint32Array[];
+  dramHeat: Uint8Array[];
   consoleBytes: Uint8Array[];
 }
 
@@ -138,30 +111,39 @@ function readSnapshotAt(v: DataView, s: number): TwinSnapshot {
   };
 }
 
-/** Decode a decompressed chunk ArrayBuffer into structured records. */
+/** Decode a decompressed chunk into structured records. Throws on a damaged one. */
 export function decodeTraceChunk(buf: ArrayBuffer): DecodedChunk {
   const v = new DataView(buf);
-  const bytes = new Uint8Array(buf);
   const out: DecodedChunk = {
     snapshots: [],
+    marks: [],
     depositions: [],
     uart: [],
     mmio: [],
     fbRects: [],
-    mmioCounts: null,
-    dramHeat: null,
+    mmioCounts: [],
+    dramHeat: [],
     consoleBytes: [],
   };
 
-  let off = 0;
-  while (off + 6 <= buf.byteLength) {
-    const tag = v.getUint8(off);
-    const len = v.getUint32(off + 2, true);
-    const p = off + 6;
-    if (p + len > buf.byteLength) break;
+  const mark = () => {
+    if (out.snapshots.length === 0) return;
+    out.marks[out.snapshots.length - 1] = {
+      depositions: out.depositions.length,
+      uart: out.uart.length,
+      mmio: out.mmio.length,
+      fbRects: out.fbRects.length,
+      mmioCounts: out.mmioCounts.length,
+      dramHeat: out.dramHeat.length,
+      consoleBytes: out.consoleBytes.length,
+    };
+  };
 
+  for (const { tag, payload } of traceRecords(new Uint8Array(buf))) {
+    const p = payload.byteOffset;
     switch (tag) {
       case TRACE_TAG.SNAPSHOT: {
+        mark();
         out.snapshots.push(readSnapshotAt(v, p));
         break;
       }
@@ -214,13 +196,7 @@ export function decodeTraceChunk(buf: ArrayBuffer): DecodedChunk {
         break;
       }
       case TRACE_TAG.FB_RECT: {
-        const fbSeq = v.getUint32(p, true);
-        const x = v.getUint16(p + 4, true);
-        const y = v.getUint16(p + 6, true);
-        const w = v.getUint16(p + 8, true);
-        const h = v.getUint16(p + 10, true);
-        const rgba = new Uint8ClampedArray(bytes.slice(p + 12, p + 12 + w * h * 4));
-        out.fbRects.push({ fbSeq, x, y, w, h, rgba });
+        out.fbRects.push(decodeRect(payload.slice()));
         break;
       }
       case TRACE_TAG.MMIO_COUNTS: {
@@ -229,23 +205,20 @@ export function decodeTraceChunk(buf: ArrayBuffer): DecodedChunk {
         for (let i = 0; i < count * 2; i++) {
           arr[i] = v.getUint32(p + 4 + i * 4, true);
         }
-        out.mmioCounts = arr;
+        out.mmioCounts.push(arr);
         break;
       }
       case TRACE_TAG.DRAM_HEAT: {
-        out.dramHeat = bytes.slice(p, p + Math.min(len, AD5M_DRAM_PAGES));
+        out.dramHeat.push(payload.slice());
         break;
       }
       case TRACE_TAG.CONSOLE: {
-        out.consoleBytes.push(bytes.slice(p, p + len));
+        out.consoleBytes.push(payload.slice());
         break;
       }
-      default:
-        break;
     }
-
-    off = p + len;
   }
+  mark();
 
   return out;
 }

@@ -158,5 +158,5 @@ export async function loadPrinter(detail: Record<DetailKind, THREE.Texture>, onP
   const top = gltf.scene.children.find((c) => c.name === 'printer');
   if (!top) throw new Error('printer.glb has no root node');
   convert(top, root);
-  return { root, parts, surfaces, linkGeometry, linkMaterial: surfaceFor('wire', null), textures, triangles };
+  return { root, parts, surfaces, linkGeometry, linkMaterial: surfaceFor('chain', null), textures, triangles };
 }

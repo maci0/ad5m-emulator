@@ -1,0 +1,213 @@
+Subject: accel/tcg: schedule CPUs that halt in an idle loop under icount
+
+Idle CPUs take no share of the budget. A CPU that wakes up from its idle loop
+runs before the others for a bounded number of insns, so their slices do not
+delay its interrupt handlers. If all CPUs are idle, one of them charges the
+time to the next deadline. Exit requests made before the budget was computed
+no longer cost a CPU its slice. "icount-total" counts the insns of each CPU.
+
+--- a/include/hw/core/cpu.h
++++ b/include/hw/core/cpu.h
+@@ -452,6 +452,9 @@
+  * @crash_occurred: Indicates the OS reported a crash (panic) for this CPU
+  * @singlestep_flags: Flags for single-stepping.
+  * @icount_extra: Instructions until next timer event.
++ * @icount_total: Instructions executed or charged so far.
++ * @icount_lead: Instructions this CPU may still execute ahead of its turn.
++ * @icount_idle_loop: Halted in a loop that could as well be charged.
+  * @cpu_ases: Pointer to array of CPUAddressSpaces (which define the
+  *            AddressSpaces this CPU has)
+  * @as: Pointer to the first AddressSpace, for the convenience of targets which
+@@ -518,6 +521,9 @@
+     unsigned singlestep_flags;
+     int64_t icount_budget;
+     int64_t icount_extra;
++    uint64_t icount_total;
++    int64_t icount_lead;
++    bool icount_idle_loop;
+     uint64_t random_seed;
+     sigjmp_buf jmp_env;
+ 
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -85,6 +85,10 @@
+ {
+     int64_t executed = icount_get_executed(cpu);
+     cpu->icount_budget -= executed;
++    cpu->icount_total += executed;
++    if (cpu->icount_lead > 0) {
++        cpu->icount_lead -= executed;
++    }
+ 
+     qatomic_set(&timers_state.qemu_icount,
+                 timers_state.qemu_icount + executed);
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -146,28 +146,66 @@
+ /*
+  * Calculate the number of CPUs that we will process in a single iteration of
+  * the main CPU thread loop so that we can fairly distribute the instruction
+- * count across CPUs.
+- *
+- * The CPU count is cached based on the CPU list generation ID to avoid
+- * iterating the list every time.
++ * count across CPUs. Idle CPUs use none of it.
+  */
+ static int rr_cpu_count(void)
+ {
+-    static unsigned int last_gen_id = ~0;
+-    static int cpu_count;
++    int cpu_count = 0;
+     CPUState *cpu;
+ 
+-    QEMU_LOCK_GUARD(&qemu_cpu_list_lock);
++    CPU_FOREACH(cpu) {
++        cpu_count += !cpu_thread_is_idle(cpu);
++    }
+ 
+-    if (cpu_list_generation_id_get() != last_gen_id) {
+-        cpu_count = 0;
+-        CPU_FOREACH(cpu) {
+-            ++cpu_count;
++    return MAX(cpu_count, 1);
++}
++
++/*
++ * With icount, a CPU that left its idle loop for an interrupt runs before the
++ * others, until it is idle again or has used up its lead. Otherwise their
++ * slices would delay its interrupt handler. The largest lead belongs to the
++ * CPU that woke up last: its handler goes before the tasks of another one.
++ */
++static CPUState *rr_leading_cpu(void)
++{
++    CPUState *cpu, *lead = NULL;
++
++    CPU_FOREACH(cpu) {
++        if (cpu->icount_lead > (lead ? lead->icount_lead : 0) &&
++            cpu_can_run(cpu) && !cpu_thread_is_idle(cpu)) {
++            lead = cpu;
+         }
+-        last_gen_id = cpu_list_generation_id_get();
+     }
++    return lead;
++}
++
++static void rr_clear_exit_requests(void)
++{
++    CPUState *cpu;
++
++    CPU_FOREACH(cpu) {
++        qatomic_set(&cpu->exit_request, false);
++    }
++}
++
++/*
++ * If no CPU is left to run and one of them is halted in its idle loop, let it
++ * charge the time up to the next deadline. This is exact, and saves the trip
++ * through the main loop and its warp timer.
++ */
++static void rr_resume_idle_loop(void)
++{
++    CPUState *cpu;
+ 
+-    return cpu_count;
++    if (!all_cpu_threads_idle()) {
++        return;
++    }
++    CPU_FOREACH(cpu) {
++        if (cpu->icount_idle_loop && cpu->halted && cpu_can_run(cpu)) {
++            cpu->halted = 0;
++            return;
++        }
++    }
+ }
+ 
+ /*
+@@ -215,6 +253,7 @@
+     while (1) {
+         /* Only used for icount_enabled() */
+         int64_t cpu_budget = 0;
++        CPUState *lead = NULL, *turn = NULL;
+ 
+         if (cpu) {
+             /*
+@@ -241,8 +280,6 @@
+         bql_lock();
+ 
+         if (icount_enabled()) {
+-            int cpu_count = rr_cpu_count();
+-
+             /* Account partial waits to QEMU_CLOCK_VIRTUAL.  */
+             icount_account_warp_timer();
+             /*
+@@ -251,7 +288,17 @@
+              */
+             icount_handle_deadline();
+ 
+-            cpu_budget = icount_percpu_budget(cpu_count);
++            lead = rr_leading_cpu();
++            if (lead) {
++                turn = cpu;
++                cpu = lead;
++            }
++            /*
++             * Timers armed up to here are part of the budget. A request left
++             * on a CPU would cost it the slice.
++             */
++            rr_clear_exit_requests();
++            cpu_budget = icount_percpu_budget(lead ? 1 : rr_cpu_count());
+         }
+ 
+         replay_mutex_unlock();
+@@ -261,6 +308,11 @@
+         }
+ 
+         while (cpu && cpu_work_list_empty(cpu)) {
++            if (icount_enabled() && cpu_thread_is_idle(cpu)) {
++                cpu = CPU_NEXT(cpu);
++                continue;
++            }
++
+             /*
+              * Store rr_current_cpu before evaluating cpu->exit_request.
+              * Pairs with rr_kick_next_cpu().
+@@ -281,6 +333,7 @@
+ 
+                 bql_unlock();
+                 if (icount_enabled()) {
++                    cpu->icount_idle_loop = false;
+                     icount_prepare_for_run(cpu, cpu_budget);
+                 }
+                 excp = tcg_cpu_exec(cpu);
+@@ -305,11 +358,22 @@
+                 break;
+             }
+ 
++            if (lead) {
++                break;
++            }
+             cpu = CPU_NEXT(cpu);
+         } /* while (cpu && !cpu->exit_request).. */
+ 
++        if (lead) {
++            cpu = turn;
++        }
++
+         /* Does not need a memory barrier because a spurious wakeup is okay.  */
+         qatomic_set(&rr_current_cpu, NULL);
++
++        if (icount_enabled()) {
++            rr_resume_idle_loop();
++        }
+     }
+ 
+     g_assert_not_reached();
+@@ -323,6 +387,8 @@
+ 
+     g_assert(tcg_enabled());
+     tcg_cpu_init_cflags(cpu, false);
++    object_property_add_uint64_ptr(OBJECT(cpu), "icount-total",
++                                   &cpu->icount_total, OBJ_PROP_FLAG_READ);
+ 
+     if (!single_tcg_cpu_thread) {
+         single_tcg_halt_cond = cpu->halt_cond;

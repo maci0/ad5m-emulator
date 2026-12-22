@@ -1,0 +1,87 @@
+// Test server of the firmware source picker. Port 4188 serves the page, the
+// recipes and the base pack; port 4189 stands in for FlashForge's server (no
+// CORS header) and the archive.
+//
+// Cases, as /fw/CASE/VERSION/recipe.json:
+//   ok        FlashForge refuses, the archive delivers
+//   vendor    FlashForge allows page access
+//   silent    FlashForge never answers
+//   mismatch  the archive changes one byte
+//   slow      the archive stalls after the first chunk
+//   down      the archive answers 503
+//   local     as ok, with a recipe marked local_only
+//   real      packs named by AD5M_LOCAL_RECIPES=5.2.0=DIR:5.1.9=DIR, for
+//             a run by hand with &local; they never leave this machine
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { basePack, pack, recipe, VERSIONS, type Version } from './fixtures.ts';
+
+const REMOTE = 4189;
+const packs = Object.fromEntries((Object.keys(VERSIONS) as Version[]).map((v) => [v, pack(v)])) as Record<Version, Buffer>;
+const real = new Map((process.env.AD5M_LOCAL_RECIPES ?? '').split(':').filter(Boolean).map((e) => e.split('=') as [string, string]));
+
+function range(req: IncomingMessage, size: number): [number, number] | null {
+  const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '');
+  return m && Number(m[1]) < size ? [Number(m[1]), Math.min(Number(m[2]), size - 1)] : null;
+}
+
+function sendRange(req: IncomingMessage, res: ServerResponse, data: Buffer): void {
+  const r = range(req, data.length);
+  if (!r) return void res.writeHead(416).end();
+  res.writeHead(206, { 'content-type': 'application/octet-stream' }).end(data.subarray(r[0], r[1] + 1));
+}
+
+function remote(req: IncomingMessage, res: ServerResponse): void {
+  const [, server, name, version] = /^\/(vendor|archive)\/(\w+)\/([\d.]+)\.tgz$/.exec(req.url ?? '') ?? [];
+  if (req.method !== 'GET' || !server || !version || !(version in packs)) return void res.writeHead(405).end();
+  if (server === 'archive' || name === 'vendor') res.setHeader('access-control-allow-origin', '*');
+  if (server === 'vendor' && name === 'silent') return;
+  if (server === 'archive' && name === 'down') return void res.writeHead(503).end();
+  let data = packs[version as Version];
+  if (server === 'archive' && name === 'mismatch') {
+    data = Buffer.from(data);
+    data[3_500_000]! ^= 1;
+  }
+  if (server === 'archive' && name === 'slow' && (range(req, data.length)?.[0] ?? 0) > 0) return; // until the client gives up
+  sendRange(req, res, data);
+}
+
+function local(req: IncomingMessage, res: ServerResponse, next: () => void): void {
+  const [, name, version, file] = /^\/fw\/(\w+)\/([\d.]+)\/(recipe\.json|base\.pack)$/.exec(req.url ?? '') ?? [];
+  if (!name || !version || !file) return next();
+  if (name === 'real') {
+    const path = join(real.get(version) ?? '/nonexistent', file);
+    if (!existsSync(path)) return void res.writeHead(404).end();
+    const r = range(req, statSync(path).size);
+    if (r) createReadStream(path, { start: r[0], end: r[1] }).pipe(res.writeHead(206));
+    else createReadStream(path).pipe(res.writeHead(200));
+    return;
+  }
+  if (file === 'base.pack') return sendRange(req, res, basePack);
+  const at = (server: string) => `http://127.0.0.1:${REMOTE}/${server}/${name}/${version}.tgz`;
+  const body = recipe(version as Version, { vendor: at('vendor'), archive: at('archive') }, name === 'local');
+  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+}
+
+const isolation = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
+
+export default {
+  root: fileURLToPath(new URL('.', import.meta.url)),
+  cacheDir: fileURLToPath(new URL('../../../.scratch/vite-picker', import.meta.url)),
+  server: {
+    host: '127.0.0.1', port: 4188, strictPort: true, headers: isolation, hmr: false,
+    fs: { allow: [fileURLToPath(new URL('../../..', import.meta.url))] },
+  },
+  plugins: [{
+    name: 'picker-servers',
+    configureServer(server: { middlewares: { use(handler: typeof local): void }; httpServer: { on(event: 'close', f: () => void): void } | null }) {
+      server.middlewares.use(local);
+      const other = createServer(remote).listen(REMOTE, '127.0.0.1');
+      server.httpServer?.on('close', () => other.close());
+    },
+  }],
+};

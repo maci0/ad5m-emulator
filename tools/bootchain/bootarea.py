@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Boot area of the AD5M eMMC: layout, checks and assembly.
+
+    bootarea.py pack --boot0 F --toc1 F --toc1-backup F --env F --out DIR
+        writes DIR/boot-area.bin (the first 36 MiB without the partition
+        tables), DIR/env.bin and DIR/layout.json for the image builder
+    bootarea.py overlay --area DIR --qemu-io F --qemu-img F IMAGE OVERLAY
+        makes a new qcow2 OVERLAY over IMAGE with the boot area in it;
+        IMAGE is not written
+
+Offsets: ad5m-decomp tools/build/build-stock-reserved-gpt.py and
+docs/board-notes/partition-map.md. The partition tables at sectors 0 and
+40960 come from tools/image/geometry.py and are left alone.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+SECTOR = 512
+RESERVED_SECTORS = 73728
+
+LBA_BOOT0 = 16
+LBA_BOOT0_BACKUP = 256
+LBA_SDMMC_ARG = 24504
+LBA_TOC1 = 24576
+LBA_TOC1_BACKUP = 32800
+LBA_LOGICAL_GPT = 40960
+LBA_ENV = 142604
+LBA_ENV_REDUND = 144652
+ENV_SIZE = 2048 * SECTOR
+
+STAMP = 0x5F0A6C39
+TOC1_MAGIC = b"sunxi-package"
+
+
+def word_sum(data: bytes | bytearray) -> int:
+    return sum(struct.unpack(f"<{len(data) // 4}I", data)) & 0xFFFFFFFF
+
+
+def check_boot0(data: bytes) -> None:
+    """Raise ValueError unless data is an image the boot ROM accepts."""
+    if data[4:12] != b"eGON.BT0":
+        raise ValueError("boot0: no eGON header")
+    total, length = struct.unpack_from("<II", data, 12)
+    if length != len(data) or length % SECTOR:
+        raise ValueError(f"boot0: header says {length} bytes, file has {len(data)}")
+    if total != (word_sum(data) - total + STAMP) & 0xFFFFFFFF:
+        raise ValueError("boot0: bad checksum")
+
+
+def check_toc1(data: bytes) -> None:
+    """struct sbrom_toc1_head_info: name[16], magic, add_sum, ..., valid_len."""
+    if not data.startswith(TOC1_MAGIC):
+        raise ValueError("toc1: no sunxi-package header")
+    (total,) = struct.unpack_from("<I", data, 0x14)
+    (length,) = struct.unpack_from("<I", data, 0x24)
+    if length != len(data):
+        raise ValueError(f"toc1: header says {length} bytes, file has {len(data)}")
+    if total != (word_sum(data) - total + STAMP) & 0xFFFFFFFF:
+        raise ValueError("toc1: bad checksum")
+
+
+def sdmmc_arg() -> bytes:
+    """Tuning record that U-Boot keeps before the package: not calibrated."""
+    rec = bytearray(0x7C)
+    rec[0:9] = b"sdmmc_arg"
+    struct.pack_into("<I4sII", rec, 0x10, 1, b"acmm", 0, len(rec))
+    rec[0x30:0x60] = b"\xff" * 48
+    rec[0x61:0x65] = b"\xff" * 4
+    rec[0x6B] = 8  # bus width
+    struct.pack_into("<I", rec, 0x18, sum(rec) & 0xFFFFFFFF)
+    return bytes(rec)
+
+
+def pack(a: argparse.Namespace) -> None:
+    boot0, toc1, backup = (p.read_bytes() for p in (a.boot0, a.toc1, a.toc1_backup))
+    env = a.env.read_bytes()
+    check_boot0(boot0)
+    check_toc1(toc1)
+    check_toc1(backup)
+    if len(env) != ENV_SIZE:
+        raise ValueError(f"env: {len(env)} bytes instead of {ENV_SIZE}")
+    parts = [
+        ("boot0", LBA_BOOT0, boot0, LBA_BOOT0_BACKUP),
+        ("boot0-backup", LBA_BOOT0_BACKUP, boot0, LBA_SDMMC_ARG),
+        ("sdmmc_arg", LBA_SDMMC_ARG, sdmmc_arg(), LBA_TOC1),
+        ("toc1", LBA_TOC1, toc1, LBA_TOC1_BACKUP),
+        ("toc1-backup", LBA_TOC1_BACKUP, backup, LBA_LOGICAL_GPT),
+    ]
+    area = bytearray(RESERVED_SECTORS * SECTOR)
+    layout = []
+    for name, lba, data, end in parts:
+        if lba * SECTOR + len(data) > end * SECTOR:
+            raise ValueError(f"{name} does not fit before sector {end}")
+        area[lba * SECTOR : lba * SECTOR + len(data)] = data
+        layout.append(
+            {
+                "name": name,
+                "file": "boot-area.bin",
+                "file_offset": lba * SECTOR,
+                "sector": lba,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
+    for name, lba in (("env", LBA_ENV), ("env-redund", LBA_ENV_REDUND)):
+        layout.append(
+            {
+                "name": name,
+                "file": "env.bin",
+                "file_offset": 0,
+                "sector": lba,
+                "size": len(env),
+                "sha256": hashlib.sha256(env).hexdigest(),
+            }
+        )
+    a.out.mkdir(parents=True, exist_ok=True)
+    (a.out / "boot-area.bin").write_bytes(area)
+    (a.out / "env.bin").write_bytes(env)
+    (a.out / "layout.json").write_text(json.dumps(layout, indent=2) + "\n")
+
+
+def overlay(a: argparse.Namespace) -> None:
+    layout = json.loads((a.area / "layout.json").read_text())
+    if a.overlay.exists():
+        raise ValueError(f"{a.overlay} exists")
+    # The card model wants a power of two; the guest sees unused space.
+    subprocess.run(
+        [
+            a.qemu_img,
+            "create",
+            "-q",
+            "-f",
+            "qcow2",
+            "-F",
+            "raw",
+            "-b",
+            a.image.resolve(),
+            a.overlay,
+            "8G",
+        ],
+        check=True,
+        timeout=30,
+    )
+    cmds = []
+    for part in layout:
+        data = (a.area / part["file"]).read_bytes()
+        data = data[part["file_offset"] : part["file_offset"] + part["size"]]
+        if hashlib.sha256(data).hexdigest() != part["sha256"]:
+            raise ValueError(f"{part['name']}: wrong hash")
+        piece = a.overlay.with_name(f"{a.overlay.name}.{part['name']}")
+        piece.write_bytes(data + bytes(-len(data) % SECTOR))
+        size = piece.stat().st_size
+        cmds += ["-c", f"write -s {piece} {part['sector'] * SECTOR} {size}"]
+    run = subprocess.run(
+        [a.qemu_io, "-f", "qcow2", *cmds, a.overlay],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    for part in layout:
+        a.overlay.with_name(f"{a.overlay.name}.{part['name']}").unlink()
+    if run.returncode or run.stdout.count("wrote ") != len(layout):
+        raise ValueError(f"qemu-io failed: {run.stdout}{run.stderr}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("pack")
+    for name in ("boot0", "toc1", "toc1-backup", "env", "out"):
+        p.add_argument(f"--{name}", type=Path, required=True)
+    p.set_defaults(run=pack)
+    p = sub.add_parser("overlay")
+    for name in ("area", "qemu-io", "qemu-img"):
+        p.add_argument(f"--{name}", type=Path, required=True)
+    p.add_argument("image", type=Path)
+    p.add_argument("overlay", type=Path)
+    p.set_defaults(run=overlay)
+    a = ap.parse_args()
+    try:
+        a.run(a)
+    except (OSError, ValueError) as e:
+        print(f"bootarea.py: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

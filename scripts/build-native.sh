@@ -18,4 +18,4 @@ if [[ ! -f build.ninja ]]; then
         --enable-vnc --enable-png --enable-pixman --enable-tools \
         --disable-docs --disable-werror
 fi
-ninja -j"${JOBS:-8}" qemu-system-arm qemu-img
+ninja -j"${JOBS:-8}" qemu-system-arm qemu-img qemu-io

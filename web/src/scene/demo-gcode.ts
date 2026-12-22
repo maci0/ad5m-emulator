@@ -52,11 +52,8 @@ export function demoGcode(): string {
   let x = 0;
   let y = 0;
   let e = 0;
-  // SyntheticBackend reports the end of a move only if the move extrudes.
-  // Travels therefore carry a trace of filament, too thin to be drawn.
   const go = (nx: number, ny: number, f: number) => {
-    e += 0.0002;
-    g.push(`G1 X${nx.toFixed(3)} Y${ny.toFixed(3)} E${e.toFixed(4)} F${f * 60}`);
+    g.push(`G1 X${nx.toFixed(3)} Y${ny.toFixed(3)} F${f * 60}`);
     x = nx;
     y = ny;
   };

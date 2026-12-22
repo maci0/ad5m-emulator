@@ -154,6 +154,7 @@ struct N32UsartState {
     QEMUTimer *rx_timer;
     uint32_t base;              /* for DMA request matching */
     N32DmaState *dma[N32_NUM_DMAS];
+    bool lossless;              /* wait for a far end that does not read */
 
     uint32_t sts;
     uint32_t sts_seen;          /* flags a STS read has shown */
@@ -262,6 +263,9 @@ struct N32FlashState {
     uint32_t ctrl;
     uint32_t add;
     uint32_t key_step;
+    bool changed;               /* array written since the last relock */
+    void (*relocked)(void *opaque);
+    void *relocked_opaque;
 };
 
 /* ---- PWR and backup registers ---- */
@@ -346,6 +350,7 @@ struct N32G455State {
     char *app;
     uint32_t app_base;
     uint32_t sram_size;
+    bool idle_skip;
 };
 
 #endif

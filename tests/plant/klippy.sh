@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run the Klipper end-to-end scenarios, three at a time. Each keeps about
+# two host threads busy. Arguments select scenarios.
+# KLIPPER defaults to .scratch/klipper, a copy of /opt/klipper from the factory
+# archive, whose c_helper.so is built for the printer; delete that file from the
+# copy and this script builds one for the host. KLIPPY_PYTHON needs cffi,
+# pyserial, greenlet, jinja2<3.1 and markupsafe<2.1.
+# See klippy_e2e.py for the inputs; the defaults are the ones in docs/PLAN.md.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+scratch=$root/.scratch
+export KLIPPER=${KLIPPER:-$scratch/klipper}
+export KLIPPY_PYTHON=${KLIPPY_PYTHON:-$scratch/klippy-env/bin/python}
+export AD5M_CONFIG=${AD5M_CONFIG:-$scratch/factory/opt/config}
+export GX=${GX:-$scratch/factory/data/Cube-PLA-Test.gx}
+export MCU_IMAGES=${MCU_IMAGES:-$HOME/Projects/ad5m-decomp-deps/mcu-rebrew}
+# Same sources and flags as the disabled build step in chelper/__init__.py.
+helper=$KLIPPER/klippy/chelper
+if [[ ! -f $helper/c_helper.so ]]; then
+    gcc -mfpmath=sse -msse2 -g -O2 -shared -fPIC -flto -fwhole-program \
+        -fno-use-linker-plugin -o "$helper/c_helper.so" "$helper"/*.c
+fi
+export VCLOCK=$scratch/vclock.so
+gcc -shared -fPIC -O2 -Wall -Wextra -I"$root/qemu/overlay/include" \
+    -o "$VCLOCK" "$root/tests/plant/vclock.c"
+[[ $# -gt 0 ]] || set -- print bed hotend probe home faults open sensors adxl
+printf '%s\n' "$@" | xargs -P "${PARALLEL:-3}" -I{} \
+    timeout 1500 python3 "$root/tests/plant/klippy_e2e.py" {}

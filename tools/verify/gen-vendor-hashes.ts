@@ -23,12 +23,26 @@ export function isGplFile(path: string): boolean {
   return /^uimage(-|$)/.test(name) || name === '8821cu.ko' || /^(mainboard|eboard)-\d+\.(bin|hex|elf)$/.test(name);
 }
 
+const SCREEN_IMG_SIZE = 800 * 480 * 4 * 2;
+const SCREEN_NAMES = ['boot.img', 'start.img', 'end.img', 'bootlogo.bmp', 'fastbootlogo.bmp'];
+
+/** A stock start screen: two 800x480 BGRA frames, or an 800x480 24-bit bitmap. */
+export function isScreenFile(path: string, data: Uint8Array): boolean {
+  if (!SCREEN_NAMES.includes(basename(path))) return false;
+  if (path.endsWith('.img')) return data.length === SCREEN_IMG_SIZE;
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return (
+    data.length >= 54 + 800 * 480 * 3 && data[0] === 0x42 && data[1] === 0x4d &&
+    v.getInt32(18, true) === 800 && Math.abs(v.getInt32(22, true)) === 480 && v.getUint16(28, true) === 24
+  );
+}
+
 export function addFile(sets: HashSets, name: string, data: Uint8Array, blocksToo = true): void {
   if (data.length < MIN_CONTENT) return;
   const gpl = isGplFile(name);
   (gpl ? sets.gplFiles : sets.files).add(shortSha(data));
   if (!blocksToo) return;
-  const blocks = gpl ? sets.gplBlocks : sets.blocks;
+  const blocks = gpl ? sets.gplBlocks : isScreenFile(name, data) ? sets.screenBlocks : sets.blocks;
   for (let off = 0; data.length - off >= MIN_CONTENT; off += BLOCK_SIZE) {
     let block = data.subarray(off, off + BLOCK_SIZE);
     if (block.length < BLOCK_SIZE) {
@@ -99,19 +113,22 @@ function main(argv: string[]): void {
   }
 
   const sets = emptySets();
+  // The control package's splash shares most of its picture with start.img.
+  const mcuSplash = emptySets();
   const seen = new Set<string>();
   const work = mkdtempSync(join(tmpdir(), 'ad5m-genhash-'));
 
   const visit = (path: string): void => {
     const data = readFileSync(path);
-    const key = `${isGplFile(path)} ${shortSha(data)}`;
+    const key = `${isGplFile(path)} ${isScreenFile(path, data)} ${shortSha(data)}`;
     if (seen.has(key)) return;
     seen.add(key);
     const dest = mkdtempSync(join(work, 'x-'));
     // The blocks of a plain archive are those of its members, so only files
     // that do not unpack are listed block by block.
     const unpacked = unpack(path, data, dest);
-    addFile(sets, path, data, !unpacked);
+    const splash = basename(path) === 'mcu.img' && data.length === SCREEN_IMG_SIZE;
+    addFile(splash ? mcuSplash : sets, path, data, !unpacked);
     if (unpacked) for (const inner of listFiles(dest)) visit(inner);
     rmSync(dest, { recursive: true, force: true });
   };
@@ -124,13 +141,24 @@ function main(argv: string[]): void {
   }
   // The same bytes can be in a GPL file and in an archive with another name.
   for (const sha of sets.gplFiles) sets.files.delete(sha);
-  for (const sha of sets.gplBlocks.keys()) sets.blocks.delete(sha);
+  for (const sha of sets.gplBlocks.keys()) {
+    sets.blocks.delete(sha);
+    sets.screenBlocks.delete(sha);
+  }
+  // A block that any other vendor file holds is not a screen block. What only
+  // mcu.img holds is not one either.
+  for (const sha of sets.blocks.keys()) sets.screenBlocks.delete(sha);
+  for (const sha of mcuSplash.files) sets.files.add(sha);
+  for (const [sha, roll] of mcuSplash.blocks) {
+    if (!sets.screenBlocks.has(sha) && !sets.gplBlocks.has(sha)) sets.blocks.set(sha, roll);
+  }
 
   const encoded = encodeHashList(sets);
   writeFileSync(out, encoded);
   console.log(
     `[gen-vendor-hashes] ${encoded.length} bytes: ${sets.files.size} files, ${sets.gplFiles.size} GPL files, ` +
-      `${sets.blocks.size} blocks, ${sets.gplBlocks.size} GPL blocks`,
+      `${sets.blocks.size} blocks, ${sets.gplBlocks.size} GPL blocks, ` +
+      `${sets.screenBlocks.size} screen blocks`,
   );
 }
 

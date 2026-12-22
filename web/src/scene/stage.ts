@@ -60,7 +60,6 @@ export class Stage {
   private beltB!: Belt;
   private readonly zOffset = { value: 0 };
   private chain!: CableChain;
-  private ptfe!: LiveTube;
   private feed!: LiveTube;
   private readonly fanAngle: Record<string, number> = {};
   private readonly blur: Record<string, THREE.Mesh> = {};
@@ -263,12 +262,10 @@ void main(){
     this.beltB = new Belt(coreXyPath(0, 0, true).length, DIMS.belt.zB, DIMS.belt.width, beltMat());
     this.part('gantry_fixed').add(this.beltA.mesh, this.beltB.mesh);
     this.part('zdrive').add(makeZBelt(beltMaterial(makeSurface('rubber', M.textures, null), this.zOffset)).mesh);
-    this.chain = new CableChain(M.linkGeometry, M.linkMaterial);
-    this.printer.add(this.chain.links);
     const ptfeMat = makeSurface('white', M.textures, null, { color: 0xe6ebee, rough: 0.28, kind: 'polish', bump: 0.02 });
-    ptfeMat.emissive.set(0x20262a);
-    this.ptfe = new LiveTube(72, 10, 2, ptfeMat);
-    this.printer.add(this.ptfe.mesh);
+    ptfeMat.emissive.set(0x3a4044);
+    this.chain = new CableChain(M.linkGeometry, M.linkMaterial, ptfeMat, makeSurface('wire', M.textures, null));
+    this.printer.add(this.chain.group);
     const fil = M.surfaces.get('filament|body') ?? makeSurface('filament', M.textures, null);
     this.feed = new LiveTube(48, 7, 0.875, fil);
     this.printer.add(this.feed.mesh);
@@ -409,37 +406,17 @@ void main(){
     this.part('door').rotation.y = this.doorAngle;
     this.part('lid').rotation.x = this.lidAngle;
 
-    this.chain.update(x + DIMS.chain.tool[0]!, KY + y + DIMS.chain.tool[1]!);
-    this.updateTubes(x, y);
+    this.chain.update(x, y);
+    this.part('cable_bracket').rotation.y = this.chain.lines.bracket;
+    this.chain.group.visible = this.explode < 0.02;
+    this.updateFeed();
     this.updateHeat();
     this.updateLight();
   }
   private wasExploded = false;
 
-  private readonly tubePts = Array.from({ length: 11 }, () => new THREE.Vector3());
   private readonly feedPts = Array.from({ length: 6 }, () => new THREE.Vector3());
-  private updateTubes(x: number, y: number): void {
-    const c = this.chain;
-    const lift = this.explode * 122;
-    const zc = DIMS.chain.anchor[2]!;
-    const P = this.tubePts;
-    const hidden = this.explode > 0.02;
-    this.ptfe.mesh.visible = !hidden;
-    this.chain.links.visible = !hidden;
-    P[0]!.set(133, 428, -166);
-    P[1]!.set(60, 430, -164);
-    P[2]!.set(-20, zc, -160);
-    const last = Math.round(c.n * 0.64);
-    for (let i = 0; i < 6; i++) {
-      const j = Math.round(3 + ((last - 3) * i) / 5);
-      P[3 + i]!.set(c.px[j]!, zc, -c.py[j]!);
-    }
-    const ty = KY + y + 8;
-    const ex = c.px[last]!;
-    const ey = c.py[last]!;
-    P[9]!.set(ex + (x - ex) * 0.62, zc + 7, -(ey + (ty - ey) * 0.5 - 14));
-    P[10]!.set(x, NOZZLE_Y + 106 + lift, -ty);
-    this.ptfe.update(P);
+  private updateFeed(): void {
     const sp = DIMS.spool;
     const F = this.feedPts;
     const wob = ((this.state.filamentMm / (TAU * sp.wind)) % 1) * TAU;
@@ -450,7 +427,7 @@ void main(){
     F[3]!.set(sp.x + 78, 425, -216);
     F[4]!.set(152, 431, -196);
     F[5]!.set(150, 428, -182);
-    this.feed.mesh.visible = !hidden && !this.bay;
+    this.feed.mesh.visible = this.explode < 0.02 && !this.bay;
     this.feed.update(F);
   }
 

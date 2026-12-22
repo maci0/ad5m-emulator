@@ -1,0 +1,120 @@
+Subject: target/arm: skip idle loops named by the board
+
+A board can name one loop per CPU that spins with interrupts masked until an
+exception handler ends it. At its head the CPU halts as WFI does. With icount,
+the last CPU that can run charges the whole rounds left in its budget instead,
+without executing them. Used by the N32G455 model (idle-skip property). Guest
+memory is not changed. Needs the icount fields of the next patch.
+
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -950,6 +950,15 @@
+ 
+     CPUARMState env;
+ 
++    /*
++     * Head of a loop that spins with interrupts masked until an exception
++     * handler ends it, and the number of insns in one round. 0: none.
++     * See HELPER(idle_loop).
++     */
++    uint32_t idle_loop_pc;
++    uint32_t idle_loop_insns;
++    uint64_t idle_loop_skipped;     /* insns charged but not executed */
++
+     /* Coprocessor information */
+     GHashTable *cp_regs;
+     /* For marshalling (mostly coprocessor) register state between the
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -53,6 +53,7 @@
+ DEF_HELPER_2(exception_pc_alignment, noreturn, env, vaddr)
+ DEF_HELPER_1(setend, void, env)
+ DEF_HELPER_2(wfi, void, env, i32)
++DEF_HELPER_1(idle_loop, void, env)
+ DEF_HELPER_2(wfe, void, env, i32)
+ DEF_HELPER_2(wfit, void, env, i32)
+ DEF_HELPER_2(wfet, void, env, i32)
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -19,6 +19,7 @@
+ #include "qemu/osdep.h"
+ #include "qemu/main-loop.h"
+ #include "cpu.h"
++#include "exec/icount.h"
+ #include "exec/target_page.h"
+ #include "helper.h"
+ #include "internals.h"
+@@ -405,6 +406,61 @@
+ #endif
+ }
+ 
++/* Bound for an interrupt handler and the tasks it wakes, in insns */
++#define IDLE_LOOP_LEAD 100000
++
++#ifndef CONFIG_USER_ONLY
++static bool other_cpu_can_run(CPUState *cs)
++{
++    CPUState *other;
++
++    CPU_FOREACH(other) {
++        if (other != cs && (!other->halted || cpu_has_work(other))) {
++            return true;
++        }
++    }
++    return false;
++}
++#endif
++
++/*
++ * At the head of ARMCPU::idle_loop_pc. With no interrupt pending, nothing the
++ * loop reads can change before the next timer or device event. Halt as WFI
++ * does; the loop resumes at its head.
++ *
++ * With icount, the last CPU that can run charges every whole round that fits
++ * in the budget without executing it. The rest of the budget runs as usual,
++ * so virtual time gets to the event without the main loop.
++ */
++void HELPER(idle_loop)(CPUARMState *env)
++{
++#ifndef CONFIG_USER_ONLY
++    CPUState *cs = env_cpu(env);
++    ARMCPU *cpu = env_archcpu(env);
++    int64_t left, rest;
++
++    if (cpu_has_work(cs) || qatomic_read(&cs->neg.icount_decr.u16.high)) {
++        return;
++    }
++    if (icount_enabled()) {
++        cs->icount_lead = IDLE_LOOP_LEAD;
++        if (!other_cpu_can_run(cs)) {
++            left = cs->icount_extra + cs->neg.icount_decr.u16.low;
++            rest = left % cpu->idle_loop_insns;
++            cpu->idle_loop_skipped += left - rest;
++            cs->icount_extra = 0;
++            cs->neg.icount_decr.u16.low = rest;
++            return;
++        }
++        cs->icount_idle_loop = true;
++    }
++    qatomic_set(&env->halt_reason, HALT_WFI);
++    cs->exception_index = EXCP_HLT;
++    cs->halted = 1;
++    cpu_loop_exit_restore(cs, GETPC());
++#endif
++}
++
+ void HELPER(wfit)(CPUARMState *env, uint32_t rd)
+ {
+ #ifdef CONFIG_USER_ONLY
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -6745,6 +6745,9 @@
+     }
+ 
+     dc->pc_curr = pc;
++    if (unlikely(pc == env_archcpu(env)->idle_loop_pc) && pc) {
++        gen_helper_idle_loop(tcg_env);
++    }
+     insn = arm_lduw_code(env, &dc->base, pc, dc->sctlr_b);
+     is_16bit = thumb_insn_is_16bit(dc, dc->base.pc_next, insn);
+     pc += 2;

@@ -32,7 +32,8 @@ Decisions:
 2. **Virtual time under `-icount`.** When the host is too slow, the printer runs in slow motion instead of failing with "Timer too close". The page shows the ratio of virtual to wall time.
 3. **Physics in C, looks in TypeScript.** The plant sees every step edge at its exact virtual time. The page only draws.
 4. **No vendor bytes published.** OTA packages are plain tars nested in plain tars, so each vendor file is a contiguous byte range. The eMMC image is a recipe (format below): extents point at our open-source base pack or at ranges of the official OTA, fetched by the visitor's browser. Source order: FlashForge's own server, then `maci0/ff5adm-fw-archive`, or a local file the visitor downloaded from FlashForge. Every source is checked against the same hashes.
-5. **Something to see at once.** A cold boot in WASM will take minutes. The page opens on a recorded native run and switches to the live machine when it is up. Replay and live are always labelled.
+5. **Something to see at once.** A cold boot in WASM will take minutes. The page opens on a recorded native run and switches to the live machine when it is up. Replay and live are always labelled. The recording shows FlashForge's original screens (owner decision, 2026-12-22) and comes from the neutral image.
+6. **The complete image boots, from power on.** Target path: BROM loader, `boot0`, OP-TEE, U-Boot with its boot logo, then the stock kernel, all read from the emulated eMMC. `boot0`, U-Boot and OP-TEE are not in the OTA; they are built from source by `ad5m-decomp`. Direct kernel boot stays as a fast option. A visitor with a full eMMC dump of their own printer can boot it from a local file.
 
 ### eMMC recipe, version 2
 
@@ -48,6 +49,33 @@ Decisions:
 | `extents` | sorted `{start, count, src, off}` without gaps: `start` and `count` in sectors, `src` is `zero`, `base` or `ota`, `off` in bytes of the OTA or of the raw base data |
 
 Extents count sectors, not 4 KiB disk blocks, for two reasons: p2 to p7 start 2 KiB off a 4 KiB boundary, and tar pads members to 512 bytes, so the end of every vendor file is a run of OTA sectors followed by zeros.
+
+### Firmware source picker
+
+`mountSourcePicker(container, options)` in `web/src/disk/source-picker.ts` is the visitor's way to a disk. It has no fixed place on the page and uses the variables of `tokens.css` and the `button` and `.sr` rules of `base.css`.
+
+| Option | Meaning |
+|---|---|
+| `machineAvailable` | false: a "not available yet" notice, no controls and no requests |
+| `firmware` | `{ version, recipeUrl }`, first one preselected; `base.pack` lies next to the recipe. An empty list, or only missing or `local_only` recipes: the visitor's own image is offered alone |
+| `allowLocalOnly` | accepts `local_only` recipes; for development, never in a public build |
+| `onDisk(disk)` | the source is complete and checked: start the machine |
+| `onRelease()` | stop the machine; an unpacked image is deleted after the returned promise settles |
+
+`disk` is `{ kind: 'blob', blob }` for a visitor's own image, or `{ kind: 'recipe', recipe, packUrl, ota }`. The VM disk worker opens both with `openPickedDisk(disk)` from `web/src/disk/recipe-disk.ts`; `read` has the `DiskRead` signature and `size` is where the data ends. The whole package is downloaded and checked first; the base pack is read by ranges while the machine runs.
+
+The visitor can keep the package between visits (`package-store.ts`, Cache API, about 69 MB, one version at a time). The checkbox is off at first: storing on a visitor's device needs their own choice, and a ticked box is not one. It is on when something is stored already. Chunks are stored after their hash check and checked again when read, so a cancelled download continues, and a missing or damaged chunk is downloaded again. If the browser keeps nothing, the download works as without the checkbox.
+
+FlashForge's server gets 1.5 s to answer, then the archive is used. The test page and its server are in `tests/e2e/picker/`. Real packs can be used by hand: `AD5M_LOCAL_RECIPES=5.2.0=DIR node_modules/.bin/vite --config ../tests/e2e/picker/vite.config.ts` in `web/`, then `http://127.0.0.1:4188/?case=real&local`.
+
+### A visitor's own image
+
+`web/src/disk/local-image.ts` opens a complete eMMC image from a local file instead of the assembled disk. `openLocalImage(file)` returns `read` and `size` like the resolver, and a `blob` for the VM disk worker (`{ kind: 'blob', blob }`).
+
+- Accepted: a raw image of 7,818,182,656 bytes, one that ends anywhere after the last partition, and either as a single-stream `.gz`. Chromium 161 and Firefox 162 refuse joined gzip streams, so these are refused with that reason. The primary GPT must have valid checksums and the seven stock partition names in order. The rest of the image is not checked.
+- A raw file is read by ranges. A `.gz` is unpacked into the origin private file system, which needs its full unpacked size in site quota even though empty ranges are not written.
+- Guest writes stay in QEMU's memory (`ad5m-chunk`, at most 512 MiB) and are lost with the page. The chosen file is never written.
+- The unpacked copy holds the visitor's private data. `close()` deletes it; `removeStaleCopies()` deletes those of closed or crashed pages. Opening a `.gz` does that too; the page should also do it at start.
 
 ## Verified starting facts (2026-12-22)
 
@@ -137,13 +165,14 @@ Plant:
 | W7 | `feat/panels`, then `feat/bridge` | memory map data, UART decoder, console, charts, synthetic and replay backends | `web/src/panels/` except `memory-map.ts`, `web/src/twin/{synthetic,replay}*.ts`, `scripts/gen-twin-layout.ts` |
 | W8 | `feat/scene` | printer model, print growth, page design, audio | `web/src/scene/`, `web/src/ui/`, `web/index.html`, `web/src/main.ts`, `web/src/styles/`, `web/src/audio/`, `web/src/panels/memory-map.ts` |
 | W10 | `feat/rootfs` | licence-clean root filesystem from pinned sources, with a manifest of licences and source URLs | `tools/rootfs/` |
+| W11 | `feat/bootchain` | BROM loader, DRAM training status, secure and non-secure boot path, boot area of the eMMC image, boot logo | `t113-brom.c`, `t113-dram.c`, `tools/bootchain/`, `tests/bootchain/` |
 | W9 | `feat/bridge` | native twin bridge, trace recorder, path comparison, end-to-end tests, CI and Pages | `tools/bridge/`, `tools/verify/`, `tests/e2e/`, `.github/` |
 
 The leak scanner (`tools/verify/scan-artifact*`, `gen-vendor-hashes.ts`, the hash list) belongs to W6.
 
 The 3D printer must look like the real Adventurer 5M Pro: same parts, lights, materials and wear, driven by twin state. Acceptance is a side-by-side of reference photos and renders from matched cameras. Reference photos and third-party CAD stay out of the repo.
 
-Second wave, after the gates below: USB and EMAC, audio codec, full boot chain (BROM, boot0, U-Boot, OP-TEE), local snapshot resume, virtual webcam fed from the scene.
+Second wave, after the gates below: USB and EMAC, audio codec, local snapshot resume, virtual webcam fed from the scene.
 
 ## Gates
 
@@ -156,9 +185,10 @@ Second wave, after the gates below: USB and EMAC, audio codec, full boot chain (
 | G5 print | `Cube-PLA-Test.gx` starts from the stock UI and finishes; deposited path is within 0.05 mm of the G-code |
 | G6 safety | an open thermistor makes the firmware shut down without help from us |
 | G7 browser | the same machine boots in headless Chromium; virtual/wall ratio measured and shown |
+| G9 full boot | from reset with no `-kernel`: `boot0`, OP-TEE and U-Boot messages on the console, boot logo in the framebuffer, then G1 and G2 on the same run |
 | G8 public | Pages site live; a scan of the deployed artifact finds no vendor file hashes |
 
-G3 passed on 2026-12-22.
+G1, G2 and G3 passed on 2026-12-22 in the native build.
 
 A gate passes only with a saved log or image and the command that produced it. Results go into `docs/provenance.md`.
 

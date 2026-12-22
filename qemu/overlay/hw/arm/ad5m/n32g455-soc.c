@@ -12,7 +12,9 @@
 #include "qemu/module.h"
 #include "qemu/units.h"
 #include "qapi/error.h"
+#include "qapi/qapi-builtin-visit.h"
 #include "hw/arm/boot.h"
+#include "target/arm/cpu.h"
 #include "hw/core/boards.h"
 #include "hw/core/cpu.h"
 #include "hw/core/irq.h"
@@ -21,6 +23,7 @@
 #include "hw/core/qdev-properties-system.h"
 #include "hw/misc/unimp.h"
 #include "system/address-spaces.h"
+#include "system/reset.h"
 #include "system/system.h"
 #include "n32g455.h"
 
@@ -271,6 +274,95 @@ static bool n32g455_load(N32G455State *s, const char *name, uint32_t base,
     return true;
 }
 
+/*
+ * ---- idle loop ----
+ *
+ * After a pass in which no task was woken, run_tasks() in sched.c sets
+ * tasks_status to -1 and spins on irq_poll() until an interrupt handler
+ * clears it. Interrupts are masked outside irq_poll(). No task runs and no
+ * peripheral is read there, so the core may sleep at the loop head:
+ *
+ *        movs   r3, #255
+ *        strb   r3, [rN, #8]
+ *  head: bl     irq_poll             ; cpsie i; nop; cpsid i; bx lr
+ *        ldrsb  r3, [rN, #8]
+ *        cmp    r3, #0
+ *        bne    head
+ *
+ * Both stock images contain it exactly once. Guest memory is never changed.
+ */
+#define IDLE_LOOP_INSNS 8
+
+static bool n32g455_is_idle_loop(const uint8_t *flash, uint32_t at)
+{
+    static const uint16_t poll[] = { 0xb662, 0xbf00, 0xb672, 0x4770 };
+    uint16_t op[9];
+    uint32_t target, s, i1, i2;
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(op); i++) {
+        op[i] = lduw_le_p(flash + at + i * 2);
+    }
+    if (op[0] != 0x23ff || (op[1] & 0xffc7) != 0x7203 ||
+        (op[2] & 0xf800) != 0xf000 || (op[3] & 0xd000) != 0xd000 ||
+        op[4] != (0xf990 | extract32(op[1], 3, 3)) || op[5] != 0x3008 ||
+        op[6] != 0x2b00 || op[7] != 0xd1f9) {
+        return false;
+    }
+    s = extract32(op[2], 10, 1);
+    i1 = !(extract32(op[3], 13, 1) ^ s);
+    i2 = !(extract32(op[3], 11, 1) ^ s);
+    target = at + 8 + sextract32(s << 24 | i1 << 23 | i2 << 22 |
+                                 extract32(op[2], 0, 10) << 12 |
+                                 extract32(op[3], 0, 11) << 1, 0, 25);
+    if (target > N32_FLASH_SIZE - sizeof(poll)) {
+        return false;
+    }
+    for (i = 0; i < ARRAY_SIZE(poll); i++) {
+        if (lduw_le_p(flash + target + i * 2) != poll[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Returns the number of matches; the CPU gets the loop only if it is one. */
+static int n32g455_find_idle_loop(N32G455State *s)
+{
+    const uint8_t *flash = memory_region_get_ram_ptr(&s->flash.array);
+    uint32_t at, head = 0;
+    int found = 0;
+
+    for (at = 0; at + 18 <= N32_FLASH_SIZE; at += 2) {
+        if (lduw_le_p(flash + at) == 0x23ff &&
+            n32g455_is_idle_loop(flash, at)) {
+            head = N32_FLASH_BASE + at + 4;
+            found++;
+        }
+    }
+    s->armv7m.cpu->idle_loop_insns = IDLE_LOOP_INSNS;
+    s->armv7m.cpu->idle_loop_pc = found == 1 ? head : 0;
+    return found;
+}
+
+static bool n32g455_app_is_blank(N32G455State *s)
+{
+    const uint8_t *flash = memory_region_get_ram_ptr(&s->flash.array);
+    uint32_t off = s->app_base - N32_FLASH_BASE;
+
+    return off <= N32_FLASH_SIZE - 4 && ldl_le_p(flash + off) == UINT32_MAX;
+}
+
+/* The bootloader or the application has programmed the flash. */
+static void n32g455_flash_relocked(void *opaque)
+{
+    N32G455State *s = opaque;
+
+    if (s->idle_skip) {
+        n32g455_find_idle_loop(s);
+    }
+}
+
 /* ---- construction ---- */
 
 static void n32g455_map(N32G455State *s, void *dev, int n, uint32_t base)
@@ -396,6 +488,7 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
 
     for (i = 0; i < N32_NUM_USARTS; i++) {
         s->usart[i].base = usart_map[i].base;
+        s->usart[i].lossless = i == 0;
         for (j = 0; j < N32_NUM_DMAS; j++) {
             s->usart[i].dma[j] = &s->dma[j];
         }
@@ -449,6 +542,23 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
 
     /* No image: this only registers the CPU for machine reset. */
     armv7m_load_kernel(s->armv7m.cpu, NULL, 0, 0);
+
+    /* Guest insns charged under icount without being executed. */
+    object_property_add_uint64_ptr(OBJECT(dev), "idle-skipped-insns",
+                                   &s->armv7m.cpu->idle_loop_skipped,
+                                   OBJ_PROP_FLAG_READ);
+    s->flash.relocked = n32g455_flash_relocked;
+    s->flash.relocked_opaque = s;
+    if (s->idle_skip) {
+        int found = n32g455_find_idle_loop(s);
+
+        /* Without an application the bootloader has yet to flash one. */
+        if (found != 1 && !(found == 0 && n32g455_app_is_blank(s))) {
+            error_setg(errp, "idle-skip: the idle loop of run_tasks() occurs "
+                       "%d times in flash, expected once; start without "
+                       "idle-skip", found);
+        }
+    }
 }
 
 static void n32g455_init(Object *obj)
@@ -497,6 +607,7 @@ static const Property n32g455_properties[] = {
     DEFINE_PROP_STRING("bootloader", N32G455State, bootloader),
     DEFINE_PROP_STRING("app", N32G455State, app),
     DEFINE_PROP_UINT32("app-base", N32G455State, app_base, N32_FLASH_BASE),
+    DEFINE_PROP_BOOL("idle-skip", N32G455State, idle_skip, false),
     DEFINE_PROP_UINT32("sram-size", N32G455State, sram_size, N32_SRAM_SIZE),
 };
 
@@ -521,6 +632,8 @@ static void n32g455_class_init(ObjectClass *klass, const void *data)
  * eboard-app= the eboard one, -bios the eboard bootloader. Serial ports 0..6
  * and pins 0..111 are the mainboard, 7..13 and 112..223 the eboard. PWM is not
  * logged there.
+ * busy-cores=N adds up to two Cortex-A7 that spin, to test how the MCUs share
+ * virtual time with them.
  * analog=X is the level every ADC pin reads, as a fraction of VREF.
  */
 #define N32_APP_MAINBOARD   0x08000000
@@ -534,6 +647,8 @@ struct Ad5mMcuMachine {
     char *pin_log;
     char *analog;
     char *eboard_app;
+    uint32_t busy_cores;
+    MemoryRegion busy_rom;
     double analog_level;
     FILE *log;
 };
@@ -645,11 +760,48 @@ static void ad5m_eboard_init(MachineState *machine)
     ad5m_mcu_init(machine, N32_APP_EBOARD);
 }
 
+static void ad5m_busy_core_reset(void *opaque)
+{
+    cpu_reset(CPU(opaque));
+}
+
+/* As in the ad5m machine, the A7 cores come before the MCUs. */
+static void ad5m_busy_cores_add(Ad5mMcuMachine *m)
+{
+    static const uint32_t spin[] = {
+        0xe2800001,             /* add r0, r0, #1 */
+        0xeafffffd,             /* b   .-4 */
+    };
+    int i;
+
+    if (!m->busy_cores) {
+        return;
+    }
+    memory_region_init_rom(&m->busy_rom, NULL, "busy.rom", 4 * KiB,
+                           &error_fatal);
+    memory_region_add_subregion(get_system_memory(), 0, &m->busy_rom);
+    for (i = 0; i < ARRAY_SIZE(spin); i++) {
+        stl_le_p(memory_region_get_ram_ptr(&m->busy_rom) + i * 4, spin[i]);
+    }
+    for (i = 0; i < m->busy_cores; i++) {
+        Object *cpu = object_new(ARM_CPU_TYPE_NAME("cortex-a7"));
+
+        object_property_add_child(OBJECT(m), "busy[*]", cpu);
+        qdev_realize_and_unref(DEVICE(cpu), NULL, &error_fatal);
+        qemu_register_reset(ad5m_busy_core_reset, cpu);
+    }
+}
+
 static void ad5m_mcus_init(MachineState *machine)
 {
     Ad5mMcuMachine *m = AD5M_MCU_MACHINE(machine);
 
     ad5m_mcu_open(m);
+    if (m->busy_cores > 2) {
+        error_report("busy-cores: at most 2");
+        exit(1);
+    }
+    ad5m_busy_cores_add(m);
     ad5m_mcu_add(m, "mainboard", machine->kernel_filename, N32_APP_MAINBOARD,
                  NULL, 0, 0);
     ad5m_mcu_add(m, "eboard", m->eboard_app, N32_APP_EBOARD,
@@ -668,6 +820,20 @@ static void ad5m_mcus_set_eboard_app(Object *obj, const char *val,
 
     g_free(m->eboard_app);
     m->eboard_app = g_strdup(val);
+}
+
+static void ad5m_mcus_get_busy_cores(Object *obj, Visitor *v,
+                                     const char *name, void *opaque,
+                                     Error **errp)
+{
+    visit_type_uint32(v, name, &AD5M_MCU_MACHINE(obj)->busy_cores, errp);
+}
+
+static void ad5m_mcus_set_busy_cores(Object *obj, Visitor *v,
+                                     const char *name, void *opaque,
+                                     Error **errp)
+{
+    visit_type_uint32(v, name, &AD5M_MCU_MACHINE(obj)->busy_cores, errp);
 }
 
 static char *ad5m_mcu_get_pin_log(Object *obj, Error **errp)
@@ -740,11 +906,16 @@ static void ad5m_mcus_class_init(ObjectClass *oc, const void *data)
 
     mc->desc = "AD5M mainboard and eboard MCUs (2x N32G455)";
     mc->init = ad5m_mcus_init;
-    mc->min_cpus = mc->max_cpus = mc->default_cpus = 2;
+    mc->min_cpus = mc->max_cpus = mc->default_cpus = 4;
     object_class_property_add_str(oc, "eboard-app", ad5m_mcus_get_eboard_app,
                                   ad5m_mcus_set_eboard_app);
     object_class_property_set_description(oc, "eboard-app",
                                           "Eboard application image");
+    object_class_property_add(oc, "busy-cores", "uint32", &uint32_type_info,
+                              ad5m_mcus_get_busy_cores,
+                              ad5m_mcus_set_busy_cores, NULL, NULL);
+    object_class_property_set_description(oc, "busy-cores",
+                                          "Spinning Cortex-A7 cores, 0..2");
 }
 
 static const TypeInfo n32g455_soc_types[] = {

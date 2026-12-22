@@ -137,7 +137,6 @@ interface MoveSegment {
   tCruise: number;
   tTotal: number;
   extrude: boolean;
-  discontinuity: boolean;
 }
 
 function buildTrapezoid(
@@ -151,7 +150,6 @@ function buildTrapezoid(
   reqSpeed: number,
   accel: number,
   extrude: boolean,
-  discontinuity: boolean,
 ): MoveSegment {
   const dx = x1 - x0;
   const dy = y1 - y0;
@@ -163,7 +161,7 @@ function buildTrapezoid(
   if (dist < 1e-6) {
     return {
       x0, y0, z0, x1, y1, z1, eMm, dist: 0, vMax, accel: a,
-      tAccel: 0, tCruise: 0, tTotal: 0.005, extrude, discontinuity,
+      tAccel: 0, tCruise: 0, tTotal: 0.005, extrude,
     };
   }
 
@@ -183,26 +181,21 @@ function buildTrapezoid(
   }
   return {
     x0, y0, z0, x1, y1, z1, eMm, dist, vMax: vPeak, accel: a,
-    tAccel, tCruise, tTotal: 2 * tAccel + tCruise, extrude, discontinuity,
+    tAccel, tCruise, tTotal: 2 * tAccel + tCruise, extrude,
   };
 }
 
-function evalTrapezoid(seg: MoveSegment, t: number): { frac: number; speed: number } {
-  if (seg.dist < 1e-6 || t >= seg.tTotal) return { frac: 1, speed: 0 };
-  if (t <= 0) return { frac: 0, speed: 0 };
+/** Travelled fraction of a segment at time t. */
+function evalTrapezoid(seg: MoveSegment, t: number): number {
+  if (seg.dist < 1e-6 || t >= seg.tTotal) return 1;
+  if (t <= 0) return 0;
   const a = seg.accel;
-  if (t < seg.tAccel) {
-    const s = 0.5 * a * t * t;
-    return { frac: s / seg.dist, speed: a * t };
-  }
+  if (t < seg.tAccel) return (0.5 * a * t * t) / seg.dist;
   if (t < seg.tAccel + seg.tCruise) {
-    const dt = t - seg.tAccel;
-    const s = 0.5 * a * seg.tAccel * seg.tAccel + seg.vMax * dt;
-    return { frac: s / seg.dist, speed: seg.vMax };
+    return (0.5 * a * seg.tAccel * seg.tAccel + seg.vMax * (t - seg.tAccel)) / seg.dist;
   }
   const rem = seg.tTotal - t;
-  const s = seg.dist - 0.5 * a * rem * rem;
-  return { frac: Math.min(1, s / seg.dist), speed: Math.max(0, a * rem) };
+  return Math.min(1, (seg.dist - 0.5 * a * rem * rem) / seg.dist);
 }
 
 /** Generate a small calibration cube G-code string. */
@@ -246,7 +239,6 @@ function parseGcodeToSegments(gcode: string): MoveSegment[] {
   let z = 0;
   let e = 0;
   let feedMmS = PRINT_SPEED_MM_S;
-  let lastWasExtrude = false;
 
   for (const raw of gcode.split(/\r?\n/)) {
     const line = raw.replace(/;.*$/, '').trim();
@@ -255,18 +247,16 @@ function parseGcodeToSegments(gcode: string): MoveSegment[] {
     const cmd = parts[0]!;
 
     if (cmd === 'G28') {
-      segs.push(buildTrapezoid(x, y, z, -120, -120, 0.2, 0, TRAVEL_SPEED_MM_S, PRINT_ACCEL_MM_S2, false, true));
+      segs.push(buildTrapezoid(x, y, z, -120, -120, 0.2, 0, TRAVEL_SPEED_MM_S, PRINT_ACCEL_MM_S2, false));
       x = -120; y = -120; z = 0.2;
-      lastWasExtrude = false;
       continue;
     }
     if (cmd === 'G29') {
       const probePts: [number, number][] = [[-60, -60], [60, -60], [60, 60], [-60, 60], [0, 0]];
       for (const [px, py] of probePts) {
-        segs.push(buildTrapezoid(x, y, z, px, py, 2, 0, TRAVEL_SPEED_MM_S, PRINT_ACCEL_MM_S2, false, true));
+        segs.push(buildTrapezoid(x, y, z, px, py, 2, 0, TRAVEL_SPEED_MM_S, PRINT_ACCEL_MM_S2, false));
         x = px; y = py; z = 2;
       }
-      lastWasExtrude = false;
       continue;
     }
     if (cmd === 'G0' || cmd === 'G1') {
@@ -287,10 +277,8 @@ function parseGcodeToSegments(gcode: string): MoveSegment[] {
       }
       const de = ne - e;
       const extrude = de > 0.0001;
-      const disc = extrude && !lastWasExtrude;
-      segs.push(buildTrapezoid(x, y, z, nx, ny, nz, de, feedMmS, PRINT_ACCEL_MM_S2, extrude, disc));
+      segs.push(buildTrapezoid(x, y, z, nx, ny, nz, de, feedMmS, PRINT_ACCEL_MM_S2, extrude));
       x = nx; y = ny; z = nz; e = ne;
-      lastWasExtrude = extrude;
     }
   }
 
@@ -311,6 +299,9 @@ export class SyntheticBackend implements TwinBackend {
   private segments: MoveSegment[];
   private segIdx = 0;
   private segT = 0;
+  private segFrac = 0;
+  /** The next record starts away from the end of the last one. */
+  private jumped = true;
 
   private st: BackendStatus = { phase: 'idle' };
   private statusListeners = new Set<(s: BackendStatus) => void>();
@@ -529,14 +520,15 @@ export class SyntheticBackend implements TwinBackend {
         this.segT += step;
         remDt -= step;
 
-        const { frac, speed } = evalTrapezoid(seg, this.segT);
+        const frac = evalTrapezoid(seg, this.segT);
         const nx = seg.x0 + (seg.x1 - seg.x0) * frac;
         const ny = seg.y0 + (seg.y1 - seg.y0) * frac;
         const nz = seg.z0 + (seg.z1 - seg.z0) * frac;
         const dx = nx - this.pos[0];
         const dy = ny - this.pos[1];
         const dz = nz - this.pos[2];
-        const de = seg.extrude ? (seg.eMm * step) / Math.max(0.001, seg.tTotal) : 0;
+        const de = seg.extrude ? seg.eMm * (frac - this.segFrac) : 0;
+        this.segFrac = frac;
 
         this.pos[0] = nx;
         this.pos[1] = ny;
@@ -556,17 +548,18 @@ export class SyntheticBackend implements TwinBackend {
         this.motorSteps[2] += Math.round(dz * STEPS_PER_MM_Z);
         this.motorSteps[3] += Math.round(de * STEPS_PER_MM_E);
 
-        if (seg.extrude || speed > 1) {
-          depF32.push(nx, ny, nz, de, step, this.tempHotend);
-          const flags =
-            (seg.extrude ? Ad5mDepFlag.AD5M_DEP_EXTRUDE : 0) |
-            (seg.discontinuity ? Ad5mDepFlag.AD5M_DEP_DISCONTINUITY : 0);
-          depMeta.push((flags | (Math.round(0.7 * 65535) << 16)) >>> 0);
-        }
+        depF32.push(nx, ny, nz, de, step, this.tempHotend);
+        const flags =
+          (seg.extrude ? Ad5mDepFlag.AD5M_DEP_EXTRUDE : 0) |
+          (this.jumped ? Ad5mDepFlag.AD5M_DEP_DISCONTINUITY : 0);
+        depMeta.push((flags | (Math.round(0.7 * 65535) << 16)) >>> 0);
+        this.jumped = false;
 
         if (this.segT >= seg.tTotal) {
           this.segIdx = (this.segIdx + 1) % this.segments.length;
           this.segT = 0;
+          this.segFrac = 0;
+          this.jumped = this.segIdx === 0;
         }
       }
     }

@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Register-level checks of the T113 models, and a boot check for gate G1.
+
+    python3 tests/soc/test_soc.py [CASE ...]
+
+The register cases drive the machine through qtest, without a guest. The boot
+case runs only when these name readable files:
+    AD5M_KERNEL     stock uImage, with sunxi.dtb next to it
+    AD5M_DISK       raw eMMC image with a root filesystem on partition 6
+AD5M_QEMU selects the binary (default: build/native/qemu-system-arm).
+"""
+
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+QEMU = os.environ.get("AD5M_QEMU", str(ROOT / "build/native/qemu-system-arm"))
+KERNEL = os.environ.get("AD5M_KERNEL", "")
+DISK = os.environ.get("AD5M_DISK", "")
+BOOT_LIMIT_S = 100
+
+DRAM = 0x40000000
+PIO = 0x02000000
+CCU = 0x02001000
+WDT = 0x020500A0
+SID = 0x03006000
+DMAC = 0x03002000
+HWLOCK = 0x03005000
+SMHC0 = 0x04020000
+RTC = 0x07090000
+UART3 = 0x02500C00
+
+
+class Qtest:
+    """One QEMU under qtest control; virtual time moves only on request."""
+
+    def __init__(self, *args: str) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        path = f"{self.dir.name}/qtest"
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(path)
+        listener.listen(1)
+        listener.settimeout(30)
+        self.proc = subprocess.Popen(
+            [QEMU, "-M", "ad5m", "-accel", "qtest", "-qtest", f"unix:{path}",
+             "-qtest-log", "none",
+             "-display", "none", "-monitor", "none", "-nic", "none", *args],
+            stdin=subprocess.DEVNULL,
+        )
+        self.sock, _ = listener.accept()
+        listener.close()
+        self.sock.settimeout(30)
+        self.file = self.sock.makefile("rw")
+
+    def close(self) -> None:
+        self.file.close()
+        self.sock.close()
+        self.proc.terminate()
+        self.proc.wait(30)
+        self.dir.cleanup()
+
+    def cmd(self, line: str) -> list[str]:
+        self.file.write(line + "\n")
+        self.file.flush()
+        while True:
+            reply = self.file.readline().split()
+            if not reply:
+                raise RuntimeError(f"QEMU went away after {line!r}")
+            if reply[0] != "IRQ":
+                break
+        if reply[0] != "OK":
+            raise RuntimeError(f"{line!r}: {reply}")
+        return reply[1:]
+
+    def r(self, addr: int) -> int:
+        return int(self.cmd(f"readl {addr:#x}")[0], 16)
+
+    def w(self, addr: int, value: int) -> None:
+        self.cmd(f"writel {addr:#x} {value:#x}")
+
+    def read(self, addr: int, size: int) -> bytes:
+        return bytes.fromhex(self.cmd(f"read {addr:#x} {size:#x}")[0][2:])
+
+    def write(self, addr: int, data: bytes) -> None:
+        self.cmd(f"write {addr:#x} {len(data):#x} 0x{data.hex()}")
+
+    def step(self, ns: int) -> None:
+        self.cmd(f"clock_step {ns}")
+
+
+class Registers(unittest.TestCase):
+    def start(self, *args: str) -> Qtest:
+        q = Qtest(*args)
+        self.addCleanup(q.close)
+        return q
+
+    def test_ccu_pll_lock_follows_enable(self) -> None:
+        q = self.start()
+        lock = 1 << 28
+        self.assertTrue(q.r(CCU) & lock)
+        q.w(CCU, q.r(CCU) & ~(1 << 31))
+        self.assertFalse(q.r(CCU) & lock)
+
+    def test_sid_reads_a_fuse_word(self) -> None:
+        q = self.start()
+        q.w(SID + 0x40, (4 << 16) | (0xAC << 8) | 2)
+        self.assertEqual(q.r(SID + 0x40) & 3, 0)
+        self.assertEqual(q.r(SID + 0x60), q.r(SID + 0x204))
+
+    def test_hwspinlock(self) -> None:
+        q = self.start()
+        lock = HWLOCK + 0x100 + 4 * 5
+        self.assertEqual([q.r(lock), q.r(lock)], [0, 1])
+        self.assertEqual(q.r(HWLOCK + 0x10), 1 << 5)
+        q.w(lock, 0)
+        self.assertEqual(q.r(lock), 0)
+
+    def test_rtc_set_time(self) -> None:
+        q = self.start("-rtc", "base=2026-01-02T03:04:05,clock=vm")
+        self.assertEqual(q.r(RTC + 0x10), 20455 + 1)
+        self.assertEqual(q.r(RTC + 0x14), 3 << 16 | 4 << 8 | 5)
+        q.w(RTC + 0x10, 100)
+        q.w(RTC + 0x14, 23 << 16 | 59 << 8 | 59)
+        q.step(2_000_000_000)
+        self.assertEqual(q.r(RTC + 0x10), 101)
+        self.assertEqual(q.r(RTC + 0x14), 1)
+
+    def test_pio_output_pull_and_edge(self) -> None:
+        q = self.start()
+        bank = PIO + 0x30  # B
+        q.w(bank + 0x00, 0xFFFFFFF1)  # PB0 output
+        q.w(bank + 0x10, 1)
+        self.assertEqual(q.r(bank + 0x10), 1)
+        # PB1 as a both-edge interrupt; the pull-up makes the edge.
+        q.w(PIO + 0x220, 4 << 4)
+        q.w(bank + 0x00, 0xFFFFFFE1)
+        q.w(PIO + 0x234, ~0 & 0xFFFFFFFF)
+        q.w(bank + 0x24, 1 << 2)
+        self.assertEqual(q.r(PIO + 0x234), 2)
+        q.w(PIO + 0x234, 2)
+        self.assertEqual(q.r(PIO + 0x234), 0)
+
+    def test_dmac_chain(self) -> None:
+        q = self.start()
+        src, dst, lli = DRAM + 0x10000, DRAM + 0x20000, DRAM + 0x30000
+        data = bytes(range(256)) * 32
+        q.write(src, data)
+        cfg = 1 | 2 << 9 | (1 | 2 << 9) << 16
+        half = len(data) // 2
+        words = [cfg, src, dst, half, 8, lli + 0x20, 0, 0,
+                 cfg, src + half, dst + half, half, 8, 0xFFFFF800]
+        q.write(lli, b"".join(w.to_bytes(4, "little") for w in words))
+        q.w(DMAC + 0x00, 4 << 8)
+        q.w(DMAC + 0x188, lli)
+        q.w(DMAC + 0x180, 1)
+        q.step(1)
+        self.assertEqual(q.read(dst, len(data)), data)
+        self.assertEqual(q.r(DMAC + 0x10), 7 << 8)
+        self.assertEqual(q.r(DMAC + 0x30), 0)
+
+    def test_dmac_waits_for_a_request(self) -> None:
+        q = self.start()
+        lli = DRAM + 0x30000
+        words = [1 | (46 | 1 << 8) << 16, DRAM, DRAM + 0x1000, 16, 8,
+                 0xFFFFF800]
+        q.write(lli, b"".join(w.to_bytes(4, "little") for w in words))
+        q.w(DMAC + 0x108, lli)
+        q.w(DMAC + 0x100, 1)
+        q.step(1)
+        self.assertEqual(q.r(DMAC + 0x30), 1)
+        self.assertEqual(q.r(DMAC + 0x118), 16)
+        q.w(DMAC + 0x100, 0)
+        self.assertEqual(q.r(DMAC + 0x30), 0)
+
+    def test_uart_drains_in_virtual_time(self) -> None:
+        q = self.start("-serial", "null")
+        q.w(UART3 + 0x0C, 0x83)
+        q.w(UART3 + 0x00, 16)  # 30 MHz / 16 / 16 = 117187 baud
+        q.w(UART3 + 0x0C, 0x03)
+        for _ in range(256):
+            q.w(UART3, 0x55)
+        self.assertEqual(q.r(UART3 + 0x80), 256)
+        self.assertEqual(q.r(UART3 + 0x7C) & 2, 0)
+        q.step(128 * 85_334)
+        self.assertEqual(q.r(UART3 + 0x80), 128)
+        q.step(130 * 85_334)
+        self.assertEqual(q.r(UART3 + 0x14) & 0x60, 0x60)
+
+    def test_watchdog_interrupt_and_key(self) -> None:
+        q = self.start()
+        q.w(WDT + 0x18, 1)  # no key: ignored
+        self.assertEqual(q.r(WDT + 0x18), 0)
+        q.w(WDT + 0x14, 0x16AA0002)
+        q.w(WDT + 0x18, 0x16AA0011)  # 1 s
+        q.step(900_000_000)
+        q.w(WDT + 0x10, (0xA57 << 1) | 1)
+        q.step(900_000_000)
+        self.assertEqual(q.r(WDT + 4), 0)
+        q.step(200_000_000)
+        self.assertEqual(q.r(WDT + 4), 1)
+
+    def test_smhc_reads_the_card(self) -> None:
+        with tempfile.NamedTemporaryFile() as image:
+            image.truncate(4 << 30)
+            image.seek(512)
+            block = os.urandom(512)
+            image.write(block)
+            image.flush()
+            q = self.start("-drive", "if=sd,index=0,format=raw,file.locking=off,"
+                           f"snapshot=on,file={image.name}")
+            q.w(SMHC0 + 0x00, 0x30)
+
+            def cmd(n: int, arg: int, flags: int) -> int:
+                q.w(SMHC0 + 0x38, 0xFFFFFFFF)
+                q.w(SMHC0 + 0x1C, arg)
+                q.w(SMHC0 + 0x18, 1 << 31 | flags | n)
+                return q.r(SMHC0 + 0x38)
+
+            resp, long = 1 << 6, 1 << 6 | 1 << 7
+            cmd(0, 0, 0)
+            for _ in range(5):
+                cmd(1, 0x40FF8080, resp)
+                if q.r(SMHC0 + 0x20) >> 31:
+                    break
+                q.step(20_000_000)
+            self.assertEqual(q.r(SMHC0 + 0x20) >> 31, 1)
+            self.assertEqual(cmd(2, 0, long), 4)
+            cmd(3, 1 << 16, resp)
+            cmd(7, 1 << 16, resp)
+            # CMD2 is illegal once the card is selected: no response.
+            self.assertEqual(cmd(2, 0, long), 0x104)
+
+            desc, buf = DRAM + 0x1000, DRAM + 0x2000
+            for i, w in enumerate([1 << 31 | 0xC, 512, buf >> 2, 0]):
+                q.w(desc + 4 * i, w)
+            q.w(SMHC0 + 0x84, desc >> 2)
+            q.w(SMHC0 + 0x14, 512)
+            q.w(SMHC0 + 0x80, 0x82)
+            self.assertEqual(cmd(17, 1, resp | 1 << 9), 0xC)
+            self.assertEqual(q.read(buf, 512), block)
+            self.assertEqual(q.r(desc) >> 31, 0)
+            # The descriptor is used up: the next read must fail, not hang.
+            self.assertTrue(cmd(17, 1, resp | 1 << 9) & 1 << 9)
+
+
+class Boot(unittest.TestCase):
+    @unittest.skipUnless(KERNEL and DISK, "AD5M_KERNEL and AD5M_DISK not set")
+    def test_stock_kernel_reaches_login(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "console"
+            log.touch()
+            proc = subprocess.Popen(
+                [ROOT / "scripts/run-native.sh", "--kernel", KERNEL,
+                 "--disk", DISK, "--headless", "--log", log],
+                stdin=subprocess.DEVNULL, env={**os.environ, "QEMU": QEMU},
+            )
+            try:
+                end = time.monotonic() + BOOT_LIMIT_S
+                while b"login:" not in log.read_bytes():
+                    self.assertIsNone(proc.poll(), "QEMU exited")
+                    self.assertLess(time.monotonic(), end,
+                                    log.read_text(errors="replace")[-2000:])
+                    time.sleep(0.5)
+                self.assertNotIn(b"kernel BUG", log.read_bytes())
+            finally:
+                proc.terminate()
+                proc.wait(30)
+
+
+if __name__ == "__main__":
+    sys.argv[1:] = [a if "." in a or a.startswith("-") else f"Registers.{a}"
+                    for a in sys.argv[1:]]
+    unittest.main()

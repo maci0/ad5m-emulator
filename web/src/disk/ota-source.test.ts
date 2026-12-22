@@ -47,7 +47,7 @@ describe("createOtaReader", () => {
     expect(net.calls.filter((c) => c.url === vendor.url)).toHaveLength(1);
     expect(net.calls.every((c) => c.headers.join() === "range")).toBe(true);
     expect(reader.status().active).toEqual(archive);
-    expect(reader.status().refused).toEqual([{ source: vendor, reason: expect.stringContaining("CORS") }]);
+    expect(reader.status().refused).toEqual([{ source: vendor, reason: expect.stringContaining("CORS"), wrongBytes: false }]);
     expect(seen).toEqual([null, "archive"]);
   });
 

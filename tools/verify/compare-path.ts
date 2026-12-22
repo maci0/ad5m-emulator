@@ -1,16 +1,21 @@
 #!/usr/bin/env bun
 // Compares expected extrusion paths from G-code (or FlashForge .gx) against
 // deposition records in an ad5m-trace directory (docs/trace-format.md).
-// Reports position error and missing/extra extrusion LENGTH separately in mm.
+// Reports position error and missing/extra extrusion LENGTH separately in mm,
+// and the shift and scale that would explain a systematic error.
 //
 // Usage: bun tools/verify/compare-path.ts --gcode FILE --trace DIR
 //        [--layer N] [--svg OUT.svg] [--json OUT.json] [--tol-mm 0.05]
+//        [--max-gap-mm 2.5]
+//
+// Exit codes: 0 pass, 1 fail, 2 bad usage or nothing to compare.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { decodeTraceChunk, type TraceManifest } from '../../web/src/twin/replay-codec.ts';
+import { decodeTraceChunk } from '../../web/src/twin/replay-codec.ts';
+import type { TraceManifest } from '../../web/src/twin/trace-records.ts';
 
 export interface Segment {
   x0: number;
@@ -28,13 +33,23 @@ export interface CompareReport {
   traceSegments: number;
   gcodeLayers: number;
   traceLayers: number;
+  pass: boolean;
+  failures: string[];
+  /** Distance of the deposited path from the commanded extrusions. */
   deviationMm: {
     max: number;
     p99: number;
     mean: number;
   };
+  commandedMm: number;
   missingExtrusionMm: number;
+  /** Longest unbroken stretch of missing extrusion. */
+  longestGapMm: number;
   extraExtrusionMm: number;
+  /** Deposited along a commanded travel: pressure advance smoothing and ooze. */
+  onTravelMm: number;
+  /** Trace = shift + scale * G-code about the plate centre; null if not determined. */
+  fit: { shiftMm: [number, number]; scale: [number, number]; residualMm: number } | null;
   filamentPerLayer: Array<{ layer: number; gcodeMm: number; traceMm: number; diffMm: number }>;
   notes: {
     squareCornerVelocity: string;
@@ -46,9 +61,9 @@ export interface CompareReport {
 
 export function stripGxHeader(raw: Uint8Array): string {
   const magic = new TextDecoder().decode(raw.subarray(0, 6));
-  if (magic === 'xgcode' && raw.byteLength >= 24) {
+  if (magic === 'xgcode' && raw.byteLength >= 28) {
     const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-    const gcodeOffset = dv.getUint32(16, true);
+    const gcodeOffset = dv.getUint32(24, true);
     if (gcodeOffset > 0 && gcodeOffset < raw.byteLength) {
       return new TextDecoder().decode(raw.subarray(gcodeOffset));
     }
@@ -62,7 +77,12 @@ export function stripGxHeader(raw: Uint8Array): string {
 }
 
 export function parseGcode(text: string): Segment[] {
+  return parseMoves(text).extrusions;
+}
+
+export function parseMoves(text: string): { extrusions: Segment[]; travels: Segment[] } {
   const segs: Segment[] = [];
+  const travels: Segment[] = [];
   let x = 0;
   let y = 0;
   let z = 0;
@@ -128,7 +148,7 @@ export function parseGcode(text: string): Segment[] {
         hasE = true;
       }
     }
-    const de = hasE ? (relE ? ne - e : ne - e) : 0;
+    const de = hasE ? ne - e : 0;
     const dist = Math.hypot(nx - x, ny - y);
     if (de > 1e-6 && dist > 1e-6) {
       if (Math.abs(nz - lastExtrudeZ) > 0.05) {
@@ -136,13 +156,15 @@ export function parseGcode(text: string): Segment[] {
         lastExtrudeZ = nz;
       }
       segs.push({ x0: x, y0: y, z0: z, x1: nx, y1: ny, z1: nz, eMm: de, layer: Math.max(0, layer) });
+    } else if (dist > 1e-6) {
+      travels.push({ x0: x, y0: y, z0: z, x1: nx, y1: ny, z1: nz, eMm: 0, layer: Math.max(0, layer) });
     }
     x = nx;
     y = ny;
     z = nz;
     e = ne;
   }
-  return segs;
+  return { extrusions: segs, travels };
 }
 
 export function loadTraceDeposition(traceDir: string): Segment[] {
@@ -195,13 +217,118 @@ export function loadTraceDeposition(traceDir: string): Segment[] {
   return segs;
 }
 
-function pointToSegDist2D(px: number, py: number, s: Segment): number {
+/** Nearest point of a segment, seen from above. */
+function nearestOn(px: number, py: number, s: Segment): [number, number] {
   const dx = s.x1 - s.x0;
   const dy = s.y1 - s.y0;
   const len2 = dx * dx + dy * dy;
-  if (len2 < 1e-12) return Math.hypot(px - s.x0, py - s.y0);
-  const t = Math.max(0, Math.min(1, ((px - s.x0) * dx + (py - s.y0) * dy) / len2));
-  return Math.hypot(px - (s.x0 + t * dx), py - (s.y0 + t * dy));
+  const t = len2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((px - s.x0) * dx + (py - s.y0) * dy) / len2));
+  return [s.x0 + t * dx, s.y0 + t * dy];
+}
+
+/**
+ * Segments near a height. Heights are compared directly because the layer
+ * numbers of the two sides differ as soon as one side misses a layer.
+ */
+class AtHeight {
+  private readonly cache = new Map<number, Segment[]>();
+  constructor(private readonly segs: readonly Segment[], private readonly tolMm: number) {}
+
+  near(z: number): Segment[] {
+    const key = Math.round(z * 100);
+    let list = this.cache.get(key);
+    if (!list) {
+      list = this.segs.filter((s) => Math.min(s.z0, s.z1) - this.tolMm <= key / 100 && Math.max(s.z0, s.z1) + this.tolMm >= key / 100);
+      this.cache.set(key, list);
+    }
+    return list;
+  }
+
+  nearest(x: number, y: number, z: number): { seg: Segment | null; dist: number; at: [number, number] } {
+    let seg: Segment | null = null;
+    let dist = Number.POSITIVE_INFINITY;
+    let at: [number, number] = [x, y];
+    for (const s of this.near(z)) {
+      const q = nearestOn(x, y, s);
+      const d = Math.hypot(x - q[0], y - q[1]);
+      if (d < dist) [seg, dist, at] = [s, d, q];
+    }
+    return { seg, dist, at };
+  }
+}
+
+/** Solves the symmetric 4x4 system a * x = b; null if it is near singular. */
+function solve4(a: number[][], b: number[]): number[] | null {
+  const m = a.map((row, i) => [...row, b[i]!]);
+  for (let c = 0; c < 4; c++) {
+    let p = c;
+    for (let i = c + 1; i < 4; i++) if (Math.abs(m[i]![c]!) > Math.abs(m[p]![c]!)) p = i;
+    [m[c], m[p]] = [m[p]!, m[c]!];
+    if (Math.abs(m[c]![c]!) < 1e-6) return null;
+    for (let i = 0; i < 4; i++) {
+      if (i === c) continue;
+      const f = m[i]![c]! / m[c]![c]!;
+      for (let j = c; j < 5; j++) m[i]![j]! -= f * m[c]![j]!;
+    }
+  }
+  return m.map((row, i) => row[4]! / row[i]!);
+}
+
+const FIT_POINTS = 4000;
+
+/**
+ * Shift and scale of the trace against the G-code, by least squares on the
+ * distance across the nearest line, matched again after each step. Points far
+ * off the rest are ignored, so missing or extra lines do not pull the result.
+ * An error above half the line spacing can lock onto the wrong line.
+ */
+function fitTransform(trace: readonly Segment[], gcode: AtHeight): CompareReport['fit'] {
+  const pts: [number, number, number][] = [];
+  const total = trace.reduce((a, s) => a + segLength(s), 0);
+  const step = Math.max(0.5, total / FIT_POINTS);
+  for (const s of trace) for (const [x, y] of sampleSegment(s, step)) pts.push([x, y, (s.z0 + s.z1) / 2]);
+  let [tx, ty, sx, sy] = [0, 0, 1, 1];
+  let residual = 0;
+  for (let round = 0; round < 12; round++) {
+    const rows: { nx: number; ny: number; qx: number; qy: number; d: number }[] = [];
+    for (const [px, py, z] of pts) {
+      const ux = (px - tx) / sx;
+      const uy = (py - ty) / sy;
+      const { seg, at } = gcode.nearest(ux, uy, z);
+      if (!seg) continue;
+      const len = segLength(seg);
+      const nx = -(seg.y1 - seg.y0) / len;
+      const ny = (seg.x1 - seg.x0) / len;
+      rows.push({ nx, ny, qx: at[0], qy: at[1], d: nx * (px - at[0]) + ny * (py - at[1]) });
+    }
+    if (rows.length < 20) return null;
+    const left = (q: (typeof rows)[number]) => Math.abs(q.d - q.nx * (tx + (sx - 1) * q.qx) - q.ny * (ty + (sy - 1) * q.qy));
+    const order = rows.map(left).sort((a, b) => a - b);
+    const cut = Math.max(0.01, 4 * order[Math.floor(order.length * 0.5)]!);
+    const a = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+    const b = [0, 0, 0, 0];
+    let n = 0;
+    for (const q of rows) {
+      if (left(q) > cut) continue;
+      const k = [q.nx, q.ny, q.nx * q.qx, q.ny * q.qy];
+      n++;
+      for (let i = 0; i < 4; i++) {
+        b[i]! += k[i]! * q.d;
+        for (let j = 0; j < 4; j++) a[i]![j]! += k[i]! * k[j]!;
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      b[i]! /= n;
+      for (let j = 0; j < 4; j++) a[i]![j]! /= n;
+    }
+    const x = solve4(a, b);
+    if (!x) return null;
+    const moved = Math.max(Math.abs(x[0]! - tx), Math.abs(x[1]! - ty), 100 * Math.abs(x[2]! + 1 - sx), 100 * Math.abs(x[3]! + 1 - sy));
+    [tx, ty, sx, sy] = [x[0]!, x[1]!, x[2]! + 1, x[3]! + 1];
+    residual = order[Math.floor(order.length * 0.5)]!;
+    if (moved < 1e-5) break;
+  }
+  return { shiftMm: [tx, ty], scale: [sx, sy], residualMm: residual };
 }
 
 function segLength(s: Segment): number {
@@ -222,57 +349,53 @@ function sampleSegment(s: Segment, stepMm: number): Array<[number, number, numbe
   return pts;
 }
 
-export function compareSegments(gcode: Segment[], trace: Segment[], tolMm = 0.05, sampleMm = 0.25): CompareReport {
-  const byLayer = (segs: Segment[]) => {
-    const map = new Map<number, Segment[]>();
-    for (const s of segs) {
-      let arr = map.get(s.layer);
-      if (!arr) {
-        arr = [];
-        map.set(s.layer, arr);
-      }
-      arr.push(s);
-    }
-    return map;
-  };
-  const gMap = byLayer(gcode);
-  const tMap = byLayer(trace);
-  const allLayers = Array.from(new Set([...gMap.keys(), ...tMap.keys()])).sort((a, b) => a - b);
+export interface CompareOptions {
+  tolMm?: number;
+  sampleMm?: number;
+  /** Heights closer than this belong together; keep it below the layer height. */
+  zTolMm?: number;
+  /**
+   * Longest gap still accepted. Pressure advance pulls filament back while the
+   * nozzle brakes; stock Klipper on the emulated boards left up to 1.9 mm open.
+   */
+  maxGapMm?: number;
+  travels?: readonly Segment[];
+}
+
+export function compareSegments(gcode: Segment[], trace: Segment[], opts: CompareOptions = {}): CompareReport {
+  const { tolMm = 0.05, sampleMm = 0.25, zTolMm = 0.1, maxGapMm = 2.5, travels = [] } = opts;
+  const wanted = new AtHeight(gcode, zTolMm);
+  const made = new AtHeight(trace, zTolMm);
+  const between = new AtHeight(travels, zTolMm);
+  const midZ = (s: Segment) => (s.z0 + s.z1) / 2;
 
   const dists: number[] = [];
   let missingMm = 0;
   let extraMm = 0;
-
+  let onTravelMm = 0;
   for (const s of trace) {
-    const candidates = gMap.get(s.layer) ?? gcode;
     for (const [px, py, w] of sampleSegment(s, sampleMm)) {
-      if (candidates.length === 0) {
-        extraMm += w;
+      const { dist } = wanted.nearest(px, py, midZ(s));
+      if (dist > tolMm && between.nearest(px, py, midZ(s)).dist <= tolMm) {
+        onTravelMm += w;
         continue;
       }
-      let best = Number.POSITIVE_INFINITY;
-      for (const c of candidates) {
-        const d = pointToSegDist2D(px, py, c);
-        if (d < best) best = d;
-      }
-      dists.push(best);
-      if (best > tolMm) extraMm += w;
+      if (Number.isFinite(dist)) dists.push(dist);
+      if (dist > tolMm) extraMm += w;
     }
   }
-
+  let longestGapMm = 0;
+  let gap = 0;
+  let end: Segment | null = null;
   for (const s of gcode) {
-    const candidates = tMap.get(s.layer) ?? trace;
+    if (!end || Math.hypot(s.x0 - end.x1, s.y0 - end.y1, s.z0 - end.z1) > tolMm) gap = 0;
+    end = s;
     for (const [px, py, w] of sampleSegment(s, sampleMm)) {
-      if (candidates.length === 0) {
+      if (made.nearest(px, py, midZ(s)).dist > tolMm) {
         missingMm += w;
-        continue;
-      }
-      let best = Number.POSITIVE_INFINITY;
-      for (const c of candidates) {
-        const d = pointToSegDist2D(px, py, c);
-        if (d < best) best = d;
-      }
-      if (best > tolMm) missingMm += w;
+        gap += w;
+        longestGapMm = Math.max(longestGapMm, gap);
+      } else gap = 0;
     }
   }
 
@@ -281,26 +404,46 @@ export function compareSegments(gcode: Segment[], trace: Segment[], tolMm = 0.05
   const p99 = dists.length ? dists[Math.min(dists.length - 1, Math.floor(dists.length * 0.99))]! : 0;
   const mean = dists.length ? dists.reduce((a, b) => a + b, 0) / dists.length : 0;
 
-  const filamentPerLayer = allLayers.map((layer) => {
-    const gMm = (gMap.get(layer) ?? []).reduce((a, s) => a + s.eMm, 0);
-    const tMm = (tMap.get(layer) ?? []).reduce((a, s) => a + s.eMm, 0);
-    return { layer, gcodeMm: gMm, traceMm: tMm, diffMm: tMm - gMm };
-  });
+  const layers = new Map<number, { z: number; gcodeMm: number; traceMm: number }>();
+  for (const s of gcode) {
+    const l = layers.get(s.layer) ?? { z: s.z1, gcodeMm: 0, traceMm: 0 };
+    l.gcodeMm += s.eMm;
+    layers.set(s.layer, l);
+  }
+  for (const s of trace) {
+    let best: { z: number; traceMm: number } | null = null;
+    for (const l of layers.values()) if (!best || Math.abs(l.z - midZ(s)) < Math.abs(best.z - midZ(s))) best = l;
+    if (best) best.traceMm += s.eMm;
+  }
+  const filamentPerLayer = [...layers].map(([layer, l]) => ({ layer, gcodeMm: l.gcodeMm, traceMm: l.traceMm, diffMm: l.traceMm - l.gcodeMm }));
+
+  const failures: string[] = [];
+  if (gcode.length === 0) failures.push('the G-code extrudes nothing');
+  if (trace.length === 0) failures.push('the trace has no deposition');
+  if (max > tolMm) failures.push(`the path is up to ${max.toFixed(3)} mm off, allowed ${tolMm}`);
+  if (longestGapMm > maxGapMm) failures.push(`${missingMm.toFixed(1)} mm of extrusion missing, up to ${longestGapMm.toFixed(1)} mm in one piece, allowed ${maxGapMm}`);
+  if (extraMm > 0) failures.push(`${extraMm.toFixed(1)} mm extruded where nothing was commanded`);
 
   return {
+    pass: failures.length === 0,
+    failures,
     gcodeSegments: gcode.length,
     traceSegments: trace.length,
-    gcodeLayers: gMap.size,
-    traceLayers: tMap.size,
+    gcodeLayers: new Set(gcode.map((s) => s.layer)).size,
+    traceLayers: new Set(trace.map((s) => s.layer)).size,
     deviationMm: { max, p99, mean },
+    commandedMm: gcode.reduce((a, s) => a + segLength(s), 0),
     missingExtrusionMm: missingMm,
+    longestGapMm,
     extraExtrusionMm: extraMm,
+    onTravelMm,
+    fit: fitTransform(trace, wanted),
     filamentPerLayer,
     notes: {
-      squareCornerVelocity: 'Sampled point-to-segment distance tolerates SCV=25 corner blending within 0.05 mm.',
-      inputShaping: 'Not inverted; shaper ringing is below the XY tolerance on straight segments.',
+      squareCornerVelocity: 'Klipper changes speed at corners without rounding them; no allowance is made.',
+      inputShaping: 'Not inverted: shaping moves the real path off the commanded one near corners and counts as deviation.',
       pressureAdvance: 'Compared as total extruded filament per layer rather than instantaneous E rate.',
-      bedMeshZ: 'Layer matching compares XY only and groups Z within 0.05 mm buckets, ignoring mesh tilt.',
+      bedMeshZ: `Compared from above. Heights within ${zTolMm} mm belong together, so the bed mesh must stay below that.`,
     },
   };
 }
@@ -346,6 +489,7 @@ if (import.meta.main) {
   let svgPath = '';
   let jsonPath = '';
   let tolMm = 0.05;
+  let maxGapMm = 2.5;
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -368,18 +512,26 @@ if (import.meta.main) {
     } else if (arg === '--tol-mm' && next) {
       tolMm = Number.parseFloat(next);
       i++;
+    } else if (arg === '--max-gap-mm' && next) {
+      maxGapMm = Number.parseFloat(next);
+      i++;
+    } else {
+      console.error(`Unknown or incomplete option ${arg}`);
+      process.exit(2);
     }
   }
   if (!gcodePath || !traceDir) {
-    console.error('Usage: compare-path.ts --gcode FILE --trace DIR [--layer N] [--svg OUT.svg] [--json OUT.json] [--tol-mm 0.05]');
+    console.error('Usage: compare-path.ts --gcode FILE --trace DIR [--layer N] [--svg OUT.svg] [--json OUT.json] [--tol-mm 0.05] [--max-gap-mm 2.5]');
     process.exit(2);
   }
   const gcodeText = stripGxHeader(readFileSync(gcodePath));
-  const gcodeSegs = parseGcode(gcodeText);
+  const { extrusions: gcodeSegs, travels } = parseMoves(gcodeText);
   const traceSegs = loadTraceDeposition(traceDir);
-  const report = compareSegments(gcodeSegs, traceSegs, tolMm);
+  const report = compareSegments(gcodeSegs, traceSegs, { tolMm, maxGapMm, travels });
   const json = JSON.stringify(report, null, 2);
   if (jsonPath) writeFileSync(jsonPath, json);
   else console.log(json);
   if (svgPath) writeFileSync(svgPath, renderLayerSvg(gcodeSegs, traceSegs, layer));
+  console.error(report.pass ? 'PASS' : `FAIL: ${report.failures.join('; ')}`);
+  process.exit(gcodeSegs.length === 0 || traceSegs.length === 0 ? 2 : report.pass ? 0 : 1);
 }

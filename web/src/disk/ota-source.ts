@@ -24,6 +24,8 @@ export interface RecipeOta {
 export interface OtaRefusal {
   source: OtaSource;
   reason: string;
+  /** It delivered bytes, but not those of the official package. */
+  wrongBytes: boolean;
 }
 
 export interface OtaStatus {
@@ -52,7 +54,11 @@ export interface OtaReader {
 export interface OtaReaderOptions {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   probeTimeoutMs?: number;
+  /** For FlashForge's server, which is expected to refuse. Default: probeTimeoutMs. */
+  vendorProbeTimeoutMs?: number;
   readTimeoutMs?: number;
+  /** Ends all reads for good. They reject with the signal's reason. */
+  signal?: AbortSignal;
 }
 
 /** No source could deliver the bytes. The message names each and its reason. */
@@ -80,6 +86,8 @@ function message(err: unknown): string {
 export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}): OtaReader {
   const doFetch = options.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
   const probeTimeoutMs = options.probeTimeoutMs ?? 10_000;
+  const vendorProbeTimeoutMs = options.vendorProbeTimeoutMs ?? probeTimeoutMs;
+  const stop = options.signal;
   const readTimeoutMs = options.readTimeoutMs ?? 60_000;
 
   const listeners = new Set<(status: OtaStatus) => void>();
@@ -96,8 +104,8 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
     for (const listener of listeners) listener(status());
   }
 
-  function refuse(source: OtaSource, reason: string): void {
-    if (!refused.some((r) => r.source === source)) refused.push({ source, reason });
+  function refuse(source: OtaSource, reason: string, wrongBytes = false): void {
+    if (!refused.some((r) => r.source === source)) refused.push({ source, reason, wrongBytes });
     if (active === source) active = null;
     notify();
   }
@@ -108,7 +116,7 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
     const response = await doFetch(url, {
       headers: { Range: `bytes=${offset}-${offset + length - 1}` },
       credentials: "omit",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     if (response.status !== 206) {
       await response.body?.cancel(); // a 200 would send the whole package
@@ -150,6 +158,7 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
       return await verified(index, await fetchRange(source.url, offset, length, readTimeoutMs));
     } catch (err) {
       if (err instanceof WrongBytesError) throw err;
+      stop?.throwIfAborted();
       // One retry: a dropped connection is not a refusal.
       return verified(index, await fetchRange(source.url, offset, length, readTimeoutMs));
     }
@@ -157,12 +166,22 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
 
   async function select(): Promise<OtaSource> {
     const candidates = local ? [local.source, ...ota.sources] : ota.sources;
-    for (const source of candidates) {
-      if (refused.some((r) => r.source === source)) continue;
-      if (source !== local?.source) {
+    const open = candidates.filter((source) => !refused.some((r) => r.source === source));
+    // Ask all at once, so that a slow refusal costs only its own time.
+    const probes = open.map((source) => {
+      if (source === local?.source) return null;
+      const timeoutMs = source.kind === "vendor" ? vendorProbeTimeoutMs : probeTimeoutMs;
+      const probe = fetchRange(source.url, 0, Math.min(PROBE_BYTES, ota.size), timeoutMs);
+      probe.catch(() => undefined); // may fail before its turn, or never get one
+      return probe;
+    });
+    for (const [i, source] of open.entries()) {
+      const probe = probes[i];
+      if (probe) {
         try {
-          await fetchRange(source.url, 0, Math.min(PROBE_BYTES, ota.size), probeTimeoutMs);
+          await probe;
         } catch (err) {
+          stop?.throwIfAborted();
           // Browsers report a CORS refusal only as a failed fetch.
           const text = err instanceof TypeError ? "not readable from this page (blocked by CORS or offline)" : message(err);
           refuse(source, text);
@@ -194,7 +213,8 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
         try {
           return await readFrom(source, index);
         } catch (err) {
-          refuse(source, message(err));
+          stop?.throwIfAborted();
+          refuse(source, message(err), err instanceof WrongBytesError);
         }
       }
     },

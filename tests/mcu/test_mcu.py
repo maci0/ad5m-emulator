@@ -8,7 +8,9 @@ Inputs, read-only (override with the environment variable):
     AD5M_QEMU       build/native/qemu-system-arm
     AD5M_MCU_DIR    directory with the stock MCU images
     AD5M_DECOMP     ad5m-decomp checkout, for identify_dict.json
-    AD5M_IAP        eboard bootloader, see build_iap()
+    AD5M_IAP        eboard bootloader (default: built from firmware/eboard_iap)
+    AD5M_FACTORY_IAP  factory bootloader dump; without it the factory_* cases
+                    are skipped
 """
 
 import argparse
@@ -25,8 +27,10 @@ import tempfile
 import time
 import traceback
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
+
+from gdbremote import GdbRemote
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME = Path.home()
@@ -35,15 +39,21 @@ MCU_DIR = Path(
     os.environ.get("AD5M_MCU_DIR", HOME / "Projects/ad5m-decomp-deps/mcu-rebrew")
 )
 DECOMP = Path(os.environ.get("AD5M_DECOMP", HOME / "Projects/ad5m-decomp"))
-CACHE = Path(os.environ.get("AD5M_CACHE", HOME / ".cache/ad5m-emulator"))
-IAP = Path(os.environ.get("AD5M_IAP", CACHE / "iap/eboard_iap_64k.bin"))
+IAP = Path(os.environ.get("AD5M_IAP", ROOT / "build/iap/eboard_iap_64k.bin"))
+FACTORY_IAP = Path(
+    os.environ.get("AD5M_FACTORY_IAP", MCU_DIR / "ad5mpro_eboard_bootloader.bin")
+)
 MAINBOARD = MCU_DIR / "Mainboard-20230831.bin"
 EBOARD = MCU_DIR / "Eboard-20231012.hex"
 EBOARD_BIN = MCU_DIR / "Eboard-20231012.bin"
 DICT = DECOMP / "lab/mcu-rebrew/src/mcu_boot/identify_dict.json"
 
 CASE_TIMEOUT = 50.0
+IDLE_SKIP = ["-global", "n32g455-soc.idle-skip=on"]
+ICOUNT = ["-icount", "shift=3,sleep=on"]
+EXTRA_ARGS: list[str] = []  # for every QEMU started
 CLOCK_HZ = 144_000_000
+UNREAD_CLOCKS = 7 * CLOCK_HZ
 Params = dict[str, int | bytes]
 
 
@@ -130,14 +140,17 @@ class Message:
 class Machine:
     """One QEMU with its serial links and pin log."""
 
-    def __init__(self, tmp: Path, machine: str, *args: str, ports: int = 1) -> None:
+    def __init__(
+        self, tmp: Path, machine: str, *args: str, ports: int = 1, log: bool = True
+    ) -> None:
         self.deadline = time.monotonic() + CASE_TIMEOUT
         self.log_path = tmp / "pins"
         socks = [tmp / f"serial{i}" for i in range(ports)]
+        pin_log = f",pin-log={self.log_path}" if log else ""
         cmd = [
             str(QEMU),
-            *("-M", f"{machine},pin-log={self.log_path},analog=0.25"),
-            *("-icount", "shift=3,sleep=on"),
+            *("-M", machine + f",analog=0.25{pin_log}"),
+            *ICOUNT,
             *("-display", "none", "-monitor", "none", "-nodefaults"),
             *("-qtest", f"unix:{tmp / 'qtest'},server=on,wait=off"),
             *("-qtest-log", "none"),
@@ -146,7 +159,7 @@ class Machine:
             cmd += ["-serial", f"unix:{s},server=on,wait=on"]
         self.err = open(tmp / "stderr", "w+")  # noqa: SIM115 (closed in close)
         self.proc = subprocess.Popen(
-            [*cmd, *args], stdin=subprocess.DEVNULL, stderr=self.err
+            [*cmd, *EXTRA_ARGS, *args], stdin=subprocess.DEVNULL, stderr=self.err
         )
         self.socks = [self.connect(s) for s in socks]
         self.qtest_path = tmp / "qtest"
@@ -324,23 +337,45 @@ class Machine:
         check(r["is_config"] == 1 and r["crc"] == 0x1234, f"config: {r}")
 
 
-def mainboard(tmp: Path, ports: int = 1) -> Machine:
-    return Machine(tmp, "ad5m-mainboard", "-kernel", str(MAINBOARD), ports=ports)
+def mainboard(
+    tmp: Path, extra: Sequence[str] = (), ports: int = 1, log: bool = True
+) -> Machine:
+    args = ("-kernel", str(MAINBOARD), *extra)
+    return Machine(tmp, "ad5m-mainboard", *args, ports=ports, log=log)
 
 
-def eboard(tmp: Path, app: Path = EBOARD) -> Machine:
-    return Machine(tmp, "ad5m-eboard", "-bios", str(IAP), "-kernel", str(app))
+def eboard(
+    tmp: Path, extra: Sequence[str] = (), app: Path = EBOARD, iap: Path | None = None
+) -> Machine:
+    args = ("-bios", str(iap or IAP), "-kernel", str(app), *extra)
+    return Machine(tmp, "ad5m-eboard", *args)
 
 
-def both(tmp: Path) -> Machine:
-    args = ("-bios", str(IAP), "-kernel", str(MAINBOARD))
-    return Machine(tmp, f"ad5m-mcus,eboard-app={EBOARD}", *args, ports=8)
+def both(
+    tmp: Path, extra: Sequence[str] = (), log: bool = True, busy: int = 0
+) -> Machine:
+    args = ("-bios", str(IAP), "-kernel", str(MAINBOARD), *extra)
+    return Machine(
+        tmp, f"ad5m-mcus,eboard-app={EBOARD},busy-cores={busy}", *args, ports=8, log=log
+    )
 
 
 def eboard_boot(m: Machine) -> None:
     m.recv_until(b"Ready.\r\n")
     m.socks[0].sendall(b"A")
     m.recv_until(b"\x06")
+
+
+def warm_reset(m: Machine) -> bytes:
+    """Reset through the firmware; return all bytes up to its new start."""
+    m.socks[0].sendall(m.frame("reset"))
+    m.seq = 0
+    m.link = b""
+    # The acknowledge comes first. A command sent before "starting" is lost.
+    frame = bytes(
+        [6, 0x10, next(i for i, x in m.messages.items() if x.name == "starting")]
+    )
+    return m.recv_until(frame + struct.pack(">H", crc16(frame)) + b"\x7e")
 
 
 def check_dict(info: dict) -> None:
@@ -364,17 +399,14 @@ def case_eboard_identify(tmp: Path, m: Machine) -> str:
     eboard_boot(m)
     check_dict(m.identify())
     before = m.query("uptime", "get_uptime")
-    # The chip resets before it can acknowledge.
-    m.socks[0].sendall(m.frame("reset"))
-    m.seq = 0
-    m.link = b""
-    # The new "starting" frame must arrive without a "Ready." in between.
-    raw = m.recv_until(b"\x7e")
-    check(b"Ready" not in raw, "bootloader stayed after a warm reset")
-    m.identify()
+    check(b"Ready" not in warm_reset(m), "bootloader stayed after a warm reset")
     after = m.query("uptime", "get_uptime")
-    check(int(after["clock"]) < int(before["clock"]) + CLOCK_HZ, f"{before} {after}")
-    return "handshake, dictionary equal, warm reset skips the bootloader"
+    check(int(after["clock"]) < int(before["clock"]), f"{before} {after}")
+    check_dict(m.identify())
+    # The bootloader takes the flag back: the next reset stays in it.
+    hang(m)
+    m.recv_until(b"Ready.\r\n")
+    return "handshake, dictionary equal, one warm reset skips the bootloader"
 
 
 def case_clock(tmp: Path, m: Machine) -> str:
@@ -592,6 +624,15 @@ def case_sensor_uarts(tmp: Path, m: Machine) -> str:
     return f"load cell 345 and air sensor {tvoc} decoded, H7 and H1 sent"
 
 
+def case_unread_uart(tmp: Path, m: Machine) -> str:
+    """A sensor UART nobody reads must not stall the machine."""
+    # The air sensor poll sends 50 bytes/s; a socket holds about 280 of them.
+    m.identify()
+    while (up := int(m.query("uptime", "get_uptime")["clock"])) < UNREAD_CLOCKS:
+        time.sleep(0.1)
+    return f"alive after {up / CLOCK_HZ:.1f} s"
+
+
 def case_power_button(tmp: Path, m: Machine) -> str:
     """A PC15 falling edge latches through EXTI15 (button 0)."""
     m.identify()
@@ -621,13 +662,18 @@ def case_power_button(tmp: Path, m: Machine) -> str:
     return "edge latched after the pin was released"
 
 
-def case_watchdog(tmp: Path, m: Machine) -> str:
-    """Hang the firmware in Default_Handler; the IWDG must reset the chip."""
-    eboard_boot(m)
-    m.identify()
+def hang(m: Machine) -> None:
+    """Hang the firmware in Default_Handler until the IWDG resets the chip."""
     # NVIC: enable the unused WWDG interrupt, then make it pending.
     m.send("debug_write", order=2, addr=0xE000E100, val=1)
     m.socks[0].sendall(m.frame("debug_write", order=2, addr=0xE000E200, val=1))
+
+
+def case_watchdog(tmp: Path, m: Machine) -> str:
+    """The IWDG must reset a hung chip."""
+    eboard_boot(m)
+    m.identify()
+    hang(m)
     m.recv_until(b"Ready.\r\n")
     return "reset into the bootloader"
 
@@ -639,10 +685,7 @@ def case_both_mcus(tmp: Path, m: Machine) -> str:
     m.socks[0], m.link, m.seq = m.socks[7], b"", 0
     eboard_boot(m)
     check_dict(m.identify())
-    m.socks[0].sendall(m.frame("reset"))
-    m.seq = 0
-    m.link = b""
-    m.recv_until(b"\x7e")
+    warm_reset(m)
     m.identify()
     eboard_up = m.query("uptime", "get_uptime")
     m.socks[7] = m.socks[0]
@@ -651,6 +694,28 @@ def case_both_mcus(tmp: Path, m: Machine) -> str:
     up = [(int(u["high"]) << 32) + int(u["clock"]) for u in (main_up, eboard_up)]
     check(up[0] > up[1] + CLOCK_HZ // 20, f"mainboard was reset too: {up}")
     return "both dictionaries equal, eboard reset leaves the mainboard running"
+
+
+def case_skip_refused(tmp: Path, m: Machine) -> str:
+    """idle-skip needs exactly one idle loop; the skip itself is not needed."""
+    image = MAINBOARD.read_bytes()
+    loop = bytes.fromhex("002bf9d1")  # cmp r3, #0; bne to the irq_poll() call
+    tail = bytes.fromhex("95f90830")  # ldrsb.w r3, [r5, #8]
+    check(image.count(tail + loop) == 1, "test image")
+    other = tmp / "other.bin"
+    other.write_bytes(image.replace(tail + loop, tail + bytes.fromhex("002bf8d1")))
+    cmd = [str(QEMU), "-M", "ad5m-mainboard", "-display", "none", "-nodefaults"]
+    r = subprocess.run(
+        [*cmd, "-kernel", str(other), *IDLE_SKIP],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    check(r.returncode == 1, f"exit status {r.returncode}")
+    check("occurs 0 times in flash, expected once" in r.stderr, r.stderr)
+    return "a changed loop stops the start with a message"
 
 
 def crc_xmodem(data: bytes) -> int:
@@ -663,8 +728,22 @@ def crc_xmodem(data: bytes) -> int:
     return crc
 
 
-def case_iap_flash(tmp: Path, m: Machine) -> str:
-    """Flash the stock eboard application through the bootloader."""
+LATE = "byte not read in time"
+GUEST_LOG = "guest-errors"
+# 128 ns per insn: about the 8 MHz HSI the bootloader runs from.
+HSI_SPEED = ["-icount", "shift=7"]
+
+
+def guest_log(tmp: Path) -> list[str]:
+    return ["-d", "guest_errors", "-D", str(tmp / GUEST_LOG)]
+
+
+def late_bytes(tmp: Path) -> int:
+    return (tmp / GUEST_LOG).read_text().count(LATE)
+
+
+def download(m: Machine, bad: int | None = None) -> int:
+    """Send the stock application, block `bad` first with a wrong CRC."""
     image = EBOARD_BIN.read_bytes()
     m.recv_until(b"Ready.\r\n")
     m.socks[0].sendall(b"C")
@@ -672,30 +751,161 @@ def case_iap_flash(tmp: Path, m: Machine) -> str:
     blocks = [image[i : i + 1024] for i in range(0, len(image), 1024)]
     for seq, block in enumerate(blocks):
         data = block.ljust(1024, b"\xff")
-        m.socks[0].sendall(
-            struct.pack("<BBH", 1, seq & 0xFF, len(block))
-            + data
-            + struct.pack("<H", crc_xmodem(data))
-        )
+        head = struct.pack("<BBH", 1, seq & 0xFF, len(block))
+        crc = crc_xmodem(data)
+        if seq == bad:
+            m.socks[0].sendall(head + data + struct.pack("<H", crc ^ 1))
+            r = m.recv()
+            check(set(r) == {0x15}, f"block {seq} with a wrong CRC: {r!r}")
+        m.socks[0].sendall(head + data + struct.pack("<H", crc))
         r = m.recv()
+        # The factory bootloader repeats NAK until the next good block.
+        while seq == bad and not r.strip(b"\x15"):
+            r = m.recv()
+        r = r.lstrip(b"\x15") if seq == bad else r
         check(r == b"\x06", f"block {seq}: {r!r}")
     m.socks[0].sendall(b"\x04")
     m.recv_until(b"\x06")
+    return len(blocks)
+
+
+def case_iap_flash(tmp: Path, m: Machine) -> str:
+    """Flash the stock eboard application through the bootloader."""
+    n = download(m, bad=5)
     m.socks[0].sendall(b"A")
     m.recv_until(b"\x06")
     check_dict(m.identify())
-    return f"{len(blocks)} blocks programmed, application answers"
+    return f"{n} blocks programmed, one after a CRC error; application answers"
 
 
-def empty_eboard(tmp: Path) -> Machine:
+def case_factory_flash(tmp: Path, m: Machine) -> str:
+    """After EOT the factory bootloader resets the chip, so 'A' comes later."""
+    n = download(m, bad=5)
+    check(late_bytes(tmp) == 0, f"{late_bytes(tmp)} bytes read too late")
+    eboard_boot(m)
+    check_dict(m.identify())
+    return f"{n} blocks programmed, one after a CRC error; application answers"
+
+
+def case_iap_hsi(tmp: Path, m: Machine) -> str:
+    """The same download at the instruction rate of the board."""
+    n = download(m, bad=5)
+    check(late_bytes(tmp) == 0, f"{late_bytes(tmp)} bytes read too late")
+    return f"{n} blocks back to back at 128 ns per insn, every byte read in time"
+
+
+def case_iap_invalid(tmp: Path, m: Machine) -> str:
+    """Without an application the bootloader refuses 'A' and stays."""
+    m.recv_until(b"Ready.\r\n")
+    m.socks[0].sendall(b"A")
+    data = b"".join(m.recv() for _ in range(24))
+    data += m.recv_until(b"Ready.\r\n")
+    check(b"\x06" not in data, f"'A' was accepted: {data!r}")
+    check(data.count(b"Ready.\r\n") >= 2, f"{data!r}")
+    m.socks[0].sendall(b"C")
+    m.recv_until(b"\x06")
+    return "'A' refused, bootloader keeps running and accepts 'C'"
+
+
+def case_factory_invalid(tmp: Path, m: Machine) -> str:
+    """The factory bootloader acknowledges 'A' before it looks at the image."""
+    m.recv_until(b"Ready.\r\n")
+    m.socks[0].sendall(b"A")
+    data = b""
+    while data.count(b"\x06") < 3:
+        data += m.recv()
+    check(data.endswith(b"\x06\x06\x06"), f"{data!r}")
+    return "'A' acknowledged over and over, nothing started"
+
+
+def case_iap_jump(tmp: Path, m: Machine) -> str:
+    """At the jump no interrupt is enabled, pending or masked, as after reset."""
+    entry = struct.unpack("<I", EBOARD_BIN.read_bytes()[4:8])[0] & ~1
+    m.recv_until(b"Ready.\r\n")
+    g = GdbRemote(tmp / "gdb", m.left())
+    try:
+        m.socks[0].sendall(b"A")
+        g.run_to(entry)
+        got = {n: g.reg(n) for n in ("primask", "faultmask", "basepri", "control")}
+        for i in range(3):
+            got[f"ISER{i}"] = g.word(0xE000E100 + 4 * i)
+            got[f"ISPR{i}"] = g.word(0xE000E200 + 4 * i)
+        got["ICSR pending"] = g.word(0xE000ED04) & 0x17FFF1FF
+        got["SysTick CSR"] = g.word(0xE000E010) & 0x10003
+        got["USART1 CTRL1"] = g.word(0x4001380C)
+        vtor, sp = g.word(0xE000ED08), g.reg("sp")
+    finally:
+        g.close()
+    check(not any(got.values()), f"{ {k: hex(v) for k, v in got.items() if v} }")
+    check((vtor, sp) == (0x08010000, 0x20020000), f"VTOR {vtor:#x} SP {sp:#x}")
+    return f"{', '.join(got)}: 0"
+
+
+def slow_wait_iap(tmp: Path, before_wfi: str) -> Path:
+    """Build a bootloader with 240 insns (31 us) between test and WFI."""
+    spin = "for (volatile int i = 0; i < 40; i++) {}"
+    return build_iap(
+        tmp / "iap", f"-DIAP_BEFORE_WFI()=do {{ {spin} {before_wfi} }} while (0)"
+    )
+
+
+def case_iap_wakeup(tmp: Path, m: Machine) -> str:
+    """A byte that arrives between the flag test and WFI ends the WFI."""
+    n = download(m)
+    check(late_bytes(tmp) == 0, f"{late_bytes(tmp)} bytes read too late")
+    return f"{n} blocks with a wide gap before WFI, every byte read in time"
+
+
+def case_iap_wakeup_control(tmp: Path, m: Machine) -> str:
+    """The check above finds a fault: here only SysTick ends the WFI."""
+    download(m)
+    late = late_bytes(tmp)
+    check(late > 0, "no late byte found")
+    return f"faulty bootloader detected, {late} bytes read too late"
+
+
+def empty_eboard(
+    tmp: Path, extra: Sequence[str] = (), iap: Path | None = None
+) -> Machine:
     app = tmp / "empty"
     app.write_bytes(b"")
-    return eboard(tmp, app)
+    return eboard(tmp, extra, app, iap)
+
+
+def hsi_eboard(tmp: Path, iap: Path | None = None) -> Machine:
+    return empty_eboard(tmp, [*HSI_SPEED, *guest_log(tmp)], iap)
+
+
+def gdb_eboard(tmp: Path) -> Machine:
+    return eboard(tmp, ["-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off"])
 
 
 Case = tuple[Callable[[Path], Machine], Callable[[Path, Machine], str]]
 CASES: dict[str, Case] = {
     "iap_flash": (empty_eboard, case_iap_flash),
+    "iap_hsi": (hsi_eboard, case_iap_hsi),
+    "iap_invalid": (empty_eboard, case_iap_invalid),
+    "iap_jump": (gdb_eboard, case_iap_jump),
+    "iap_wakeup": (
+        lambda tmp: hsi_eboard(tmp, slow_wait_iap(tmp, "")),
+        case_iap_wakeup,
+    ),
+    "iap_wakeup_control": (
+        lambda tmp: hsi_eboard(tmp, slow_wait_iap(tmp, "NVIC_ICER1 = NVIC1_USART1;")),
+        case_iap_wakeup_control,
+    ),
+    "factory_flash": (
+        lambda tmp: empty_eboard(tmp, guest_log(tmp), FACTORY_IAP),
+        case_factory_flash,
+    ),
+    "factory_invalid": (
+        lambda tmp: empty_eboard(tmp, iap=FACTORY_IAP),
+        case_factory_invalid,
+    ),
+    "factory_identify": (
+        lambda tmp: eboard(tmp, iap=FACTORY_IAP),
+        case_eboard_identify,
+    ),
     "both_mcus": (both, case_both_mcus),
     "eboard_identify": (eboard, case_eboard_identify),
     "watchdog": (eboard, case_watchdog),
@@ -706,6 +916,8 @@ CASES: dict[str, Case] = {
     "pwm": (mainboard, case_pwm),
     "tmcuart": (mainboard, case_tmcuart),
     "sensor_uarts": (lambda tmp: mainboard(tmp, ports=5), case_sensor_uarts),
+    "unread_uart": (lambda tmp: mainboard(tmp, ports=5), case_unread_uart),
+    "skip_refused": (mainboard, case_skip_refused),
     "power_button": (mainboard, case_power_button),
 }
 
@@ -730,36 +942,40 @@ def run(name: str, verbose: bool) -> tuple[bool, str]:
     )
 
 
-def build_iap() -> None:
-    """Build the clean-room bootloader from ad5m-decomp into the cache."""
-    tc = CACHE / "toolchains/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-"
-    env = {
-        **os.environ,
-        "CROSS_COMPILE": str(tc),
-        "MCU_OUT_DIR": str(IAP.parent),
-        "PYTHONDONTWRITEBYTECODE": "1",
-    }
-    script = DECOMP / "lab/mcu-rebrew/build-stock-mcu.py"
-    subprocess.run(
-        [sys.executable, str(script), "--target", "eboard_iap"],
-        env=env,
-        check=True,
-        timeout=60,
-        stdout=subprocess.DEVNULL,
+def build_iap(out: Path, *cflags: str) -> Path:
+    r = subprocess.run(
+        [str(ROOT / "scripts/build-iap.sh"), str(out), *cflags],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=600,  # the first run fetches the toolchain
     )
+    check(r.returncode == 0, f"build-iap.sh: {r.stderr}")
+    return out / "eboard_iap_64k.bin"
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("-j", type=int, default=4, help="cases in parallel")
     ap.add_argument("-v", action="store_true", help="show tracebacks")
+    ap.add_argument("--idle-skip", action="store_true", help="skip idle loops")
+    ap.add_argument("--no-icount", action="store_true", help="follow wall time")
     ap.add_argument("cases", nargs="*", metavar="CASE", help=", ".join(CASES))
     opts = ap.parse_args()
+    if opts.no_icount:
+        ICOUNT.clear()
+    if opts.idle_skip:
+        EXTRA_ARGS.extend(IDLE_SKIP)
     names = opts.cases or list(CASES)
     if bad := [n for n in names if n not in CASES]:
         ap.error(f"unknown case: {', '.join(bad)}")
-    if not IAP.exists() and "AD5M_IAP" not in os.environ:
-        build_iap()
+    if "AD5M_IAP" not in os.environ:
+        build_iap(IAP.parent)
+    if not FACTORY_IAP.exists():
+        for n in [n for n in names if n.startswith("factory_")]:
+            print(f"skip {n}: no factory bootloader at {FACTORY_IAP}")
+            names.remove(n)
     for f in (QEMU, MAINBOARD, EBOARD, EBOARD_BIN, DICT, IAP):
         if not f.exists():
             print(f"missing input: {f}", file=sys.stderr)

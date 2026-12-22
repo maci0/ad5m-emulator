@@ -1,0 +1,501 @@
+"""Drive ad5m-boards with the real Klipper host and check the plant.
+
+usage: klippy_e2e.py SCENARIO...   (home probe hotend bed print faults open adxl sensors)
+
+KLIPPER is a Klipper tree whose chelper builds for this host, KLIPPY_PYTHON
+its interpreter, AD5M_CONFIG the stock config directory, MCU_IMAGES the
+directory with the MCU images, GX a sliced file. Nothing here is copied into
+the repository. QEMU runs under -icount (ICOUNT=off for wall-clock time) and
+Klipper on the same virtual clock through vclock.c, built as VCLOCK. A copy of the config gets the pty paths, nothing else changes.
+"""
+import json
+import math
+import os
+import pathlib
+import re
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import tty
+
+from twin import Twin
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+# Klipper's clock error times the homing speed is the homing error.
+PERIOD_NS = 100000
+
+
+class Rig:
+    def __init__(self, name: str, icount: str):
+        self.dir = pathlib.Path(tempfile.mkdtemp(prefix=f"e2e-{name}.",
+                                                 dir=ROOT / ".scratch"))
+        images = pathlib.Path(os.environ["MCU_IMAGES"])
+        config = pathlib.Path(os.environ["AD5M_CONFIG"])
+        for f in ("printer.cfg", "printer.base.cfg"):
+            text = (config / f).read_text()
+            text = text.replace("/dev/ttyS1", str(self.dir / "eboard"))
+            text = text.replace("/dev/ttyS5", str(self.dir / "main"))
+            text = text.replace("path: /data/", f"path: {self.dir}")
+            (self.dir / f).write_text(text)
+        self.procs = []
+        self.qemu = self.spawn("qemu", [
+            os.environ.get("QEMU", str(ROOT / "build/native/qemu-system-arm")),
+            "-M", f"ad5m-boards,twin={self.dir}/twin,"
+                  f"eboard-app={images}/Eboard-20231012.hex,"
+                  f"eboard-boot={images}/ad5mpro_eboard_bootloader.bin",
+            "-global", f"ad5m-twin.period-ns={PERIOD_NS}",
+            "-kernel", str(images / "Mainboard-20230831.bin"),
+            "-display", "none", "-monitor", "none", "-d", "guest_errors,unimp",
+            "-chardev", f"pty,id=m,path={self.dir}/main",
+            "-chardev", f"pty,id=e,path={self.dir}/eboard",
+            "-serial", "chardev:m", "-serial", "chardev:e",
+            *([] if icount == "off" else ["-icount", f"{icount},sleep=on"])])
+        self.twin = Twin(str(self.dir / "twin"), timeout=10)
+        self.start_eboard()
+        self.klippy = self.spawn("klippy", [
+            os.environ["KLIPPY_PYTHON"],
+            os.environ["KLIPPER"] + "/klippy/klippy.py",
+            str(self.dir / "printer.cfg"), "-l", str(self.dir / "klippy.log"),
+            "-a", str(self.dir / "uds")],
+            {"LD_PRELOAD": os.environ["VCLOCK"],
+             "AD5M_TWIN": f"{self.dir}/twin",
+             "AD5M_TWIN_PERIOD": str(PERIOD_NS)})
+        self.sock = None
+        self.buf = b""
+        self.next_id = 0
+        self.output: list[str] = []
+        self.dumps: list[list] = []
+
+    def spawn(self, name: str, argv: list[str],
+              env: dict[str, str] | None = None) -> subprocess.Popen:
+        with open(self.dir / f"{name}.out", "wb") as out:
+            p = subprocess.Popen(argv, stdout=out, stderr=out,
+                                 stdin=subprocess.DEVNULL,
+                                 env={**os.environ, **(env or {})})
+        self.procs.append(p)
+        return p
+
+    def start_eboard(self) -> None:
+        """Leave the eboard bootloader as the stock boot does: 'A' -> ACK
+        (ad5m-decomp docs/board-notes/eboard-iap-bootloader.md, 3.3)."""
+        fd = os.open(self.dir / "eboard", os.O_RDWR | os.O_NOCTTY)
+        tty.setraw(fd)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            os.write(fd, b"A")
+            if select.select([fd], [], [], 0.5)[0] and \
+                    b"\x06" in os.read(fd, 4096):
+                os.close(fd)
+                return
+        raise TimeoutError("the eboard bootloader did not answer")
+
+    def close(self, keep: bool) -> None:
+        for p in reversed(self.procs):
+            p.terminate()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        if keep:
+            print(f"logs kept in {self.dir}")
+        else:
+            shutil.rmtree(self.dir)
+
+    def call(self, method: str, timeout: float = 60, **params) -> dict:
+        if self.sock is None:
+            deadline = time.monotonic() + 15
+            while True:
+                s = socket.socket(socket.AF_UNIX)
+                try:
+                    s.connect(str(self.dir / "uds"))
+                    break
+                except OSError:
+                    s.close()
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.1)
+            self.sock = s
+            self.call("gcode/subscribe_output",
+                      response_template={"output": 1})
+        self.next_id += 1
+        rid = self.next_id
+        self.sock.sendall(json.dumps({"id": rid, "method": method,
+                                      "params": params}).encode() + b"\x03")
+        deadline = self.now() + timeout
+        while True:
+            while b"\x03" in self.buf:
+                raw, self.buf = self.buf.split(b"\x03", 1)
+                msg = json.loads(raw)
+                if "output" in msg:
+                    self.output.append(msg["params"]["response"])
+                elif "dump" in msg:
+                    self.dumps.append(msg["params"])
+                elif msg.get("id") == rid:
+                    if "error" in msg:
+                        raise RuntimeError(msg["error"]["message"])
+                    return msg["result"]
+            if not select.select([self.sock], [], [], 0.2)[0]:
+                if self.now() > deadline or self.qemu.poll() is not None:
+                    raise TimeoutError(f"{method} {params} took over "
+                                       f"{timeout} s")
+                continue
+            data = self.sock.recv(65536)
+            if not data:
+                raise RuntimeError("klippy closed the socket")
+            self.buf += data
+
+    def gcode(self, script: str, timeout: float = 60) -> None:
+        self.call("gcode/script", timeout, script=script)
+
+    def query(self, name: str) -> dict:
+        r = self.call("objects/query", objects={name: None})
+        return r["status"][name]
+
+    def wait(self, what: str, cond, timeout: float) -> float:
+        start = self.now()
+        while not cond():
+            if self.now() - start > timeout:
+                raise TimeoutError(f"{what}: not within {timeout} s")
+            time.sleep(0.05)
+        return self.now() - start
+
+    def now(self) -> float:
+        return self.twin.state()["vtime_ns"] / 1e9
+
+    def sleep(self, seconds: float) -> None:
+        """Let virtual time pass; give up when the emulator stands still."""
+        end = self.now() + seconds
+        deadline = time.monotonic() + 30 * seconds + 10
+        while self.now() < end:
+            if time.monotonic() > deadline:
+                raise TimeoutError("virtual time stands still")
+            time.sleep(0.005)
+
+    def ready(self) -> None:
+        deadline = time.monotonic() + 120
+        while True:
+            info = self.call("info")
+            if info["state"] == "ready":
+                return
+            if info["state"] != "startup" or time.monotonic() > deadline:
+                raise RuntimeError(f"{info['state']}: "
+                                   f"{info['state_message']}")
+            time.sleep(0.2)
+
+    def pos(self) -> tuple[float, float, float]:
+        s = self.twin.state()
+        return s["pos_x"], s["pos_y"], s["pos_z"]
+
+    def at(self, want: tuple[float, float, float], tol: float) -> float:
+        """M400 returns when the moves are queued up, so let them finish."""
+        self.gcode("M400")
+        self.sleep(0.3)
+        err = max(abs(a - b) for a, b in zip(self.pos(), want))
+        assert err <= tol, f"plant at {self.pos()}, commanded {want}"
+        return err
+
+
+def home(r: Rig) -> None:
+    first = r.pos()
+    assert max(abs(first[i] - h) for i, h in enumerate((110, 110, 220))) > 1
+    r.gcode("G28", 60)
+    homed = r.query("toolhead")
+    assert homed["homed_axes"] == "xyz", homed
+    x, y, z = homed["position"][:3]
+    print(f"  G28 from {[round(v, 1) for v in first]}: klipper "
+          f"{x:.3f} {y:.3f} {z:.3f}, plant {[round(v, 4) for v in r.pos()]}")
+    r.at((x, y, z), 0.05)
+    for p in ((0, 0, 200), (-100, 60, 190), (100, -60, 180)):
+        r.gcode(f"G90\nG1 X{p[0]} Y{p[1]} Z{p[2]} F18000")
+        print(f"  move to {p}: error {r.at(p, 0.05):.4f} mm")
+    assert r.twin.state()["motor_stalled"] == 0
+    tmc = "\n".join(r.output)
+    r.gcode("DUMP_TMC STEPPER=stepper_x")
+    assert "DRV_STATUS" in "\n".join(r.output)[len(tmc):]
+
+
+def heat(r: Rig, heater: str, script: str, goal: float, limit: float,
+         field: str) -> None:
+    r.gcode(script)
+    start = r.now()
+    peak = 0.0
+    while peak < goal - 1:
+        assert r.now() - start < limit, f"{heater}: {peak} C after {limit} s"
+        peak = max(peak, r.query(heater)["temperature"])
+        r.sleep(0.25)
+    took = r.now() - start
+    while r.now() < start + took + 15:
+        peak = max(peak, r.query(heater)["temperature"])
+        r.sleep(0.25)
+    end, plant = r.query(heater)["temperature"], r.twin.state()[field]
+    print(f"  {heater} at {goal} C after {took:.0f} s, peak {peak:.1f}, 15 s "
+          f"later klipper reads {end}, plant {plant:.1f}")
+    assert abs(end - goal) < 3 and peak < goal + 6 and abs(end - plant) < 6
+
+
+def hotend(r: Rig) -> None:
+    heat(r, "extruder", "M104 S200", 200, 100, "temp_hotend")
+
+
+def bed(r: Rig) -> None:
+    heat(r, "heater_bed", "M140 S50", 50, 180, "temp_bed")
+
+
+def path_distance(p, segs) -> float:
+    best = math.inf
+    for (ax, ay, az), (bx, by, bz) in segs:
+        if abs(p[2] - bz) > 0.05:
+            continue
+        dx, dy = bx - ax, by - ay
+        n = dx * dx + dy * dy
+        t = 0 if n == 0 else min(1, max(0, ((p[0] - ax) * dx
+                                            + (p[1] - ay) * dy) / n))
+        best = min(best, math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy))
+    return best
+
+
+def read_gx(count: int) -> list[str]:
+    data = pathlib.Path(os.environ["GX"]).read_bytes()
+    start = int.from_bytes(data[0x18:0x1c], "little")
+    lines = [re.sub(r";.*", "", x).strip() for x in data[start:].decode(
+        "utf-8", "replace").splitlines()]
+    # The bed has its own scenario, and the nozzle is hot before the start.
+    return [x for x in lines if x and not x.startswith(
+        ("M190", "M104", "M73"))][:count]
+
+
+def follow(lines: list[str], pos: list[float]):
+    """Return the moves, the last position and the filament.
+
+    The moves are those that extrude and the travels next to them: pressure
+    advance smooths the extruder over 40 ms (pressure_advance_smooth_time), so
+    it starts up to 20 ms before a line and stops as much after it.
+    """
+    extruded, moves, rel_e, filament = 0.0, [], False, 0.0
+    travel, printed = None, False
+    for line in lines:
+        w = {k: float(v) for k, v in re.findall(r"\b([XYZE])(-?[\d.]+)", line)}
+        if line in ("M82", "M83"):
+            rel_e = line == "M83"
+        elif line.startswith("G92"):
+            extruded = w.get("E", extruded)
+        elif re.match(r"G1\b", line):
+            new = [w.get(a, pos[i]) for i, a in enumerate("XYZ")]
+            if "E" in w:
+                de = w["E"] if rel_e else w["E"] - extruded
+                extruded = w["E"]
+                filament += de
+            else:
+                de = 0.0
+            if new != pos:
+                move = (tuple(pos), tuple(new))
+                if de > 0:
+                    moves += [travel, move] if travel else [move]
+                    travel = None
+                else:
+                    if printed:
+                        moves.append(move)
+                    travel = move
+                printed = de > 0
+            pos = new
+    return moves, tuple(pos), filament
+
+
+def off_path(recs: list[tuple], moves) -> list[float]:
+    """Distance of each printed line's end and middle from the moves."""
+    off, last = [0.0], None
+    for d in recs:
+        point = d[:3]
+        if d[7] & 1 and not d[7] & 2 and last:     # extruding, joined
+            mid = [(a + b) / 2 for a, b in zip(last, point)]
+            off += [path_distance(point, moves), path_distance(mid, moves)]
+        last = point
+    return off
+
+
+def print_part(r: Rig) -> None:
+    lines = read_gx(PRINT_LINES)
+    # Input shaping moves the real path off the commanded one by design, so it
+    # is off for the comparison.
+    r.gcode("SET_INPUT_SHAPER SHAPER_FREQ_X=0 SHAPER_FREQ_Y=0\nM104 S220\nG28",
+            90)
+    r.gcode("G1 X0 Y0 Z10 F6000\nM109 S220\nG92 E0", 120)
+    first = r.twin.state()
+    moves, end, filament = follow(lines, [0.0, 0.0, 10.0])
+    began = r.now()
+    for i in range(0, len(lines), 20):
+        r.gcode("\n".join(lines[i:i + 20]), 60)
+    err = r.at(end, 0.05)
+    s = r.twin.state()
+    pushed = s["filament_mm"] - first["filament_mm"]
+    recs = r.twin.deposits(first["dep_head"])
+    off = off_path(recs, moves)
+    print(f"  {len(lines)} lines in {r.now() - began:.0f} s, "
+          f"{len(recs)} deposits, worst {max(off):.4f} mm off the path, "
+          f"end error {err:.4f} mm, filament {pushed:.2f} of "
+          f"{filament:.2f} mm")
+    assert recs and max(off) <= 0.05
+    assert abs(pushed - filament) < 0.1
+    assert s["motor_stalled"] == 0 and r.query("webhooks")["state"] == "ready"
+
+
+PRINT_LINES = 260
+
+
+def wait_shutdown(r: Rig, timeout: float) -> str:
+    end = r.now() + timeout
+    while r.now() < end:
+        info = r.call("info")
+        if info["state"] == "shutdown":
+            return info["state_message"].splitlines()[0]
+        r.sleep(0.1)
+    raise TimeoutError(f"no shutdown within {timeout} s")
+
+
+def faults(r: Rig) -> None:
+    from twin import ENUMS
+    before = r.query("extruder")["temperature"]
+    r.twin.command("FAULT", ENUMS["AD5M_FAULT_THERM_HOTEND_SHORT"], 1)
+    why = wait_shutdown(r, 10)
+    print(f"  shorted hotend thermistor at {before:.1f} C: {why}")
+    r.twin.command("FAULT", ENUMS["AD5M_FAULT_THERM_HOTEND_SHORT"], 0)
+    r.gcode("FIRMWARE_RESTART")
+    r.sleep(2)
+    r.sock.close()
+    r.sock = None
+    r.ready()
+    r.twin.command("FAULT", ENUMS["AD5M_FAULT_EBOARD_UART_CUT"], 1)
+    print(f"  eboard line cut: {wait_shutdown(r, 20)}")
+
+
+def open_sensor(r: Rig) -> None:
+    from twin import ENUMS
+    r.twin.command("FAULT", ENUMS["AD5M_FAULT_THERM_HOTEND_OPEN"], 1)
+    r.sleep(5)
+    info = r.call("info")
+    print(f"  open hotend thermistor: {info['state']}, klipper reads "
+          f"{r.query('extruder')['temperature']} C")
+
+
+def adxl(r: Rig) -> None:
+    r.gcode("ACCELEROMETER_QUERY")
+    out = [x for x in r.output if "accelerometer values" in x]
+    print(f"  {out[-1]}")
+    x, y, z = (float(v) for v in re.findall(r"-?\d+\.\d+", out[-1])[:3])
+    assert abs(math.sqrt(x * x + y * y + z * z) - 9806) < 1500
+
+
+def sensors(r: Rig) -> None:
+    from twin import ENUMS
+
+    def filament() -> bool:
+        return r.query("filament_switch_sensor e0_sensor")["filament_detected"]
+    r.wait("filament seen", filament, 3)
+    r.twin.command("INPUT", ENUMS["AD5M_IN_FILAMENT"], 0)
+    r.wait("runout", lambda: not filament(), 3)
+    r.twin.command("INPUT", ENUMS["AD5M_IN_FILAMENT"], 1)
+    r.wait("filament back", filament, 3)
+    r.gcode("SET_PIN PIN=level_h1 VALUE=1")
+    r.wait("level_h1 answer", lambda: r.query(
+        "gcode_button check_level_pin")["state"] == "PRESSED", 5)
+    r.gcode("SET_PIN PIN=level_h1 VALUE=0\nSET_PIN PIN=level_clear VALUE=1")
+    r.wait("level_clear", lambda: r.query(
+        "gcode_button check_level_pin")["state"] == "RELEASED", 5)
+    r.gcode("SET_FAN_SPEED FAN=chamber_fan SPEED=0.5\nM106 S128\n"
+            "SET_LED LED=chamber_led WHITE=1\n"
+            "SET_SERVO SERVO=my_servo ANGLE=115")
+    r.sleep(1.5)
+    s = r.twin.state()
+    print(f"  weight {r.query('temperature_sensor weightValue')}, "
+          f"tvoc {r.query('temperature_sensor tvocValue')}, fan part "
+          f"{s['fan_part']:.2f} chamber {s['fan_chamber']:.2f} led "
+          f"{s['led_chamber']:.2f} servo {s['servo_deg']:.1f}")
+    print(f"  duty of PC6 is {s['fan_chamber']:.4f}")
+    assert abs(s["fan_part"] - 0.5) < 0.05
+    assert abs(s["fan_chamber"] - 0.5) < 0.05
+    assert s["led_chamber"] > 0.95 and abs(s["servo_deg"] - 115) < 2
+
+    def button() -> str:
+        return r.query("gcode_button btn_power")["state"]
+    r.twin.command("INPUT", ENUMS["AD5M_IN_POWER_BTN"], 1)
+    r.wait("power button", lambda: button() == "PRESSED", 3)
+    r.twin.command("INPUT", ENUMS["AD5M_IN_POWER_BTN"], 0)
+    r.gcode("SET_PIN PIN=clear_power_off VALUE=1")
+    r.wait("button cleared", lambda: button() == "RELEASED", 3)
+    r.gcode("SET_PIN PIN=power_off VALUE=0")
+    r.powered_off = r.qemu.wait(20)
+    print(f"  power_off ended the emulator with status {r.powered_off}")
+    assert r.powered_off == 0
+
+
+def probe(r: Rig) -> None:
+    """The nozzle trips the load cell board on a bed that is tilted by hand."""
+    from twin import ENUMS
+    r.twin.command("BED_TILT", f0=0.4, f1=0.0)
+    r.gcode("G28\nSET_PIN PIN=level_h1 VALUE=1\nG90", 120)
+    z = {}
+    for x in (-80, 80):
+        r.gcode(f"G1 Z6 F1500\nG1 X{x} Y0 F12000\nPROBE", 120)
+        out = [x for x in r.output if "probe at" in x or "Result" in x]
+        z[x] = float(re.findall(r"-?\d+\.\d+", out[-1])[-1])
+        print(f"  {out[-1].strip()}")
+    print(f"  height difference over 160 mm: {z[80] - z[-80]:.3f} mm")
+    r.gcode(f"G1 Z{z[80] - 0.2:.3f} F300\nM400", 60)
+    r.sleep(1.5)
+    grams = r.query("temperature_sensor weightValue")["temperature"]
+    plant = r.twin.state()["weight_g"]
+    print(f"  0.2 mm below the trip: klipper reads {grams} g, plant {plant:.0f}")
+    assert grams > 100 and abs(grams - plant) < 20
+    r.gcode("G1 Z20 F1500\nM400", 60)
+    r.twin.command("FAULT", ENUMS["AD5M_FAULT_AXIS_BLOCKED"], 1)
+    r.gcode("G1 X-80 Y-60 F12000\nM400", 60)
+    r.sleep(0.2)
+    at = r.pos()
+    print(f"  blocked axis: commanded -80 -60, plant {at[0]:.2f} {at[1]:.2f}")
+    assert abs(z[80] - z[-80]) > 0.1
+    assert max(abs(at[0] + 80), abs(at[1] + 60)) > 1
+    assert r.query("webhooks")["state"] == "ready"
+
+
+SCENARIOS = {"probe": probe, "home": home, "hotend": hotend, "bed": bed, "print": print_part,
+             "faults": faults, "open": open_sensor, "adxl": adxl, "sensors": sensors}
+
+
+# Both MCUs share the instruction budget: 125 MIPS at shift 3, 62 at shift 4.
+# Less runs faster; Klipper shuts down when an MCU cannot keep up.
+ICOUNT = {"print": "shift=4", "hotend": "shift=5", "bed": "shift=5",
+          "sensors": "shift=4", "faults": "shift=4", "adxl": "shift=4"}
+
+
+def main() -> int:
+    failed = 0
+    for name in sys.argv[1:]:
+        created = time.monotonic()
+        r = Rig(name, os.environ.get("ICOUNT", ICOUNT.get(name, "shift=3")))
+        ok = False
+        try:
+            began = time.monotonic()
+            r.ready()
+            up = time.monotonic() - began
+            SCENARIOS[name](r)
+            ok = True
+            print(f"ok {name} (ready after {up:.1f} s, "
+                  f"{time.monotonic() - began:.0f} s in all, virtual/wall "
+                  f"{r.now() / (time.monotonic() - created):.2f})")
+        except Exception as e:
+            print(f"FAIL {name}: {type(e).__name__}: {e}")
+            failed += 1
+        finally:
+            r.close(keep=not ok)
+        sys.stdout.flush()
+    return min(failed, 1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
