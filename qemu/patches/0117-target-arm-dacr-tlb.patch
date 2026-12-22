@@ -1,0 +1,151 @@
+Subject: target/arm: keep the TLB across DACR writes, 4K pages beside M-profile
+
+Linux with CPU_SW_DOMAIN_PAN writes DACR on each kernel entry and around each
+access to user memory; each write emptied the TLB and the TB jump cache.
+M-profile CPUs made every CPU of the machine use 1K pages.
+
+diff --git a/target/arm/cpu.c b/target/arm/cpu.c
+index dde03ffdd6..cbe2794782 100644
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -2165,6 +2165,14 @@ static void arm_cpu_realizefn(DeviceState *dev, Error **errp)
+              * so we can use 4K pages.
+              */
+             pagebits = 12;
++        } else if (arm_feature(env, ARM_FEATURE_M)) {
++            /*
++             * All CPUs of a machine share the page size. With 1K pages, each
++             * 4K page of an A-profile CPU beside this one takes four TLB
++             * entries and counts as a large page. MPU regions below 4K work
++             * with 4K pages too, but accesses to them miss the TLB.
++             */
++            pagebits = 12;
+         } else {
+             /*
+              * For CPUs which might have tiny 1K pages, or which have an
+diff --git a/target/arm/cpu.h b/target/arm/cpu.h
+index f1ec022a53..c0264a6407 100644
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -959,6 +959,14 @@ struct ArchCPU {
+     uint32_t idle_loop_insns;
+     uint64_t idle_loop_skipped;     /* insns charged but not executed */
+ 
++    /* What a DACR write has to remove from the TLB; see dacr_write(). */
++    struct {
++        uint32_t page[8];   /* pages of domain, used by a privileged regime */
++        uint8_t n_pages;    /* above ARRAY_SIZE(page): too many */
++        uint8_t domain;     /* that was closed last, or 16 */
++        uint16_t kept;      /* closed domains still in the TLB for EL0 */
++    } dacr_tlb;
++
+     /* Coprocessor information */
+     GHashTable *cp_regs;
+     /* For marshalling (mostly coprocessor) register state between the
+diff --git a/target/arm/helper.c b/target/arm/helper.c
+index d248fa9f5d..32076aed19 100644
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -490,9 +490,55 @@ static CPAccessResult access_tacr(CPUARMState *env, const ARMCPRegInfo *ri,
+ static void dacr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+ {
+     ARMCPU *cpu = env_archcpu(env);
++    uint32_t old = raw_read(env, ri);
++    uint16_t closed = 0, opened = 0;
++    int i;
+ 
+     raw_write(env, ri, value);
+-    tlb_flush(CPU(cpu)); /* Flush TLB as domain not tracked in TLB */
++
++    /*
++     * Domains are not tracked in the TLB. Linux with CPU_SW_DOMAIN_PAN writes
++     * DACR on each kernel entry and around each access to user memory, so do
++     * not flush everything for that:
++     *  - more access needs no flush, since a permission that is missing in
++     *    the TLB causes a new walk;
++     *  - when one domain goes from client to no access, only the pages that a
++     *    privileged regime has used are flushed. Entries for EL0 stay until
++     *    the domain is opened again or EL0 is entered. LDRT and the like
++     *    could use them meanwhile and miss a domain fault.
++     */
++    for (i = 0; i < 16; i++) {
++        int was = extract32(old, 2 * i, 2), is = extract32(value, 2 * i, 2);
++
++        if (was == is) {
++            continue;
++        }
++        if (was == 1 && is == 0) {
++            closed |= 1 << i;
++        } else if (was == 0 && is != 2) {
++            opened |= 1 << i;
++        } else {
++            goto flush;
++        }
++    }
++    cpu->dacr_tlb.kept &= ~opened;
++    if (!closed) {
++        return;
++    }
++    if (arm_feature(env, ARM_FEATURE_V7) && closed == 1 << cpu->dacr_tlb.domain
++        && cpu->dacr_tlb.n_pages <= ARRAY_SIZE(cpu->dacr_tlb.page)) {
++        for (i = 0; i < cpu->dacr_tlb.n_pages; i++) {
++            tlb_flush_page(CPU(cpu), cpu->dacr_tlb.page[i]);
++        }
++        cpu->dacr_tlb.n_pages = 0;
++        cpu->dacr_tlb.kept |= closed;
++        return;
++    }
++flush:
++    tlb_flush(CPU(cpu));
++    cpu->dacr_tlb.domain = is_power_of_2(closed) ? ctz32(closed) : 16;
++    cpu->dacr_tlb.n_pages = 0;
++    cpu->dacr_tlb.kept = 0;
+ }
+ 
+ static void fcse_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+@@ -8696,6 +8742,11 @@ static void switch_mode(CPUARMState *env, int mode)
+     if (mode == old_mode) {
+         return;
+     }
++    if (mode == ARM_CPU_MODE_USR && unlikely(env_archcpu(env)->dacr_tlb.kept)) {
++        /* EL0 runs with a domain closed, see dacr_write(). */
++        tlb_flush(env_cpu(env));
++        env_archcpu(env)->dacr_tlb.kept = 0;
++    }
+ 
+     if (old_mode == ARM_CPU_MODE_FIQ) {
+         memcpy(env->fiq_regs, env->regs + 8, 5 * sizeof(uint32_t));
+diff --git a/target/arm/ptw.c b/target/arm/ptw.c
+index e36d2ff938..ae28b56625 100644
+--- a/target/arm/ptw.c
++++ b/target/arm/ptw.c
+@@ -1254,6 +1254,21 @@ do_fault:
+     return false;
+ }
+ 
++/* Remember the page for dacr_write(). */
++static void dacr_note_page(ARMCPU *cpu, ARMMMUIdx mmu_idx, uint32_t address,
++                           int domain, int lg_page_size)
++{
++    if (domain != cpu->dacr_tlb.domain || regime_is_user(mmu_idx)) {
++        return;
++    }
++    if (lg_page_size == TARGET_PAGE_BITS &&
++        cpu->dacr_tlb.n_pages < ARRAY_SIZE(cpu->dacr_tlb.page)) {
++        cpu->dacr_tlb.page[cpu->dacr_tlb.n_pages++] = address;
++    } else {
++        cpu->dacr_tlb.n_pages = ARRAY_SIZE(cpu->dacr_tlb.page) + 1;
++    }
++}
++
+ static bool get_phys_addr_v6(CPUARMState *env, S1Translate *ptw,
+                              uint32_t address, MMUAccessType access_type,
+                              GetPhysAddrResult *result, ARMMMUFaultInfo *fi)
+@@ -1404,6 +1419,7 @@ static bool get_phys_addr_v6(CPUARMState *env, S1Translate *ptw,
+     result->f.attrs.space = out_space;
+     result->f.attrs.secure = arm_space_is_secure(out_space);
+     result->f.phys_addr = phys_addr;
++    dacr_note_page(cpu, mmu_idx, address, domain, result->f.lg_page_size);
+     return true;
+ do_fault:
+     fi->domain = domain;

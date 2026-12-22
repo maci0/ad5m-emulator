@@ -1,0 +1,67 @@
+Pin the inputs of QEMU's emsdk-wasm64-cross.docker: the base image by digest,
+zlib and glib by SHA-256 (the same as in tools/image/licence-sources.json).
+zlib.net removes tarballs once a release is superseded; the GitHub release holds
+the same file. @JOBS@ is filled in by image.sh.
+
+--- a/emsdk-wasm64-cross.docker
++++ b/emsdk-wasm64-cross.docker
+@@ -8,7 +8,7 @@
+ ARG FFI_VERSION=v3.5.2
+ ARG MESON_VERSION=1.5.0
+ 
+-FROM docker.io/emscripten/emsdk:$EMSDK_VERSION_QEMU AS build-base-common
++FROM docker.io/emscripten/emsdk:$EMSDK_VERSION_QEMU@sha256:5c44c83e0c8851219f2aee6336fc341202405413cff7deab2dccae645c417481 AS build-base-common
+ ARG MESON_VERSION
+ ENV TARGET=/builddeps/target
+ ENV CPATH="$TARGET/include"
+@@ -56,11 +56,10 @@
+ FROM build-base AS zlib-dev
+ ARG ZLIB_VERSION
+ RUN mkdir -p /zlib
+-RUN curl -Ls https://zlib.net/zlib-$ZLIB_VERSION.tar.xz | \
+-    tar xJC /zlib --strip-components=1
++RUN curl -fsSL -o /tmp/src https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLIB_VERSION.tar.xz && echo "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3  /tmp/src" | sha256sum -c && tar xJf /tmp/src -C /zlib --strip-components=1
+ WORKDIR /zlib
+ RUN emconfigure ./configure --prefix=$TARGET --static
+-RUN emmake make install -j$(nproc)
++RUN emmake make install -j@JOBS@
+ 
+ FROM build-base AS libffi-dev
+ ARG FFI_VERSION
+@@ -74,7 +73,7 @@
+     --disable-shared --disable-dependency-tracking \
+     --disable-builddir --disable-multi-os-directory \
+     --disable-raw-api --disable-docs
+-RUN emmake make install SUBDIRS='include' -j$(nproc)
++RUN emmake make install SUBDIRS='include' -j@JOBS@
+ 
+ FROM build-base AS pixman-dev
+ ARG PIXMAN_VERSION
+@@ -95,7 +94,7 @@
+ RUN meson setup _build --prefix=$TARGET --cross-file=/cross.meson \
+     --default-library=static \
+     --buildtype=release -Dtests=disabled -Ddemos=disabled
+-RUN meson install -C _build
++RUN ninja -C _build -j@JOBS@ && meson install -C _build
+ 
+ FROM build-base AS glib-dev
+ ARG GLIB_VERSION
+@@ -119,8 +118,7 @@
+ RUN cp libresolv.a $TARGET/lib/
+ 
+ RUN mkdir -p /glib
+-RUN curl -Lks https://download.gnome.org/sources/glib/${GLIB_MINOR_VERSION}/glib-$GLIB_VERSION.tar.xz | \
+-    tar xJC /glib --strip-components=1
++RUN curl -fsSL -o /tmp/src https://download.gnome.org/sources/glib/${GLIB_MINOR_VERSION}/glib-$GLIB_VERSION.tar.xz && echo "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a  /tmp/src" | sha256sum -c && tar xJf /tmp/src -C /glib --strip-components=1
+ 
+ COPY --from=zlib-dev /builddeps/ /builddeps/
+ COPY --from=libffi-dev /builddeps/ /builddeps/
+@@ -145,7 +143,7 @@
+ #        which isn't detected during meson setup.
+ RUN sed -i -E "/#define HAVE_POSIX_SPAWN 1/d" ./_build/config.h
+ RUN sed -i -E "/#define HAVE_PTHREAD_GETNAME_NP 1/d" ./_build/config.h
+-RUN meson install -C _build
++RUN ninja -C _build -j@JOBS@ && meson install -C _build
+ 
+ FROM build-base-common
+ COPY --from=glib-dev /builddeps/ /builddeps/

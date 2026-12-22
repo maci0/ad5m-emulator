@@ -1,0 +1,358 @@
+Subject: system: add the shared memory interface to the hosting page
+
+diff --git a/include/system/wasm-bridge.h b/include/system/wasm-bridge.h
+new file mode 100644
+index 0000000000..972ac80a75
+--- /dev/null
++++ b/include/system/wasm-bridge.h
+@@ -0,0 +1,85 @@
++/*
++ * Shared memory interface between QEMU and the page that hosts it
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef SYSTEM_WASM_BRIDGE_H
++#define SYSTEM_WASM_BRIDGE_H
++
++#define WASM_BRIDGE_MAGIC 0x31524257u /* "WBR1" */
++
++enum {
++    WASM_CTL_NONE,
++    WASM_CTL_PAUSE,
++    WASM_CTL_RESUME,
++    WASM_CTL_QUIT,
++    WASM_CTL_SAVE,      /* pause and write the machine to WASM_STATE_FILE */
++};
++
++/* In the module's file system; resume with -incoming file:WASM_STATE_FILE */
++#define WASM_STATE_FILE "/vmstate"
++
++enum {
++    WASM_SAVE_NONE,
++    WASM_SAVE_RUNNING,
++    WASM_SAVE_DONE,
++    WASM_SAVE_FAILED,
++};
++
++/* Addresses are offsets into the module's memory. */
++struct WasmBridge {
++    uint32_t magic;
++    uint32_t poll_seq;    /* address of the word the main loop sleeps on */
++    uint32_t ctl;         /* page: WASM_CTL_*, reset by QEMU */
++    uint32_t running;     /* QEMU: 1 while the machine runs */
++    uint32_t turbo;       /* page: 1 = idle time takes no real time */
++    uint32_t in_head;     /* page */
++    uint32_t in_tail;     /* QEMU */
++    uint32_t in_addr;
++    uint32_t in_size;
++    uint32_t out_head;    /* QEMU */
++    uint32_t out_addr;
++    uint32_t out_size;
++    uint32_t twin_addr;   /* 0 if the machine has no twin region */
++    uint32_t disk_addr;   /* struct WasmDiskRing, 0 before the disk opens */
++    uint64_t vtime_ns;    /* these three about every 100 ms */
++    uint64_t rtime_ns;
++    uint64_t icount;
++    uint32_t save;        /* QEMU: WASM_SAVE_* */
++    uint32_t usb_addr;    /* like disk_addr, for the disk with slot=usb */
++    uint64_t usb_size;    /* page: size of that disk, read when it opens */
++};
++
++extern struct WasmBridge wasm_bridge_state;
++
++/*
++ * Disk requests, see block/ad5m-chunk.c. The worker waits on doorbell, copies
++ * the data to addr, sets the slot's state and notifies that word.
++ */
++#define WASM_DISK_MAGIC 0x31534457u /* "WDS1" */
++#define WASM_DISK_SLOTS 32
++
++enum {
++    WASM_DISK_FREE,
++    WASM_DISK_REQUESTED,
++    WASM_DISK_DONE,
++    WASM_DISK_ERROR,
++};
++
++struct WasmDiskSlot {
++    uint32_t state;
++    uint32_t addr;
++    uint32_t len;
++    uint32_t pad;
++    uint64_t offset;
++};
++
++struct WasmDiskRing {
++    uint32_t magic;
++    uint32_t n_slots;
++    uint32_t doorbell;    /* incremented per request */
++    uint32_t pad;
++    struct WasmDiskSlot slot[WASM_DISK_SLOTS];
++};
++
++#endif
+diff --git a/migration/file.c b/migration/file.c
+index 8ba1de2006..dd70d966c8 100644
+--- a/migration/file.c
++++ b/migration/file.c
+@@ -138,6 +138,14 @@ static gboolean file_accept_incoming_migration(QIOChannel *ioc,
+     return G_SOURCE_REMOVE;
+ }
+ 
++#ifdef EMSCRIPTEN
++/* qemu_poll_ns() reports only event notifiers; a file is always readable. */
++static gboolean file_accept_incoming_idle(gpointer ioc)
++{
++    return file_accept_incoming_migration(ioc, G_IO_IN, NULL);
++}
++#endif
++
+ static void file_create_incoming_channels(QIOChannel *ioc, char *filename,
+                                           Error **errp)
+ {
+@@ -170,10 +178,14 @@ static void file_create_incoming_channels(QIOChannel *ioc, char *filename,
+ 
+     for (i = 0; i < channels; i++) {
+         qio_channel_set_name(iocs[i], "migration-file-incoming");
++#ifdef EMSCRIPTEN
++        g_idle_add(file_accept_incoming_idle, iocs[i]);
++#else
+         qio_channel_add_watch_full(iocs[i], G_IO_IN,
+                                    file_accept_incoming_migration,
+                                    NULL, NULL,
+                                    g_main_context_get_thread_default());
++#endif
+     }
+ }
+ 
+diff --git a/system/meson.build b/system/meson.build
+index a6ba7a04f7..286bf0ffac 100644
+--- a/system/meson.build
++++ b/system/meson.build
+@@ -46,3 +46,7 @@ stub_ss.add(files('device_tree-stub.c'))
+ if host_os == 'linux'
+   system_ss.add(files('async-teardown.c'))
+ endif
++
++if host_os == 'emscripten'
++  system_ss.add(files('wasm-bridge.c'))
++endif
+diff --git a/system/wasm-bridge.c b/system/wasm-bridge.c
+new file mode 100644
+index 0000000000..100baa882a
+--- /dev/null
++++ b/system/wasm-bridge.c
+@@ -0,0 +1,213 @@
++/*
++ * Shared memory interface between QEMU and the page that hosts it
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * The page reads and writes struct WasmBridge directly in the module's
++ * memory. web/src/vm/bridge.ts has the same layout. After writing a field
++ * QEMU has to look at, the page increments *poll_seq and notifies it.
++ *
++ * Provides "-chardev wasm,id=ID", a console through two rings. Ring heads and
++ * tails are free-running counters.
++ */
++#include "qemu/osdep.h"
++#include "qemu/main-loop.h"
++#include "qemu/event_notifier.h"
++#include "qemu/module.h"
++#include "qemu/notify.h"
++#include "qemu/timer.h"
++#include "chardev/char.h"
++#include "exec/icount.h"
++#include "hw/core/cpu.h"
++#include "migration/misc.h"
++#include "qapi/error.h"
++#include "qapi/qapi-commands-migration.h"
++#include "qemu/error-report.h"
++#include "system/cpu-timers.h"
++#include "system/runstate.h"
++#include "system/system.h"
++#include "system/wasm-bridge.h"
++#include <emscripten.h>
++
++#define IN_SIZE  4096
++#define OUT_SIZE 65536
++
++static uint8_t in_ring[IN_SIZE];
++static uint8_t out_ring[OUT_SIZE];
++
++struct WasmBridge wasm_bridge_state = {
++    .magic = WASM_BRIDGE_MAGIC,
++    .in_size = IN_SIZE,
++    .out_size = OUT_SIZE,
++};
++
++/* Optional: only the ad5m machine has it */
++__attribute__((weak)) void *ad5m_twin_region(void);
++
++EMSCRIPTEN_KEEPALIVE uint32_t wasm_bridge(void)
++{
++    struct WasmBridge *b = &wasm_bridge_state;
++
++    b->poll_seq = (uintptr_t)&qemu_wasm_poll_seq;
++    b->in_addr = (uintptr_t)in_ring;
++    b->out_addr = (uintptr_t)out_ring;
++    b->twin_addr = ad5m_twin_region ? (uintptr_t)ad5m_twin_region() : 0;
++    return (uintptr_t)b;
++}
++
++struct WasmChardev {
++    Chardev parent;
++};
++#define TYPE_CHARDEV_WASM "chardev-wasm"
++static Chardev *console;
++
++static int wasm_chr_write(Chardev *chr, const uint8_t *buf, int len)
++{
++    struct WasmBridge *b = &wasm_bridge_state;
++    uint32_t head = b->out_head;
++
++    /* The page has to keep up; it notices when it was overtaken. */
++    for (int i = 0; i < len; i++) {
++        out_ring[head++ % OUT_SIZE] = buf[i];
++    }
++    qatomic_store_release(&b->out_head, head);
++    return len;
++}
++
++static void wasm_chr_accept_input(Chardev *chr)
++{
++    struct WasmBridge *b = &wasm_bridge_state;
++    uint32_t head = qatomic_load_acquire(&b->in_head);
++
++    while (b->in_tail != head) {
++        uint32_t ofs = b->in_tail % IN_SIZE;
++        int n = MIN(qemu_chr_be_can_write(chr),
++                    MIN(head - b->in_tail, IN_SIZE - ofs));
++
++        if (n <= 0) {
++            return;
++        }
++        qemu_chr_be_write(chr, in_ring + ofs, n);
++        qatomic_store_release(&b->in_tail, b->in_tail + n);
++    }
++}
++
++static void wasm_chr_parse(QemuOpts *opts, ChardevBackend *backend,
++                           Error **errp)
++{
++    ChardevCommon *common;
++
++    backend->type = CHARDEV_BACKEND_KIND_NULL;
++    common = backend->u.null.data = g_new0(ChardevCommon, 1);
++    qemu_chr_parse_common(opts, common);
++}
++
++static bool wasm_chr_open(Chardev *chr, ChardevBackend *backend, Error **errp)
++{
++    console = chr;
++    qemu_chr_be_event(chr, CHR_EVENT_OPENED);
++    return true;
++}
++
++static void wasm_chr_finalize(Object *obj)
++{
++    console = NULL;
++}
++
++static void wasm_chr_class_init(ObjectClass *oc, const void *data)
++{
++    ChardevClass *cc = CHARDEV_CLASS(oc);
++
++    cc->chr_parse = wasm_chr_parse;
++    cc->chr_open = wasm_chr_open;
++    cc->chr_write = wasm_chr_write;
++    cc->chr_accept_input = wasm_chr_accept_input;
++}
++
++static const TypeInfo wasm_chr_info = {
++    .name = TYPE_CHARDEV_WASM,
++    .parent = TYPE_CHARDEV,
++    .instance_size = sizeof(struct WasmChardev),
++    .instance_finalize = wasm_chr_finalize,
++    .class_init = wasm_chr_class_init,
++};
++
++static int wasm_save_event(NotifierWithReturn *n, MigrationEvent *e,
++                           Error **errp)
++{
++    if (e->type == MIG_EVENT_DONE) {
++        qatomic_store_release(&wasm_bridge_state.save, WASM_SAVE_DONE);
++    } else if (e->type == MIG_EVENT_FAILED) {
++        qatomic_store_release(&wasm_bridge_state.save, WASM_SAVE_FAILED);
++    }
++    return 0;
++}
++
++static void wasm_save(void)
++{
++    static NotifierWithReturn notifier;
++    Error *err = NULL;
++
++    if (!notifier.notify) {
++        migration_add_notifier(&notifier, wasm_save_event);
++    }
++    vm_stop(RUN_STATE_PAUSED);
++    wasm_bridge_state.save = WASM_SAVE_RUNNING;
++    qmp_migrate("file:" WASM_STATE_FILE, false, NULL, false, false, &err);
++    if (err) {
++        error_report_err(err);
++        qatomic_store_release(&wasm_bridge_state.save, WASM_SAVE_FAILED);
++    }
++}
++
++/* Runs in the main loop after every wait, which lasts 100 ms at most. */
++static void wasm_bridge_poll(Notifier *n, void *data)
++{
++    CPUState *cpu;
++    struct WasmBridge *b = &wasm_bridge_state;
++    MainLoopPoll *poll = data;
++
++    if (poll->state == MAIN_LOOP_POLL_FILL) {
++        return;
++    }
++    if (console) {
++        wasm_chr_accept_input(console);
++    }
++    switch (qatomic_xchg(&b->ctl, WASM_CTL_NONE)) {
++    case WASM_CTL_PAUSE:
++        vm_stop(RUN_STATE_PAUSED);
++        break;
++    case WASM_CTL_RESUME:
++        if (runstate_check(RUN_STATE_INMIGRATE)) {
++            /* Once loaded, it is paused as it was when saved. */
++            qatomic_cmpxchg(&b->ctl, WASM_CTL_NONE, WASM_CTL_RESUME);
++        } else {
++            vm_start();
++        }
++        break;
++    case WASM_CTL_SAVE:
++        wasm_save();
++        break;
++    case WASM_CTL_QUIT:
++        qemu_system_shutdown_request(SHUTDOWN_CAUSE_HOST_UI);
++        break;
++    }
++    icount_turbo = qatomic_read(&b->turbo);
++    b->vtime_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    b->rtime_ns = cpu_get_clock();
++    b->icount = 0;
++    CPU_FOREACH(cpu) {
++        b->icount += cpu->icount_total;
++    }
++    qatomic_store_release(&b->running, runstate_is_running());
++}
++
++static Notifier wasm_bridge_notifier = { .notify = wasm_bridge_poll };
++
++static void wasm_bridge_register(void)
++{
++    type_register_static(&wasm_chr_info);
++    main_loop_poll_add_notifier(&wasm_bridge_notifier);
++}
++
++type_init(wasm_bridge_register);

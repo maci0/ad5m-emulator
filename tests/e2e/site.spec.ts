@@ -139,6 +139,14 @@ test('a block of the memory map is shown in the printer', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Electronics' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('the console shows the text from before it was opened', async ({ page }) => {
+  await page.goto('./');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.locator('#dock-toggle').click();
+  await page.getByRole('tab', { name: 'Console' }).click();
+  await expect(page.locator('.xterm-rows')).toContainText('synthetic', { ignoreCase: true });
+});
+
 test('a fault set in the instruments is named beside the picture', async ({ page, baseURL }) => {
   test.setTimeout(SCENE_TIMEOUT);
   const problems = watch(page, baseURL!);

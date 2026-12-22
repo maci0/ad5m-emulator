@@ -1,0 +1,153 @@
+// Runs one VM behind WasmBackend in headless Chromium. The page's sources are
+// served as they are, with types stripped per file.
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+
+export interface TestConfig {
+  moduleUrl: string;
+  args: string[];
+  /** Paths in the module's file system. */
+  files: string[];
+  /** Size of the disk image in bytes, 0 for none. */
+  disk: number;
+  turbo: boolean;
+  /** Boot the printer from the disk alone, with these options. `args` are added. */
+  printer: { icount: string } | null;
+}
+export interface Report {
+  t: number;
+  console: string;
+  log: string;
+  phase: string;
+  diskBytes: number;
+  events: { deposition: number; uart: number; mmio: number };
+  clocks: { vtimeS: number; rtimeS: number; instructions: number } | null;
+  snapshot: { stage: number; vtime: number; ratio: number; fbSeq: number; hotend: number; inputs: number } | null;
+  regions: number;
+  /** Compressed size of the state saved by this page, -1 if that failed. */
+  stored: number;
+  resumed: boolean;
+  /** Milliseconds from console input to its echo, one per `ping`. */
+  echoes: number[];
+  /** Longest time between two values of virtual time since the last report, ms. */
+  stillMs: number;
+  stopped: boolean;
+  /** Outcome of the last plug or unplug, empty before it. */
+  usb: string;
+}
+export type Command =
+  | { do: 'pause' } | { do: 'resume' } | { do: 'shot' } | { do: 'save' } | { do: 'reload' }
+  /** Send an empty line and time the answer. */
+  | { do: 'ping' }
+  | { do: 'stop' }
+  /** A USB stick with one file, `name`, of `size` bytes: byte i is i * 31 >> 8. */
+  | { do: 'plug'; name: string; size: number }
+  | { do: 'unplug' }
+  | { do: 'turbo'; on: boolean }
+  | { do: 'type'; text: string } | { do: 'touch'; x: number; y: number; down: boolean };
+
+export interface RunOptions {
+  build: string;
+  args: string[];
+  /** Module path to host path. */
+  files: Record<string, string>;
+  disk?: string;
+  turbo?: boolean;
+  /** See TestConfig. The only file is the eboard bootloader, if any. */
+  printer?: { icount: string };
+  limitMs: number;
+  /** Called for each report. Return 'stop' to end, or a command to send. */
+  onReport: (r: Report) => Command | 'stop' | undefined;
+  onShot?: (rgba: Uint8Array) => void;
+  onDiskRequest?: () => void;
+  /** Process ID of the browser. */
+  onBrowser?: (pid: number) => void;
+}
+
+const root = new URL('../..', import.meta.url).pathname;
+const isolation = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+  'Cache-Control': 'no-store',
+};
+const transpiler = new Bun.Transpiler({ loader: 'ts', target: 'browser' });
+
+async function source(path: string): Promise<Response> {
+  if (path.includes('..')) return new Response('', { status: 400 });
+  for (const p of [path, `${path}.ts`]) {
+    const file = Bun.file(root + p);
+    if (!(await file.exists())) continue;
+    if (!p.endsWith('.ts')) return new Response(file, { headers: isolation });
+    return new Response(transpiler.transformSync(await file.text()),
+      { headers: { ...isolation, 'Content-Type': 'text/javascript' } });
+  }
+  return new Response('', { status: 404 });
+}
+
+/** Resolves to true if onReport stopped the run, false at the time limit. */
+export async function runVm(o: RunOptions): Promise<boolean> {
+  let finish: (ok: boolean) => void = () => {};
+  const finished = new Promise<boolean>((r) => { finish = r; });
+  const disk = o.disk ? Bun.file(o.disk) : null;
+  const config: TestConfig = {
+    moduleUrl: `/${o.build}/qemu-system-arm.js`, args: o.args,
+    files: Object.keys(o.files), disk: disk?.size ?? 0, turbo: o.turbo ?? false,
+    printer: o.printer ?? null,
+  };
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(req) {
+      const { pathname } = new URL(req.url);
+      if (pathname === '/config') return Response.json(config);
+      if (pathname === '/report') {
+        const r = o.onReport(await req.json() as Report);
+        if (r === 'stop') finish(true);
+        return Response.json(r === 'stop' ? {} : r ?? {});
+      }
+      if (pathname === '/shot') {
+        o.onShot?.(new Uint8Array(await req.arrayBuffer()));
+        return new Response('');
+      }
+      if (pathname.startsWith('/file/')) {
+        const host = o.files[pathname.slice(5)];
+        return host ? new Response(Bun.file(host)) : new Response('', { status: 404 });
+      }
+      if (pathname === '/disk' && disk) {
+        o.onDiskRequest?.();
+        const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get('range') ?? '');
+        if (!m) return new Response('', { status: 416 });
+        return new Response(disk.slice(Number(m[1]), Number(m[2]) + 1), { status: 206 });
+      }
+      return source(pathname === '/' ? 'wasm/test/page.html' : pathname.slice(1));
+    },
+  });
+  mkdirSync(`${root}.scratch`, { recursive: true });
+  const profile = mkdtempSync(`${root}.scratch/chrome-`);
+  const chrome = Bun.spawn([
+    process.env.CHROME ?? 'chromium', '--headless=new', '--disable-gpu', '--no-first-run',
+    '--disable-extensions', '--disable-background-networking', `--user-data-dir=${profile}`,
+    ...(process.env.CHROME_ARGS?.split(' ') ?? []),
+    `http://127.0.0.1:${server.port}/`,
+  ], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+  o.onBrowser?.(chrome.pid);
+  const timer = setTimeout(() => finish(false), o.limitMs);
+  try {
+    return await finished;
+  } finally {
+    clearTimeout(timer);
+    chrome.kill();
+    await chrome.exited;
+    rmSync(profile, { recursive: true, force: true });
+    await server.stop(true);
+  }
+}
+
+/** Binary PPM of an 800x480 RGBA picture. */
+export function ppm(rgba: Uint8Array): Uint8Array {
+  const header = new TextEncoder().encode('P6\n800 480\n255\n');
+  const out = new Uint8Array(header.length + 800 * 480 * 3);
+  out.set(header);
+  for (let i = 0; i < 800 * 480; i++) out.set(rgba.subarray(i * 4, i * 4 + 3), header.length + i * 3);
+  return out;
+}

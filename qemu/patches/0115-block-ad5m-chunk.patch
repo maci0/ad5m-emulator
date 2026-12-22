@@ -1,0 +1,649 @@
+Subject: block: add ad5m-chunk, a disk served by a JavaScript worker
+
+bdrv_sync_rw lets the SD card model skip the coroutine layer, which costs two
+thread switches per request in the browser.
+
+diff --git a/block/ad5m-chunk.c b/block/ad5m-chunk.c
+new file mode 100644
+index 0000000000..3a71ceec69
+--- /dev/null
++++ b/block/ad5m-chunk.c
+@@ -0,0 +1,440 @@
++/*
++ * Block driver for a disk whose contents are supplied by a JavaScript worker
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * -drive driver=ad5m-chunk,size=BYTES[,cache-size=BYTES]
++ * json:{"driver":"ad5m-chunk","slot":"usb"}
++ *
++ * The second form takes its size from wasm_bridge_state.usb_size and can be
++ * opened and closed at run time. It must be closed when the machine is saved,
++ * and the page must serve its requests until then.
++ *
++ * The disk is split into 64 KiB chunks. A chunk that is not in memory is
++ * requested through struct WasmDiskRing, on which a dedicated worker waits;
++ * see web/src/vm/disk-worker.ts. A miss also requests the chunks up to the
++ * next multiple of 256 KiB, and sequential reads 768 KiB ahead. Written
++ * chunks stay in memory and are never requested again; others are evicted
++ * once there are more than cache-size.
++ *
++ * Requests are synchronous: the calling thread sleeps until the data is
++ * there. Under -icount the guest does not see that time pass.
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qobject/qdict.h"
++#include "qemu/error-report.h"
++#include "qemu/iov.h"
++#include "qemu/module.h"
++#include "qemu/option.h"
++#include "qemu/units.h"
++#include "block/block_int.h"
++#include "migration/qemu-file-types.h"
++#include "migration/register.h"
++#include "system/wasm-bridge.h"
++
++#define CHUNK_SIZE   (64 * KiB)
++#define CHUNK_GROUP  4
++#define READ_AHEAD   12
++#define DIRTY_LIMIT  (512 * MiB)
++
++enum { CHUNK_ABSENT, CHUNK_PENDING, CHUNK_CLEAN, CHUNK_DIRTY };
++
++typedef struct Chunk {
++    uint8_t *data;
++    uint8_t state;
++    uint8_t slot;        /* while pending */
++    uint8_t used;        /* since the clock hand passed */
++} Chunk;
++
++typedef struct ChunkSlot {
++    struct WasmDiskRing ring;
++    uint32_t *addr;      /* where the page finds the ring while it is open */
++} ChunkSlot;
++
++typedef struct ChunkState {
++    ChunkSlot *slot;
++    QemuMutex lock;
++    uint64_t length;
++    uint32_t n_chunks;
++    Chunk *chunks;
++    uint32_t n_clean, max_clean, n_dirty;
++    uint32_t hand;
++    uint32_t last_miss;
++} ChunkState;
++
++#define RING_INIT { .magic = WASM_DISK_MAGIC, .n_slots = WASM_DISK_SLOTS }
++
++static ChunkSlot emmc_slot = { RING_INIT, &wasm_bridge_state.disk_addr };
++static ChunkSlot usb_slot = { RING_INIT, &wasm_bridge_state.usb_addr };
++
++static uint32_t chunk_len(ChunkState *s, uint32_t i)
++{
++    return MIN(CHUNK_SIZE, s->length - (uint64_t)i * CHUNK_SIZE);
++}
++
++static void evict_one(ChunkState *s)
++{
++    for (;;) {
++        Chunk *c = &s->chunks[s->hand];
++
++        s->hand = (s->hand + 1) % s->n_chunks;
++        if (c->state != CHUNK_CLEAN) {
++            continue;
++        }
++        if (c->used) {
++            c->used = 0;
++            continue;
++        }
++        g_free(c->data);
++        c->data = NULL;
++        c->state = CHUNK_ABSENT;
++        s->n_clean--;
++        return;
++    }
++}
++
++/* Returns false if all slots are in use. */
++static bool request_chunk(ChunkState *s, uint32_t i)
++{
++    Chunk *c = &s->chunks[i];
++
++    for (int n = 0; n < WASM_DISK_SLOTS; n++) {
++        struct WasmDiskRing *ring = &s->slot->ring;
++        struct WasmDiskSlot *slot = &ring->slot[n];
++
++        if (qatomic_read(&slot->state) != WASM_DISK_FREE) {
++            continue;
++        }
++        c->data = g_malloc(CHUNK_SIZE);
++        c->state = CHUNK_PENDING;
++        c->slot = n;
++        slot->addr = (uintptr_t)c->data;
++        slot->len = chunk_len(s, i);
++        slot->offset = (uint64_t)i * CHUNK_SIZE;
++        qatomic_store_release(&slot->state, WASM_DISK_REQUESTED);
++        qatomic_inc(&ring->doorbell);
++        __builtin_wasm_memory_atomic_notify((int *)&ring->doorbell, 1);
++        return true;
++    }
++    return false;
++}
++
++/* Wait for a pending chunk. Returns 0 or -EIO. */
++static int finish_chunk(ChunkState *s, uint32_t i)
++{
++    Chunk *c = &s->chunks[i];
++    struct WasmDiskSlot *slot = &s->slot->ring.slot[c->slot];
++    uint32_t state;
++
++    while ((state = qatomic_load_acquire(&slot->state))
++           == WASM_DISK_REQUESTED) {
++        __builtin_wasm_memory_atomic_wait32((int *)&slot->state, state, -1);
++    }
++    qatomic_set(&slot->state, WASM_DISK_FREE);
++    if (state == WASM_DISK_ERROR) {
++        g_free(c->data);
++        c->data = NULL;
++        c->state = CHUNK_ABSENT;
++        error_report("ad5m-chunk: no data for offset 0x%" PRIx64,
++                     (uint64_t)i * CHUNK_SIZE);
++        return -EIO;
++    }
++    c->state = CHUNK_CLEAN;
++    c->used = 1;
++    s->n_clean++;
++    return 0;
++}
++
++/* Collect finished read-ahead, so that its slots can be used again. */
++static void reap(ChunkState *s, uint32_t i)
++{
++    for (uint32_t n = i > 2 * READ_AHEAD ? i - 2 * READ_AHEAD : 0;
++         n < MIN(s->n_chunks, i + 2 * READ_AHEAD); n++) {
++        Chunk *c = &s->chunks[n];
++
++        if (c->state == CHUNK_PENDING &&
++            qatomic_read(&s->slot->ring.slot[c->slot].state)
++            != WASM_DISK_REQUESTED) {
++            finish_chunk(s, n);
++        }
++    }
++}
++
++static int load_chunk(ChunkState *s, uint32_t i)
++{
++    Chunk *c = &s->chunks[i];
++    int ret = 0;
++
++    if (c->state == CHUNK_ABSENT) {
++        while (!request_chunk(s, i)) {
++            /* All slots hold read-ahead from elsewhere on the disk. */
++            for (uint32_t n = 0; n < s->n_chunks; n++) {
++                if (s->chunks[n].state == CHUNK_PENDING) {
++                    finish_chunk(s, n);
++                }
++            }
++        }
++    }
++    if (c->state == CHUNK_PENDING || i == s->last_miss + 1) {
++        /* The rest of a group, or more once the reads are sequential */
++        uint32_t last = i == s->last_miss + 1 ? i + READ_AHEAD
++                                              : i | (CHUNK_GROUP - 1);
++
++        for (uint32_t n = i + 1; n <= last && n < s->n_chunks; n++) {
++            if (s->chunks[n].state == CHUNK_ABSENT && !request_chunk(s, n)) {
++                break;
++            }
++        }
++    }
++    s->last_miss = i;
++    if (c->state == CHUNK_PENDING) {
++        ret = finish_chunk(s, i);
++    }
++    reap(s, i);
++    while (s->n_clean > s->max_clean) {
++        evict_one(s);
++    }
++    return ret;
++}
++
++static int chunk_rw(BlockDriverState *bs, uint64_t offset, uint32_t bytes,
++                    void *buf, bool is_write)
++{
++    ChunkState *s = bs->opaque;
++
++    if (offset + bytes > s->length) {
++        return -EIO;
++    }
++    QEMU_LOCK_GUARD(&s->lock);
++    while (bytes) {
++        uint32_t i = offset / CHUNK_SIZE;
++        uint32_t ofs = offset % CHUNK_SIZE;
++        uint32_t n = MIN(bytes, CHUNK_SIZE - ofs);
++        Chunk *c = &s->chunks[i];
++
++        if (c->state == CHUNK_ABSENT || c->state == CHUNK_PENDING) {
++            if (is_write && c->state == CHUNK_ABSENT &&
++                n == chunk_len(s, i)) {
++                c->data = g_malloc(CHUNK_SIZE);
++                c->state = CHUNK_CLEAN;
++                s->n_clean++;
++            } else {
++                int ret = load_chunk(s, i);
++
++                if (ret < 0) {
++                    return ret;
++                }
++            }
++        }
++        c->used = 1;
++        if (is_write) {
++            if (c->state == CHUNK_CLEAN) {
++                if (s->n_dirty >= DIRTY_LIMIT / CHUNK_SIZE) {
++                    return -ENOSPC;
++                }
++                c->state = CHUNK_DIRTY;
++                s->n_clean--;
++                s->n_dirty++;
++            }
++            memcpy(c->data + ofs, buf, n);
++        } else {
++            memcpy(buf, c->data + ofs, n);
++        }
++        offset += n;
++        buf += n;
++        bytes -= n;
++    }
++    return 0;
++}
++
++static int coroutine_fn chunk_co_rw(BlockDriverState *bs, int64_t offset,
++                                    QEMUIOVector *qiov, bool is_write)
++{
++    for (int i = 0; i < qiov->niov; i++) {
++        int ret = chunk_rw(bs, offset, qiov->iov[i].iov_len,
++                           qiov->iov[i].iov_base, is_write);
++
++        if (ret < 0) {
++            return ret;
++        }
++        offset += qiov->iov[i].iov_len;
++    }
++    return 0;
++}
++
++static int coroutine_fn chunk_co_preadv(BlockDriverState *bs, int64_t offset,
++                                        int64_t bytes, QEMUIOVector *qiov,
++                                        BdrvRequestFlags flags)
++{
++    return chunk_co_rw(bs, offset, qiov, false);
++}
++
++static int coroutine_fn chunk_co_pwritev(BlockDriverState *bs, int64_t offset,
++                                         int64_t bytes, QEMUIOVector *qiov,
++                                         BdrvRequestFlags flags)
++{
++    return chunk_co_rw(bs, offset, qiov, true);
++}
++
++static int64_t coroutine_fn chunk_co_getlength(BlockDriverState *bs)
++{
++    ChunkState *s = bs->opaque;
++
++    return s->length;
++}
++
++/*
++ * Written chunks are part of a saved machine: a list of (index, data), ended
++ * by UINT32_MAX.
++ */
++static void chunk_save(QEMUFile *f, void *opaque)
++{
++    ChunkState *s = opaque;
++
++    QEMU_LOCK_GUARD(&s->lock);
++    for (uint32_t i = 0; i < s->n_chunks; i++) {
++        if (s->chunks[i].state == CHUNK_DIRTY) {
++            qemu_put_be32(f, i);
++            qemu_put_buffer(f, s->chunks[i].data, CHUNK_SIZE);
++        }
++    }
++    qemu_put_be32(f, UINT32_MAX);
++}
++
++static int chunk_load(QEMUFile *f, void *opaque, int version_id)
++{
++    ChunkState *s = opaque;
++    uint32_t i;
++
++    QEMU_LOCK_GUARD(&s->lock);
++    while ((i = qemu_get_be32(f)) != UINT32_MAX) {
++        Chunk *c;
++
++        if (i >= s->n_chunks) {
++            return -EINVAL;
++        }
++        c = &s->chunks[i];
++        if (c->state == CHUNK_PENDING) {
++            finish_chunk(s, i);
++        }
++        if (!c->data) {
++            c->data = g_malloc(CHUNK_SIZE);
++        }
++        s->n_clean -= c->state == CHUNK_CLEAN;
++        s->n_dirty += c->state != CHUNK_DIRTY;
++        c->state = CHUNK_DIRTY;
++        qemu_get_buffer(f, c->data, CHUNK_SIZE);
++    }
++    return qemu_file_get_error(f);
++}
++
++static const SaveVMHandlers chunk_savevm = {
++    .save_state = chunk_save,
++    .load_state = chunk_load,
++};
++
++static QemuOptsList chunk_opts = {
++    .name = "ad5m-chunk",
++    .head = QTAILQ_HEAD_INITIALIZER(chunk_opts.head),
++    .desc = {
++        {
++            .name = BLOCK_OPT_SIZE,
++            .type = QEMU_OPT_SIZE,
++            .help = "size of the disk",
++        }, {
++            .name = "cache-size",
++            .type = QEMU_OPT_SIZE,
++            .help = "memory for unmodified chunks",
++        }, {
++            .name = "slot",
++            .type = QEMU_OPT_STRING,
++            .help = "emmc (default) or usb",
++        },
++        { /* end of list */ }
++    },
++};
++
++static int chunk_open(BlockDriverState *bs, QDict *options, int flags,
++                      Error **errp)
++{
++    ChunkState *s = bs->opaque;
++    QemuOpts *opts = qemu_opts_create(&chunk_opts, NULL, 0, &error_abort);
++
++    const char *slot;
++
++    qemu_opts_absorb_qdict(opts, options, &error_abort);
++    slot = qemu_opt_get(opts, "slot");
++    s->slot = !g_strcmp0(slot, "usb") ? &usb_slot : &emmc_slot;
++    if (slot && s->slot == &emmc_slot && strcmp(slot, "emmc")) {
++        error_setg(errp, "slot must be emmc or usb");
++        qemu_opts_del(opts);
++        return -EINVAL;
++    }
++    if (*s->slot->addr) {
++        error_setg(errp, "this ad5m-chunk slot is in use");
++        qemu_opts_del(opts);
++        return -EBUSY;
++    }
++    s->length = s->slot == &usb_slot
++        ? qatomic_read(&wasm_bridge_state.usb_size)
++        : qemu_opt_get_size(opts, BLOCK_OPT_SIZE, 7818182656ULL);
++    s->max_clean = qemu_opt_get_size(opts, "cache-size", 64 * MiB)
++                   / CHUNK_SIZE;
++    qemu_opts_del(opts);
++    if (!s->length || s->length % BDRV_SECTOR_SIZE) {
++        error_setg(errp, "size must be a multiple of 512");
++        return -EINVAL;
++    }
++    s->max_clean = MAX(s->max_clean, 4 * READ_AHEAD);
++    s->n_chunks = DIV_ROUND_UP(s->length, CHUNK_SIZE);
++    s->chunks = g_new0(Chunk, s->n_chunks);
++    s->last_miss = UINT32_MAX - 1;
++    qemu_mutex_init(&s->lock);
++    if (s->slot == &emmc_slot) {
++        register_savevm_live("ad5m-chunk", 0, 1, &chunk_savevm, s);
++    }
++    qatomic_store_release(s->slot->addr, (uintptr_t)&s->slot->ring);
++    return 0;
++}
++
++static void chunk_close(BlockDriverState *bs)
++{
++    ChunkState *s = bs->opaque;
++
++    if (s->slot == &emmc_slot) {
++        unregister_savevm(NULL, "ad5m-chunk", s);
++    }
++    for (uint32_t i = 0; i < s->n_chunks; i++) {
++        if (s->chunks[i].state == CHUNK_PENDING) {
++            finish_chunk(s, i);
++        }
++        g_free(s->chunks[i].data);
++    }
++    g_free(s->chunks);
++    qemu_mutex_destroy(&s->lock);
++    qatomic_set(s->slot->addr, 0);
++}
++
++static const char *const chunk_strong_opts[] = {
++    BLOCK_OPT_SIZE, "slot", NULL
++};
++
++static BlockDriver bdrv_ad5m_chunk = {
++    .format_name         = "ad5m-chunk",
++    .instance_size       = sizeof(ChunkState),
++    .bdrv_open           = chunk_open,
++    .bdrv_close          = chunk_close,
++    .bdrv_co_getlength   = chunk_co_getlength,
++    .bdrv_co_preadv      = chunk_co_preadv,
++    .bdrv_co_pwritev     = chunk_co_pwritev,
++    .bdrv_sync_rw        = chunk_rw,
++    .strong_runtime_opts = chunk_strong_opts,
++};
++
++static void bdrv_ad5m_chunk_init(void)
++{
++    bdrv_register(&bdrv_ad5m_chunk);
++}
++
++block_init(bdrv_ad5m_chunk_init);
+diff --git a/block/block-backend.c b/block/block-backend.c
+index 656c0aed67..f7281aaef7 100644
+--- a/block/block-backend.c
++++ b/block/block-backend.c
+@@ -2885,3 +2885,30 @@ int blk_make_empty(BlockBackend *blk, Error **errp)
+ 
+     return bdrv_make_empty(blk->root, errp);
+ }
++
++/* True if blk_sync_rw() works. Such a driver always has its medium. */
++bool blk_has_sync_rw(BlockBackend *blk)
++{
++    BlockDriverState *bs = blk_bs(blk);
++
++    return bs && bs->drv && bs->drv->bdrv_sync_rw;
++}
++
++/*
++ * Do a request without a coroutine if the driver at the root supports that.
++ * Returns -ENOTSUP if it does not.
++ */
++int blk_sync_rw(BlockBackend *blk, int64_t offset, int64_t bytes, void *buf,
++                bool is_write)
++{
++    BlockDriverState *bs = blk_bs(blk);
++
++    GLOBAL_STATE_CODE();
++    if (!blk_has_sync_rw(blk)) {
++        return -ENOTSUP;
++    }
++    if (is_write && !blk_is_writable(blk)) {
++        return -EPERM;
++    }
++    return bs->drv->bdrv_sync_rw(bs, offset, bytes, buf, is_write);
++}
+diff --git a/block/meson.build b/block/meson.build
+index bc419aebf0..f39d9b32b0 100644
+--- a/block/meson.build
++++ b/block/meson.build
+@@ -168,3 +168,7 @@ subdir('export')
+ subdir('monitor')
+ 
+ modules += {'block': block_modules}
++
++if host_os == 'emscripten'
++  block_ss.add(files('ad5m-chunk.c'))
++endif
+diff --git a/hw/sd/sd.c b/hw/sd/sd.c
+index 442a749109..8c545f12e0 100644
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -958,9 +958,15 @@ static void sd_reset(DeviceState *dev)
+     sd->multi_blk_cnt = 0;
+ }
+ 
++/* Asked for every piece of data, and blk_is_inserted() starts a coroutine */
++static bool sd_has_medium(SDState *sd)
++{
++    return sd->blk && (blk_has_sync_rw(sd->blk) || blk_is_inserted(sd->blk));
++}
++
+ static bool sd_get_inserted(SDState *sd)
+ {
+-    return sd->blk && blk_is_inserted(sd->blk);
++    return sd_has_medium(sd);
+ }
+ 
+ static bool sd_get_readonly(SDState *sd)
+@@ -1133,6 +1139,9 @@ static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)
+ {
+     trace_sdcard_read_block(addr, len);
+     addr += sd_part_offset(sd);
++    if (sd->blk && blk_sync_rw(sd->blk, addr, len, sd->data, false) == 0) {
++        return;
++    }
+     if (!sd->blk || blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {
+         fprintf(stderr, "sd_blk_read: read error on host side\n");
+     }
+@@ -1142,6 +1151,9 @@ static void sd_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+ {
+     trace_sdcard_write_block(addr, len);
+     addr += sd_part_offset(sd);
++    if (sd->blk && blk_sync_rw(sd->blk, addr, len, sd->data, true) == 0) {
++        return;
++    }
+     if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {
+         fprintf(stderr, "sd_blk_write: write error on host side\n");
+     }
+@@ -2514,7 +2526,7 @@ static size_t sd_do_command(SDState *sd, SDRequest *req,
+     sd_rsp_type_t rtype;
+     int rsplen;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    if (!sd_has_medium(sd)) {
+         return 0;
+     }
+ 
+@@ -2691,7 +2703,7 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+     int i;
+     const uint8_t *value = buf;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    if (!sd_has_medium(sd)) {
+         return length;
+     }
+ 
+@@ -2723,10 +2735,10 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+ 
+     case 25:  /* CMD25:  WRITE_MULTIPLE_BLOCK */
+         /*
+-         * Only read one byte at a time. We will be called again with the
++         * Only take the rest of the block. We will be called again with the
+          * remaining.
+          */
+-        length = 1;
++        length = MIN(length, blk_len - sd->data_offset);
+ 
+         if (sd->data_offset == 0) {
+             /* Start of the block - let's check the address is valid */
+@@ -2741,7 +2753,8 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+                 }
+             }
+         }
+-        sd->data[sd->data_offset++] = value[0];
++        memcpy(sd->data + sd->data_offset, value, length);
++        sd->data_offset += length;
+         if (sd->data_offset >= blk_len) {
+             /* TODO: Check CRC before committing */
+             sd->state = sd_programming_state;
+@@ -2842,7 +2855,7 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+     uint32_t blk_len;
+     uint8_t *value = buf;
+ 
+-    if (!sd->blk || !blk_is_inserted(sd->blk)) {
++    if (!sd_has_medium(sd)) {
+         memset(buf, dummy_byte, length);
+         return length;
+     }
+@@ -2881,15 +2894,15 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+ 
+     case 18:  /* CMD18:  READ_MULTIPLE_BLOCK */
+         /*
+-         * We will only read one byte at a time. We will be called again with
++         * We only read to the end of the block. We will be called again with
+          * the remaining buffer.
+          */
+-        length = 1;
++        length = MIN(length, blk_len - sd->data_offset);
+ 
+         if (sd->data_offset == 0) {
+             if (!address_in_range(sd, "READ_MULTIPLE_BLOCK",
+                                   sd->data_start, blk_len)) {
+-                *value = dummy_byte;
++                memset(value, dummy_byte, length);
+                 return length;
+             }
+             partition_access = sd->ext_csd[EXT_CSD_PART_CONFIG]
+@@ -2900,7 +2913,8 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+                 sd_blk_read(sd, sd->data_start, blk_len);
+             }
+         }
+-        *value = sd->data[sd->data_offset++];
++        memcpy(value, sd->data + sd->data_offset, length);
++        sd->data_offset += length;
+ 
+         if (sd->data_offset >= blk_len) {
+             sd->data_start += blk_len;
+diff --git a/include/block/block_int-common.h b/include/block/block_int-common.h
+index 0c7746a544..92becb4706 100644
+--- a/include/block/block_int-common.h
++++ b/include/block/block_int-common.h
+@@ -725,6 +725,13 @@ struct BlockDriver {
+         BlockDriverState *bs, int64_t offset, bool exact,
+         PreallocMode prealloc, BdrvRequestFlags flags, Error **errp);
+ 
++    /*
++     * Optional: read or write without a coroutine. The caller holds the BQL
++     * and blocks until the request is done.
++     */
++    int (*bdrv_sync_rw)(BlockDriverState *bs, uint64_t offset, uint32_t bytes,
++                        void *buf, bool is_write);
++
+     int64_t coroutine_fn GRAPH_RDLOCK_PTR (*bdrv_co_getlength)(
+         BlockDriverState *bs);
+ 
+diff --git a/include/system/block-backend-global-state.h b/include/system/block-backend-global-state.h
+index c3849640df..89e59d32f0 100644
+--- a/include/system/block-backend-global-state.h
++++ b/include/system/block-backend-global-state.h
+@@ -121,4 +121,8 @@ const BdrvChild *blk_root(BlockBackend *blk);
+ 
+ int blk_make_empty(BlockBackend *blk, Error **errp);
+ 
++bool blk_has_sync_rw(BlockBackend *blk);
++int blk_sync_rw(BlockBackend *blk, int64_t offset, int64_t bytes, void *buf,
++                bool is_write);
++
+ #endif /* BLOCK_BACKEND_GLOBAL_STATE_H */

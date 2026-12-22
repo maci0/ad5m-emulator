@@ -113,15 +113,44 @@ function mix(a: TwinSnapshot, b: TwinSnapshot, k: number): TwinSnapshot {
 /** Listeners that outlive the source they listen to. */
 class Relay<T> {
   private readonly fns = new Set<(v: T) => void>();
-  readonly add = (fn: (v: T) => void) => {
+  protected listen(fn: (v: T) => void): () => void {
     this.fns.add(fn);
     return () => {
       this.fns.delete(fn);
     };
-  };
-  readonly emit = (v: T) => {
+  }
+  protected send(v: T): void {
     for (const fn of this.fns) fn(v);
+  }
+  readonly add = (fn: (v: T) => void) => this.listen(fn);
+  readonly emit = (v: T) => this.send(v);
+}
+
+/** Of the console text that is kept, as in tools/bridge/bridge.ts. */
+const CONSOLE_BYTES = 1 << 20;
+/** ESC c, which clears a terminal: a new source starts its own text. */
+const CLEAR = new Uint8Array([0x1b, 0x63]);
+
+/** Gives a listener that comes late the text so far. */
+class ConsoleRelay extends Relay<Uint8Array> {
+  private parts: Uint8Array[] = [];
+  private bytes = 0;
+  override readonly add = (fn: (b: Uint8Array) => void) => {
+    for (const b of this.parts) fn(b);
+    return this.listen(fn);
   };
+  override readonly emit = (b: Uint8Array) => {
+    this.parts.push(b.slice());
+    this.bytes += b.length;
+    while (this.bytes > CONSOLE_BYTES && this.parts.length > 1) this.bytes -= this.parts.shift()!.length;
+    this.send(b);
+  };
+  clear(): void {
+    if (this.bytes === 0) return;
+    this.parts = [];
+    this.bytes = 0;
+    this.send(CLEAR);
+  }
 }
 
 export class OpeningView implements TwinBackend {
@@ -148,7 +177,7 @@ export class OpeningView implements TwinBackend {
   private readonly deposition = new Relay<DepositionBatch>();
   private readonly uart = new Relay<readonly UartEvent[]>();
   private readonly mmio = new Relay<readonly MmioEvent[]>();
-  private readonly console = new Relay<Uint8Array>();
+  private readonly console = new ConsoleRelay();
   private readonly statuses = new Relay<BackendStatus>();
   private readonly states = new Relay<OpeningState>();
   private readonly resets = new Relay<void>();
@@ -266,6 +295,7 @@ export class OpeningView implements TwinBackend {
     this.source = src;
     this.name = name;
     if (old !== src) {
+      this.console.clear();
       this.connect(src);
       old.dispose();
     }

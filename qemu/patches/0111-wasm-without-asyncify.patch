@@ -1,0 +1,473 @@
+Subject: wasm: run without Asyncify
+
+Coroutines are threads that hand over control, longjmp uses Wasm exceptions,
+event notifiers and timed polls sleep on a futex, and relaxed atomic stores
+are plain stores.
+
+diff --git a/configs/meson/emscripten.txt b/configs/meson/emscripten.txt
+index 56c39763bb..db6c07b86c 100644
+--- a/configs/meson/emscripten.txt
++++ b/configs/meson/emscripten.txt
+@@ -1,11 +1,11 @@
+ [built-in options]
+-c_args = ['-pthread']
+-cpp_args = ['-pthread']
+-objc_args = ['-pthread']
++c_args = ['-pthread','-sSUPPORT_LONGJMP=wasm']
++cpp_args = ['-pthread','-sSUPPORT_LONGJMP=wasm']
++objc_args = ['-pthread','-sSUPPORT_LONGJMP=wasm']
+ # -sPROXY_TO_PTHREAD link time flag always requires -pthread even during
+ # configuration so explicitly add the flag here.
+-c_link_args = ['-pthread','-sASYNCIFY=1','-sPROXY_TO_PTHREAD=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=2GB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sASYNCIFY_IMPORTS=ffi_call_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS']
+-cpp_link_args = ['-pthread','-sASYNCIFY=1','-sPROXY_TO_PTHREAD=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=2GB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sASYNCIFY_IMPORTS=ffi_call_js','-sEXPORTED_RUNTIME_METHODS=addFunction,removeFunction,TTY,FS']
++c_link_args = ['-pthread','-sSUPPORT_LONGJMP=wasm','-sSTACK_SIZE=1MB','-sDEFAULT_PTHREAD_STACK_SIZE=1MB','-sPTHREAD_POOL_SIZE=8','-sPROXY_TO_PTHREAD=1','-sEXIT_RUNTIME=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=2GB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sEXPORTED_RUNTIME_METHODS=TTY,FS,HEAPU8,wasmMemory']
++cpp_link_args = ['-pthread','-sSUPPORT_LONGJMP=wasm','-sSTACK_SIZE=1MB','-sDEFAULT_PTHREAD_STACK_SIZE=1MB','-sPTHREAD_POOL_SIZE=8','-sPROXY_TO_PTHREAD=1','-sEXIT_RUNTIME=1','-sFORCE_FILESYSTEM','-sALLOW_TABLE_GROWTH','-sTOTAL_MEMORY=2GB','-sWASM_BIGINT','-sEXPORT_ES6=1','-sEXPORTED_RUNTIME_METHODS=TTY,FS,HEAPU8,wasmMemory']
+ 
+ [project options]
+ # Workaround for failure to find glib-2.0 when building idef parser,
+diff --git a/include/qemu/atomic.h b/include/qemu/atomic.h
+index e4dd948863..7622c9fd1b 100644
+--- a/include/qemu/atomic.h
++++ b/include/qemu/atomic.h
+@@ -83,8 +83,17 @@
+     qatomic_read__nocheck(ptr);                        \
+     })
+ 
++#ifdef EMSCRIPTEN
++/*
++ * Wasm has only sequentially consistent atomics, for which engines emit a
++ * locked exchange. Aligned plain stores do not tear.
++ */
++#define qatomic_set__nocheck(ptr, i) \
++    ((void)(*(volatile __typeof__(*(ptr)) *)(ptr) = (i)))
++#else
+ #define qatomic_set__nocheck(ptr, i) \
+     __atomic_store_n(ptr, i, __ATOMIC_RELAXED)
++#endif
+ 
+ #define qatomic_set(ptr, i)  do {                      \
+     qemu_build_assert(sizeof(*ptr) <= ATOMIC_REG_SIZE); \
+diff --git a/include/qemu/coroutine-tls.h b/include/qemu/coroutine-tls.h
+index 1558a826aa..274986ef93 100644
+--- a/include/qemu/coroutine-tls.h
++++ b/include/qemu/coroutine-tls.h
+@@ -61,6 +61,19 @@
+  * we use this approach to prevent issues.
+  */
+ 
++#ifdef EMSCRIPTEN
++/*
++ * Coroutines are threads here. A thread that runs a coroutine uses the
++ * variables of the thread that entered it: all TLS blocks have the same
++ * layout, so they are a constant distance away.
++ */
++extern __thread intptr_t qemu_co_tls_delta;
++#define QEMU_CO_TLS_PTR(var) \
++    ((typeof(var) *)((uintptr_t)&(var) + qemu_co_tls_delta))
++#else
++#define QEMU_CO_TLS_PTR(var) (&(var))
++#endif
++
+ /**
+  * QEMU_DECLARE_CO_TLS:
+  * @type: the variable's C type
+@@ -117,10 +130,11 @@
+  */
+ #define QEMU_DEFINE_CO_TLS(type, var)                                        \
+     static __thread type co_tls_##var;                                       \
+-    type get_##var(void) { asm volatile(""); return co_tls_##var; }          \
+-    void set_##var(type v) { asm volatile(""); co_tls_##var = v; }           \
++    type get_##var(void) { asm volatile(""); return *QEMU_CO_TLS_PTR(co_tls_##var); } \
++    void set_##var(type v) { asm volatile(""); *QEMU_CO_TLS_PTR(co_tls_##var) = v; } \
+     type *get_ptr_##var(void)                                                \
+-    { type *ptr = &co_tls_##var; asm volatile("" : "+rm" (ptr)); return ptr; }
++    { type *ptr = QEMU_CO_TLS_PTR(co_tls_##var);                             \
++      asm volatile("" : "+rm" (ptr)); return ptr; }
+ 
+ /**
+  * QEMU_DEFINE_STATIC_CO_TLS:
+@@ -154,12 +168,13 @@
+     static __thread type co_tls_##var;                                       \
+     static __attribute__((noinline, unused))                                 \
+     type get_##var(void)                                                     \
+-    { asm volatile(""); return co_tls_##var; }                               \
++    { asm volatile(""); return *QEMU_CO_TLS_PTR(co_tls_##var); }             \
+     static __attribute__((noinline, unused))                                 \
+     void set_##var(type v)                                                   \
+-    { asm volatile(""); co_tls_##var = v; }                                  \
++    { asm volatile(""); *QEMU_CO_TLS_PTR(co_tls_##var) = v; }                \
+     static __attribute__((noinline, unused))                                 \
+     type *get_ptr_##var(void)                                                \
+-    { type *ptr = &co_tls_##var; asm volatile("" : "+rm" (ptr)); return ptr; }
++    { type *ptr = QEMU_CO_TLS_PTR(co_tls_##var);                             \
++      asm volatile("" : "+rm" (ptr)); return ptr; }
+ 
+ #endif /* QEMU_COROUTINE_TLS_H */
+diff --git a/include/qemu/event_notifier.h b/include/qemu/event_notifier.h
+index 820efe7722..5ddca5b12e 100644
+--- a/include/qemu/event_notifier.h
++++ b/include/qemu/event_notifier.h
+@@ -44,4 +44,15 @@ bool event_notifier_initialized(const EventNotifier *e);
+ HANDLE event_notifier_get_handle(EventNotifier *);
+ #endif
+ 
++#ifdef EMSCRIPTEN
++#define WASM_NOTIFIER_FD_BASE 0x40000000
++/*
++ * qemu_poll_ns() sleeps on this word. Whoever changes state that the main
++ * loop has to look at increments it and notifies one waiter.
++ */
++extern uint32_t qemu_wasm_poll_seq;
++void qemu_wasm_poll_wake(void);
++bool qemu_wasm_notifier_is_set(int fd);
++#endif
++
+ #endif
+diff --git a/util/coroutine-wasm.c b/util/coroutine-wasm.c
+index cb1ec92509..b01b67e926 100644
+--- a/util/coroutine-wasm.c
++++ b/util/coroutine-wasm.c
+@@ -1,96 +1,109 @@
+ /*
+- * emscripten fiber coroutine initialization code
+- * based on coroutine-ucontext.c
++ * Coroutines for Emscripten, one host thread each
+  *
+  * Copyright (C) 2006  Anthony Liguori <anthony@codemonkey.ws>
+- * Copyright (C) 2011  Kevin Wolf <kwolf@redhat.com>
++ * Copyright (C) 2011  Stefan Hajnoczi <stefanha@linux.vnet.ibm.com>
+  *
+- * This library is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU Lesser General Public
+- * License as published by the Free Software Foundation; either
+- * version 2.0 of the License, or (at your option) any later version.
++ * SPDX-License-Identifier: LGPL-2.1-or-later
+  *
+- * This library is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+- * Lesser General Public License for more details.
++ * WebAssembly cannot switch stacks. Asyncify emulates it, but instruments
++ * every function that may be on the stack, which slows down all of QEMU and
++ * rules out native exception handling. Here a coroutine is a thread, and a
++ * switch wakes one thread and puts the other to sleep, so at any time one of
++ * them runs. Switches are slow; the block layer is the only frequent user.
+  *
+- * You should have received a copy of the GNU Lesser General Public
+- * License along with this library; if not, see <http://www.gnu.org/licenses/>.
++ * Coroutine-safe thread-local variables are resolved in the thread that
++ * entered the coroutine, see coroutine-tls.h.
+  */
+ 
+ #include "qemu/osdep.h"
+ #include "qemu/coroutine_int.h"
+ #include "qemu/coroutine-tls.h"
+-
+-#include <emscripten/fiber.h>
++#include "qemu/error-report.h"
++#include <pthread.h>
+ 
+ typedef struct {
+     Coroutine base;
+-    void *stack;
+-    size_t stack_size;
+-
+-    void *asyncify_stack;
+-    size_t asyncify_stack_size;
+-
+     CoroutineAction action;
++    /* TLS block to use for coroutine-safe variables */
++    uintptr_t tls_base;
++    /* 1 while the coroutine is to run */
++    int32_t running;
++} CoroutineWasm;
+ 
+-    emscripten_fiber_t fiber;
+-} CoroutineEmscripten;
++__thread intptr_t qemu_co_tls_delta;
+ 
+-/**
+- * Per-thread coroutine bookkeeping
+- */
+ QEMU_DEFINE_STATIC_CO_TLS(Coroutine *, current);
+-QEMU_DEFINE_STATIC_CO_TLS(CoroutineEmscripten *, leader);
+-size_t leader_asyncify_stack_size = COROUTINE_STACK_SIZE;
++QEMU_DEFINE_STATIC_CO_TLS(CoroutineWasm, leader);
+ 
+-static void coroutine_trampoline(void *co_)
++static void co_wake(CoroutineWasm *co)
+ {
+-    Coroutine *co = co_;
++    __atomic_store_n(&co->running, 1, __ATOMIC_SEQ_CST);
++    __builtin_wasm_memory_atomic_notify(&co->running, 1);
++}
++
++static void co_sleep(CoroutineWasm *co)
++{
++    while (!__atomic_load_n(&co->running, __ATOMIC_SEQ_CST)) {
++        __builtin_wasm_memory_atomic_wait32(&co->running, 0, -1);
++    }
++    __atomic_store_n(&co->running, 0, __ATOMIC_SEQ_CST);
++    qemu_co_tls_delta = co->tls_base - (uintptr_t)__builtin_wasm_tls_base();
++}
+ 
+-    while (true) {
++static void *coroutine_thread(void *opaque)
++{
++    CoroutineWasm *self = opaque;
++    Coroutine *co = &self->base;
++
++    co_sleep(self);
++    while (co->entry) {
+         co->entry(co->entry_arg);
+         qemu_coroutine_switch(co, co->caller, COROUTINE_TERMINATE);
+     }
++    g_free(self);
++    return NULL;
+ }
+ 
+ Coroutine *qemu_coroutine_new(void)
+ {
+-    CoroutineEmscripten *co;
+-
+-    co = g_malloc0(sizeof(*co));
+-
+-    co->stack_size = COROUTINE_STACK_SIZE;
+-    co->stack = qemu_alloc_stack(&co->stack_size);
+-
+-    co->asyncify_stack_size = COROUTINE_STACK_SIZE;
+-    co->asyncify_stack = g_malloc0(co->asyncify_stack_size);
+-    emscripten_fiber_init(&co->fiber, coroutine_trampoline, &co->base,
+-                          co->stack, co->stack_size, co->asyncify_stack,
+-                          co->asyncify_stack_size);
+-
++    CoroutineWasm *co = g_new0(CoroutineWasm, 1);
++    pthread_attr_t attr;
++    pthread_t thread;
++    int ret;
++
++    pthread_attr_init(&attr);
++    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++    pthread_attr_setstacksize(&attr, COROUTINE_STACK_SIZE);
++    ret = pthread_create(&thread, &attr, coroutine_thread, co);
++    if (ret) {
++        error_report("coroutine thread: %s", strerror(ret));
++        abort();
++    }
++    pthread_attr_destroy(&attr);
+     return &co->base;
+ }
+ 
+ void qemu_coroutine_delete(Coroutine *co_)
+ {
+-    CoroutineEmscripten *co = DO_UPCAST(CoroutineEmscripten, base, co_);
++    CoroutineWasm *co = DO_UPCAST(CoroutineWasm, base, co_);
+ 
+-    qemu_free_stack(co->stack, co->stack_size);
+-    g_free(co->asyncify_stack);
+-    g_free(co);
++    /* The thread frees the coroutine and exits. */
++    co_->entry = NULL;
++    co_wake(co);
+ }
+ 
+ CoroutineAction qemu_coroutine_switch(Coroutine *from_, Coroutine *to_,
+-                      CoroutineAction action)
++                                      CoroutineAction action)
+ {
+-    CoroutineEmscripten *from = DO_UPCAST(CoroutineEmscripten, base, from_);
+-    CoroutineEmscripten *to = DO_UPCAST(CoroutineEmscripten, base, to_);
++    CoroutineWasm *from = DO_UPCAST(CoroutineWasm, base, from_);
++    CoroutineWasm *to = DO_UPCAST(CoroutineWasm, base, to_);
+ 
+     set_current(to_);
+     to->action = action;
+-    emscripten_fiber_swap(&from->fiber, &to->fiber);
++    to->tls_base = from->tls_base;
++    co_wake(to);
++    co_sleep(from);
+     return from->action;
+ }
+ 
+@@ -99,21 +112,10 @@ Coroutine *qemu_coroutine_self(void)
+     Coroutine *self = get_current();
+ 
+     if (!self) {
+-        CoroutineEmscripten *leaderp = get_leader();
+-        if (!leaderp) {
+-            leaderp = g_malloc0(sizeof(*leaderp));
+-            leaderp->asyncify_stack = g_malloc0(leader_asyncify_stack_size);
+-            leaderp->asyncify_stack_size = leader_asyncify_stack_size;
+-            emscripten_fiber_init_from_current_context(
+-                &leaderp->fiber,
+-                leaderp->asyncify_stack,
+-                leaderp->asyncify_stack_size);
+-            leaderp->stack = leaderp->fiber.stack_limit;
+-            leaderp->stack_size =
+-                leaderp->fiber.stack_base - leaderp->fiber.stack_limit;
+-            set_leader(leaderp);
+-        }
+-        self = &leaderp->base;
++        CoroutineWasm *leader = get_ptr_leader();
++
++        leader->tls_base = (uintptr_t)__builtin_wasm_tls_base();
++        self = &leader->base;
+         set_current(self);
+     }
+     return self;
+diff --git a/util/event_notifier-posix.c b/util/event_notifier-posix.c
+index f595945af7..3ef3211477 100644
+--- a/util/event_notifier-posix.c
++++ b/util/event_notifier-posix.c
+@@ -20,6 +20,70 @@
+ #include <sys/eventfd.h>
+ #endif
+ 
++#ifdef EMSCRIPTEN
++/*
++ * Pipes are JavaScript objects of the browser's main thread, and poll() on
++ * them does not block. Notifiers use shared memory instead. Their "file
++ * descriptors" are numbers only qemu_poll_ns() knows about.
++ */
++#define WASM_NOTIFIERS 64
++static uint32_t notifier_used[WASM_NOTIFIERS];
++static uint32_t notifier_state[WASM_NOTIFIERS];
++
++uint32_t qemu_wasm_poll_seq;
++
++void qemu_wasm_poll_wake(void)
++{
++    qatomic_inc(&qemu_wasm_poll_seq);
++    __builtin_wasm_memory_atomic_notify((int *)&qemu_wasm_poll_seq, INT_MAX);
++}
++
++bool qemu_wasm_notifier_is_set(int fd)
++{
++    int i = fd - WASM_NOTIFIER_FD_BASE;
++
++    return i >= 0 && i < WASM_NOTIFIERS && qatomic_read(&notifier_state[i]);
++}
++
++int event_notifier_init(EventNotifier *e, int active)
++{
++    for (int i = 0; i < WASM_NOTIFIERS; i++) {
++        if (!qatomic_xchg(&notifier_used[i], 1)) {
++            qatomic_set(&notifier_state[i], !!active);
++            e->rfd = e->wfd = WASM_NOTIFIER_FD_BASE + i;
++            e->initialized = true;
++            return 0;
++        }
++    }
++    return -EMFILE;
++}
++
++void event_notifier_cleanup(EventNotifier *e)
++{
++    if (e->initialized) {
++        qatomic_set(&notifier_used[e->rfd - WASM_NOTIFIER_FD_BASE], 0);
++        e->rfd = e->wfd = -1;
++        e->initialized = false;
++    }
++}
++
++int event_notifier_set(EventNotifier *e)
++{
++    if (!e->initialized) {
++        return -1;
++    }
++    if (!qatomic_xchg(&notifier_state[e->rfd - WASM_NOTIFIER_FD_BASE], 1)) {
++        qemu_wasm_poll_wake();
++    }
++    return 0;
++}
++
++int event_notifier_test_and_clear(EventNotifier *e)
++{
++    return e->initialized &&
++        qatomic_xchg(&notifier_state[e->rfd - WASM_NOTIFIER_FD_BASE], 0);
++}
++#else
+ #ifdef CONFIG_EVENTFD
+ /*
+  * Initialize @e with existing file descriptor @fd.
+@@ -95,6 +159,8 @@ void event_notifier_cleanup(EventNotifier *e)
+     e->initialized = false;
+ }
+ 
++#endif /* !EMSCRIPTEN */
++
+ int event_notifier_get_fd(const EventNotifier *e)
+ {
+     assert(e->initialized);
+@@ -114,6 +180,7 @@ bool event_notifier_initialized(const EventNotifier *e)
+     return e->initialized;
+ }
+ 
++#ifndef EMSCRIPTEN
+ int event_notifier_set(EventNotifier *e)
+ {
+     static const uint64_t value = 1;
+@@ -153,3 +220,4 @@ int event_notifier_test_and_clear(EventNotifier *e)
+ 
+     return value;
+ }
++#endif
+diff --git a/util/qemu-timer.c b/util/qemu-timer.c
+index 904254bf91..e82b6f9236 100644
+--- a/util/qemu-timer.c
++++ b/util/qemu-timer.c
+@@ -25,6 +25,7 @@
+ #include "qemu/osdep.h"
+ #include "qemu/main-loop.h"
+ #include "qemu/timer.h"
++#include "qemu/event_notifier.h"
+ #include "qemu/lockable.h"
+ #include "system/cpu-timers.h"
+ #include "exec/icount.h"
+@@ -331,6 +332,38 @@ int qemu_timeout_ns_to_ms(int64_t ns)
+ /* qemu implementation of g_poll which uses a nanosecond timeout but is
+  * otherwise identical to g_poll
+  */
++#ifdef EMSCRIPTEN
++/*
++ * Only event notifiers can become ready. The upper bound for the wait covers
++ * GLib sources that other threads add, which would wake us through a pipe.
++ */
++int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
++{
++    int64_t max_wait = 100 * SCALE_MS;
++
++    timeout = timeout < 0 ? max_wait : MIN(timeout, max_wait);
++    for (;;) {
++        uint32_t seq = qatomic_read(&qemu_wasm_poll_seq);
++        int ready = 0;
++
++        smp_mb();
++        for (guint i = 0; i < nfds; i++) {
++            fds[i].revents = 0;
++            if ((fds[i].events & G_IO_IN) &&
++                qemu_wasm_notifier_is_set(fds[i].fd)) {
++                fds[i].revents = G_IO_IN;
++                ready++;
++            }
++        }
++        if (ready || timeout == 0) {
++            return ready;
++        }
++        __builtin_wasm_memory_atomic_wait32((int *)&qemu_wasm_poll_seq, seq,
++                                            timeout);
++        timeout = 0;
++    }
++}
++#else
+ int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
+ {
+ #ifdef CONFIG_PPOLL
+@@ -353,6 +386,7 @@ int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
+     return g_poll(fds, nfds, qemu_timeout_ns_to_ms(timeout));
+ #endif
+ }
++#endif /* !EMSCRIPTEN */
+ 
+ 
+ void timer_init_full(QEMUTimer *ts,

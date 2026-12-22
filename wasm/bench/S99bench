@@ -1,0 +1,12 @@
+#!/bin/sh
+# Fixed CPU work, so every backend retires the same guest instructions.
+[ "$1" = start ] || exit 0
+echo "BENCH shell start"
+i=0
+while [ $i -lt 10000 ]; do i=$((i + 1)); done
+echo "BENCH sha start"
+dd if=/dev/zero bs=64k count=128 2>/dev/null | sha256sum
+echo "BENCH fork start"
+i=0
+while [ $i -lt 100 ]; do /bin/busybox true; i=$((i + 1)); done
+echo "BENCH end"

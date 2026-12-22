@@ -1,0 +1,258 @@
+Subject: icount: add catchup=on
+
+With sleep=on, idle time is skipped while virtual time is behind real time
+and slept through otherwise. The vCPU waits when it is ahead.
+
+diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
+index 3194fc0359..9ec83e56e2 100644
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -37,6 +37,7 @@
+ #include "hw/core/cpu.h"
+ #include "exec/icount.h"
+ #include "system/cpu-timers-internal.h"
++#include "system/cpu-timers.h"
+ 
+ /*
+  * ICOUNT: Instruction Counter
+@@ -232,6 +233,79 @@ int64_t icount_round(int64_t count)
+     return (count + (1 << shift) - 1) >> shift;
+ }
+ 
++/*
++ * catchup=on. The allowed lead of real time over the virtual clock is bounded,
++ * so that after a stretch the host could not keep up with, idle time passes
++ * at normal speed again.
++ */
++#define ICOUNT_MAX_LAG (100 * SCALE_MS)
++
++static bool icount_catchup;
++static int64_t icount_catchup_skew;
++bool icount_turbo;
++
++bool icount_catchup_enabled(void)
++{
++    return icount_catchup;
++}
++
++/* Real time minus virtual time, after dropping what is not made up for */
++static int64_t icount_catchup_lag(void)
++{
++    int64_t lag = cpu_get_clock() - icount_catchup_skew - icount_get();
++
++    if (lag > ICOUNT_MAX_LAG) {
++        icount_catchup_skew += lag - ICOUNT_MAX_LAG;
++        lag = ICOUNT_MAX_LAG;
++    } else if (icount_turbo && lag < 0) {
++        icount_catchup_skew += lag;
++        lag = 0;
++    } else if (lag < -ICOUNT_MAX_LAG) {
++        /* A loaded machine brings its own virtual time. */
++        icount_catchup_skew += lag;
++        lag = 0;
++    }
++    return lag;
++}
++
++int64_t icount_catchup_ahead(void)
++{
++    if (!icount_catchup || icount_turbo) {
++        return 0;
++    }
++    return MAX(0, -icount_catchup_lag());
++}
++
++bool icount_catchup_idle(void)
++{
++    int64_t deadline, skip;
++
++    if (!icount_catchup || !runstate_is_running()) {
++        return false;
++    }
++    deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
++                                          ~QEMU_TIMER_ATTR_EXTERNAL);
++    if (deadline < 0) {
++        return false;
++    }
++    skip = icount_turbo ? deadline : MIN(deadline, icount_catchup_lag());
++    if (skip > 0) {
++        seqlock_write_lock(&timers_state.vm_clock_seqlock,
++                           &timers_state.vm_clock_lock);
++        qatomic_set(&timers_state.qemu_icount_bias,
++                    timers_state.qemu_icount_bias + skip);
++        /* This idle period is accounted for up to now. */
++        if (timers_state.vm_clock_warp_start != -1) {
++            timers_state.vm_clock_warp_start =
++                REPLAY_CLOCK_LOCKED(REPLAY_CLOCK_VIRTUAL_RT,
++                                    cpu_get_clock_locked());
++        }
++        seqlock_write_unlock(&timers_state.vm_clock_seqlock,
++                             &timers_state.vm_clock_lock);
++    }
++    return skip >= deadline;
++}
++
+ static void icount_warp_rt(void)
+ {
+     unsigned seq;
+@@ -453,6 +527,13 @@ bool icount_configure(QemuOpts *opts, Error **errp)
+         return false;
+     }
+ 
++    icount_catchup = qemu_opt_get_bool(opts, "catchup", false);
++    if (icount_catchup && (!sleep || align || time_shift < 0)) {
++        error_setg(errp, "catchup=on needs a fixed shift and sleep=on, and "
++                   "is incompatible with align=on");
++        return false;
++    }
++
+     icount_sleep = sleep;
+     if (icount_sleep) {
+         timers_state.icount_warp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL_RT,
+diff --git a/accel/tcg/tcg-accel-ops-icount.c b/accel/tcg/tcg-accel-ops-icount.c
+index 0313a4d128..75b930d326 100644
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -29,6 +29,7 @@
+ #include "qemu/main-loop.h"
+ #include "qemu/guest-random.h"
+ #include "hw/core/cpu.h"
++#include "system/cpu-timers.h"
+ 
+ #include "tcg-accel-ops.h"
+ #include "tcg-accel-ops-icount.h"
+@@ -45,10 +46,15 @@ static int64_t icount_get_limit(void)
+          */
+         deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
+                                               QEMU_TIMER_ATTR_ALL);
+-        /* Check realtime timers, because they help with input processing */
+-        deadline = qemu_soonest_timeout(deadline,
+-                qemu_clock_deadline_ns_all(QEMU_CLOCK_REALTIME,
+-                                           QEMU_TIMER_ATTR_ALL));
++        /*
++         * Check realtime timers, because they help with input processing.
++         * With catchup=on the main loop runs them on time by itself.
++         */
++        if (!icount_catchup_enabled()) {
++            deadline = qemu_soonest_timeout(deadline,
++                    qemu_clock_deadline_ns_all(QEMU_CLOCK_REALTIME,
++                                               QEMU_TIMER_ATTR_ALL));
++        }
+ 
+         /*
+          * Maintain prior (possibly buggy) behaviour where if no deadline
+@@ -68,6 +74,17 @@ static int64_t icount_get_limit(void)
+ 
+ static void icount_notify_aio_contexts(void)
+ {
++    if (icount_catchup_enabled()) {
++        /*
++         * Deadlines are frequent and nearly all of them belong to devices,
++         * whose timers run here. Leave the main loop asleep for those.
++         */
++        qemu_clock_run_timers(QEMU_CLOCK_VIRTUAL);
++        if (qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
++                                       QEMU_TIMER_ATTR_ALL) != 0) {
++            return;
++        }
++    }
+     /* Wake up other AioContexts.  */
+     qemu_clock_notify(QEMU_CLOCK_VIRTUAL);
+     qemu_clock_run_timers(QEMU_CLOCK_VIRTUAL);
+diff --git a/accel/tcg/tcg-accel-ops-rr.c b/accel/tcg/tcg-accel-ops-rr.c
+index 9c429dfa72..28e94ae5fc 100644
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -263,6 +263,21 @@ static void *rr_cpu_thread_fn(void *arg)
+              */
+             qatomic_set(&cpu->exit_request, false);
+         }
++        if (icount_enabled() && icount_catchup_enabled()) {
++            int64_t ahead = icount_catchup_ahead();
++
++            if (ahead > 2 * SCALE_MS && !all_cpu_threads_idle()) {
++                qemu_cond_timedwait_bql(first_cpu->halt_cond,
++                                        MIN(ahead / SCALE_MS, 50));
++            }
++            while (all_cpu_threads_idle() && icount_catchup_idle()) {
++                current_cpu = first_cpu;
++                icount_handle_deadline();
++                /* Let the main loop in */
++                bql_unlock();
++                bql_lock();
++            }
++        }
+ 
+         if (icount_enabled() && all_cpu_threads_idle()) {
+             /*
+diff --git a/include/exec/icount.h b/include/exec/icount.h
+index 7a26b40084..4864e3fd9f 100644
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -73,4 +73,19 @@ void icount_start_warp_timer(void);
+ void icount_account_warp_timer(void);
+ void icount_notify_exit(void);
+ 
++/*
++ * catchup=on: called with the BQL from the vCPU thread. If all vCPUs are idle
++ * and the virtual clock is behind real time, move it towards the next timer
++ * deadline. Returns true if that deadline is reached.
++ */
++bool icount_catchup_idle(void);
++/* catchup=on: nanoseconds the virtual clock is ahead of real time, or 0 */
++int64_t icount_catchup_ahead(void);
++/*
++ * Ignore real time while set: idle vCPUs always jump to the next deadline and
++ * nothing waits. Takes effect with catchup=on only.
++ */
++extern bool icount_turbo;
++bool icount_catchup_enabled(void);
++
+ #endif /* EXEC_ICOUNT_H */
+diff --git a/qemu-options.hx b/qemu-options.hx
+index 5fe9d73eaa..5d2dabf610 100644
+--- a/qemu-options.hx
++++ b/qemu-options.hx
+@@ -5358,13 +5358,13 @@ SRST
+ ERST
+ 
+ DEF("icount", HAS_ARG, QEMU_OPTION_icount, \
+-    "-icount [shift=N|auto][,align=on|off][,sleep=on|off][,rr=record|replay,rrfile=<filename>[,rrsnapshot=<snapshot>]]\n" \
++    "-icount [shift=N|auto][,align=on|off][,sleep=on|off][,catchup=on|off][,rr=record|replay,rrfile=<filename>[,rrsnapshot=<snapshot>]]\n" \
+     "                enable virtual instruction counter with 2^N clock ticks per\n" \
+     "                instruction, enable aligning the host and virtual clocks\n" \
+     "                or disable real time cpu sleeping, and optionally enable\n" \
+     "                record-and-replay mode\n", QEMU_ARCH_ALL)
+ SRST
+-``-icount [shift=N|auto][,align=on|off][,sleep=on|off][,rr=record|replay,rrfile=filename[,rrsnapshot=snapshot]]``
++``-icount [shift=N|auto][,align=on|off][,sleep=on|off][,catchup=on|off][,rr=record|replay,rrfile=filename[,rrsnapshot=snapshot]]``
+     Enable virtual instruction counter. The virtual cpu will execute one
+     instruction every 2^N ns of virtual time. If ``auto`` is specified
+     then the virtual cpu speed will be automatically adjusted to keep
+@@ -5386,6 +5386,12 @@ SRST
+     ``sleep=off`` cannot be used together with either ``shift=auto``
+     or ``align=on``.
+ 
++    ``catchup=on`` keeps the virtual clock at or behind real time. While
++    it is behind, an idle virtual cpu jumps to the next timer deadline
++    instead of sleeping; delays of more than 100 ms are not made up for.
++    A virtual cpu that is ahead of real time waits. It needs a fixed
++    ``shift`` and ``sleep=on``.
++
+     ``align=on`` will activate the delay algorithm which will try to
+     synchronise the host clock and the virtual clock. The goal is to
+     have a guest running at the real frequency imposed by the shift
+diff --git a/system/vl.c b/system/vl.c
+index 7ae6a8298f..6575c53b9f 100644
+--- a/system/vl.c
++++ b/system/vl.c
+@@ -450,6 +450,9 @@ static QemuOptsList qemu_icount_opts = {
+         }, {
+             .name = "sleep",
+             .type = QEMU_OPT_BOOL,
++        }, {
++            .name = "catchup",
++            .type = QEMU_OPT_BOOL,
+         }, {
+             .name = "rr",
+             .type = QEMU_OPT_STRING,

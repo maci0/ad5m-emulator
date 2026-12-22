@@ -1,0 +1,19 @@
+Subject: target/arm: restore HCPTR as it was saved
+
+The write function applies NSACR, which is loaded later. HCPTR.TCP10 and TCP11
+kept their reset values and every FP instruction trapped to EL2 after a load.
+
+diff --git a/target/arm/helper.c b/target/arm/helper.c
+index 4f31ea0abd..d248fa9f5d 100644
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -4360,7 +4360,8 @@ static const ARMCPRegInfo el2_cp_reginfo[] = {
+       .opc0 = 3, .opc1 = 4, .crn = 1, .crm = 1, .opc2 = 2,
+       .access = PL2_RW, .accessfn = cptr_access, .resetvalue = 0,
+       .fieldoffset = offsetof(CPUARMState, cp15.cptr_el[2]),
+-      .readfn = cptr_el2_read, .writefn = cptr_el2_write },
++      .readfn = cptr_el2_read, .writefn = cptr_el2_write,
++      .raw_readfn = raw_read, .raw_writefn = raw_write },
+     { .name = "MAIR_EL2", .state = ARM_CP_STATE_BOTH,
+       .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 2, .opc2 = 0,
+       .access = PL2_RW, .fieldoffset = offsetof(CPUARMState, cp15.mair_el[2]),

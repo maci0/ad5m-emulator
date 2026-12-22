@@ -80,7 +80,11 @@ class Machine implements TwinBackend {
   send = () => void this.sent++;
   onUart = () => () => {};
   onMmio = () => () => {};
-  onConsole = () => () => {};
+  private readonly consoleFns = new Set<(b: Uint8Array) => void>();
+  onConsole = (fn: (b: Uint8Array) => void) => (this.consoleFns.add(fn), () => void this.consoleFns.delete(fn));
+  print(text: string) {
+    for (const fn of this.consoleFns) fn(new TextEncoder().encode(text));
+  }
   mmioRegions = () => [];
   mmioCounts = () => null;
   dramHeat = () => null;
@@ -229,6 +233,41 @@ describe('handing over to a live machine', () => {
     o.log.length = 0;
     return { ...o, live: new Machine() };
   }
+
+  test('a console opened late gets the text of its source, at most 1 MB', async () => {
+    const { view, live } = await playing();
+    const read = () => {
+      let text = '';
+      const off = view.onConsole((b) => (text += new TextDecoder().decode(b)));
+      return { text: () => text, off };
+    };
+    view.attachLive(live);
+    live.put(5, 1);
+    live.set({ phase: 'running' });
+    view.snapshot();
+    expect(view.state().source).toBe('live');
+    live.print('boot0\n');
+    live.print('login: ');
+    const early = read();
+    expect(early.text()).toBe('boot0\nlogin: ');
+    live.print('root');
+    expect(early.text()).toBe('boot0\nlogin: root');
+    early.off();
+    for (let i = 0; i < 40; i++) live.print(String(i % 10).repeat(32768));
+    const late = read();
+    expect(late.text().length).toBe(1 << 20);
+    expect(late.text()).toEndWith('9');
+
+    const next = new Machine();
+    view.attachLive(next);
+    next.put(5, 1);
+    next.set({ phase: 'running' });
+    view.snapshot();
+    next.print('new');
+    // Open ones are cleared, and the old text is gone for new ones.
+    expect(late.text()).toEndWith('\x1bcnew');
+    expect(read().text()).toBe('new');
+  });
 
   test('the recording stays until the machine runs and has a state', async () => {
     const { view, live } = await playing();

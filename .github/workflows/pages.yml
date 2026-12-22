@@ -33,8 +33,8 @@ jobs:
           mkdir dist/opening
           tar -xf opening.tar -C dist/opening
         env:
-          URL: https://github.com/maci0/ad5m-emulator/releases/download/opening-1/opening.tar
-          SHA256: 30eab069f0d6a9259ceef6631f8ea7afdd65466e5dbc26f37602d622fdd6a10f
+          URL: https://github.com/maci0/ad5m-emulator/releases/download/opening-2/opening.tar
+          SHA256: 74a0b5dd9a47484f2f153c2bb35b95a37ae6cb94301a171660408a8bd8627f7c
       - name: Download the pinned base packs into the site
         run: |
           bun tools/verify/packs.ts fetch dist

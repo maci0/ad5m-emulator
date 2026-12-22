@@ -21,6 +21,7 @@
 #include "qemu/module.h"
 #include "qemu/rcu.h"
 #include "qemu/units.h"
+#include "exec/icount.h"
 #include "exec/target_page.h"
 #include "hw/ad5m/t113_display.h"
 #include "hw/core/irq.h"
@@ -28,6 +29,7 @@
 #include "hw/core/registerfields.h"
 #include "migration/vmstate.h"
 #include "system/address-spaces.h"
+#include "system/cpus.h"
 #include "system/memory.h"
 #include "system/physmem.h"
 #include "ui/console.h"
@@ -603,6 +605,11 @@ static void de_for_dirty_runs(T113DeState *s,
  * after the clear. Pixels are read after that.
  *
  * The wait drops the BQL, so guest register writes can happen in here.
+ *
+ * The first pass has put the pages back on the slow path as well. The second is
+ * only for entries made fast after the clear. With icount one thread runs every
+ * vCPU, and timers between blocks, so none can be made when the frame timer runs
+ * there. When it runs in the main loop, the long path is still needed.
  */
 static bool de_collect_dirty(T113DeState *s)
 {
@@ -624,6 +631,9 @@ static bool de_collect_dirty(T113DeState *s)
         return false;
     }
     de_for_dirty_runs(s, de_clear_run);
+    if (icount_enabled() && qemu_in_vcpu_thread()) {
+        return true;
+    }
     memory_global_after_dirty_log_sync();
     de_for_dirty_runs(s, physical_memory_dirty_bits_cleared);
     return true;

@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { expect, test } from 'bun:test';
+import { AD5M_CMD_RECORD_SIZE, AD5M_CMD_RING_LEN, Ad5mTwinStateLayout as State } from '../twin/layout.gen';
+import { CommandRing } from '../twin/wasm-backend';
+import { BridgeWord as W, TimeRatio, VmBridge } from './bridge';
+import { serveDisk } from './disk-ring';
+
+const BRIDGE = 1024;
+const POLL = 2048;
+const IN = 4096;
+const OUT = 8192;
+
+function bridge() {
+  const memory = new SharedArrayBuffer(65536);
+  const w = new Uint32Array(memory, BRIDGE, 24);
+  w[W.magic] = 0x31524257;
+  w[W.pollSeq] = POLL;
+  w[W.inAddr] = IN; w[W.inSize] = 16;
+  w[W.outAddr] = OUT; w[W.outSize] = 16;
+  return { memory, w, b: new VmBridge(memory, BRIDGE), heap: new Uint8Array(memory) };
+}
+
+test('console output wraps and counts overtaken bytes', () => {
+  const { w, b, heap } = bridge();
+  const emit = (text: string) => {
+    for (const c of text) {
+      const head = w[W.outHead]!;
+      heap[OUT + (head % 16)] = c.charCodeAt(0);
+      w[W.outHead] = head + 1;
+    }
+  };
+  const read = () => new TextDecoder().decode(b.readConsole() ?? new Uint8Array());
+  emit('0123456789');
+  expect(read()).toBe('0123456789');
+  emit('abcdefghij');
+  expect(read()).toBe('abcdefghij');
+  expect(b.readConsole()).toBeNull();
+  emit('ABCDEFGHIJKLMNOPQRST');
+  expect(read()).toBe('EFGHIJKLMNOPQRST');
+  expect(b.consoleDropped).toBe(4);
+});
+
+test('console counters survive the 32-bit wrap', () => {
+  const { w, b, heap } = bridge();
+  w[W.inHead] = 0xfffffffe;
+  w[W.inTail] = 0xfffffffe;
+  expect(b.writeConsole(new TextEncoder().encode('wxyz'))).toBe(4);
+  expect(w[W.inHead]).toBe(2);
+  expect(String.fromCharCode(heap[IN + 14]!, heap[IN + 15]!, heap[IN]!, heap[IN + 1]!)).toBe('wxyz');
+});
+
+test('console input stops at a full ring and wakes QEMU', () => {
+  const { memory, b } = bridge();
+  expect(b.writeConsole(new Uint8Array(20))).toBe(16);
+  expect(b.writeConsole(new Uint8Array(1))).toBe(0);
+  expect(new Uint32Array(memory, POLL, 1)[0]).toBe(2);
+});
+
+test('time ratio covers the last second', () => {
+  const r = new TimeRatio();
+  for (let t = 0; t <= 2000; t += 100) r.update(BigInt(t) * 500_000n, t);
+  let last = 0;
+  for (let t = 2100; t <= 4000; t += 100) last = r.update(1_000_000_000n + BigInt(t - 2000) * 1_000_000n, t);
+  expect(last).toBeCloseTo(1, 5);
+});
+
+test('command ring refuses a 257th record', () => {
+  const memory = new SharedArrayBuffer(32768);
+  const c = new CommandRing(memory, 4096, 0, 8192);
+  expect(c.push({ op: 'touch', x: 10, y: 20, down: true })).toBe(true);
+  expect([...new Uint32Array(memory, 4096 + 8192, 4)]).toEqual([1, 10, 20, 1]);
+  expect(c.push({ op: 'bedTilt', xMm: 0.5, yMm: -0.25 })).toBe(true);
+  const at = 4096 + 8192 + AD5M_CMD_RECORD_SIZE + 16;
+  expect([...new Float32Array(memory, at, 2)]).toEqual([0.5, -0.25]);
+  for (let i = 2; i < AD5M_CMD_RING_LEN; i++) expect(c.push({ op: 'ambient', celsius: 20 })).toBe(true);
+  expect(c.push({ op: 'ambient', celsius: 20 })).toBe(false);
+  Atomics.store(new Int32Array(memory, 4096 + State.cmd_tail, 1), 0, 1);
+  expect(c.push({ op: 'ambient', celsius: 20 })).toBe(true);
+});
+
+test('disk ring answers requests and reports failures', async () => {
+  const memory = new SharedArrayBuffer(65536);
+  const words = new Int32Array(memory);
+  const view = new DataView(memory);
+  const ring = 1024;
+  words[256] = 0x31534457;
+  words[257] = 16;
+  const request = (n: number, addr: number, len: number, offset: bigint) => {
+    const at = ring + 16 + n * 24;
+    view.setUint32(at + 4, addr, true);
+    view.setUint32(at + 8, len, true);
+    view.setBigUint64(at + 16, offset, true);
+    Atomics.store(words, at / 4, 1);
+    Atomics.add(words, 258, 1);
+    Atomics.notify(words, 258);
+  };
+  const settled = async (n: number) => {
+    const i = (ring + 16 + n * 24) / 4;
+    for (let t = 0; t < 400 && Atomics.load(words, i) === 1; t++) await Bun.sleep(5);
+    return Atomics.load(words, i);
+  };
+  const stop = new AbortController();
+  let release: (() => void) | undefined;
+  const errors: string[] = [];
+  const served = serveDisk(memory, ring, async (offset, length) => {
+    if (offset === 0) throw new Error('unreachable');
+    if (offset === 9 * 2 ** 32) await new Promise<void>((r) => { release = r; });
+    return new Uint8Array(length).fill(offset / 2 ** 32);
+  }, (e) => errors.push(e.message), stop.signal);
+  request(3, 32768, 512, 7n << 32n);
+  request(4, 40000, 512, 0n);
+  expect(await settled(3)).toBe(2);
+  expect(await settled(4)).toBe(3);
+  expect(errors).toEqual(['unreachable']);
+  const heap = new Uint8Array(memory);
+  expect([heap[32767], heap[32768], heap[33279], heap[33280]]).toEqual([0, 7, 7, 0]);
+  // It settles only after the reads under way have ended.
+  request(6, 32768, 512, 9n << 32n);
+  while (!release) await Bun.sleep(1);
+  let ended = false;
+  void served.then(() => { ended = true; });
+  stop.abort();
+  await Bun.sleep(20);
+  expect(ended).toBe(false);
+  release();
+  await served;
+});

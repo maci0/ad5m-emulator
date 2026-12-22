@@ -24,7 +24,7 @@ if [[ ! -f $src/.ad5m-stamp || $(<"$src/.ad5m-stamp") != "$stamp" ]]; then
     mkdir -p "$src"
     tar -xf "$tarball" -C "$src" --strip-components=1
     for p in "$root"/qemu/patches/*.patch; do
-        patch -d "$src" -p1 --forward --silent <"$p"
+        patch -d "$src" -p1 --forward --fuzz=0 --silent <"$p"
     done
     echo "$stamp" >"$src/.ad5m-stamp"
 fi

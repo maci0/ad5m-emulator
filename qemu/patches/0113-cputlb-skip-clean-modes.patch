@@ -1,0 +1,42 @@
+Subject: cputlb: do not search empty TLBs when flushing a page
+
+Arm has over 20 MMU modes. A boot of Linux 6.18 on orangepi-pc spent 30% of
+the vCPU thread here in the browser.
+
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+index d79eae58df..1afa036626 100644
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -509,10 +509,11 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
+     assert_cpu_is_self_or_stopped(cpu);
+ 
+     qemu_spin_lock(&cpu->neg.tlb.c.lock);
+-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
+-        if ((idxmap >> mmu_idx) & 1) {
+-            flush_all |= tlb_flush_page_locked(cpu, mmu_idx, addr);
+-        }
++    /* The others have had no entry added since they were last flushed. */
++    idxmap &= cpu->neg.tlb.c.dirty;
++    for (; idxmap; idxmap &= idxmap - 1) {
++        mmu_idx = ctz32(idxmap);
++        flush_all |= tlb_flush_page_locked(cpu, mmu_idx, addr);
+     }
+     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+ 
+@@ -1242,7 +1243,16 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
+     mr_offset = full->xlat_offset + addr;
+     cpu->mem_io_pc = retaddr;
+     if (!cpu->neg.can_do_io) {
++#ifdef EMSCRIPTEN
++        /*
++         * Recompiling makes every such access leave the TB with a longjmp.
++         * Do the access now instead. QEMU_CLOCK_VIRTUAL is then up to one
++         * TB ahead, since icount is charged at the start of a TB.
++         */
++        cpu->neg.can_do_io = true;
++#else
+         cpu_io_recompile(cpu, retaddr);
++#endif
+     }
+ 
+     *out_offset = mr_offset;

@@ -1,0 +1,135 @@
+Subject: hw/intc/armv7m_nvic: scan only pending and active vectors
+
+Every change of an interrupt scans all vectors for the highest pending and
+active one, up to three times per interrupt taken. Keep a bitmap with at least
+the vectors that are pending or active, and look only at those. Enable bits and
+priorities are still read from vectors[]. The bitmap is rebuilt after a load,
+so the migration format does not change. Nothing changes with the security
+extension.
+
+--- a/hw/intc/armv7m_nvic.c
++++ b/hw/intc/armv7m_nvic.c
+@@ -105,12 +105,19 @@
+ static bool nvic_rettobase(NVICState *s)
+ {
+     int irq, nhand = 0;
+-    bool check_sec = arm_feature(&s->cpu->env, ARM_FEATURE_M_SECURITY);
++
++    if (!arm_feature(&s->cpu->env, ARM_FEATURE_M_SECURITY)) {
++        for (irq = find_next_bit(s->in_use, s->num_irq, ARMV7M_EXCP_RESET);
++             irq < s->num_irq;
++             irq = find_next_bit(s->in_use, s->num_irq, irq + 1)) {
++            nhand += s->vectors[irq].active;
++        }
++        return nhand < 2;
++    }
+ 
+     for (irq = ARMV7M_EXCP_RESET; irq < s->num_irq; irq++) {
+         if (s->vectors[irq].active ||
+-            (check_sec && irq < NVIC_INTERNAL_VECTORS &&
+-             s->sec_vectors[irq].active)) {
++            (irq < NVIC_INTERNAL_VECTORS && s->sec_vectors[irq].active)) {
+             nhand++;
+             if (nhand == 2) {
+                 return 0;
+@@ -232,6 +239,9 @@
+ {
+     uint8_t prev_pending_val = vec->pending;
+     vec->pending = next_pending_val;
++    if (next_pending_val) {
++        set_bit(irq, s->in_use);
++    }
+ 
+     /* Check for 0->1 transition on interrupts (>= NVIC_FIRST_IRQ) only */
+     if (!prev_pending_val && next_pending_val && irq >= NVIC_FIRST_IRQ) {
+@@ -309,6 +319,19 @@
+                                       s->exception_prio);
+ }
+ 
++/* Must be called after changes to vectors[] that bypass the bits in in_use */
++static void nvic_rebuild_in_use(NVICState *s)
++{
++    int i;
++
++    bitmap_zero(s->in_use, NVIC_MAX_VECTORS);
++    for (i = 0; i < s->num_irq; i++) {
++        if (s->vectors[i].pending || s->vectors[i].active) {
++            set_bit(i, s->in_use);
++        }
++    }
++}
++
+ /* Recompute vectpending and exception_prio */
+ static void nvic_recompute_state(NVICState *s)
+ {
+@@ -329,9 +352,14 @@
+         return;
+     }
+ 
+-    for (i = 1; i < s->num_irq; i++) {
++    for (i = find_next_bit(s->in_use, s->num_irq, 1); i < s->num_irq;
++         i = find_next_bit(s->in_use, s->num_irq, i + 1)) {
+         VecInfo *vec = &s->vectors[i];
+ 
++        if (!vec->pending && !vec->active) {
++            clear_bit(i, s->in_use);
++            continue;
++        }
+         if (vec->enabled && vec->pending && vec->prio < pend_prio) {
+             pend_prio = vec->prio;
+             pend_irq = i;
+@@ -813,6 +841,7 @@
+     trace_nvic_acknowledge_irq(pending, s->vectpending_prio);
+ 
+     vec->active = 1;
++    set_bit(pending, s->in_use);
+     nvic_update_pending_state(s, vec, pending, 0);
+ 
+     write_v7m_exception(env, s->vectpending);
+@@ -1831,6 +1860,7 @@
+ 
+         /* TODO: this is RAZ/WI from NS if DEMCR.SDME is set */
+         s->vectors[ARMV7M_EXCP_DEBUG].active = (value & (1 << 8)) != 0;
++        nvic_rebuild_in_use(s);
+         nvic_irq_update(s);
+         break;
+     case 0xd2c: /* Hard Fault Status.  */
+@@ -2560,6 +2590,7 @@
+         }
+     }
+ 
++    nvic_rebuild_in_use(s);
+     nvic_recompute_state(s);
+ 
+     return 0;
+@@ -2657,6 +2688,7 @@
+ 
+     memset(s->vectors, 0, sizeof(s->vectors));
+     memset(s->sec_vectors, 0, sizeof(s->sec_vectors));
++    bitmap_zero(s->in_use, NVIC_MAX_VECTORS);
+     s->prigroup[M_REG_NS] = 0;
+     s->prigroup[M_REG_S] = 0;
+ 
+--- a/include/hw/intc/armv7m_nvic.h
++++ b/include/hw/intc/armv7m_nvic.h
+@@ -14,6 +14,7 @@
+ #include "hw/core/sysbus.h"
+ #include "hw/timer/armv7m_systick.h"
+ #include "qom/object.h"
++#include "qemu/bitmap.h"
+ 
+ #define TYPE_NVIC "armv7m_nvic"
+ OBJECT_DECLARE_SIMPLE_TYPE(NVICState, NVIC)
+@@ -75,6 +76,12 @@
+     bool vectpending_is_s_banked;
+     int exception_prio; /* group prio of the highest prio active exception */
+     int vectpending_prio; /* group prio of the exception in vectpending */
++    /*
++     * Has at least the bit of every entry of vectors[] that is pending or
++     * active. Bits of other entries are dropped when the state is recomputed.
++     * Unused with the security extension.
++     */
++    DECLARE_BITMAP(in_use, NVIC_MAX_VECTORS);
+ 
+     MemoryRegion sysregmem;
+ 
