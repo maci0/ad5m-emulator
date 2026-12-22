@@ -4,7 +4,7 @@ With sleep=on, idle time is skipped while virtual time is behind real time
 and slept through otherwise. The vCPU waits when it is ahead.
 
 diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
-index 3194fc0359..9ec83e56e2 100644
+index 3194fc0359..954cc1acb8 100644
 --- a/accel/tcg/icount-common.c
 +++ b/accel/tcg/icount-common.c
 @@ -37,6 +37,7 @@
@@ -15,7 +15,7 @@ index 3194fc0359..9ec83e56e2 100644
  
  /*
   * ICOUNT: Instruction Counter
-@@ -232,6 +233,79 @@ int64_t icount_round(int64_t count)
+@@ -232,6 +233,99 @@ int64_t icount_round(int64_t count)
      return (count + (1 << shift) - 1) >> shift;
  }
  
@@ -28,6 +28,11 @@ index 3194fc0359..9ec83e56e2 100644
 +
 +static bool icount_catchup;
 +static int64_t icount_catchup_skew;
++/*
++ * Real time had reached this virtual time when it was last read. Reading it is
++ * a call into JavaScript in the browser.
++ */
++static int64_t icount_catchup_reached;
 +bool icount_turbo;
 +
 +bool icount_catchup_enabled(void)
@@ -51,12 +56,26 @@ index 3194fc0359..9ec83e56e2 100644
 +        icount_catchup_skew += lag;
 +        lag = 0;
 +    }
++    icount_catchup_reached = icount_get() + lag;
 +    return lag;
++}
++
++/* True if virtual time is known to be behind real time by @ns or more */
++static bool icount_catchup_behind(int64_t ns)
++{
++    int64_t known = icount_catchup_reached - icount_get();
++
++    /* Loading a machine moves the virtual clock. */
++    return known >= ns && known <= ICOUNT_MAX_LAG;
 +}
 +
 +int64_t icount_catchup_ahead(void)
 +{
 +    if (!icount_catchup || icount_turbo) {
++        return 0;
++    }
++    /* A lead of less than 1 ms does not count. */
++    if (icount_catchup_behind(-SCALE_MS)) {
 +        return 0;
 +    }
 +    return MAX(0, -icount_catchup_lag());
@@ -74,7 +93,8 @@ index 3194fc0359..9ec83e56e2 100644
 +    if (deadline < 0) {
 +        return false;
 +    }
-+    skip = icount_turbo ? deadline : MIN(deadline, icount_catchup_lag());
++    skip = icount_turbo || icount_catchup_behind(deadline)
++        ? deadline : MIN(deadline, icount_catchup_lag());
 +    if (skip > 0) {
 +        seqlock_write_lock(&timers_state.vm_clock_seqlock,
 +                           &timers_state.vm_clock_lock);
@@ -95,7 +115,7 @@ index 3194fc0359..9ec83e56e2 100644
  static void icount_warp_rt(void)
  {
      unsigned seq;
-@@ -453,6 +527,13 @@ bool icount_configure(QemuOpts *opts, Error **errp)
+@@ -453,6 +547,13 @@ bool icount_configure(QemuOpts *opts, Error **errp)
          return false;
      }
  

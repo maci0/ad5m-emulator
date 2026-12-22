@@ -1,0 +1,97 @@
+Subject: hw/usb: report the guest memory that host controllers move
+
+The machine shows which DRAM blocks its bus masters use. EHCI and OHCI copy
+through these functions only, so let a board register a callback. A packet that
+was refused (NAK) moved nothing and is not reported. OHCI also reports data that
+it reads for a packet which the device refuses, because it was read.
+
+--- a/hw/usb/hcd-ohci.c
++++ b/hw/usb/hcd-ohci.c
+@@ -512,6 +512,13 @@
+                             HCCA_WRITEBACK_SIZE, MEMTXATTRS_UNSPECIFIED);
+ }
+ 
++static void ohci_dma_done(OHCIState *ohci, dma_addr_t ptr, dma_addr_t len)
++{
++    if (usb_dma_done && len) {
++        usb_dma_done(ptr + ohci->localmem_base, len);
++    }
++}
++
+ /* Read/Write the contents of a TD from/to main memory.  */
+ static int ohci_copy_td(OHCIState *ohci, struct ohci_td *td,
+                         uint8_t *buf, int len, DMADirection dir)
+@@ -527,6 +534,7 @@
+                       n, dir, MEMTXATTRS_UNSPECIFIED)) {
+         return -1;
+     }
++    ohci_dma_done(ohci, ptr, n);
+     if (n == len) {
+         return 0;
+     }
+@@ -536,6 +544,7 @@
+                       len - n, dir, MEMTXATTRS_UNSPECIFIED)) {
+         return -1;
+     }
++    ohci_dma_done(ohci, ptr, len - n);
+     return 0;
+ }
+ 
+@@ -555,6 +564,7 @@
+                       n, dir, MEMTXATTRS_UNSPECIFIED)) {
+         return -1;
+     }
++    ohci_dma_done(ohci, ptr, n);
+     if (n == len) {
+         return 0;
+     }
+@@ -564,6 +574,7 @@
+                       len - n, dir, MEMTXATTRS_UNSPECIFIED)) {
+         return -1;
+     }
++    ohci_dma_done(ohci, ptr, len - n);
+     return 0;
+ }
+ 
+--- a/hw/usb/libhw.c
++++ b/hw/usb/libhw.c
+@@ -23,6 +23,8 @@
+ #include "hw/usb/usb.h"
+ #include "system/dma.h"
+ 
++void (*usb_dma_done)(dma_addr_t addr, dma_addr_t len);
++
+ int usb_packet_map(USBPacket *p, QEMUSGList *sgl)
+ {
+     DMADirection dir = (p->pid == USB_TOKEN_IN) ?
+@@ -62,6 +64,16 @@
+         DMA_DIRECTION_FROM_DEVICE : DMA_DIRECTION_TO_DEVICE;
+     int i;
+ 
++    if (usb_dma_done && p->actual_length > 0) {
++        dma_addr_t left = p->actual_length;
++
++        for (i = 0; left && i < sgl->nsg; i++) {
++            dma_addr_t len = MIN(left, sgl->sg[i].len);
++
++            usb_dma_done(sgl->sg[i].base, len);
++            left -= len;
++        }
++    }
+     for (i = 0; i < p->iov.niov; i++) {
+         dma_memory_unmap(sgl->as, p->iov.iov[i].iov_base,
+                          p->iov.iov[i].iov_len, dir,
+--- a/include/hw/usb/usb.h
++++ b/include/hw/usb/usb.h
+@@ -420,6 +420,11 @@
+                       USBEndpoint *ep, unsigned int stream,
+                       uint64_t id, bool short_not_ok, bool int_req);
+ void usb_packet_addbuf(USBPacket *p, void *ptr, size_t len);
++/*
++ * Called for each piece of guest memory that a host controller moved for a
++ * packet, once the packet ends. NULL: nobody counts.
++ */
++extern void (*usb_dma_done)(uint64_t addr, uint64_t len);
+ int usb_packet_map(USBPacket *p, QEMUSGList *sgl);
+ void usb_packet_unmap(USBPacket *p, QEMUSGList *sgl);
+ void usb_packet_copy(USBPacket *p, void *ptr, size_t bytes);

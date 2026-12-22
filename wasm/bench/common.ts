@@ -21,8 +21,8 @@ export function report(name: string, seen: Map<string, number>): void {
   console.log(`${name}: ${MARKERS.map((m) => `${m} ${at(m)}`).join(' | ')}`);
 }
 
-/** CPU seconds of the busiest thread among the descendants of a process. */
-export function busiestThread(root: number): { tid: string; cpu: number } {
+/** Process IDs of `root` and its descendants. */
+function family(root: number): number[] {
   const parent = new Map<number, number>();
   for (const d of readdirSync('/proc')) {
     if (!/^\d+$/.test(d)) continue;
@@ -31,11 +31,30 @@ export function busiestThread(root: number): { tid: string; cpu: number } {
       parent.set(Number(d), Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]));
     } catch { /* gone */ }
   }
-  const best = { tid: '', cpu: 0 };
-  for (const pid of parent.keys()) {
+  return [...parent.keys()].filter((pid) => {
     let p: number | undefined = pid;
     while (p && p !== root) p = parent.get(p);
-    if (!p) continue;
+    return p === root;
+  });
+}
+
+/** Web workers in the browser with this process ID. */
+export function workers(root: number): number {
+  let n = 0;
+  for (const pid of family(root)) {
+    try {
+      for (const t of readdirSync(`/proc/${pid}/task`)) {
+        if (readFileSync(`/proc/${pid}/task/${t}/comm`, 'utf8').startsWith('DedicatedWorker')) n++;
+      }
+    } catch { /* gone */ }
+  }
+  return n;
+}
+
+/** CPU seconds of the busiest thread among the descendants of a process. */
+export function busiestThread(root: number): { tid: string; cpu: number } {
+  const best = { tid: '', cpu: 0 };
+  for (const pid of family(root)) {
     try {
       for (const t of readdirSync(`/proc/${pid}/task`)) {
         const stat = readFileSync(`/proc/${pid}/task/${t}/stat`, 'utf8');

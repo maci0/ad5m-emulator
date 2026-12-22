@@ -13,6 +13,7 @@ export const AD5M_MMIO_RING_LEN = 16384;
 export const AD5M_CMD_RING_LEN = 256;
 export const AD5M_MMIO_REGIONS = 256;
 export const AD5M_DRAM_PAGES = 4096;
+export const AD5M_DRAM_PAGE_SIZE = 32768;
 export const AD5M_TWIN_PERIOD_NS = 5000000;
 
 export const Ad5mBootStage = {

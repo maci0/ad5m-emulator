@@ -17,6 +17,11 @@ import { TwinReader } from './reader';
 const PUMP_MS = 16;
 /** Slow machines publish their inputs late. */
 const USB_LIMIT_MS = 10_000;
+/** After a picture of the chamber failed. */
+const PICTURE_RETRY_MS = 1000;
+/** Boot stage "both controllers configured", and the virtual time klippy needs from there until it is ready. */
+const STAGE_KLIPPER = 7;
+const READY_NS = 5_000_000_000n;
 
 /** Appends to the region's command ring; the page is its only producer. */
 export class CommandRing {
@@ -69,7 +74,15 @@ class Listeners<T> {
   emit(v: T): void { for (const fn of this.set) fn(v); }
 }
 
-export type WasmBackendOptions = Omit<VmOptions, 'onProgress' | 'onExit' | 'signal'>;
+export interface WasmBackendOptions extends Omit<VmOptions, 'onProgress' | 'onExit' | 'signal'> {
+  /** Skip idle time until klippy is ready. setTurbo() ends this. */
+  fastBoot?: boolean;
+  /**
+   * Makes a 640x480 JPEG of the chamber, at most PICTURE_SIZE bytes. Called only when the guest needs one, never twice
+   * at a time, and again a second after it rejected.
+   */
+  chamberPicture?: () => Promise<Uint8Array>;
+}
 
 export class WasmBackend implements TwinBackend {
   readonly kind = 'wasm' as const;
@@ -90,6 +103,9 @@ export class WasmBackend implements TwinBackend {
   private starting: Promise<void> = Promise.resolve();
   private get disposed(): boolean { return this.abort.signal.aborted; }
   private input: Uint8Array[] = [];
+  private booting: boolean;
+  private readyAt: bigint | null = null;
+  private pictureBusy = false;
 
   private readonly statusL = new Listeners<BackendStatus>();
   private readonly depL = new Listeners<DepositionBatch>();
@@ -97,7 +113,10 @@ export class WasmBackend implements TwinBackend {
   private readonly mmioL = new Listeners<readonly MmioEvent[]>();
   private readonly consoleL = new Listeners<Uint8Array>();
 
-  constructor(options: WasmBackendOptions) { this.options = options; }
+  constructor(options: WasmBackendOptions) {
+    this.options = options;
+    this.booting = options.fastBoot === true && !options.resumeFrom;
+  }
 
   status(): BackendStatus { return this.st; }
   onStatus(fn: (s: BackendStatus) => void): () => void { return this.statusL.add(fn); }
@@ -119,10 +138,13 @@ export class WasmBackend implements TwinBackend {
         ...this.options,
         onProgress: (label, done, total) => this.setStatus({ phase: 'loading', label, done, total }),
         signal: this.abort.signal,
-        onExit: (reason) => this.fail(`QEMU ended: ${reason}`),
+        onExit: (reason) => this.fail(this.options.resumeFrom && this.st.phase === 'loading'
+          ? 'The saved machine does not fit this version of the emulator. Start the printer again.'
+          : `QEMU ended: ${reason}`),
       });
       if (this.disposed) { await vm.dispose(); return; }
       this.vm = vm;
+      if (this.booting) vm.bridge.setTurbo(true);
       this.timer = setInterval(() => this.pump(), PUMP_MS);
     } catch (e) {
       this.fail(e instanceof Error ? e.message : String(e));
@@ -148,11 +170,18 @@ export class WasmBackend implements TwinBackend {
       this.setStatus({ phase });
     }
     this.timeRatio = this.ratio.update(vm.bridge.vtimeNs, performance.now());
+    if (vm.bridge.pictureWanted && !this.pictureBusy) void this.takePicture(vm);
 
     const r = this.reader ?? this.openRegion(vm);
     if (!r) return;
     const s = r.readSnapshot();
-    if (s) this.latest = { ...s, timeRatio: this.timeRatio };
+    if (s) {
+      this.latest = { ...s, timeRatio: this.timeRatio };
+      if (this.booting && s.bootStage >= STAGE_KLIPPER) {
+        this.readyAt ??= s.vtimeNs + READY_NS;
+        if (s.vtimeNs >= this.readyAt) this.setTurbo(false);
+      }
+    }
     const dep = r.drainDeposition();
     this.dropped.deposition += dep.dropped;
     if (dep.items.count > 0) this.depL.emit(dep.items);
@@ -178,6 +207,20 @@ export class WasmBackend implements TwinBackend {
     const h = this.reader.header;
     this.commands = new CommandRing(memory, base, h.offState, h.offCmdRing);
     return this.reader;
+  }
+
+  private async takePicture(vm: Vm): Promise<void> {
+    const make = this.options.chamberPicture;
+    if (!make) return;
+    this.pictureBusy = true;
+    try {
+      const jpeg = await make();
+      if (this.vm === vm) vm.bridge.putPicture(jpeg);
+    } catch (e) {
+      console.warn('No picture of the chamber:', e);
+      await new Promise((r) => setTimeout(r, PICTURE_RETRY_MS));
+    }
+    this.pictureBusy = false;
   }
 
   private flushInput(vm: Vm): void {
@@ -231,7 +274,10 @@ export class WasmBackend implements TwinBackend {
   }
 
   /** Let idle time pass without waiting, to shorten the boot. */
-  setTurbo(on: boolean): void { this.vm?.bridge.setTurbo(on); }
+  setTurbo(on: boolean): void {
+    this.booting = false;
+    this.vm?.bridge.setTurbo(on);
+  }
 
   /** Virtual time, host time spent running and guest instructions. */
   clocks(): { vtimeS: number; rtimeS: number; instructions: number } | null {

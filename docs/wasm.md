@@ -15,7 +15,8 @@ build (`scripts/qemu-prepare.sh`). The `.js` and `.wasm` of one build belong
 together.
 
 `qemu/patches/01xx` are the patches for this build. They also apply to the
-native build, whose code generator they do not touch.
+native build, whose code generator they do not touch. 0010 is needed for loading a
+saved machine: without it floating point is dead afterwards, native too.
 
 | Patch | Content |
 |---|---|
@@ -24,10 +25,10 @@ native build, whose code generator they do not touch.
 | 0111 | Coroutines on threads instead of Asyncify, Wasm exceptions for `longjmp` |
 | 0112 | `-icount catchup=on`, see below |
 | 0113 | A page flush skips MMU modes without entries |
-| 0114 | Shared memory for console, pause, clocks and USB stick |
+| 0114 | Shared memory for console, pause, clocks, USB stick and camera |
 | 0115 | `ad5m-chunk`, a block device served by a JavaScript worker |
-| 0116 | HCPTR is loaded as it was saved. Upstream bug: floating point is dead after loading a saved machine, native too |
 | 0117 | A DACR write keeps the TLB; the A7 cores keep 4K pages beside the controllers |
+| 0118 | An exception return of a controller and a halt in its idle loop leave the block without `longjmp` |
 
 ## Browser requirements
 
@@ -42,16 +43,19 @@ Chromium 159 only.
 ## Use from the page
 
     const backend = new WasmBackend({
-      moduleUrl, ...await ad5mMachine({ disk, eboardBoot }),
+      moduleUrl, fastBoot: true, chamberPicture,
+      ...await ad5mMachine({ disk, eboardBoot }),
     });
-    backend.setTurbo(true);     // until klippy is ready
     await backend.start();
 
 - `ad5mMachine()` reads kernel, device tree, logo and controller firmware from
   the disk. `eboardBoot` is the output of `scripts/build-iap.sh`; without it
   the machine has no controller boards.
-- `setTurbo(true)` skips all idle time, so virtual time can run ahead of the
-  wall clock. With `false` it never does.
+- `fastBoot` skips all idle time until klippy is ready, about 5 virtual seconds
+  after both controllers are configured. Virtual time can then run ahead of the
+  wall clock. `setTurbo()` does the same by hand and ends `fastBoot`.
+- `chamberPicture()` returns a 640x480 JPEG of at most 614,400 bytes. It is
+  called when the guest reads the chamber camera and needs the next picture.
 - `plugUsb(blob)` and `unplugUsb()` need an image from
   `web/src/disk/usb-stick.ts`.
 - `saveState()` returns the compressed machine with all changes to the disk.
@@ -78,7 +82,7 @@ All run headless Chromium and need `build/wasm`. Printer images and screens
 stay in `.scratch/`.
 
     bun wasm/bench/fetch.sh              # once: public kernel and initramfs
-    bun wasm/test/smoke.ts               # 15 steps, 20 s, no vendor files
+    bun wasm/test/smoke.ts               # 16 steps, 20 s, no vendor files
     bun wasm/test/ad5m.ts DISK           # progress of a printer boot
     EXTRA=usb,save HOLD=20 LIMIT=420 \
         bun wasm/test/printer.ts DISK 40,344      # gate G7
@@ -86,9 +90,19 @@ stay in `.scratch/`.
 `printer.ts` asks klippy for its state on the console, so it needs an image
 whose root account has no password.
 
+`EXTRA=camera` compares three pictures of the chamber camera in the guest with
+those the page made.
+
+The cost of one virtual second is compared from a saved machine:
+
+    KEEP=.scratch/print.state EXTRA=print LIMIT=1500 \
+        bun wasm/test/printer.ts DISK 40,344
+    bun wasm/test/cost.ts .scratch/print.state DISK
+
 ## Measurements
 
-Ryzen 9 9950X, headless Chromium 159, 2026-12-23, build of `ecfaed9`. The host
+Ryzen 9 9950X, headless Chromium 159, 2026-12-23, build of `ecfaed9` unless a
+section names another. The host
 always had other work; its load is given.
 
 ### Against the native build and the original generator
@@ -121,11 +135,26 @@ ready (`printer.ts`, one run, load 35 falling to 20):
 | klippy ready | 122 | 34 |
 | Saved machine loaded and running | 0.8 | |
 
-Bundled ticks shorten the way to the UI at `shift=3` from 54 and 60 s to 47 and
-40 s (load 11 to 16).
+### Cost of a virtual second
 
-### Where the time goes
+`wasm/test/cost.ts`, build of `ff77387`, each row from one saved machine, 25
+virtual seconds. Host seconds are CPU time of the thread that runs all guest
+CPUs.
 
+| State | `burst-us` | Host CPU s per virtual s | Virtual s per wall s | Load |
+|---|---|---|---|---|
+| Home screen | 0 | 0.98, 0.91 | 0.90, 0.91 | 14, 10 |
+| Home screen | 200 | 0.50, 0.56 | 0.95, 0.94 | 12, 11 |
+| `Cube-PLA-Test.gx` printing | 0 | 2.43, 2.46, 3.01 | 0.41, 0.40, 0.32 | 12, 15, 19 |
+| `Cube-PLA-Test.gx` printing | 200 | 1.75, 2.12, 1.91 | 0.57, 0.46, 0.52 | 11, 18, 14 |
+
+Patch 0118 and fewer clock reads, measured the same way one main merge earlier,
+when bursts reached the mainboard only: home screen 1.11 and 1.10 without, 0.96
+and 0.78 with; printing 2.86 without (one run), 2.45 and 2.07 with.
+
+### Where the time went before that
+
+Build of `ecfaed9`, bursts on the mainboard only, no patch 0118.
 `EXTRA=cost,print PERF=1` with a build that names functions and blocks. `perf`
 for 15 s on the thread that runs all guest CPUs, about 15,000 samples each. Host
 seconds are CPU time of that thread, over 20 virtual seconds.
@@ -146,14 +175,14 @@ Homing and heating are cheaper than printing: 1.1 to 1.3 host seconds.
 
 - Two loops of `libQtGui`, the ones of [performance.md](performance.md), take
   14 % of the thread while printing.
-- Throwing a Wasm exception to leave a block takes 15 % on the home screen and
-  7 % while printing. Each return from a controller interrupt and each halt in an
-  idle loop does it.
-- Reading the wall clock goes through JavaScript: about 6 % and 3 %.
+- Throwing a Wasm exception to leave a block took 15 % on the home screen and
+  7 % while printing. Patch 0118 ended that.
+- Reading the wall clock goes through JavaScript: about 6 % and 3 %. Patch 0112
+  now reads it only when virtual time may have caught up.
 
 ### Size
 
 | File | Bytes | brotli -q 11 |
 |---|---|---|
-| `qemu-system-arm.wasm` | 5,681,049 | 1,473,017 |
+| `qemu-system-arm.wasm` | 5,696,450 | 1,477,829 |
 | `qemu-system-arm.js` | 129,588 | 29,184 |

@@ -295,6 +295,12 @@
      "name": "COPYING3",
      "file": "8ceb4b9ee5adedde.txt"
     }
+   ],
+   "changes": [
+    {
+     "what": "build directory in one assert message replaced by slashes",
+     "path": "tools/rootfs/compose.py"
+    }
    ]
   },
   {
@@ -428,6 +434,12 @@
     {
      "name": "COPYING",
      "file": "3972dc9744f6499f.txt"
+    }
+   ],
+   "changes": [
+    {
+     "what": "lookahead time 0.5 s, no driver checks when a motor is enabled",
+     "path": "tools/rootfs/patches/klipper/0001-move-like-the-factory.patch"
     }
    ]
   },

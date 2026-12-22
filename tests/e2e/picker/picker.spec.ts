@@ -32,6 +32,7 @@ function file(name: string, data: Buffer): string {
   writeFileSync(path, data);
   return path;
 }
+const lost = 'What the machine writes is lost when the page closes, unless you save the machine.';
 const stopped = (page: Page) => page.getByRole('button', { name: 'Stop and choose another source' });
 
 async function giveImage(page: Page, name: string, data: Buffer): Promise<void> {
@@ -45,7 +46,7 @@ test('official firmware: FlashForge refuses, the archive delivers, no error show
   page.on('request', (r) => { if (r.method() !== 'GET') preflights.push(r.url()); });
   await start(page).click();
   await expect(page.getByText('Firmware 5.2.0 is ready.', { exact: true }).first()).toBeVisible();
-  await expect(page.getByText(/came from a public firmware archive on GitHub, and every part matches/)).toBeVisible();
+  await expect(page.getByText(/came from a public firmware archive on GitHub, and every part matches/)).toContainText(lost);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(preflights).toEqual([]);
   const bytes = await read(page, 0, 20 * SECTOR);
@@ -130,9 +131,12 @@ test('only the chosen way shows its controls', async ({ page }) => {
 
 test('own raw image: read in place, given back on change', async ({ page }) => {
   await open(page);
+  await choose(page, 'Image of your own printer');
+  await expect(page.getByText(/^The image stays in this browser/)).toContainText(lost);
   await giveImage(page, 'mine.img', small());
   await expect(page.getByText('The image of your printer is ready.', { exact: true }).first()).toBeVisible();
   expect(Buffer.from(await read(page, 2128 * SECTOR + 3, 13)).toString()).toBe('rootfs-marker');
+  await expect(page.getByText(/^It stays in this browser and is not uploaded\./)).toContainText(lost);
   await stopped(page).click();
   await expect(page.getByLabel('eMMC image')).toBeFocused();
   expect(await page.evaluate(() => (window as unknown as Hooked).hooks.released)).toBe(1);

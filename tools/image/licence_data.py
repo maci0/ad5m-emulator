@@ -151,7 +151,10 @@ def rootfs_texts(path: Path) -> dict[str, dict[str, str]]:
 
 def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
     hand = json.loads(args.hand.read_text())
-    pack = json.loads(args.components.read_text())["components"]
+    listed = json.loads(args.components.read_text())
+    pack, patches = listed["components"], listed["patches"]
+    if gone := [p["path"] for p in patches if "change" in p and not (ROOT / p["path"]).is_file()]:
+        raise ValueError(f"not in this repository: {', '.join(gone)}")
     builder = Builder(args.sources)
     in_rootfs = rootfs_texts(args.rootfs)
     if set(in_rootfs) != set(pack):
@@ -210,6 +213,10 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
                 row[key] = extra[key]
         if entry.get("buildroot_patches"):
             row["patches"] = len(entry["buildroot_patches"])
+        # The licences ask to say that a file was changed.
+        changes = [p for p in patches if group == "pack" and "change" in p and p["applies_to"].partition(":")[0] == name]
+        if changes:
+            row["changes"] = [{"what": p["change"], "path": p["path"]} for p in changes]
         components.append(row)
     names = {c["name"] for c in components}
     for credit in hand["credits"]:

@@ -32,7 +32,7 @@ interface QemuModule {
     mkdirTree(path: string): void;
   };
   _wasm_bridge(): number;
-  PThread?: { terminateAllThreads(): void };
+  _wasm_bridge_stop(): void;
 }
 type InstantiateDone = (instance: WebAssembly.Instance, module: WebAssembly.Module) => void;
 type Factory = (init: Record<string, unknown>) => Promise<QemuModule>;
@@ -218,7 +218,7 @@ export class Vm {
 
   /** Settles when nothing reads the disk source any more. */
   async dispose(): Promise<void> {
-    this.module.PThread?.terminateAllThreads();
+    this.module._wasm_bridge_stop();
     await Promise.all([this.disk, this.usb].map((w) => w && stopDisk(w)));
   }
 }

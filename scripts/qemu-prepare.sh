@@ -12,6 +12,9 @@ src=${QEMU_SRC:-$root/.scratch/qemu-$QEMU_VERSION}
 tarball=$cache/qemu-$QEMU_VERSION.tar.xz
 
 mkdir -p "$cache" "$(dirname "$src")"
+# The native and the browser build may start together.
+exec 9>"$src.lock"
+flock 9
 if [[ ! -f $tarball ]]; then
     curl -fsSL -o "$tarball.part" "$QEMU_URL"
     mv "$tarball.part" "$tarball"

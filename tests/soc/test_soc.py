@@ -10,6 +10,7 @@ case runs only when these name readable files:
 AD5M_QEMU selects the binary (default: build/native/qemu-system-arm).
 """
 
+import json
 import os
 import socket
 import subprocess
@@ -18,9 +19,13 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/plant"))
+from twin import Twin
+
 QEMU = os.environ.get("AD5M_QEMU", str(ROOT / "build/native/qemu-system-arm"))
 KERNEL = os.environ.get("AD5M_KERNEL", "")
 DISK = os.environ.get("AD5M_DISK", "")
@@ -34,8 +39,33 @@ SID = 0x03006000
 DMAC = 0x03002000
 HWLOCK = 0x03005000
 SMHC0 = 0x04020000
+EHCI1 = 0x04200010  # operational registers
 RTC = 0x07090000
 UART3 = 0x02500C00
+STAGE_UBOOT = 3  # AD5M_STAGE_UBOOT
+
+
+def qmp(path: str, command: str, **args: object) -> dict:
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(20)
+        sock.connect(path)
+        file = sock.makefile("rw")
+        file.readline()
+        for cmd, arg in (("qmp_capabilities", {}), (command, args)):
+            file.write(json.dumps({"execute": cmd, "arguments": arg}) + "\n")
+            file.flush()
+            while "return" not in (reply := json.loads(file.readline())):
+                if "error" in reply:
+                    raise AssertionError(reply["error"]["desc"])
+        return reply["return"]
+
+
+def until(ready: Callable[[], bool]) -> None:
+    for _ in range(200):
+        if ready():
+            return
+        time.sleep(0.05)
+    raise TimeoutError("not within 10 s")
 
 
 class Qtest:
@@ -165,6 +195,64 @@ class Registers(unittest.TestCase):
         self.assertEqual(q.r(DMAC + 0x10), 7 << 8)
         self.assertEqual(q.r(DMAC + 0x30), 0)
 
+    def test_dram_traffic_of_the_dmac(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            q = self.start("-M", f"twin={tmp}/twin")
+            twin = Twin(f"{tmp}/twin")
+            self.assertEqual(twin.dram(), {})
+            # Blocks 8 and 9 to the end of block 20 and one byte of block 21,
+            # then the last block of the DRAM to a port of the SRAM.
+            memory = 1 | 2 << 9
+            lli = DRAM + (5 << 15)
+            words = [memory | memory << 16, DRAM + (9 << 15) - 4096,
+                     DRAM + (21 << 15) - 8191, 8192, 8, lli + 0x20, 0, 0,
+                     memory | (memory | 1 << 8) << 16, DRAM + (4095 << 15),
+                     0x00020000, 64, 8, 0xFFFFF800]
+            q.write(lli, b"".join(w.to_bytes(4, "little") for w in words))
+            self.assertEqual(twin.dram(), {})
+            q.w(DMAC + 0x188, lli)
+            q.w(DMAC + 0x180, 1)
+            q.step(1)
+            self.assertEqual(q.r(DMAC + 0x30), 0)
+            self.assertEqual(twin.dram(),
+                             {5: 2, 8: 1, 9: 1, 20: 1, 21: 1, 4095: 1})
+            q.step(500_000_000)
+            self.assertEqual(twin.dram(), {5: 1})
+
+    def test_dram_traffic_of_a_usb_host(self) -> None:
+        """GET_DESCRIPTOR of 18 bytes, into a buffer over a block border."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            stick = Path(tmp, "stick")
+            stick.write_bytes(bytes(1 << 20))
+            q = self.start("-M", f"twin={tmp}/twin",
+                           "-global", f"ad5m-usb-stick.image={stick}",
+                           "-global", "ad5m-usb-stick.plugged=on")
+            twin = Twin(f"{tmp}/twin")
+            qh, tds = DRAM + 0x1000, DRAM + 0x2000
+            setup, data = DRAM + (6 << 15), DRAM + (9 << 15) - 8
+            q.write(setup, bytes([0x80, 6, 0, 1, 0, 0, 18, 0]))
+            active = 0x80 | 3 << 10
+            words = [tds + 0x40, 1, active | 2 << 8 | 8 << 16, setup]
+            q.write(tds, b"".join(w.to_bytes(4, "little") for w in words))
+            words = [1, 1, active | 1 << 8 | 18 << 16 | 1 << 31, data,
+                     DRAM + (9 << 15)]
+            q.write(tds + 0x40,
+                    b"".join(w.to_bytes(4, "little") for w in words))
+            words = [qh | 2, 64 << 16 | 1 << 15 | 1 << 14 | 2 << 12, 1 << 30,
+                     0, tds, 1, 0]
+            q.write(qh, b"".join(w.to_bytes(4, "little") for w in words))
+            q.w(EHCI1 + 0x40, 1)  # ports to the EHCI
+            q.w(EHCI1 + 0x44, 1 << 12 | 1 << 8)
+            q.w(EHCI1 + 0x44, 1 << 12)
+            self.assertTrue(q.r(EHCI1 + 0x44) & 1 << 2)  # enabled
+            q.w(EHCI1 + 0x18, qh)
+            q.w(EHCI1, 1 | 1 << 5)
+            for _ in range(20):
+                q.step(1_000_000)
+            self.assertEqual(q.r(tds + 0x48) & 0xFF, 0)
+            self.assertEqual(q.read(data, 2), bytes([18, 1]))
+            self.assertEqual(twin.dram(), {6: 1, 8: 1, 9: 1})
+
     def test_dmac_waits_for_a_request(self) -> None:
         q = self.start()
         lli = DRAM + 0x30000
@@ -205,6 +293,32 @@ class Registers(unittest.TestCase):
             q.step(3 * 85_334)
             self.assertEqual(q.r(UART3 + 0x14) & 0x60, 0x60)
             self.assertEqual(Path(f"{tmp}/out").read_bytes(), b"C")
+
+    def test_saved_state_keeps_the_boot_stage(self) -> None:
+        def stage(path: str) -> int:
+            return Twin(path).state()["boot_stage"]
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            q = self.start("-M", f"twin={tmp}/a", "-serial", "null",
+                           "-qmp", f"unix:{tmp}/qmp,server=on,wait=off")
+            q.w(UART3 + 0x0C, 0x83)
+            q.w(UART3 + 0x00, 16)
+            q.w(UART3 + 0x0C, 0x03)
+            for byte in b"U-Boot 20\n":
+                q.w(UART3, byte)
+            q.step(20_000_000)
+            self.assertEqual(stage(f"{tmp}/a"), STAGE_UBOOT)
+            qmp(f"{tmp}/qmp", "migrate", uri=f"file:{tmp}/state")
+            until(lambda: qmp(f"{tmp}/qmp", "query-migrate")["status"]
+                  == "completed")
+            r = self.start("-M", f"twin={tmp}/b", "-serial", "null",
+                           "-qmp", f"unix:{tmp}/qmp2,server=on,wait=off",
+                           "-incoming", f"file:{tmp}/state")
+            until(lambda: qmp(f"{tmp}/qmp2", "query-migrate").get("status")
+                  == "completed")
+            r.step(40_000_000)  # qtest's clock starts at 0 again
+            self.assertGreater(Twin(f"{tmp}/b").vtime(), 20_000_000)
+            self.assertEqual(stage(f"{tmp}/b"), STAGE_UBOOT)
 
     def test_unread_uart_loses_bytes_at_line_rate(self) -> None:
         for paced, kept in (("on", False), ("off", True)):
@@ -250,7 +364,10 @@ class Registers(unittest.TestCase):
             image.write(block)
             image.flush()
             q = self.start("-drive", "if=sd,index=0,format=raw,file.locking=off,"
-                           f"snapshot=on,file={image.name}")
+                           f"snapshot=on,file={image.name}",
+                           "-M", f"twin={image.name}.twin")
+            self.addCleanup(os.unlink, f"{image.name}.twin")
+            twin = Twin(f"{image.name}.twin")
             q.w(SMHC0 + 0x00, 0x30)
 
             def cmd(n: int, arg: int, flags: int) -> int:
@@ -273,13 +390,15 @@ class Registers(unittest.TestCase):
             # CMD2 is illegal once the card is selected: no response.
             self.assertEqual(cmd(2, 0, long), 0x104)
 
-            desc, buf = DRAM + 0x1000, DRAM + 0x2000
+            desc, buf = DRAM + (3 << 15), DRAM + (7 << 15) - 256
             for i, w in enumerate([1 << 31 | 0xC, 512, buf >> 2, 0]):
                 q.w(desc + 4 * i, w)
             q.w(SMHC0 + 0x84, desc >> 2)
             q.w(SMHC0 + 0x14, 512)
             q.w(SMHC0 + 0x80, 0x82)
+            self.assertEqual(twin.dram(), {})
             self.assertEqual(cmd(17, 1, resp | 1 << 9), 0xC)
+            self.assertEqual(twin.dram(), {3: 1, 6: 1, 7: 1})
             self.assertEqual(q.read(buf, 512), block)
             self.assertEqual(q.r(desc) >> 31, 0)
             # The descriptor is used up: the next read must fail, not hang.

@@ -24,6 +24,7 @@
 #include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 #include "system/dma.h"
+#include "hw/ad5m/twin.h"
 #include "t113.h"
 
 #define DMAC_SIZE       0x1000
@@ -128,6 +129,7 @@ static bool dmac_load(T113DmacState *s, int ch)
                         MEMTXATTRS_UNSPECIFIED)) {
         return false;
     }
+    ad5m_twin_dram_touch(s->next[ch] & ~3u, sizeof(d));
     for (w = 0; w < ARRAY_SIZE(d); w++) {
         le32_to_cpus(&d[w]);
     }
@@ -159,6 +161,7 @@ static bool dmac_move(T113DmacState *s, int ch, uint32_t *moved, bool *error)
     unsigned dst_drq = extract32(dst_half, 0, 6);
     bool src_io = extract32(src_half, 8, 1);
     bool dst_io = extract32(dst_half, 8, 1);
+    uint32_t src = DREG(s, base + CH_SRC), dst = DREG(s, base + CH_DST);
     uint32_t n = MIN(DREG(s, base + CH_CNT), RUN_BYTES);
     unsigned unit, done;
 
@@ -190,6 +193,8 @@ static bool dmac_move(T113DmacState *s, int ch, uint32_t *moved, bool *error)
         DREG(s, base + CH_DST) += dst_io ? 0 : unit;
         DREG(s, base + CH_CNT) -= unit;
     }
+    ad5m_twin_dram_touch(src, src_io ? unit : n);
+    ad5m_twin_dram_touch(dst, dst_io ? unit : n);
     *moved = n;
     return true;
 }

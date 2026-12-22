@@ -4,6 +4,7 @@
 // Needs wasm/build.sh and wasm/bench/fetch.sh. About a minute.
 // Usage: bun wasm/test/smoke.ts [BUILD]
 // SPDX-License-Identifier: GPL-2.0-or-later
+import { workers } from '../bench/common';
 import { createHash } from 'node:crypto';
 import { type Command, type Report, runVm } from './run';
 
@@ -38,6 +39,7 @@ const idle = (name: string): Step =>
   } });
 let diskRequests = 0;
 let atStop = -1;
+let browser = 0;
 const drop = 'sync; echo 3 > /proc/sys/vm/drop_caches';
 
 const steps: Step[] = [
@@ -62,12 +64,15 @@ const steps: Step[] = [
   sh('shell variable after resume', 'echo $V-$V', /\nkept-kept/),
   sh('disk write after resume', `${drop}; dd if=/dev/mmcblk0 bs=1 skip=100000 count=4 2>/dev/null; echo =`, /\ntwin=/),
   sh('long disk read', `${drop}; dd if=/dev/mmcblk0 of=/dev/null bs=1M & echo started`, /\nstarted/),
-  { name: 'stop during a disk read', send: { do: 'stop' }, until: (r) => {
+  { name: 'stop during a disk read ends all workers', send: { do: 'stop' }, until: (r) => {
     if (!r.stopped) return false;
     if (atStop < 0) { atStop = diskRequests; return false; }
     if (diskRequests !== atStop) throw new Error('the disk was read after the stop');
-    return true;
+    // The browser ends their threads a little later.
+    return workers(browser) === 0;
   } },
+  { name: 'a state that does not load is reported', send: { do: 'reload', broken: true }, until: (r) =>
+    r.phase === 'error' && log.includes('does not fit') },
 ];
 
 let step = 0;
@@ -90,13 +95,14 @@ await runVm({
   disk: `${bench}smoke.img`,
   turbo: true,
   onDiskRequest() { diskRequests++; },
+  onBrowser(pid) { browser = pid; },
   limitMs: Number(process.env.LIMIT ?? 100) * 1000,
   onReport(r) {
     output += r.console.replaceAll('\r', '');
     log += r.log;
     const s = steps[step];
     if (!s) return 'stop';
-    if (r.phase === 'error') { failure = 'QEMU stopped'; return 'stop'; }
+    if (r.phase === 'error' && step < steps.length - 1) { failure = 'QEMU stopped'; return 'stop'; }
     if (!sent && s.send) {
       sent = true;
       output = '';

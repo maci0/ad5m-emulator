@@ -1,0 +1,132 @@
+Subject: target/arm: leave TBs without longjmp on exception return and idle
+
+A longjmp is a Wasm exception, about 1 us. M-profile exception returns and
+halts in the idle loop took 15% of the vCPU thread in the browser. The helper
+now sets the exception and the TB ends itself.
+
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+index 4497701486..e298f368ed 100644
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -1011,6 +1011,11 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
+             /* Try to align the host and virtual clocks
+                if the guest is in advance */
+             align_clocks(sc, cpu);
++
++            /* A helper raised an exception and left the TB without longjmp. */
++            if (cpu->exception_index >= 0) {
++                break;
++            }
+         }
+     }
+     return excp;
+diff --git a/target/arm/tcg/helper-defs.h b/target/arm/tcg/helper-defs.h
+index 1febbbbcb1..e577225900 100644
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -46,6 +46,7 @@ DEF_HELPER_FLAGS_2(usad8, TCG_CALL_NO_RWG_SE, i32, i32, i32)
+ DEF_HELPER_FLAGS_3(sel_flags, TCG_CALL_NO_RWG_SE,
+                    i32, i32, i32, i32)
+ DEF_HELPER_2(exception_internal, noreturn, env, i32)
++DEF_HELPER_2(set_exception_internal, void, env, i32)
+ DEF_HELPER_3(exception_with_syndrome, noreturn, env, i32, i32)
+ DEF_HELPER_4(exception_with_syndrome_el, noreturn, env, i32, i32, i32)
+ DEF_HELPER_2(exception_bkpt_insn, noreturn, env, i32)
+@@ -53,7 +54,7 @@ DEF_HELPER_2(exception_swstep, noreturn, env, i32)
+ DEF_HELPER_2(exception_pc_alignment, noreturn, env, vaddr)
+ DEF_HELPER_1(setend, void, env)
+ DEF_HELPER_2(wfi, void, env, i32)
+-DEF_HELPER_1(idle_loop, void, env)
++DEF_HELPER_1(idle_loop, i32, env)
+ DEF_HELPER_2(wfe, void, env, i32)
+ DEF_HELPER_2(wfit, void, env, i32)
+ DEF_HELPER_2(wfet, void, env, i32)
+diff --git a/target/arm/tcg/op_helper.c b/target/arm/tcg/op_helper.c
+index a074a1c66d..601962f866 100644
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -431,8 +431,10 @@ static bool other_cpu_can_run(CPUState *cs)
+  * With icount, the last CPU that can run charges every whole round that fits
+  * in the budget without executing it. The rest of the budget runs as usual,
+  * so virtual time gets to the event without the main loop.
++ *
++ * Returns 1 if the TB must be left now. A longjmp costs a Wasm exception.
+  */
+-void HELPER(idle_loop)(CPUARMState *env)
++uint32_t HELPER(idle_loop)(CPUARMState *env)
+ {
+ #ifndef CONFIG_USER_ONLY
+     CPUState *cs = env_cpu(env);
+@@ -440,7 +442,7 @@ void HELPER(idle_loop)(CPUARMState *env)
+     int64_t left, rest;
+ 
+     if (cpu_has_work(cs) || qatomic_read(&cs->neg.icount_decr.u16.high)) {
+-        return;
++        return 0;
+     }
+     if (icount_enabled()) {
+         cs->icount_lead = IDLE_LOOP_LEAD;
+@@ -450,14 +452,17 @@ void HELPER(idle_loop)(CPUARMState *env)
+             cpu->idle_loop_skipped += left - rest;
+             cs->icount_extra = 0;
+             cs->neg.icount_decr.u16.low = rest;
+-            return;
++            return 0;
+         }
+         cs->icount_idle_loop = true;
+     }
+     qatomic_set(&env->halt_reason, HALT_WFI);
+     cs->exception_index = EXCP_HLT;
+     cs->halted = 1;
+-    cpu_loop_exit_restore(cs, GETPC());
++    cpu_restore_state(cs, GETPC());
++    return 1;
++#else
++    return 0;
+ #endif
+ }
+ 
+@@ -818,6 +823,13 @@ void HELPER(exception_internal)(CPUARMState *env, uint32_t excp)
+     cpu_loop_exit(cs);
+ }
+ 
++/* The same for generated code that ends the TB itself. */
++void HELPER(set_exception_internal)(CPUARMState *env, uint32_t excp)
++{
++    assert(excp_is_internal(excp));
++    env_cpu(env)->exception_index = excp;
++}
++
+ /* Raise an exception with the specified syndrome register value */
+ void HELPER(exception_with_syndrome_el)(CPUARMState *env, uint32_t excp,
+                                         uint32_t syndrome, uint32_t target_el)
+diff --git a/target/arm/tcg/translate.c b/target/arm/tcg/translate.c
+index 38b860977b..c3fa6180f8 100644
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -828,7 +828,9 @@ static inline void gen_bx_excret_final_code(DisasContext *s)
+      * this instruction (compare SWI, HVC, SMC handling).
+      */
+     gen_ss_advance(s);
+-    gen_exception_internal(EXCP_EXCEPTION_EXIT);
++    gen_helper_set_exception_internal(tcg_env,
++                                      tcg_constant_i32(EXCP_EXCEPTION_EXIT));
++    tcg_gen_exit_tb(NULL, 0);
+ }
+ 
+ static inline void gen_bxns(DisasContext *s, int rm)
+@@ -6746,7 +6748,13 @@ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+ 
+     dc->pc_curr = pc;
+     if (unlikely(pc == env_archcpu(env)->idle_loop_pc) && pc) {
+-        gen_helper_idle_loop(tcg_env);
++        TCGv_i32 leave = tcg_temp_new_i32();
++        TCGLabel *stay = gen_new_label();
++
++        gen_helper_idle_loop(leave, tcg_env);
++        tcg_gen_brcondi_i32(TCG_COND_EQ, leave, 0, stay);
++        tcg_gen_exit_tb(NULL, 0);
++        gen_set_label(stay);
+     }
+     insn = arm_lduw_code(env, &dc->base, pc, dc->sctlr_b);
+     is_16bit = thumb_insn_is_16bit(dc, dc->base.pc_next, insn);

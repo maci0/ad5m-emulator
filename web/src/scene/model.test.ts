@@ -3,7 +3,9 @@
 
 import { expect, test } from 'bun:test';
 import { APART, travel } from './explode';
+import { linkedParts } from '../ui/map/blocks';
 import { SURFACE_NAMES } from './materials';
+import { MARKED } from './printer';
 
 interface Gltf {
   materials: { name: string }[];
@@ -23,6 +25,11 @@ test('every surface survives merging and packing', () => {
 test('every part of the exploded view exists', () => {
   const parts = new Set(gltf.nodes.filter((n) => n.extras?.n === 1).map((n) => n.name));
   expect(Object.keys(APART).filter((n) => !parts.has(n))).toEqual([]);
+});
+
+test('every part the memory map points to can be marked', () => {
+  const parts = new Set(gltf.nodes.filter((n) => n.extras?.n === 1 || MARKED.has(n.name ?? '')).map((n) => n.name));
+  expect(linkedParts().filter((n) => !parts.has(n))).toEqual([]);
 });
 
 test('parts move one way, the enclosure ahead of the inside', () => {

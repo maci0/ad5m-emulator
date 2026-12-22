@@ -9,13 +9,16 @@ export const BridgeWord = {
   magic: 0, pollSeq: 1, ctl: 2, running: 3, turbo: 4,
   inHead: 5, inTail: 6, inAddr: 7, inSize: 8,
   outHead: 9, outAddr: 10, outSize: 11, twinAddr: 12, diskAddr: 13,
-  save: 20, usbAddr: 21,
+  save: 20, usbAddr: 21, camera: 24, cameraAddr: 25, cameraLen: 26,
 } as const;
 /** Indices in 64-bit units. */
 const Bridge64 = { vtimeNs: 7, rtimeNs: 8, icount: 9, usbSize: 11 } as const;
-export const BRIDGE_SIZE = 96;
+export const BRIDGE_SIZE = 112;
 
 const Ctl = { pause: 1, resume: 2, quit: 3, save: 4 } as const;
+const Camera = { wanted: 1, ready: 2 } as const;
+/** Largest picture the camera takes. */
+export const PICTURE_SIZE = 614_400;
 export const STATE_FILE = '/vmstate';
 
 export class VmBridge {
@@ -82,6 +85,17 @@ export class VmBridge {
   /** On: idle time takes no real time, so boots finish sooner. */
   setTurbo(on: boolean): void {
     Atomics.store(this.words, BridgeWord.turbo, on ? 1 : 0);
+    this.wake();
+  }
+
+  /** The guest needs a picture of the chamber. Stays true until putPicture(). */
+  get pictureWanted(): boolean { return this.word(BridgeWord.camera) === Camera.wanted; }
+  /** `jpeg` is a complete 640x480 file. */
+  putPicture(jpeg: Uint8Array): void {
+    if (jpeg.length > PICTURE_SIZE) throw new Error(`A picture of ${jpeg.length} bytes is too large`);
+    new Uint8Array(this.memory, this.word(BridgeWord.cameraAddr), jpeg.length).set(jpeg);
+    Atomics.store(this.words, BridgeWord.cameraLen, jpeg.length);
+    Atomics.store(this.words, BridgeWord.camera, Camera.ready);
     this.wake();
   }
 

@@ -21,9 +21,8 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/soc"))
-from full_stack import Qmp, touch  # noqa: E402
-
-from twin import ENUMS, Twin  # noqa: E402
+from full_stack import Qmp, touch
+from twin import ENUMS, Twin
 
 TILE = {"hotend": (735, 80), "bed": (735, 185)}
 KEYPAD_OK = (250, 398)

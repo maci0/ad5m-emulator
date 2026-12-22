@@ -5,10 +5,6 @@ import { GLOW_FROM } from '../scene/dims';
 import type { TwinSnapshot } from '../twin/backend';
 import { Ad5mFault, Ad5mInput } from '../twin/layout.gen';
 
-/** twin_state.h of the plant model; take them from Ad5mFault once layout.gen.ts on main has them. */
-export const THERM_HOTEND_LOOSE = 1 << 11;
-export const THERM_BED_LOOSE = 1 << 12;
-
 /** The simulated run has no material flow, so it cannot stop for a lack of it. */
 const PRINTS_ON = ' The simulated run prints on regardless.';
 
@@ -19,8 +15,8 @@ const FAULTS: readonly (readonly [bit: number, text: (s: TwinSnapshot, simulated
   [Ad5mFault.AD5M_FAULT_THERM_HOTEND_OPEN, () => 'Hot end sensor broken: the board reads it as cold.'],
   [Ad5mFault.AD5M_FAULT_THERM_HOTEND_SHORT, () => 'Hot end sensor shorted: the board reads it as too hot.'],
   [Ad5mFault.AD5M_FAULT_THERM_BED_OPEN, () => 'Bed sensor broken: the board reads it as cold.'],
-  [THERM_HOTEND_LOOSE, (s) => `Hot end sensor hangs in the air: the board reads the air, the hot end is at ${s.temp.hotend.toFixed(0)} °C.`],
-  [THERM_BED_LOOSE, (s) => `Bed sensor hangs in the air: the board reads the air, the bed is at ${s.temp.bed.toFixed(0)} °C.`],
+  [Ad5mFault.AD5M_FAULT_THERM_HOTEND_LOOSE, (s) => `Hot end sensor hangs in the air: the board reads the air, the hot end is at ${s.temp.hotend.toFixed(0)} °C.`],
+  [Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE, (s) => `Bed sensor hangs in the air: the board reads the air, the bed is at ${s.temp.bed.toFixed(0)} °C.`],
   [Ad5mFault.AD5M_FAULT_NOZZLE_CLOG, (_, simulated) => `Nozzle clogged.${simulated ? PRINTS_ON : ''}`],
   [Ad5mFault.AD5M_FAULT_BED_DETACH, () => 'Print loose on the plate. How it slides and where strands fall is drawn, not computed.'],
   [Ad5mFault.AD5M_FAULT_AXIS_BLOCKED, (s) => (s.motorStalled & 3 ? 'Axis blocked: the motors lose steps.' : 'Axis blocked.')],

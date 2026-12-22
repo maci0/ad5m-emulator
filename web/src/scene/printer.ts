@@ -56,6 +56,9 @@ function toMillimetres(mesh: THREE.Mesh, matrix: THREE.Matrix4): THREE.BufferGeo
 
 const aoTag = (o: THREE.Object3D): string | null => (o.userData['ao'] as string | undefined) ?? null;
 
+/** Parts that stay where they are, but that the memory map can point to. */
+export const MARKED: ReadonlySet<string> = new Set(['screen_glass', 'usb', 'camera', 'led_bar']);
+
 export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Texture>>, onProgress: (f: number) => void): Promise<PrinterModel> {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
@@ -141,7 +144,7 @@ export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Textu
       // The packer moves a mesh with children to an unnamed child node, and
       // the loader splits meshes by material; both keep the tags of the node.
       const split = c.userData['name'] === undefined;
-      if (!split && c.userData['n'] === 1) convert(c, o);
+      if (!split && (c.userData['n'] === 1 || MARKED.has(c.name))) convert(c, o);
       else walk(c, base, split ? tag : aoTag(c));
     };
     // The packer stores the quantisation of a mesh as scale and offset of its

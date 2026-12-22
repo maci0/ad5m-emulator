@@ -28,6 +28,24 @@ describe('SyntheticBackend', () => {
     expect(cooled.temp.hotend).toBeLessThan(heated.temp.hotend);
   });
 
+  test('a loose thermistor keeps its heater at full power until the shutdown', () => {
+    const sim = new SyntheticBackend({ seed: 7 });
+    const run = (s: number) => {
+      for (let t = 0; t < s; t += 0.05) sim.stepTick(0.05);
+      return sim.snapshot()!;
+    };
+    const normal = run(120);
+    sim.send({ op: 'fault', bit: Ad5mFault.AD5M_FAULT_THERM_HOTEND_LOOSE, on: true });
+    sim.send({ op: 'fault', bit: Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE, on: true });
+    const hot = run(190);
+    expect(hot.duty).toEqual({ hotend: 1, bed: 1 });
+    expect(hot.temp.hotend).toBeGreaterThan(normal.temp.hotend + 20);
+    expect(hot.temp.bed).toBeGreaterThan(normal.temp.bed + 20);
+    const off = run(20);
+    expect(off.duty).toEqual({ hotend: 0, bed: 0 });
+    expect(off.temp.hotend).toBeLessThan(hot.temp.hotend);
+  });
+
   test('exposes MMIO regions, framebuffer and deposition batches', () => {
     const sim = new SyntheticBackend({ seed: 1 });
     expect(sim.mmioRegions().length).toBe(SYNTHETIC_MMIO_REGIONS.length);

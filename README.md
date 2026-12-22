@@ -12,6 +12,8 @@ scripts/build-native.sh   # build/native/qemu-system-arm
 
 `bun tools/bridge/live.ts DISK.img --mcus CONTROL_DIR` runs the stock firmware on your computer and shows the printer in the browser ([docs/running.md](docs/running.md#see-it)).
 
+Tests of the heater faults showed that the stock settings let a heater run for minutes after its sensor has failed. [docs/safer-heater-settings.md](docs/safer-heater-settings.md) lists changed settings for a real printer, measured in the emulator.
+
 The repository contains no FlashForge software. The emulator reads the official OTA package that you supply or that the page fetches from the public archive.
 
 Hardware facts come from [ad5m-decomp](https://github.com/maci0/ad5m-decomp). This project is not affiliated with FlashForge. Licence: GPL-2.0-or-later.

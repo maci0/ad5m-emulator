@@ -14,6 +14,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, className = '',
   return e;
 }
 
+/** What is counted and what is sampled: twin_state.h, at AD5M_DRAM_PAGES. */
+const DRAM_TEXT = 'A row is 2 MiB, a cell 32 KiB. Counts halve every half second. '
+  + 'Every transfer of the display, eMMC, Ethernet, USB and copy engine is counted. '
+  + 'The two processor cores are only sampled, 200 times per second: where their code and stack lie, not each access.';
+
 /** 128 MiB as 64 rows of 2 MiB, 32 KiB per cell. */
 export class DramGrid {
   readonly root: HTMLElement;
@@ -29,7 +34,7 @@ export class DramGrid {
     this.canvas.width = this.canvas.height = 64;
     this.canvas.className = 'mm-grid';
     this.canvas.setAttribute('role', 'img');
-    this.canvas.setAttribute('aria-label', 'Recent accesses to DRAM, 32 KiB per cell, addresses from left to right and top to bottom');
+    this.canvas.setAttribute('aria-label', 'Recent traffic in DRAM, 32 KiB per cell, addresses from left to right and top to bottom');
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('2D canvas is unavailable');
     this.ctx = ctx;
@@ -40,14 +45,14 @@ export class DramGrid {
       const x = Math.min(63, Math.floor((e.offsetX / this.canvas.clientWidth) * 64));
       const y = Math.min(63, Math.floor((e.offsetY / this.canvas.clientHeight) * 64));
       const i = y * 64 + x;
-      this.at.textContent = `${address(DRAM_BASE + i * DRAM_BUCKET_SIZE)}, 32 KiB: ${this.heat?.[i] ?? 0} recent accesses`;
+      this.at.textContent = `${address(DRAM_BASE + i * DRAM_BUCKET_SIZE)}, 32 KiB: ${this.heat?.[i] ?? 0} recent transfers`;
     });
     this.canvas.addEventListener('pointerleave', () => this.rest());
     this.show();
   }
 
   private rest(): void {
-    this.at.textContent = this.any ? 'A row is 2 MiB. Counts halve with time.' : '';
+    this.at.textContent = this.any ? DRAM_TEXT : '';
   }
 
   private show(): void {

@@ -22,6 +22,7 @@
 #include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 #include "system/dma.h"
+#include "hw/ad5m/twin.h"
 #include "t113.h"
 
 #define SMHC_SIZE   0x1000
@@ -118,6 +119,7 @@ static bool smhc_dma(T113SmhcState *s, bool to_card)
 
     for (i = 0; left && i < DES_MAX; i++) {
         uint32_t d[4];
+        uint32_t start = left;
         uint32_t len, chunk;
         dma_addr_t addr;
 
@@ -155,6 +157,8 @@ static bool smhc_dma(T113SmhcState *s, bool to_card)
             addr += chunk;
             left -= chunk;
         }
+        ad5m_twin_dram_touch((dma_addr_t)d[2] << 2, start - left);
+        ad5m_twin_dram_touch(desc, sizeof(d));
         stl_le_dma(&s->dma_as, desc, d[0] & ~DES_OWN, MEMTXATTRS_UNSPECIFIED);
         if (d[0] & DES_LAST) {
             break;

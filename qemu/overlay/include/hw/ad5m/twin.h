@@ -60,10 +60,15 @@ int ad5m_twin_watch(MemoryRegion *mr, const char *name, uint32_t base,
 void ad5m_twin_watch_container(MemoryRegion *container, unsigned core);
 
 /*
- * Mark DRAM as touched, for bus masters. Counters saturate at 255 and halve
- * every 500 ms of virtual time.
+ * Count one transfer in every DRAM block that [addr, addr + len) overlaps.
+ * addr is physical, after any IOMMU; addresses outside DRAM are ignored. Call
+ * it once per transfer, not per word. off_dram_heat in twin_state.h tells what
+ * is counted.
  */
-void ad5m_twin_dram_touch(uint32_t dram_offset, uint32_t len);
+void ad5m_twin_dram_touch(uint64_t addr, uint32_t len);
+
+/* Sample the DRAM blocks that the A7 cores use, at each publication. */
+void ad5m_dram_sample_init(void);
 
 /* Append to the deposition ring. */
 void ad5m_twin_deposit(const Ad5mDepRecord *rec);

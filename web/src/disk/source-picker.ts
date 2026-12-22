@@ -126,7 +126,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
       ]],
       ["image", "Image of your own printer", [
         h("p", {}, "Use a complete copy of your printer's internal storage (eMMC), as a raw image or .gz."),
-        quiet("The image stays in this browser and is not uploaded. The file is never changed. What the machine writes is lost when the page closes."),
+        quiet("The image stays in this browser and is not uploaded. The file is never changed. What the machine writes is lost when the page closes, unless you save the machine."),
         filePicker("eMMC image", ".img,.bin,.raw,.dd,.gz", (f) => void picker.openImage(f)),
       ]],
     ];
@@ -276,7 +276,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         const change = button("Stop and choose another source", () => void picker.change());
         body.replaceChildren(
           h("p", {}, what),
-          quiet(`${origin} What the machine writes is lost when the page closes.`),
+          quiet(`${origin} What the machine writes is lost when the page closes, unless you save the machine.`),
           buttons(change),
         );
         say(what);

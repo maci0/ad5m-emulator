@@ -18,7 +18,13 @@ const decoder = new TextDecoder();
 const files = await Promise.all(config.files.map(async (path) =>
   ({ path, data: new Uint8Array(await (await fetch(`/file${path}`)).arrayBuffer()) })));
 const key = await stateKey(config.moduleUrl, config.args);
-const saved = location.search === '?resume' ? await loadState(key) : null;
+const piped = (s: ReadableStream, how: CompressionStream | DecompressionStream) =>
+  new Response(s.pipeThrough(how)).arrayBuffer();
+const found = config.resume
+  ? new Uint8Array(await piped((await fetch('/state')).body!, new DecompressionStream('gzip')))
+  : location.search ? await loadState(key) : null;
+const saved = location.search === '?broken' ? found?.slice(0, found.length / 2) ?? null : found;
+
 if (location.search && !saved) log += '[page] no saved state\n';
 let stored = 0;
 const source = { kind: 'url' as const, url: '/disk', size: config.disk };
@@ -28,12 +34,26 @@ const machine = config.printer
     ...(files[0] ? { eboardBoot: files[0].data } : {}),
   })
   : { args: config.args, files, ...(config.disk ? { disk: source } : {}) };
+let pictures = 0;
+async function chamberPicture(): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(640, 480);
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#246';
+  g.fillRect(0, 0, 640, 480);
+  g.fillStyle = '#fff';
+  g.font = '200px sans-serif';
+  g.fillText(String(pictures++), 100, 300);
+  const jpeg = await canvas.convertToBlob({ type: 'image/jpeg' });
+  await fetch('/picture', { method: 'POST', body: jpeg });
+  return new Uint8Array(await jpeg.arrayBuffer());
+}
 const backend = new WasmBackend({
   moduleUrl: config.moduleUrl,
   ...machine,
   ...(saved ? { resumeFrom: saved } : {}),
   onLog: (line) => { log += `${line}\n`; },
   onDiskRead: (n) => { diskBytes += n; },
+  chamberPicture,
 });
 const echoes: number[] = [];
 let pinged = 0;
@@ -79,7 +99,7 @@ async function report(): Promise<void> {
   consoleText = '';
   log = '';
   const reply = await (await fetch('/report', { method: 'POST', body: JSON.stringify(body) })).json() as {
-    do?: string; text?: string; x?: number; y?: number; down?: boolean; on?: boolean; name?: string; size?: number;
+    do?: string; text?: string; x?: number; y?: number; down?: boolean; on?: boolean; name?: string; size?: number; keep?: boolean; broken?: boolean;
   };
   if (reply.do === 'pause') backend.pause();
   if (reply.do === 'resume') backend.resume();
@@ -88,6 +108,10 @@ async function report(): Promise<void> {
     try {
       const state = await backend.saveState();
       log += `[page] state of ${state.length} bytes\n`;
+      if (reply.keep) {
+        const body = await piped(new Blob([state as Uint8Array<ArrayBuffer>]).stream(), new CompressionStream('gzip'));
+        await fetch('/state', { method: 'POST', body });
+      }
       stored = await storeState(key, state);
     } catch (e) {
       log += `[page] ${String(e)}\n`;
@@ -108,7 +132,7 @@ async function report(): Promise<void> {
     await backend.dispose();
     stopped = true;
   }
-  if (reply.do === 'reload') location.search = '?resume';
+  if (reply.do === 'reload') location.search = reply.broken ? '?broken' : '?resume';
   if (reply.do === 'type') backend.consoleInput(new TextEncoder().encode(reply.text ?? ''));
   if (reply.do === 'touch') backend.send({ op: 'touch', x: reply.x ?? 0, y: reply.y ?? 0, down: reply.down ?? false });
   if (reply.do === 'shot' && s && s.fbSeq !== lastFb) {

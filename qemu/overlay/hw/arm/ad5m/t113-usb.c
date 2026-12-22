@@ -15,6 +15,7 @@
 #include "qemu/module.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/ad5m/twin.h"
 #include "hw/usb/hcd-ehci.h"
 #include "hw/usb/hcd-ohci.h"
 #include "system/address-spaces.h"
@@ -46,6 +47,11 @@ static void usb_host_irq(void *opaque, int n, int level)
     qemu_set_irq(T113_USB(opaque)->irq[n], level);
 }
 
+static void usb_count_dma(dma_addr_t addr, dma_addr_t len)
+{
+    ad5m_twin_dram_touch(addr, len);
+}
+
 static void usb_realize(DeviceState *dev, Error **errp)
 {
     T113UsbState *s = T113_USB(dev);
@@ -57,6 +63,8 @@ static void usb_realize(DeviceState *dev, Error **errp)
         error_setg(errp, "t113-usb: \"dma-memory\" must be system memory");
         return;
     }
+
+    usb_dma_done = usb_count_dma;
 
     qdev_prop_set_string(DEVICE(&s->otg), "name", "usb-otg");
     qdev_prop_set_uint32(DEVICE(&s->otg), "size", 0x1000);

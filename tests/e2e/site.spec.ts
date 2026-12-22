@@ -120,7 +120,7 @@ test('the way to a live machine says that there is none yet', async ({ page }) =
   await expect(page.getByText('Simulated run, no firmware.')).toBeVisible({ timeout: 25_000 });
   const open = page.getByRole('button', { name: 'Live machine' });
   await open.click({ timeout: 15_000 });
-  await expect(page.locator('#start .sp-view').getByText('The live machine is not available yet.')).toBeVisible();
+  await expect(page.locator('#start').getByText('The live machine is not available yet. Until it is, this page shows a simulated run.')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#start')).toBeHidden();
   await expect(open).toBeFocused();
@@ -160,6 +160,12 @@ test('a fault set in the instruments is named beside the picture', async ({ page
   await page.getByLabel(/Filament present/).uncheck();
   await expect(notes.getByText('Print loose on the plate.')).toBeVisible();
   await expect(notes.getByText('No filament at the sensor. The simulated run prints on regardless.')).toBeVisible();
+  await page.getByLabel(/Hotend therm loose/).check();
+  await page.getByLabel(/Bed therm loose/).check();
+  await expect(notes.getByText(/^Hot end sensor hangs in the air/)).toBeVisible();
+  await expect(notes.getByText(/^Bed sensor hangs in the air/)).toBeVisible();
+  await page.getByLabel(/Hotend therm loose/).uncheck();
+  await page.getByLabel(/Bed therm loose/).uncheck();
   await page.getByLabel(/Bed detach/).uncheck();
   await expect(notes.getByRole('listitem')).toHaveCount(1);
   expect(problems).toEqual([]);

@@ -80,7 +80,7 @@ async function openLive(page: Page, machine: Machine): Promise<void> {
 test('connects, hides the token, shows the speed and touches the machine', async ({ page, machine }) => {
   await openLive(page, machine);
   expect(page.url()).toBe(SITE.url);
-  await expect(page.locator('#source')).toContainText(/of its own time, now \d+\.\d\d s per second/, { timeout: 20_000 });
+  await expect(page.locator('#source')).toContainText(/at \d+\.\d\d times the real speed\. Its clock: \d+:\d\d/, { timeout: 20_000 });
   await expect(page.getByRole('button', { name: 'Live machine' })).toBeHidden();
   await expect(page.locator('.ended')).toBeHidden();
 
@@ -98,6 +98,24 @@ test('connects, hides the token, shows the speed and touches the machine', async
   await pad.focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => machine.commands()).toBe(before + 2);
+});
+
+test('a view does not open the door or lid of the machine', async ({ page, machine }) => {
+  await openLive(page, machine);
+  // The stand-in starts with both open.
+  const controls = page.getByRole('button', { name: 'Controls', exact: true });
+  await controls.click();
+  for (const name of ['Door open', 'Lid open']) {
+    await page.getByRole('button', { name }).click();
+    await expect(page.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+  }
+  await controls.click();
+  const before = machine.commands();
+  for (const view of ['Print', 'Gantry', 'Printer']) {
+    await page.getByRole('button', { name: view, exact: true }).click();
+    await page.waitForTimeout(300);
+  }
+  expect(machine.commands()).toBe(before);
 });
 
 for (const [name, signal, text] of [

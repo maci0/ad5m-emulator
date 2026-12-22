@@ -42,10 +42,11 @@ class Guest(Rig):
         self.buf, self.next_id, self.closing = b"", 0, False
         self.governor = threading.Thread(target=self.pump, daemon=True)
         self.qemu = self.spawn("qemu", [
-            o.qemu, "-M", f"ad5m,twin={self.dir}/twin,"
-            f"mainboard-fw={next(mcus.glob('Mainboard-*.bin'))},"
-            f"eboard-fw={next(mcus.glob('Eboard-*.hex'))},"
-            f"eboard-boot={o.iap}",
+            o.qemu, "-M", (
+                f"ad5m,twin={self.dir}/twin,"
+                f"mainboard-fw={next(mcus.glob('Mainboard-*.bin'))},"
+                f"eboard-fw={next(mcus.glob('Eboard-*.hex'))},"
+                f"eboard-boot={o.iap}"),
             "-kernel", o.kernel, "-dtb", o.dtb, "-snapshot",
             "-drive", f"if=sd,index=0,format=raw,file={o.disk}",
             "-display", "none", "-monitor", "none", "-nic", "none",
@@ -55,7 +56,6 @@ class Guest(Rig):
         try:
             self.console = self.connect(self.dir / "con")
             self.twin = Twin(str(self.dir / "twin"), timeout=10)
-            self.log = open(self.dir / "console.log", "wb")
             self.login()
         except BaseException:
             self.qemu.kill()
@@ -82,8 +82,8 @@ class Guest(Rig):
             data = self.console.recv(65536)
         except TimeoutError:
             return b""
-        self.log.write(data)
-        self.log.flush()
+        with (self.dir / "console.log").open("ab") as log:
+            log.write(data)
         return data
 
     def expect(self, want: bytes, limit: float) -> None:

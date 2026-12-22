@@ -16,14 +16,16 @@ import type { TwinSnapshot } from './twin/backend';
 import { Ad5mFault, Ad5mInput } from './twin/layout.gen';
 import { openSource } from './twin/native-page';
 import { OpeningView } from './twin/opening';
-import { Alerts, alertsOf, THERM_BED_LOOSE, THERM_HOTEND_LOOSE } from './ui/alerts';
+import { Alerts, alertsOf } from './ui/alerts';
 import { Callouts, PartNote } from './ui/callouts';
 import { button, FILAMENTS, inkOn, select, showLegend, VIEW_OPTIONS } from './ui/controls';
 import { Demo, DemoScreen, layerOf } from './ui/demo';
 import { Dock } from './ui/dock';
 import { link } from './ui/link';
 import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from './ui/map/blocks';
+import { BrowserMachine, machineMaker, STAGES } from './ui/machine';
 import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
+import { StickControl } from './ui/stick';
 import { TouchInput } from './ui/touch';
 
 function el<T extends HTMLElement>(id: string): T {
@@ -36,8 +38,12 @@ function el<T extends HTMLElement>(id: string): T {
 const RECORDING: unknown = import.meta.env['VITE_OPENING'];
 /** An empty manifest: OpeningView goes to the simulated run without a failing request. */
 const NO_RECORDING = 'data:application/json,{}#';
-/** By Ad5mBootStage. */
-const STAGES = ['Off', 'Boot ROM', 'Boot0', 'U-Boot', 'Kernel', 'System', 'Screen', 'Klipper'] as const;
+/**
+ * Directory with qemu-system-arm.js, its .wasm and eboard_iap_64k.bin
+ * (scripts/build-iap.sh); set when the site is built. One build of QEMU per
+ * name. Without it the page has no live machine.
+ */
+const MACHINE: unknown = import.meta.env['VITE_MACHINE'];
 
 /** Parts that the Electronics view shows. */
 const ON_MAINBOARD: ReadonlySet<string> = new Set(['soc_t113', 'mcu_main', 'emmc', 'wifi', 'tmc_x', 'tmc_y', 'tmc_z']);
@@ -163,22 +169,13 @@ async function run(): Promise<void> {
     if (twin.state().interactive) twin.send({ op: 'input', bit, active: on });
   };
   const isClosed = (bit: number) => ((twin.snapshot()?.inputs ?? bit) & bit) !== 0;
-  const opened = new Set<number>();
   const go = (s: Shot, instant = false) => {
     rig.go(s, instant);
     explodeTo = s.explode ?? 0;
     slider.value = String(explodeTo);
     if (instant) stage.explode = explodeTo;
     stage.openBay(s.bay === true);
-    // A view may open the door or lid; the next one closes only what a view
-    // opened, never what the visitor did.
-    for (const [name, bit] of [['door', Ad5mInput.AD5M_IN_DOOR_CLOSED], ['lid', Ad5mInput.AD5M_IN_LID_CLOSED]] as const) {
-      if (s.open === name && isClosed(bit) && twin.state().interactive) {
-        setInput(bit, false);
-        opened.add(bit);
-      } else if (s.open !== name && opened.delete(bit)) setInput(bit, true);
-    }
-    stage.seeThrough = s.open !== undefined && !twin.state().interactive ? s.open : null;
+    stage.seeThrough = s.through ?? null;
     mark();
   };
   const hint = el('hint');
@@ -217,6 +214,16 @@ async function run(): Promise<void> {
   const lid = button('Lid open', () => setInput(Ad5mInput.AD5M_IN_LID_CLOSED, !isClosed(Ad5mInput.AD5M_IN_LID_CLOSED)), false);
   const why = document.createElement('span');
   why.className = 'why';
+  const stick = new StickControl();
+  // A file dropped beside a file field would replace the page, and with it the machine.
+  const drop = (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes('Files') || e.target instanceof HTMLInputElement) return;
+    e.preventDefault();
+    if (e.type === 'drop') void stick.plug([...e.dataTransfer.files]);
+    else e.dataTransfer.dropEffect = stick.ready ? 'copy' : 'none';
+  };
+  addEventListener('dragover', drop);
+  addEventListener('drop', drop);
   const thermal = button('Thermal view', () => setThermal(!stage.thermal), false);
   const setThermal = (on: boolean) => {
     stage.setThermal(on);
@@ -276,7 +283,7 @@ async function run(): Promise<void> {
   const speed = select('Speed', [['1', '1x'], ['4', '4x'], ['16', '16x']], '1', (v) => twin.setSpeed(Number(v)));
   speed.classList.add('keep-wide');
   tools.append(
-    more, room, loud, speed, door, lid, why, apart, back,
+    more, room, loud, speed, door, lid, why, stick.toggle, stick.text, apart, back,
     select('Colour by', VIEW_OPTIONS, 'plastic', (v) => {
       growth.setView(BEAD_VIEWS.find((b) => b === v) ?? 'plastic', false);
       stage.stale = true;
@@ -329,13 +336,18 @@ async function run(): Promise<void> {
     else if (link.current) link.select(null);
   });
   const alerts = new Alerts(view);
-  const source = new SourceBar(twin, el('source'), el('transport'), el('start'), recorded);
+  const machine = typeof MACHINE === 'string' && MACHINE !== '' ? new BrowserMachine(twin, machineMaker(MACHINE, () => chamberPicture(), () => growth.kept())) : null;
+  const source = new SourceBar(twin, el('source'), el('transport'), el('start'), recorded, machine);
   let shown = '';
   twin.onState((s) => {
     source.changed(s);
     const key = s.ended ? 'ended' : s.source;
     if (key === shown) return;
     shown = key;
+    // Before the machine reports new plastic.
+    growth.keeps = key === 'live' && machine !== null;
+    const plastic = key === 'live' ? machine?.takePlastic() : null;
+    if (plastic) growth.restore(plastic, line.now);
     document.title = `AD5M digital twin: ${s.label}`;
     const reason = inactive(s);
     for (const b of [door, lid]) b.setAttribute('aria-disabled', String(reason !== null));
@@ -344,8 +356,7 @@ async function run(): Promise<void> {
     // A recording is long: its speed stays in reach on a phone.
     speed.classList.toggle('keep', s.source === 'recording');
     speed.hidden = !hasSpeed(s);
-    // What a view opened belongs to the previous source.
-    opened.clear();
+    stick.use(s.source === 'live' && !s.ended ? machine?.port ?? null : null);
     fbSeq = -1;
     screenDue = sayDue = 0;
     mark();
@@ -402,9 +413,10 @@ async function run(): Promise<void> {
     S.lidClosed = (s.inputs & Ad5mInput.AD5M_IN_LID_CLOSED) !== 0;
     S.stalled = s.motorStalled;
     S.stepHz = s.motorStepHz;
-    S.hotendSensorLoose = (s.faults & THERM_HOTEND_LOOSE) !== 0;
-    S.bedSensorLoose = (s.faults & THERM_BED_LOOSE) !== 0;
+    S.hotendSensorLoose = (s.faults & Ad5mFault.AD5M_FAULT_THERM_HOTEND_LOOSE) !== 0;
+    S.bedSensorLoose = (s.faults & Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE) !== 0;
     S.filament = (s.inputs & Ad5mInput.AD5M_IN_FILAMENT) !== 0;
+    S.usbStick = (s.inputs & Ad5mInput.AD5M_IN_USB_STICK) !== 0;
     growth.setLoose((s.faults & Ad5mFault.AD5M_FAULT_BED_DETACH) !== 0);
     const past = look === null ? undefined : growth.layers[look];
     if (past && growth.pose(past.tEnd, nozzle)) {

@@ -34,6 +34,7 @@
 #include "system/reset.h"
 #include "ui/input.h"
 #include "hw/ad5m/twin.h"
+#include "t113.h"
 #ifndef EMSCRIPTEN
 #include <sys/mman.h>
 #endif
@@ -85,6 +86,9 @@ struct Ad5mTwin {
     QEMUTimer cmd_timer;
     uint32_t dram_decay;        /* publications since the last halving */
     uint32_t period_ns;
+    /* Hold work.boot_stage and configured_mcus while a state is saved. */
+    uint32_t saved_stage;
+    uint32_t saved_mcus;
 };
 
 typedef struct WatchedRegion {
@@ -409,12 +413,16 @@ void ad5m_twin_watch_container(MemoryRegion *container, unsigned core)
     }
 }
 
-void ad5m_twin_dram_touch(uint32_t dram_offset, uint32_t len)
+void ad5m_twin_dram_touch(uint64_t addr, uint32_t len)
 {
     uint8_t *heat = twin_base + OFF_DRAM_HEAT;
-    uint64_t page = dram_offset / (32 * KiB);
-    uint64_t last = ((uint64_t)dram_offset + MAX(len, 1) - 1) / (32 * KiB);
+    uint64_t page, last;
 
+    if (addr < T113_DRAM_BASE || !len) {
+        return;
+    }
+    page = (addr - T113_DRAM_BASE) / AD5M_DRAM_PAGE_SIZE;
+    last = (addr - T113_DRAM_BASE + len - 1) / AD5M_DRAM_PAGE_SIZE;
     for (; page <= last && page < AD5M_DRAM_PAGES; page++) {
         if (heat[page] < UINT8_MAX) {
             heat[page]++;
@@ -611,14 +619,36 @@ static int twin_pre_load(void *opaque)
     return 0;
 }
 
+static int twin_pre_save(void *opaque)
+{
+    Ad5mTwin *t = opaque;
+
+    t->saved_stage = work.boot_stage;
+    t->saved_mcus = configured_mcus;
+    return 0;
+}
+
+static int twin_post_load(void *opaque, int version_id)
+{
+    Ad5mTwin *t = opaque;
+
+    work.boot_stage = t->saved_stage;
+    configured_mcus = t->saved_mcus;
+    return 0;
+}
+
 static const VMStateDescription vmstate_ad5m_twin = {
     .name = TYPE_AD5M_TWIN,
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .pre_load = twin_pre_load,
+    .pre_save = twin_pre_save,
+    .post_load = twin_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_TIMER(publish_timer, Ad5mTwin),
         VMSTATE_UINT32(dram_decay, Ad5mTwin),
+        VMSTATE_UINT32(saved_stage, Ad5mTwin),
+        VMSTATE_UINT32(saved_mcus, Ad5mTwin),
         VMSTATE_END_OF_LIST()
     },
 };

@@ -300,6 +300,10 @@ export class PrintGrowth {
   /** End time of every finished layer and its top height. */
   readonly layers: { z: number; tEnd: number; first: number }[] = [];
   records = 0;
+  /** Hold the records for kept(): 36 bytes each. Set it before the first one. */
+  keeps = false;
+  private source: TimedRecords[] = [];
+  private at = 0;
   readonly ranges = { speed: [0, 300], temperature: [180, 240], flow: [0, 20], fan: [0, 100] } as Record<Exclude<BeadView, 'plastic'>, [number, number]>;
   private readonly tpl = makeTemplate();
   private chunks: Chunk[] = [];
@@ -512,6 +516,7 @@ export class PrintGrowth {
   }
 
   clear(): void {
+    this.source = [];
     this.loose = null;
     this.uniforms.uLoose.value.x = 1e9;
     for (const c of this.chunks) {
@@ -569,8 +574,33 @@ export class PrintGrowth {
     this.group.add(mesh);
     return c;
   }
+
+  /** Everything that makes up the print so far; null for an empty plate or without `keeps`. */
+  kept(): TimedRecords | null {
+    const count = this.source.reduce((n, r) => n + r.count, 0);
+    if (count === 0) return null;
+    const all: TimedRecords = { count, f32: new Float32Array(count * 6), meta: new Uint32Array(count), tEnd: new Float64Array(count) };
+    let at = 0;
+    for (const r of this.source) {
+      all.f32.set(r.f32, at * 6);
+      all.meta.set(r.meta, at);
+      all.tEnd.set(r.tEnd, at);
+      at += r.count;
+    }
+    return all;
+  }
+
+  /** Puts a kept print back, which ended at `now`. */
+  restore(r: TimedRecords, now: number): void {
+    this.clear();
+    const later = now - (r.tEnd[r.count - 1] ?? now);
+    this.add({ ...r, tEnd: r.tEnd.map((t) => t + later) });
+  }
+
   add(r: TimedRecords): void {
+    if (this.keeps) this.source.push(r);
     for (let i = 0; i < r.count; i++) {
+      this.at = i;
       const o = i * 6;
       const m = r.meta[i]!;
       this.record(r.f32[o]!, r.f32[o + 1]!, r.f32[o + 2]!, r.f32[o + 3]!, r.f32[o + 4]!, r.f32[o + 5]!, m & 0xffff, m >>> 24, r.tEnd[i]!);
@@ -584,8 +614,13 @@ export class PrintGrowth {
     // cleared and a new print has begun.
     const top = this.layers[this.layers.length - 1];
     if (top && top.z > 3 && z < 0.5 && (flags & FLAG_EXTRUDE) !== 0) {
+      const { source, at } = this;
       this.clear();
       this.base = t;
+      const now = source.at(-1);
+      // With the move before, where the first bead starts.
+      const from = Math.max(0, at - 1);
+      if (now) this.source = [{ count: now.count - from, f32: now.f32.subarray(from * 6), meta: now.meta.subarray(from), tEnd: now.tEnd.subarray(from) }];
     }
     const px = this.lx;
     const py = this.ly;

@@ -13,6 +13,8 @@ export interface TestConfig {
   turbo: boolean;
   /** Boot the printer from the disk alone, with these options. `args` are added. */
   printer: { icount: string } | null;
+  /** Start from the state at /state. */
+  resume: boolean;
 }
 export interface Report {
   t: number;
@@ -36,7 +38,7 @@ export interface Report {
   usb: string;
 }
 export type Command =
-  | { do: 'pause' } | { do: 'resume' } | { do: 'shot' } | { do: 'save' } | { do: 'reload' }
+  | { do: 'pause' } | { do: 'resume' } | { do: 'shot' } | { do: 'save'; keep?: boolean } | { do: 'reload'; broken?: boolean }
   /** Send an empty line and time the answer. */
   | { do: 'ping' }
   | { do: 'stop' }
@@ -60,6 +62,12 @@ export interface RunOptions {
   onReport: (r: Report) => Command | 'stop' | undefined;
   onShot?: (rgba: Uint8Array) => void;
   onDiskRequest?: () => void;
+  /** Compressed state from an earlier run. */
+  state?: string;
+  /** Gets the state of a 'save' with `keep`. */
+  onState?: (gz: Uint8Array) => void;
+  /** Gets each JPEG the page made for the guest. */
+  onPicture?: (jpeg: Uint8Array) => void;
   /** Process ID of the browser. */
   onBrowser?: (pid: number) => void;
 }
@@ -92,10 +100,11 @@ export async function runVm(o: RunOptions): Promise<boolean> {
   const config: TestConfig = {
     moduleUrl: `/${o.build}/qemu-system-arm.js`, args: o.args,
     files: Object.keys(o.files), disk: disk?.size ?? 0, turbo: o.turbo ?? false,
-    printer: o.printer ?? null,
+    printer: o.printer ?? null, resume: o.state !== undefined,
   };
   const server = Bun.serve({
     port: 0,
+    maxRequestBodySize: 2 ** 30,
     hostname: '127.0.0.1',
     async fetch(req) {
       const { pathname } = new URL(req.url);
@@ -107,6 +116,15 @@ export async function runVm(o: RunOptions): Promise<boolean> {
       }
       if (pathname === '/shot') {
         o.onShot?.(new Uint8Array(await req.arrayBuffer()));
+        return new Response('');
+      }
+      if (pathname === '/state') {
+        if (req.method === 'GET') return new Response(o.state ? Bun.file(o.state) : '');
+        o.onState?.(new Uint8Array(await req.arrayBuffer()));
+        return new Response('');
+      }
+      if (pathname === '/picture') {
+        o.onPicture?.(new Uint8Array(await req.arrayBuffer()));
         return new Response('');
       }
       if (pathname.startsWith('/file/')) {

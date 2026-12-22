@@ -24,6 +24,7 @@
 #include "exec/icount.h"
 #include "exec/target_page.h"
 #include "hw/ad5m/t113_display.h"
+#include "hw/ad5m/twin.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/registerfields.h"
@@ -763,6 +764,38 @@ static void de_compose(T113DeState *s)
     }
 }
 
+/*
+ * What the hardware reads for one frame, for the DRAM traffic of the twin. The
+ * layers are behind the IOMMU, so each physically contiguous run counts once.
+ */
+static void de_count_scanout(T113DeState *s)
+{
+    int ch, n;
+    unsigned i, j;
+
+    for (ch = 0; ch < DE_CHANNELS; ch++) {
+        for (n = 0; n < DE_LAYERS; n++) {
+            DeLayer *l = &s->ch[ch].layer[n];
+
+            for (i = 0; l->visible && i < l->num_pages; i = j) {
+                MemoryRegion *mr = l->mr[i];
+
+                j = i + 1;
+                if (!mr || mr->container != get_system_memory()) {
+                    continue;
+                }
+                while (j < l->num_pages && l->mr[j] == mr &&
+                       l->ram[j] == l->ram[i] + (j - i) * DE_PAGE_SIZE) {
+                    j++;
+                }
+                ad5m_twin_dram_touch(mr->addr + l->ram[i] -
+                                     memory_region_get_ram_addr(mr),
+                                     (j - i) * DE_PAGE_SIZE);
+            }
+        }
+    }
+}
+
 static void de_update_irq(T113DeState *s)
 {
     const uint32_t *m = de_mixer(s);
@@ -809,6 +842,7 @@ void t113_de_frame_start(T113DeState *s)
     }
     de_select_fb(s);
     de_compose(s);
+    de_count_scanout(s);
     m[R_GLB_STATUS] |= R_GLB_STATUS_FINISH_MASK;
     de_update_irq(s);
 }
@@ -914,6 +948,7 @@ static void t113_de_realize(DeviceState *dev, Error **errp)
     s->con = qemu_graphic_console_create(dev, 0, &de_console_ops, s);
     de_select_fb(s);
     ad5m_boot_stage_init();
+    ad5m_dram_sample_init();
     if (s->boot_logo) {
         ad5m_boot_logo_load(s->boot_logo, errp);
     }

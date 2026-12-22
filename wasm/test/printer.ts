@@ -10,11 +10,12 @@
 //   resume of the machine, ICOUNT=options, TURBO=0. Idle time is skipped until klippy is ready.
 //   EXTRA=cost measures host seconds per virtual second on the home screen;
 //   EXTRA=cost,print also starts the first file of the printer and measures
-//   while it prints. PERF=1 records both with perf into .scratch/printer; it
+//   while it prints. EXTRA=camera reads three pictures of the chamber camera.
+//   KEEP=FILE writes the last state for wasm/test/cost.ts and ends. PERF=1 records both with perf into .scratch/printer; it
 //   runs our own page without the sandbox.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { DEFAULT_ICOUNT } from '../../web/src/vm/ad5m';
 import { busiestThread } from '../bench/common';
@@ -136,6 +137,29 @@ const usbSteps: Step[] = [1, 2].flatMap((n) => [
   { name: `stick unplugged, ${n}`, send: () => ({ do: 'unplug' }), until: (r) => outcome(r, 'unplugged') },
   shell(`stick gone, ${n}`, 'sleep 2; umount /media; [ -b /dev/sda ] || echo GO""NE', /\nGONE/),
 ] satisfies Step[]);
+const made: string[] = [];
+const capture = Buffer.from(await Bun.file(`${root}tests/usb/guest_capture.py`).bytes()).toString('base64');
+const cameraSteps: Step[] = [
+  // In pieces: a console line holds 4095 bytes.
+  ...(capture.match(/.{1,3000}/g) ?? []).map((part, i) =>
+    shell('', `echo ${part} >${i ? '>' : ''} /tmp/c.b64; echo EN""D`, /\nEND/)),
+  shell('camera read', `base64 -d /tmp/c.b64 > /tmp/c.py || ${PYTHON} -c "import base64;` +
+    `open('/tmp/c.py','wb').write(base64.b64decode(open('/tmp/c.b64').read()))"; ` +
+    `${PYTHON} /tmp/c.py 3; echo EN""D`, /\nEND/),
+  { name: 'pictures equal', until: () => {
+    const got = [...output.matchAll(/^[\d.]+ \d+ ([0-9a-f]{32})$/gm)].map((m) => m[1]);
+    if (got.length !== 3 || got.some((h) => !h || !made.includes(h))) {
+      throw new Error(`pictures: guest ${got.join(' ')}, page ${made.join(' ')}`);
+    }
+    return true;
+  } },
+];
+const keepSteps: Step[] = [{
+  name: 'state kept', send: () => ({ do: 'save', keep: true }), until: (r) => {
+    if (r.stored < 0) throw new Error(r.log);
+    return r.stored > 0;
+  },
+}];
 const saveSteps: Step[] = [
   shell('shell variable set', 'V=kept; echo EN""D', /\nEND/),
   { name: 'saved', send: () => ({ do: 'save' }), until: (r) => {
@@ -146,6 +170,10 @@ const saveSteps: Step[] = [
   { name: 'reloaded and running', send: () => ({ do: 'reload' }), until: (r) => r.resumed && r.phase === 'running' },
   { name: 'real time after resume', send: () => ({ do: 'turbo', on: false }), until: (r) => { realFrom = r; return true; } },
   shell('same shell', 'echo $V-$V', /\nkept-kept/),
+  { name: 'boot stage kept', until: (r) => {
+    if ((r.snapshot?.stage ?? 0) < 7) throw new Error(`boot stage ${r.snapshot?.stage} after the reload`);
+    return true;
+  } },
   ask(true),
 ];
 const steps: Step[] = [
@@ -166,6 +194,8 @@ const steps: Step[] = [
   shot('touched'),
   ...(extra.includes('print') ? printSteps : []),
   ...(extra.includes('print') && extra.includes('cost') ? [cost('print')] : []),
+  ...(extra.includes('camera') ? cameraSteps : []),
+  ...(env.KEEP ? keepSteps : []),
   ...(extra.includes('usb') ? usbSteps : []),
   ...(extra.includes('save') ? saveSteps : []),
   ...Array.from({ length: Math.ceil(hold / 20) }, () => [wait('', 20), ask(true)]).flat(),
@@ -181,6 +211,8 @@ await runVm({
   printer: { icount: env.ICOUNT ?? DEFAULT_ICOUNT },
   files: { '/eboard-boot.bin': `${root}build/iap/eboard_iap_64k.bin` },
   disk,
+  onPicture: (jpeg) => { made.push(createHash('md5').update(jpeg).digest('hex')); },
+  onState: (gz) => { if (env.KEEP) writeFileSync(env.KEEP, gz); },
   onBrowser: (pid) => { browser = pid; },
   turbo: env.TURBO !== '0',
   limitMs: Number(env.LIMIT ?? 240) * 1000,

@@ -3,16 +3,19 @@
 
 const DIRECTORY = 'ad5m-vm';
 
+const hex = async (data: BufferSource) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
 /**
  * Name for a saved machine. QEMU can only load a state into the same build
- * with the same arguments, so both go into the key.
+ * with the same arguments, so both go into the key. The build is known by its
+ * content: an ETag may change with every deployment.
  */
 export async function stateKey(moduleUrl: string, args: readonly string[]): Promise<string> {
-  const wasm = await fetch(moduleUrl.replace(/\.js$/, '.wasm'), { method: 'HEAD' });
-  const id = [wasm.headers.get('ETag') ?? wasm.headers.get('Last-Modified') ?? '',
-    wasm.headers.get('Content-Length') ?? '', ...args].join('\0');
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id));
-  return [...new Uint8Array(hash).subarray(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const wasm = await fetch(moduleUrl.replace(/\.js$/, '.wasm'));
+  if (!wasm.ok) throw new Error(`HTTP ${wasm.status} loading QEMU`);
+  const id = [await hex(await wasm.arrayBuffer()), ...args].join('\0');
+  return (await hex(new TextEncoder().encode(id))).slice(0, 24);
 }
 
 const directory = async () =>

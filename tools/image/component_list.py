@@ -44,6 +44,7 @@ DUTIES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 # Offered under a choice of licences; the one without a source duty is taken.
 CHOSEN = {"wqy-microhei": "Apache-2.0"}
+ROOT = Path(__file__).resolve().parents[2]
 HAND = Path(__file__).with_name("licence-sources.json")
 IN_TREE = {"ad5m-emulator", "ad5m-loader"}
 # One program under the GPL as a whole, which section 3 of the LGPL allows.
@@ -80,7 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--collect", type=Path)
     args = parser.parse_args(argv)
     sizes: dict[str, int] = json.loads(args.summary.read_text())["base_bytes_by_component"]
-    components: dict[str, dict[str, Any]] = json.loads(args.components.read_text())["components"]
+    listed = json.loads(args.components.read_text())
+    components: dict[str, dict[str, Any]] = listed["components"]
+    patches: list[dict[str, str]] = listed["patches"]
     components |= json.loads(HAND.read_text())["boot"]
     unknown = set(sizes) - set(components) - set(OURS)
     if unknown:
@@ -123,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
             shutil.copyfile(path, args.collect / file_name.replace("+", "_"))
             for patch in entry.get("buildroot_patches", []):
                 shutil.copyfile(path.parent / patch, args.collect / f"{name}-{patch}")
+            for own in patches:
+                if own["applies_to"] == name and own["path"].endswith(".patch"):
+                    shutil.copyfile(ROOT / own["path"], args.collect / f"{name}-{Path(own['path']).name}")
     for name, what in OURS.items():
         print(f"| {what} | | generated | {sizes[name]:,} | this repository | | nothing |")
     print(

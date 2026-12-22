@@ -9,7 +9,6 @@ AD5M_FUZZ_SEEDS is the number of seeds of the fuzz case (default 4) and
 AD5M_FUZZ_FIRST the first one (default 1).
 """
 
-import json
 import os
 import random
 import socket
@@ -19,7 +18,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from test_soc import DRAM, QEMU, Qtest
+from test_soc import DRAM, QEMU, Qtest, Twin, qmp, until
 
 EMAC = 0x04500000
 CTL1, STA, EN = EMAC + 0x04, EMAC + 0x08, EMAC + 0x0C
@@ -109,21 +108,6 @@ class Net(Qtest):
 
 def frame(size: int, to: bytes = MAC) -> bytes:
     return (to + PEER + b"\x88\xb5" + bytes(i & 0xFF for i in range(size)))[:size]
-
-
-def qmp(path: str, command: str, **args: object) -> dict:
-    with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(20)
-        sock.connect(path)
-        file = sock.makefile("rw")
-        file.readline()
-        for cmd, arg in (("qmp_capabilities", {}), (command, args)):
-            file.write(json.dumps({"execute": cmd, "arguments": arg}) + "\n")
-            file.flush()
-            while "return" not in (reply := json.loads(file.readline())):
-                if "error" in reply:
-                    raise AssertionError(reply["error"]["desc"])
-        return reply["return"]
 
 
 class Emac(unittest.TestCase):
@@ -281,6 +265,25 @@ class Emac(unittest.TestCase):
         self.assertEqual(q.r(RING + 16), 64 << 16 | RX_FIRST | RX_LAST)
         self.assertEqual(q.read(BUFS + 0x1000, 60), frame(20) + bytes(40))
 
+    def test_dram_traffic(self) -> None:
+        ring, bufs = (RING - DRAM) >> 15, (BUFS - DRAM) >> 15
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            q = self.start("-M", f"twin={tmp}/twin")
+            twin = Twin(f"{tmp}/twin")
+            q.desc(RING, OWN, FIRST | 100, BUFS, RING + 16)
+            q.desc(RING + 16, OWN, LAST | 200, BUFS + 0x7F80, 0)
+            q.tx_on()
+            q.wire.recv(4096)
+            # The third descriptor, at address 0 below the DRAM, is no traffic.
+            self.assertEqual(twin.dram(), {ring: 2, bufs: 2, bufs + 1: 1})
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            q = self.start("-M", f"twin={tmp}/twin")
+            twin = Twin(f"{tmp}/twin")
+            q.rx_on([2047, 2047])
+            q.wire.send(frame(300))
+            q.until(STA, INT_RX)
+            self.assertEqual(twin.dram(), {ring: 1, bufs: 1})
+
     def test_receive_in_parts_and_cut(self) -> None:
         q = self.start()
         q.rx_on([128, 128, 128])
@@ -350,15 +353,10 @@ class Emac(unittest.TestCase):
             q.w(FILTER, 1 << 16)
             q.mdio(1, 4, 0x61)
             qmp(f"{tmp}/qmp", "migrate", uri=f"file:{state}")
-            for _ in range(200):
-                if qmp(f"{tmp}/qmp", "query-migrate")["status"] == "completed":
-                    break
-                time.sleep(0.05)
+            until(lambda: qmp(f"{tmp}/qmp", "query-migrate")["status"]
+                  == "completed")
             r = self.start("-incoming", f"file:{state}")
-            for _ in range(200):
-                if r.r(FILTER) == 1 << 16:
-                    break
-                time.sleep(0.05)
+            until(lambda: r.r(FILTER) == 1 << 16)
             self.assertEqual(r.mdio(1, 4), 0x61)
             r.desc(RING + 16, OWN, LAST | 200, BUFS + 100, RING + 32)
             r.w(TX1, DMA_ON | START)

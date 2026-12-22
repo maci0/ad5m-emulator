@@ -41,6 +41,9 @@ const STEPS_PER_MM_E = 680; // 4.7 mm rotation
 const TICK_HZ = 60;
 const TICK_DT_S = 1 / TICK_HZ;
 
+/** Klipper's "not heating at expected rate" shutdown comes after about this long with the stock config, s. */
+const LOOSE_SHUTDOWN_S = 200;
+
 /** Default MMIO table derived from docs/PLAN.md memory map. */
 export const SYNTHETIC_MMIO_REGIONS: readonly MmioRegion[] = [
   // T113-S3 (core 0)
@@ -330,6 +333,9 @@ export class SyntheticBackend implements TwinBackend {
   private dutyBed = 0;
   private inputs = Ad5mInput.AD5M_IN_FILAMENT | Ad5mInput.AD5M_IN_DOOR_CLOSED | Ad5mInput.AD5M_IN_LID_CLOSED;
   private faults = 0;
+  /** Seconds each heater has run at full power on a loose thermistor. */
+  private looseHotendS = 0;
+  private looseBedS = 0;
   private fbSeq = 0;
   private fb = new Uint8ClampedArray(AD5M_FB_WIDTH * AD5M_FB_HEIGHT * 4);
   private counts = new Uint32Array(SYNTHETIC_MMIO_REGIONS.length * 2);
@@ -480,6 +486,10 @@ export class SyntheticBackend implements TwinBackend {
     const hotendDead = (this.faults & Ad5mFault.AD5M_FAULT_HEATER_HOTEND_DEAD) !== 0;
     const hotendStuck = (this.faults & Ad5mFault.AD5M_FAULT_HEATER_HOTEND_STUCK_ON) !== 0;
     const bedDead = (this.faults & Ad5mFault.AD5M_FAULT_HEATER_BED_DEAD) !== 0;
+    const hotendLoose = (this.faults & Ad5mFault.AD5M_FAULT_THERM_HOTEND_LOOSE) !== 0;
+    const bedLoose = (this.faults & Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE) !== 0;
+    this.looseHotendS = hotendLoose ? this.looseHotendS + dt : 0;
+    this.looseBedS = bedLoose ? this.looseBedS + dt : 0;
 
     if (hotendStuck) {
       this.dutyHotend = 1;
@@ -489,7 +499,7 @@ export class SyntheticBackend implements TwinBackend {
       this.tempHotend += (this.tempAmbient - this.tempHotend) * dt * 0.05;
     } else {
       const errH = this.targetHotend - this.tempHotend;
-      this.dutyHotend = Math.max(0, Math.min(1, errH * 0.04));
+      this.dutyHotend = hotendLoose ? Number(this.looseHotendS < LOOSE_SHUTDOWN_S) : Math.max(0, Math.min(1, errH * 0.04));
       this.tempHotend += (this.dutyHotend * 280 + (1 - this.dutyHotend) * this.tempAmbient - this.tempHotend) * dt * 0.06;
     }
 
@@ -498,7 +508,7 @@ export class SyntheticBackend implements TwinBackend {
       this.tempBed += (this.tempAmbient - this.tempBed) * dt * 0.02;
     } else {
       const errB = this.targetBed - this.tempBed;
-      this.dutyBed = Math.max(0, Math.min(1, errB * 0.08));
+      this.dutyBed = bedLoose ? Number(this.looseBedS < LOOSE_SHUTDOWN_S) : Math.max(0, Math.min(1, errB * 0.08));
       this.tempBed += (this.dutyBed * 110 + (1 - this.dutyBed) * this.tempAmbient - this.tempBed) * dt * 0.03;
     }
     this.tempChamber += ((this.tempBed * 0.35 + this.tempAmbient * 0.65) - this.tempChamber) * dt * 0.02;

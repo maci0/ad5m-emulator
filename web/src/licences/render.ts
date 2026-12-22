@@ -24,6 +24,8 @@ export interface Component {
   note?: string;
   /** Number of patches in the source release. */
   patches?: number;
+  /** What we changed, and the file of our repository that does it. */
+  changes?: { what: string; path: string }[];
   /** npm package whose code is in the site. */
   package?: string;
   /** Files of another package that belong to this component. */
@@ -103,7 +105,8 @@ export function unlisted(modules: Iterable<string>, data: LicenceData): string[]
   return [...missing];
 }
 
-const RELEASES = "https://github.com/maci0/ad5m-emulator/releases/download/";
+const REPOSITORY = "https://github.com/maci0/ad5m-emulator";
+const RELEASES = `${REPOSITORY}/releases/download/`;
 
 function sourceLine(c: Component, packs: PublishedPacks): string {
   const file = c.source.file ?? c.source.url.split("/").at(-1)!;
@@ -130,6 +133,7 @@ ${row("Licence", esc(c.licence))}
 ${c.contains.length ? row("Contains", list(c.contains)) : ""}
 ${c.copyright.length ? row("Copyright", list(c.copyright)) : ""}
 ${row("Source", sourceLine(c, packs))}
+${c.changes ? row("Changed by us", `<ul>${c.changes.map((x) => `<li>${esc(x.what)}, see <a href="${REPOSITORY}/blob/main/${esc(x.path)}">${esc(x.path)}</a></li>`).join("")}</ul>`) : ""}
 ${c.note ? row("Note", esc(c.note)) : ""}
 </dl>
 ${c.texts.map((t) => `<details><summary>${esc(t.name)}</summary><pre>${esc(texts.get(t.file)!)}</pre></details>`).join("\n")}

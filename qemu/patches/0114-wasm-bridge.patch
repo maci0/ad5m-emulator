@@ -2,10 +2,10 @@ Subject: system: add the shared memory interface to the hosting page
 
 diff --git a/include/system/wasm-bridge.h b/include/system/wasm-bridge.h
 new file mode 100644
-index 0000000000..972ac80a75
+index 0000000000..605ed6d8ab
 --- /dev/null
 +++ b/include/system/wasm-bridge.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,98 @@
 +/*
 + * Shared memory interface between QEMU and the page that hosts it
 + *
@@ -34,6 +34,15 @@ index 0000000000..972ac80a75
 +    WASM_SAVE_FAILED,
 +};
 +
++enum {
++    WASM_CAMERA_IDLE,
++    WASM_CAMERA_WANTED,     /* QEMU: the guest needs a picture */
++    WASM_CAMERA_READY,      /* page: camera_len bytes are at camera_addr */
++};
++
++/* Largest picture, see hw/arm/ad5m/usb-camera.h */
++#define WASM_CAMERA_SIZE 614400
++
 +/* Addresses are offsets into the module's memory. */
 +struct WasmBridge {
 +    uint32_t magic;
@@ -56,6 +65,10 @@ index 0000000000..972ac80a75
 +    uint32_t save;        /* QEMU: WASM_SAVE_* */
 +    uint32_t usb_addr;    /* like disk_addr, for the disk with slot=usb */
 +    uint64_t usb_size;    /* page: size of that disk, read when it opens */
++    uint32_t camera;      /* WASM_CAMERA_* */
++    uint32_t camera_addr; /* 0 if the machine has no camera */
++    uint32_t camera_len;  /* page */
++    uint32_t pad;
 +};
 +
 +extern struct WasmBridge wasm_bridge_state;
@@ -137,12 +150,30 @@ index a6ba7a04f7..286bf0ffac 100644
 +if host_os == 'emscripten'
 +  system_ss.add(files('wasm-bridge.c'))
 +endif
+diff --git a/system/runstate.c b/system/runstate.c
+index 56bfc5b07d..8bb1c52114 100644
+--- a/system/runstate.c
++++ b/system/runstate.c
+@@ -1097,6 +1097,13 @@ void qemu_remove_exit_notifier(Notifier *notify)
+ 
+ static void qemu_run_exit_notifiers(void)
+ {
++#ifdef EMSCRIPTEN
++    /*
++     * This runs on the page's main thread. The BQL can be held for good by the
++     * thread that called exit(), and the memory is dropped as a whole.
++     */
++    return;
++#endif
+     BQL_LOCK_GUARD();
+     notifier_list_notify(&exit_notifiers, NULL);
+ }
 diff --git a/system/wasm-bridge.c b/system/wasm-bridge.c
 new file mode 100644
-index 0000000000..100baa882a
+index 0000000000..3a85465c2e
 --- /dev/null
 +++ b/system/wasm-bridge.c
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,261 @@
 +/*
 + * Shared memory interface between QEMU and the page that hosts it
 + *
@@ -186,8 +217,11 @@ index 0000000000..100baa882a
 +    .out_size = OUT_SIZE,
 +};
 +
-+/* Optional: only the ad5m machine has it */
++/* Optional: only the ad5m machine has them */
 +__attribute__((weak)) void *ad5m_twin_region(void);
++__attribute__((weak)) bool ad5m_usb_camera_wanted(void);
++__attribute__((weak)) bool ad5m_usb_camera_frame(const void *jpeg, size_t len,
++                                                 Error **errp);
 +
 +EMSCRIPTEN_KEEPALIVE uint32_t wasm_bridge(void)
 +{
@@ -198,6 +232,22 @@ index 0000000000..100baa882a
 +    b->out_addr = (uintptr_t)out_ring;
 +    b->twin_addr = ad5m_twin_region ? (uintptr_t)ad5m_twin_region() : 0;
 +    return (uintptr_t)b;
++}
++
++/*
++ * For the page's main thread: end all threads at once. Emscripten waits there
++ * for messages with Atomics.waitAsync(), which keeps the memory of the module
++ * alive. Woken after ABORT is set, it does not wait again.
++ */
++EM_JS(void, wasm_stop, (void), {
++    PThread.terminateAllThreads();
++    ABORT = true;
++    Atomics.notify(HEAP32, _pthread_self() >> 2);
++});
++
++EMSCRIPTEN_KEEPALIVE void wasm_bridge_stop(void)
++{
++    wasm_stop();
 +}
 +
 +struct WasmChardev {
@@ -305,6 +355,34 @@ index 0000000000..100baa882a
 +    }
 +}
 +
++static void wasm_camera_poll(struct WasmBridge *b)
++{
++    static uint8_t picture[WASM_CAMERA_SIZE];
++    Error *err = NULL;
++
++    if (!b->camera_addr) {
++        if (!ad5m_usb_camera_wanted ||
++            !object_resolve_path("/machine/usb-camera", NULL)) {
++            return;
++        }
++        b->camera_addr = (uintptr_t)picture;
++    }
++    switch (qatomic_load_acquire(&b->camera)) {
++    case WASM_CAMERA_READY:
++        if (!ad5m_usb_camera_frame(picture, MIN(b->camera_len,
++                                                WASM_CAMERA_SIZE), &err)) {
++            error_report_err(err);
++        }
++        qatomic_store_release(&b->camera, WASM_CAMERA_IDLE);
++        break;
++    case WASM_CAMERA_IDLE:
++        if (ad5m_usb_camera_wanted()) {
++            qatomic_store_release(&b->camera, WASM_CAMERA_WANTED);
++        }
++        break;
++    }
++}
++
 +/* Runs in the main loop after every wait, which lasts 100 ms at most. */
 +static void wasm_bridge_poll(Notifier *n, void *data)
 +{
@@ -338,6 +416,7 @@ index 0000000000..100baa882a
 +        break;
 +    }
 +    icount_turbo = qatomic_read(&b->turbo);
++    wasm_camera_poll(b);
 +    b->vtime_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 +    b->rtime_ns = cpu_get_clock();
 +    b->icount = 0;

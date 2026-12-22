@@ -2,17 +2,24 @@
 // controls of a recording and the way to a live machine.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { mountSourcePicker } from '../disk/source-picker';
+import { publishedFirmware } from '../disk/published';
+import { mountSourcePicker, type SourcePicker } from '../disk/source-picker';
 import type { OpeningSource, OpeningState, OpeningView } from '../twin/opening';
-import { button } from './controls';
+import { missingFeature } from '../vm/machine';
+import { BootView, speedText } from './boot';
+import { button, clock } from './controls';
+import { type BrowserMachine, unfit } from './machine';
+import { SavedView } from './saved';
 
 const DETAIL: Record<OpeningSource, string> = {
   loading: '',
   recording: 'The official firmware ran in the emulator when this was recorded. It is not running now.',
   simulated: 'The official printer firmware is not running in this version yet.',
-  live: 'The official firmware is running in this browser.',
+  live: '',
 };
-const NATIVE = 'The official firmware is running in QEMU on this computer';
+const IN_BROWSER = 'The official firmware runs in this browser';
+const OWN_IMAGE = 'The firmware of your image runs in this browser';
+const NATIVE = 'The official firmware runs in QEMU on this computer';
 /** Wall time over which the speed of a live machine is measured. */
 const RATE_MS = 2000;
 
@@ -39,12 +46,16 @@ export const touchHint = (s: OpeningState): string => (s.ended ? 'The machine ha
 /** Only a recording and the simulated run have a speed to choose; a live machine runs as fast as it can. */
 export const hasSpeed = (s: OpeningState): boolean => s.source !== 'live';
 
+function text(words: string): HTMLParagraphElement {
+  const p = document.createElement('p');
+  p.textContent = words;
+  return p;
+}
+
 const seconds = (ns: bigint) => Number(ns / 1_000_000n) / 1000;
 
-function clock(s: number): string {
-  const t = Math.max(0, Math.floor(s));
-  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-}
+/** State of the page's history entry: open the start panel after a reload. */
+const CHOOSE = { choose: true };
 
 export class SourceBar {
   private readonly name = document.createElement('strong');
@@ -60,6 +71,7 @@ export class SourceBar {
   private readonly open: HTMLButtonElement;
   private rateFrom: { wall: number; ns: bigint } | null = null;
   private rate = '';
+  private readonly saved: SavedView | null;
 
   constructor(
     private readonly view: OpeningView,
@@ -68,6 +80,8 @@ export class SourceBar {
     panel: HTMLElement,
     /** false when no recording is published: its absence is then no problem to report. */
     private readonly expected: boolean,
+    /** null when the site has no QEMU build. */
+    private readonly machine: BrowserMachine | null,
   ) {
     this.problem.className = 'problem';
     label.replaceChildren(this.name, ' ', this.detail, this.problem);
@@ -88,18 +102,39 @@ export class SourceBar {
     this.chapters.className = 'row chapters';
     transport.append(this.playing, this.slider, this.time, this.chapters);
 
-    // The live machine is not part of this build yet; the picker says so.
     const open = button('Live machine', () => show(panel.hidden !== false));
     open.setAttribute('aria-expanded', 'false');
     open.setAttribute('aria-controls', panel.id);
     label.after(open);
     this.open = open;
+    const boot = machine && new BootView(machine);
+    if (boot) open.after(boot.line);
+    this.saved = machine && new SavedView(machine);
+    const name = () => {
+      open.textContent = this.saved?.has && machine?.progress() === null ? 'Continue the live machine' : 'Live machine';
+    };
+    if (this.saved) this.saved.onChange = name;
+    name();
     this.ended.className = 'ended';
     this.ended.setAttribute('role', 'alert');
     this.ended.hidden = true;
     panel.before(this.ended);
     const close = button('Close', () => show(false));
     let mounted = false;
+    let wasShown = false;
+    if (machine && boot) machine.onChange = () => {
+      boot.update();
+      this.saved?.update();
+      name();
+      // The machine's first picture is now behind the panel.
+      if (machine.shown && !wasShown && !panel.hidden) {
+        const inside = panel.contains(document.activeElement);
+        panel.hidden = true;
+        open.setAttribute('aria-expanded', 'false');
+        if (inside) open.focus();
+      }
+      wasShown = machine.shown;
+    };
     const show = (on: boolean) => {
       panel.hidden = !on;
       open.setAttribute('aria-expanded', String(on));
@@ -109,14 +144,16 @@ export class SourceBar {
       }
       if (!mounted) {
         mounted = true;
-        mountSourcePicker(panel, {
-          machineAvailable: false,
-          firmware: [],
-          onDisk: () => {
-            throw new Error('This build has no browser machine');
-          },
-          onRelease: () => {},
-        });
+        const missing = missingFeature();
+        const shows = this.expected ? 'a recording of a real run' : 'a simulated run';
+        const { saved } = this;
+        if (!machine || !boot || !saved) panel.append(text(`The live machine is not available yet. Until it is, this page shows ${shows}.`));
+        else if (missing) panel.append(text(`${unfit(missing)} The page goes on with ${shows}.`));
+        else {
+          panel.append(saved.offer);
+          saved.attach(this.mount(panel, machine, saved).picker);
+          panel.append(boot.list, saved.keep);
+        }
         panel.append(close);
       }
       close.focus();
@@ -125,6 +162,25 @@ export class SourceBar {
       if (e.key === 'Escape') show(false);
     });
     this.changed(view.state());
+    if ((history.state as typeof CHOOSE | null)?.choose) {
+      history.replaceState(null, '');
+      show(true);
+    }
+  }
+
+  private mount(panel: HTMLElement, machine: BrowserMachine, saved: SavedView): SourcePicker {
+    const mounted = mountSourcePicker(panel, {
+      machineAvailable: true,
+      firmware: publishedFirmware(),
+      onDisk: (disk) => void machine.start(disk, saved.wanted),
+      onRelease: () => machine.stop(),
+    });
+    mounted.picker.subscribe((s) => {
+      if (!machine.spent || s.phase !== 'choose') return;
+      history.replaceState(CHOOSE, '');
+      location.reload();
+    });
+    return mounted;
   }
 
   private clock(at: number): string {
@@ -135,7 +191,7 @@ export class SourceBar {
   changed(s: OpeningState): void {
     this.name.textContent = `${s.label}.`;
     this.detail.textContent = this.describe(s);
-    this.open.hidden = s.source === 'live';
+    this.open.hidden = s.source === 'live' && this.view.kind === 'native';
     const why = s.problem !== null && (this.expected || !s.problem.startsWith('Recording')) ? s.problem : '';
     this.problem.textContent = why;
     this.problem.hidden = why === '';
@@ -163,7 +219,8 @@ export class SourceBar {
 
   private describe(s: OpeningState): string {
     if (s.ended) return '';
-    return s.source === 'live' && this.view.kind === 'native' ? `${NATIVE}${this.rate}.` : DETAIL[s.source];
+    if (s.source !== 'live') return DETAIL[s.source];
+    return `${this.view.kind === 'native' ? NATIVE : this.machine?.own ? OWN_IMAGE : IN_BROWSER}${this.rate}.`;
   }
 
   /** Virtual against wall time of a live machine. The words change every 2 s, so that they can be read. */
@@ -177,7 +234,7 @@ export class SourceBar {
     if (this.rateFrom && wall - this.rateFrom.wall < RATE_MS) return;
     if (this.rateFrom) {
       const x = seconds(ns - this.rateFrom.ns) / ((wall - this.rateFrom.wall) / 1000);
-      this.rate = `: ${clock(seconds(ns))} of its own time, now ${x.toFixed(2)} s per second`;
+      this.rate = ` at ${speedText(x)}. Its clock: ${clock(seconds(ns))}`;
       this.detail.textContent = this.describe(s);
     }
     this.rateFrom = { wall, ns };

@@ -52,6 +52,14 @@ test("the cut U-Boot archive names its origin", () => {
   expect(html).toContain(`packs-1/${source.file}">our copy</a>`);
 });
 
+test("our changes to a component are named", () => {
+  const { texts } = reload();
+  expect(part("klipper").changes?.map((c) => c.path)).toEqual(["tools/rootfs/patches/klipper/0001-move-like-the-factory.patch"]);
+  const html = render(data, texts, none);
+  expect(html).toContain("<dt>Changed by us</dt><dd><ul><li>lookahead time 0.5 s, no driver checks when a motor is enabled, see <a");
+  expect(html.split("<dt>Changed by us</dt>").length - 1).toBe(data.components.filter((c) => c.changes).length);
+});
+
 test("a missing, empty or left over text stops the build", () => {
   const file = part("three.js").texts[0]!.file;
   const text = readFileSync(join(dir, "texts", file), "utf8");

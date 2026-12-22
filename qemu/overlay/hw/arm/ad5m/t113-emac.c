@@ -34,6 +34,7 @@
 #include "net/eth.h"
 #include "net/net.h"
 #include "system/dma.h"
+#include "hw/ad5m/twin.h"
 #include "t113.h"
 
 #define TYPE_T113_EMAC "t113-emac"
@@ -200,6 +201,7 @@ static bool emac_read_desc(T113EmacState *s, uint32_t addr, EmacDesc *d)
                       addr);
         return false;
     }
+    ad5m_twin_dram_touch(addr & ~3u, sizeof(w));
     d->status = le32_to_cpu(w[0]);
     d->ctl = le32_to_cpu(w[1]);
     d->buf = le32_to_cpu(w[2]);
@@ -271,6 +273,7 @@ static void emac_transmit(T113EmacState *s)
                             emac_dma_attrs) != MEMTX_OK) {
             s->tx_bad = true;
         } else {
+            ad5m_twin_dram_touch(d.buf, size);
             s->tx_len += size;
         }
         d.status = 0;
@@ -388,6 +391,8 @@ static ssize_t emac_receive(NetClientState *nc, const uint8_t *data,
         if (dma_memory_write(&s->dma_as, d.buf, frame + pos, part,
                              emac_dma_attrs) != MEMTX_OK) {
             full = true;
+        } else {
+            ad5m_twin_dram_touch(d.buf, part);
         }
         pos += part;
         if (pos < len && !full) {

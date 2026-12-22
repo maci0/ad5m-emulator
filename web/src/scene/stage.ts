@@ -16,6 +16,7 @@ import { Post, type PostSettings } from './post';
 import { loadPrinter, type PrinterModel } from './printer';
 import { followPlain, plain, setPlainLight } from './plain';
 import { looseSensor } from './sensor';
+import { usbStick } from './stick';
 import { makeDetailTextures } from './textures';
 
 export interface MachineState {
@@ -35,6 +36,7 @@ export interface MachineState {
   /** A temperature sensor hangs beside its part. */
   hotendSensorLoose: boolean;
   bedSensorLoose: boolean;
+  usbStick: boolean;
   power: boolean;
   doorClosed: boolean;
   lidClosed: boolean;
@@ -102,6 +104,7 @@ export class Stage {
   private feed!: LiveTube;
   private hotendSensor!: THREE.Group;
   private bedSensor!: THREE.Group;
+  private stick!: THREE.Group;
   private chamber: ChamberCamera | null = null;
   private readonly fanAngle: Record<string, number> = {};
   private readonly blur: Record<string, THREE.Mesh> = {};
@@ -111,8 +114,8 @@ export class Stage {
   private doorAngle = 0;
   private lidAngle = 0;
   /**
-   * The pane the view looks through although it is shut. A recorded machine
-   * keeps its door and lid as they were, so the smoke colour fades instead.
+   * The pane the view looks through although it is shut: its smoke colour
+   * fades, because door and lid belong to the machine.
    */
   seeThrough: 'door' | 'lid' | null = null;
   private readonly panes: ['door' | 'lid', PaneFilter][] = [];
@@ -126,7 +129,7 @@ export class Stage {
     pos: [0, 0, 60], steps: [0, 0, 0, 0], filamentMm: 0,
     temp: { hotend: 24, bed: 24, chamber: 24, ambient: 24 },
     fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, pcb: 0 },
-    led: 1, backlight: 1, servoDeg: 90, stalled: 0, stepHz: [0, 0, 0, 0], filament: true, hotendSensorLoose: false, bedSensorLoose: false, power: true, doorClosed: true, lidClosed: true,
+    led: 1, backlight: 1, servoDeg: 90, stalled: 0, stepHz: [0, 0, 0, 0], filament: true, hotendSensorLoose: false, bedSensorLoose: false, usbStick: false, power: true, doorClosed: true, lidClosed: true,
   };
 
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -358,6 +361,7 @@ void main(){
     this.part('bed').add(this.bedSpace);
     this.part('hotend').add(this.hotendSensor = looseSensor([[6, -6, 34], [10, -9.5, 32], [12.8, -11, 25], [12.4, -11, 17]], M.textures));
     this.part('bed').add(this.bedSensor = looseSensor([[84, -86, -5], [85, -88, -18], [88, -91, -32], [87, -92, -42]], M.textures));
+    this.part('header').add(this.stick = usbStick(M.textures));
     for (const m of this.part('electronics').children) if (m instanceof THREE.Mesh) this.loom.push(m);
     this.ribbon = new RibbonCable(makeSurface('wire', M.textures, null, { color: 0x222225, rough: 0.3 }), 60, 196, -125.5, -118);
     this.printer.add(this.ribbon.mesh);
@@ -596,6 +600,7 @@ void main(){
     this.chain.group.visible = this.explode < 0.02;
     this.hotendSensor.visible = s.hotendSensorLoose;
     this.bedSensor.visible = s.bedSensorLoose;
+    this.stick.visible = s.usbStick;
     this.updateFeed();
     this.updateHeat();
     this.updateGlow();
@@ -849,7 +854,7 @@ void main(){
     const c = this.camera;
     const now = [
       clock, ...c.position.toArray(), ...c.quaternion.toArray(), c.fov, c.aspect, c.near, this.explode,
-      ...s.pos, ...s.steps, s.filamentMm, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
+      ...s.pos, ...s.steps, s.filamentMm, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), Number(s.usbStick), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
       ...(this.thermal ? Object.values(s.temp) : []),
     ];
     const door = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle)

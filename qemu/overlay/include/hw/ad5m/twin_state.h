@@ -29,6 +29,26 @@
 #define AD5M_CMD_RING_LEN      256u
 #define AD5M_MMIO_REGIONS      256u
 #define AD5M_DRAM_PAGES        4096u  /* 128 MiB in 32 KiB buckets */
+#define AD5M_DRAM_PAGE_SIZE    32768u
+
+/*
+ * DRAM traffic, uint8_t[AD5M_DRAM_PAGES] at off_dram_heat: recent transfers per
+ * block of 32 KiB. A count stops at 255 and halves every 500 ms of virtual
+ * time, so a steady rate of n per second settles between n / 2 and n.
+ *
+ * Exact, one count per block and transfer:
+ *   SMHC, EMAC  each descriptor and its data
+ *   DMAC        each descriptor, and each piece of data the model moves at once
+ *   USB hosts   each piece of data moved, at most a page of 4 KiB
+ *   display     each visible layer, once per frame. The hardware reads the whole
+ *               layer for every frame; the model skips rows that did not change.
+ * Sampled, not a count of accesses:
+ *   Cortex-A7   at each publication, the blocks of the program counter and of
+ *               the stack pointer of each core that is not halted. Only with
+ *               icount. Loads and stores elsewhere do not show.
+ * Not covered: descriptors that the USB hosts poll, table walks of the IOMMU,
+ * and G2D, video and audio, which have no working model.
+ */
 
 /* Written once at machine init. */
 typedef struct Ad5mTwinHeader {
@@ -38,7 +58,7 @@ typedef struct Ad5mTwinHeader {
     uint32_t off_state;
     uint32_t off_mmio_count;   /* Ad5mMmioCount[AD5M_MMIO_REGIONS] */
     uint32_t off_mmio_desc;    /* Ad5mMmioDesc[AD5M_MMIO_REGIONS] */
-    uint32_t off_dram_heat;    /* uint8_t[AD5M_DRAM_PAGES], saturating */
+    uint32_t off_dram_heat;    /* uint8_t[AD5M_DRAM_PAGES], see above */
     uint32_t off_dep_ring;     /* Ad5mDepRecord[AD5M_DEP_RING_LEN] */
     uint32_t off_uart_ring;    /* Ad5mUartRecord[AD5M_UART_RING_LEN] */
     uint32_t off_mmio_ring;    /* Ad5mMmioRecord[AD5M_MMIO_RING_LEN] */

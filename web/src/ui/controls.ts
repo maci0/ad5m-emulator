@@ -4,6 +4,12 @@
 
 import { BEAD_VIEWS, type BeadView } from '../scene/beads';
 
+/** Minutes and seconds. */
+export function clock(s: number): string {
+  const t = Math.max(0, Math.floor(s));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}
+
 export function button(label: string, onClick: (b: HTMLButtonElement) => void, pressed?: boolean): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';

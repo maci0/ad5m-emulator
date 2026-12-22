@@ -1,8 +1,9 @@
 # The published base pack
 
 Nothing is published yet. This list is for the owner's decision. The table is
-from the root file system of 2026-12-23 (`rootfs.tar` `322824a5`, commit
-`3128d2d`) and the boot area of `tools/bootchain/own` (`6772dca9`). Regenerate it with `tools/image/component_list.py` when that changes.
+from the final root file system of 2026-12-23 (`rootfs.tar` `1702afb5`, merged
+in `bb38cf1`) and the boot area of `tools/bootchain/own` (`6772dca9`). Regenerate
+it with `tools/image/component_list.py` when that changes.
 
 ## Way into the page
 
@@ -46,9 +47,9 @@ commit has the complete build scripts of the pack.
 | | 5.2.0 | 5.1.9 |
 |---|---:|---:|
 | Raw base data | 119,628,800 | 119,628,800 |
-| `base.pack` | 44,219,753 | 44,219,387 |
+| `base.pack` | 44,216,219 | 44,215,892 |
 | `recipe.json` | 77,035 | 77,035 |
-| `recipe.json` with gzip | 28,497 | 28,461 |
+| `recipe.json` with gzip | 28,477 | 28,438 |
 
 `verify_recipe.py` finds no wrong sector in either, and the scanner passes both.
 
@@ -67,7 +68,7 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 46 files, 769 MB without the WebAssembly file, which goes to the site | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 47 files, 769 MB without the WebAssembly file, which goes to the site | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 42 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
 | "Published GitHub Pages sites may be no larger than 1 GB" | 96 MB with both packs, without the WebAssembly file | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,200 visitors who read a whole pack | same page |
@@ -196,12 +197,10 @@ needed to name the source.
 ### Open before anything is published
 
 1. The owner's choice about the ten files above.
-2. A long comparison run on the root file system is still going. A new
-   `rootfs.tar` means new packs and a new list.
-3. The WebAssembly file and the commit that built it have to be fixed, and a
+2. The WebAssembly file and the commit that built it have to be fixed, and a
    public commit with the same sources has to exist. `18b2777` differs in
    `qemu/`, `scripts/` and `tools/bootchain/`.
-4. No file of this repository names a copyright holder. The licence page says
+3. No file of this repository names a copyright holder. The licence page says
    "the authors of the ad5m-emulator repository"; the owner may want a name.
 
 ## Components
@@ -216,7 +215,7 @@ needed to name the source.
 | tzdata | 2026e | public-domain | 5,029,888 | [tzdata2026e.tar.gz](https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz) | 481,989 | nothing |
 | wqy-microhei | 0.2.0-beta | Apache-2.0 OR GPL-3.0-only WITH Font-exception-2.0 | 4,997,120 | [wqy-microhei-0.2.0-beta.tar.gz](https://downloads.sourceforge.net/project/wqy/wqy-microhei/0.2.0-beta/wqy-microhei-0.2.0-beta.tar.gz) | 2,418,536 | licence text with copyright notices; NOTICE file if there is one; note of changes |
 | libopenssl | 3.6.5 | Apache-2.0 | 4,587,520 | [openssl-3.6.5.tar.gz](https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz) | 55,078,161 | licence text with copyright notices; NOTICE file if there is one; note of changes |
-| klipper | 0.11.0 | GPL-3.0-or-later | 3,235,840 | [klipper-e02b72560206.tar.gz](https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz) | 20,034,555 | licence text with copyright notices; complete source with patches and build scripts |
+| klipper | 0.11.0 | GPL-3.0-or-later | 3,231,744 | [klipper-e02b72560206.tar.gz](https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz) | 20,034,555 | licence text with copyright notices; complete source with patches and build scripts |
 | openssl-1.0.2d | 1.0.2d | OpenSSL | 2,162,688 | [openssl-1.0.2d.tar.gz](https://www.openssl.org/source/old/1.0.2/openssl-1.0.2d.tar.gz) | 5,295,447 | licence text with copyright notices; acknowledgement in advertising that names its features |
 | wpa_supplicant | 2.12 | BSD-3-Clause | 1,994,752 | [wpa_supplicant-2.12.tar.gz](http://w1.fi/releases/wpa_supplicant-2.12.tar.gz) | 4,247,413 | licence text with copyright notices |
 | glibc | 2.21-a68cafa1 | LGPL-2.1-or-later AND GPL-2.0-or-later | 1,843,200 | [glibc-a68cafa11c50.tar.gz](https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz) | 25,650,457 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |

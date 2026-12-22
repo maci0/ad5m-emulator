@@ -20,6 +20,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/plant"))
+from twin import Twin
+
 QEMU = sys.argv[1] if len(sys.argv) > 1 else ROOT / "build/native/qemu-system-arm"
 TIMEOUT = 20
 W, H = 800, 480
@@ -262,6 +265,27 @@ def test_dirty_rows_and_sequence(m):
         eq(rgb(m.screen(), i % W, i // W), 0x654321, f"write at {kib} KiB")
 
 
+def test_dram_traffic(m):
+    first, size = (FB - DRAM) >> 15, W * H * 4
+    m.tcon_on()
+    m.mixer_on()
+    m.pipes(0, 1)
+    m.ui_layer(FB, W * 4)
+    m.put(FB, pattern(W, H))
+    m.commit()
+    twin = Twin(str(m.twin))
+    m.frame(4)
+    before = twin.dram()
+    eq(sorted(before), list(range(first, first + (size + 32767) // 32768)),
+       "blocks of the framebuffer")
+    m.frame(5)
+    eq(twin.dram(), {i: n + 5 for i, n in before.items()},
+       "once per frame, also without a change")
+    m.w(MIX, 0)
+    m.step(3_000_000_000)
+    eq(twin.dram(), {}, "none when the mixer is off")
+
+
 def test_formats(m):
     m.tcon_on()
     m.mixer_on()
@@ -361,12 +385,17 @@ def test_iommu(m):
     m.commit()
     m.frame(2)
     eq(m.screen() == rgb_of(image), True, "scattered pages")
+    first = (FB - DRAM) >> 15
+    blocks = set(range(first, first + (len(image) + 32767) // 32768))
+    eq(set(Twin(str(m.twin)).dram()), blocks, "physical blocks")
     # Swap one page and invalidate.
     m.put(0x42000000, struct.pack("<I", 0xFFABCDEF) * 1024)
     m.w(l2, 0x42000000 | 0xE)
     m.w(IOMMU + 0x98, 1)
     m.frame(2)
     eq(rgb(m.screen(), 0, 0), 0xABCDEF, "remapped page")
+    eq(set(Twin(str(m.twin)).dram()), blocks | {(0x42000000 - DRAM) >> 15},
+       "block of the remapped page")
     m.w(l2, 0)
     m.w(IOMMU + 0x98, 1)
     m.frame(2)

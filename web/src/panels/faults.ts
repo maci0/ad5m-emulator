@@ -14,6 +14,8 @@ const FAULT_ITEMS: { bit: number; label: string; desc: string }[] = [
   { bit: Ad5mFault.AD5M_FAULT_THERM_HOTEND_OPEN, label: 'Hotend therm open', desc: 'Open circuit; ADC reads extreme cold.' },
   { bit: Ad5mFault.AD5M_FAULT_THERM_HOTEND_SHORT, label: 'Hotend therm short', desc: 'Shorted sensor; ADC reads over-temp.' },
   { bit: Ad5mFault.AD5M_FAULT_THERM_BED_OPEN, label: 'Bed therm open', desc: 'Bed thermistor disconnected.' },
+  { bit: Ad5mFault.AD5M_FAULT_THERM_HOTEND_LOOSE, label: 'Hotend therm loose', desc: 'Still wired but off the part; reads the air.' },
+  { bit: Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE, label: 'Bed therm loose', desc: 'Still wired but off the part; reads the air.' },
   { bit: Ad5mFault.AD5M_FAULT_HEATER_HOTEND_DEAD, label: 'Hotend heater dead', desc: 'Cartridge draws no power; cools to ambient.' },
   { bit: Ad5mFault.AD5M_FAULT_HEATER_HOTEND_STUCK_ON, label: 'Hotend stuck on', desc: 'MOSFET shorted; runaway heating.' },
   { bit: Ad5mFault.AD5M_FAULT_HEATER_BED_DEAD, label: 'Bed heater dead', desc: 'Bed heater open; cools to ambient.' },

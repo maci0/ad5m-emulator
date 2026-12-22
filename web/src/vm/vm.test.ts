@@ -12,7 +12,7 @@ const OUT = 8192;
 
 function bridge() {
   const memory = new SharedArrayBuffer(65536);
-  const w = new Uint32Array(memory, BRIDGE, 24);
+  const w = new Uint32Array(memory, BRIDGE, 28);
   w[W.magic] = 0x31524257;
   w[W.pollSeq] = POLL;
   w[W.inAddr] = IN; w[W.inSize] = 16;
@@ -54,6 +54,18 @@ test('console input stops at a full ring and wakes QEMU', () => {
   expect(b.writeConsole(new Uint8Array(20))).toBe(16);
   expect(b.writeConsole(new Uint8Array(1))).toBe(0);
   expect(new Uint32Array(memory, POLL, 1)[0]).toBe(2);
+});
+
+test('a picture is handed over once it is wanted', () => {
+  const { w, b, heap } = bridge();
+  w[W.cameraAddr] = 12288;
+  expect(b.pictureWanted).toBe(false);
+  w[W.camera] = 1;
+  expect(b.pictureWanted).toBe(true);
+  b.putPicture(new Uint8Array([255, 216, 7]));
+  expect(b.pictureWanted).toBe(false);
+  expect([w[W.camera], w[W.cameraLen], heap[12290]]).toEqual([2, 3, 7]);
+  expect(() => b.putPicture(new Uint8Array(614401))).toThrow('too large');
 });
 
 test('time ratio covers the last second', () => {

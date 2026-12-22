@@ -97,6 +97,11 @@ class Twin:
                 raise TimeoutError(f"command {op} was not consumed")
             time.sleep(0.002)
 
+    def dram(self) -> dict[int, int]:
+        """Recent transfers per block of 32 KiB, for blocks that have any."""
+        base = self.head["off_dram_heat"]
+        return {i: n for i, n in enumerate(self.map[base:base + 4096]) if n}
+
     def deposits(self, start: int = 0) -> list[tuple]:
         base = self.head["off_dep_ring"]
         head = self._get("Ad5mTwinState", self.head["off_state"], "dep_head")

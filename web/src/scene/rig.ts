@@ -18,8 +18,8 @@ export interface Shot {
   w: number;
   h: number;
   explode?: number;
-  /** Enclosure state the view needs. */
-  open?: 'door' | 'lid';
+  /** The pane the view looks through. A view does not move the machine's own door or lid. */
+  through?: 'door' | 'lid';
   /** Look into the electronics bay: the rear panel and spool are off. */
   bay?: boolean;
   /** Target and size follow the nozzle and the part. */
@@ -32,9 +32,9 @@ const FAR = 9000;
 
 export const SHOTS: readonly Shot[] = [
   { id: 'printer', label: 'Printer', target: [0, 212, 0], az: -24, el: 9, w: 560, h: 600 },
-  { id: 'print', label: 'Print', target: [0, 281, KY], az: -20, el: 12, w: 150, h: 112, open: 'door', follows: true },
+  { id: 'print', label: 'Print', target: [0, 281, KY], az: -20, el: 12, w: 150, h: 112, through: 'door', follows: true },
   { id: 'screen', label: 'Screen', target: [79, 402, 196], az: 0, el: 12, w: 118, h: 80 },
-  { id: 'gantry', label: 'Gantry', target: [0, 360, 0], az: -14, el: 58, w: 400, h: 330, open: 'lid' },
+  { id: 'gantry', label: 'Gantry', target: [0, 360, 0], az: -14, el: 58, w: 400, h: 330, through: 'lid' },
   { id: 'boards', label: 'Electronics', target: [-2, 196, -170], az: 187, el: 7, w: 420, h: 345, bay: true },
   { id: 'exploded', label: 'Exploded', target: [20, 520, 0], az: -32, el: 16, w: 1720, h: 1330, explode: 1 },
 ];
