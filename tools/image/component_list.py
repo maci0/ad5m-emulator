@@ -105,9 +105,11 @@ def main(argv: list[str] | None = None) -> int:
         path = find_archive(file_name, source.get("sha256"), args.sources)
         size = f"{path.stat().st_size:,}" if path else "not downloaded"
         extra = f"; contains {', '.join(entry['contains'])}" if entry.get("contains") else ""
+        # An archive of ours, made from the one at the address.
+        link = f"{file_name}, made from [{source['from']}]" if "from" in source else f"[{file_name}]"
         print(
             f"| {name} | {entry['version']} | {entry['spdx'].replace('LicenseRef-', '')}{extra} | {sizes[name]:,} "
-            f"| [{file_name}]({source['url']}) | {size} | {'; '.join(asked) or 'nothing'} |"
+            f"| {link}({source['url']}) | {size} | {'; '.join(asked) or 'nothing'} |"
         )
         if SOURCE not in asked:
             continue

@@ -68,7 +68,9 @@ describe('ReplayBackend', () => {
     times: number[][] = [[0, 50, 100], [150, 200, 250]],
     damage = (planes: Uint8Array) => planes,
     pictures: number[] = [],
+    refuseOnce: string[] = [],
   ) {
+    const refused = new Set<string>();
     const pixel = (ms: number) => record(TRACE_TAG.FB_RECT, encodeRect({ x: 0, y: 0, w: 1, h: 1, rgba: new Uint8Array([ms, 0, 0, 255]) }));
     const chunk = (i: number) => Buffer.concat(times[i]!.flatMap((ms) => [...moment(ms), ...(pictures.includes(ms) ? [pixel(ms)] : [])]));
     const count = times.flat().length;
@@ -83,6 +85,10 @@ describe('ReplayBackend', () => {
       hostname: '127.0.0.1', port: 0,
       fetch: async (req) => {
         const name = new URL(req.url).pathname.slice(1);
+        if (refuseOnce.includes(name) && !refused.has(name)) {
+          refused.add(name);
+          return new Response('busy', { status: 503 });
+        }
         if (name === 'manifest.json') return Response.json(manifest);
         if (name === DEPOSITION_FILE) return new Response(Bun.gzipSync(new Uint8Array(damage(encodeDepositions(depositionRecords(times.map((_, i) => chunk(i))))))));
         return new Response(Bun.gzipSync(chunk(Number(name))));
@@ -111,6 +117,14 @@ describe('ReplayBackend', () => {
     expect(r.status().phase).toBe('paused');
     expect(seen).toEqual([0, 50, 100, 150, 200, 250]);
   }));
+
+  test('one server error per file stops neither playing nor a seek', () => withReplay('omitted', async (r, seen) => {
+    for (const end = Date.now() + 5000; r.status().phase === 'running' && Date.now() < end;) await Bun.sleep(5);
+    expect(r.status().phase).toBe('paused');
+    expect(seen).toEqual([0, 50, 100, 150, 200, 250]);
+    await r.seek(150_000_000n);
+    expect(Number(r.snapshot()!.vtimeNs) / 1e6).toBe(150);
+  }, undefined, undefined, undefined, ['manifest.json', '0', '1', DEPOSITION_FILE]));
 
   test('fbSeq changes with every picture, although the recorded one stands still', () => withReplay('recorded', async (r) => {
     r.pause();

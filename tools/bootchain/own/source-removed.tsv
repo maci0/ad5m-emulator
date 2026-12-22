@@ -1,0 +1,52 @@
+# Removed from uboot-src.zip before it is published. A path that ends in / is a
+# directory. source.py stops if a path matches nothing.
+# board/sunxi/sunxi_challenge.c, which the vendor Makefile names, is not in the
+# archive to begin with.
+path	reason
+arch/arm/lib/soft_fp_from_gcc/soft_fp_from_gcc	prebuilt objects of libgcc, no source
+drivers/sunxi_flash/nand/sun50iw3p1/libnand-sun50iw3p1	prebuilt Allwinner library
+drivers/sunxi_flash/nand/sun8iw15p1/libnand-sun8iw15p1	prebuilt Allwinner library
+drivers/sunxi_flash/nand/sun8iw18p1/libnand-sun8iw18p1	prebuilt Allwinner library
+drivers/sunxi_flash/nand/sun8iw7p1/libnand-sun8iw7p1	prebuilt Allwinner library
+drivers/video/sunxi/disp2/hdmi/libhdmi_sun50iw1	prebuilt Allwinner library
+drivers/video/sunxi/disp2/hdmi/libhdmi_sun8iw11	prebuilt Allwinner library
+tools/binman/test/bss_data	prebuilt test program
+tools/binman/test/u_boot_binman_syms	prebuilt test program
+tools/binman/test/u_boot_binman_syms_bad	prebuilt test program
+tools/binman/test/u_boot_binman_syms_size	prebuilt test program
+tools/binman/test/u_boot_no_ucode_ptr	prebuilt test program
+tools/binman/test/u_boot_ucode_ptr	prebuilt test program
+lib/openssl/	licence not clear for this copy, not in our build
+drivers/smc/smc_helps.S	no licence notice, vendor file, not in our build
+cmd/sunxi_dma.c	no licence notice, vendor file, not in our build
+drivers/net/rtl8363_nb/	Realtek: only under an authorized license from Realtek
+include/rtl8363_nb/	Realtek: only under an authorized license from Realtek
+cmd/rtl8363.c	command for the removed Realtek driver
+arch/x86/dts/microcode/	Intel processor microcode; no source, no reverse engineering
+drivers/usb/host/xhci-rcar-r8a779x_usb3_v3.h	Renesas firmware; no source, no reverse engineering
+drivers/usb/eth/r8152_fw.c	Realtek firmware as numbers, no source
+drivers/dma/MCD_tasks.c	Freescale DMA microcode as numbers, no source
+arch/x86/cpu/baytrail/fsp_configs.c	marked "Intel"; the archive has no text of that licence
+arch/x86/cpu/quark/hte.c	marked "Intel"; the archive has no text of that licence
+arch/x86/cpu/quark/hte.h	marked "Intel"; the archive has no text of that licence
+arch/x86/cpu/quark/mrc.c	marked "Intel"; the archive has no text of that licence
+arch/x86/cpu/quark/mrc_util.c	marked "Intel"; the archive has no text of that licence
+arch/x86/cpu/quark/mrc_util.h	marked "Intel"; the archive has no text of that licence
+arch/x86/cpu/quark/smc.c	marked "Intel"; the archive has no text of that licence
+arch/x86/cpu/quark/smc.h	marked "Intel"; the archive has no text of that licence
+arch/x86/cpu/queensbay/fsp_configs.c	marked "Intel"; the archive has no text of that licence
+arch/x86/include/asm/arch-baytrail/fsp/	marked "Intel"; the archive has no text of that licence
+arch/x86/include/asm/arch-braswell/fsp/	marked "Intel"; the archive has no text of that licence
+arch/x86/include/asm/arch-quark/mrc.h	marked "Intel"; the archive has no text of that licence
+arch/x86/include/asm/arch-queensbay/fsp/	marked "Intel"; the archive has no text of that licence
+arch/x86/include/asm/fsp/	marked "Intel"; the archive has no text of that licence
+arch/x86/lib/fsp/	marked "Intel"; the archive has no text of that licence
+configs/configs.tar	archive in the archive, not used
+doc/chromium/devkeys/	binary key files, not used
+drivers/video/fonts/ankacoder_c75_r.ttf	binary font, not used
+drivers/video/fonts/cantoraone_regular.ttf	binary font, not used
+drivers/video/fonts/nimbus_sans_l_regular.ttf	binary font, not used
+drivers/video/fonts/rufscript010.ttf	binary font, not used
+tools/easylogo/linux_blackfin.tga	binary picture, not used
+tools/easylogo/linux_logo.tga	binary picture, not used
+tools/logos/	company logos, not used

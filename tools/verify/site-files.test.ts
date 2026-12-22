@@ -31,12 +31,15 @@ function writeList(dir: string): void {
   writeFileSync(join(dir, LIST_NAME), JSON.stringify({ version: 1, files: listFiles(dir) }));
 }
 
-async function g8(dir: string): Promise<{ row: string; log: string; exit: number }> {
+/** `busy`: how many requests for assets/chunk.js answer HTTP 503 first. */
+async function g8(dir: string, busy = 0): Promise<{ row: string; log: string; exit: number }> {
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(req) {
-      const file = Bun.file(join(dir, new URL(req.url).pathname.slice(1)));
+      const path = new URL(req.url).pathname.slice(1);
+      if (path === 'assets/chunk.js' && busy-- > 0) return new Response('busy', { status: 503 });
+      const file = Bun.file(join(dir, path));
       return (await file.exists()) ? new Response(file) : new Response('no', { status: 404 });
     },
   });
@@ -55,6 +58,13 @@ describe('gate G8', () => {
   test('passes on a clean site and counts its files', async () => {
     const r = await g8(makeSite());
     expect(r.row).toMatch(/^G8\s+\| PASS .*2 files/);
+  }, 40_000);
+
+  test('asks again after a server error, three times at most', async () => {
+    const [passing, lasting] = await Promise.all([g8(makeSite(), 2), g8(makeSite(), 3)]);
+    expect(passing.row).toMatch(/^G8\s+\| PASS .*2 files/);
+    expect(lasting.row).toMatch(/^G8\s+\| FAIL/);
+    expect(lasting.log).toContain('assets/chunk.js: HTTP 503');
   }, 40_000);
 
   test('fails on a leak in a file other than index.html', async () => {

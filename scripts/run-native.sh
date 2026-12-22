@@ -25,7 +25,7 @@ Usage: scripts/run-native.sh [options] [-- QEMU arguments]
   --headless      no display window
   --log FILE      write the console to FILE instead of stdio
   --twin FILE     back the twin region with FILE
-  --net           isolated user-mode network on the EMAC, once it is modelled
+  --net           user-mode network on eth0 without a route out
                   (default: no network)
   -h, --help      this text
 

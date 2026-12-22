@@ -10,7 +10,7 @@
 #                    (default ~/.cache/ad5m-emulator/bootchain)
 #   JOBS             parallel jobs (default 2)
 #
-# Needs dtc, python3 and a host C compiler. No vendor file is read.
+# Needs bzip2, dtc, python3 and a host C compiler. No vendor file is read.
 set -euo pipefail
 
 own=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -25,17 +25,23 @@ dl=$cache/downloads tc=$cache/toolchains work=$cache/build/own
 mkdir -p "$dl" "$tc" "$work"
 # shellcheck source=tools/bootchain/fetch.sh
 source "$here/fetch.sh"
-fetch uboot-src.zip
+# The archive that is published. Without it, make it from the original.
+cut=u-boot-2018.05-fc662c13f3fd-cut.tar.bz2
+if [[ ! -f $dl/$cut ]]; then
+    fetch uboot-src.zip
+    python3 -I "$own/source.py" "$dl/uboot-src.zip" "$dl/$cut"
+fi
+fetch "$cut"
 toolchain gcc72.tar.xz
 cross=$tc/gcc72/bin/arm-linux-gnueabi-
 
 # A new tree whenever one of its inputs changed.
 src=$work/u-boot
-stamp=$(cat "$own"/{u-boot.patch,u-boot.config,ad5m.dts} | sha256sum)
+stamp=$(cat "$own"/{u-boot.patch,u-boot.config,ad5m.dts} "$dl/$cut" | sha256sum)
 if [[ $(cat "$work/stamp" 2>/dev/null) != "$stamp" ]]; then
     rm -rf "$src" "$work/unpack" "$work/stamp"
     mkdir "$work/unpack"
-    unzip -q "$dl/uboot-src.zip" -d "$work/unpack"
+    tar -xf "$dl/$cut" -C "$work/unpack"
     mv "$work"/unpack/* "$src"
     rmdir "$work/unpack"
     patch -s -d "$src" -p1 <"$own/u-boot.patch"

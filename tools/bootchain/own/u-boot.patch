@@ -1,7 +1,8 @@
 U-Boot of the published boot path, against CamelShoko/longan-t113-u-boot-2018
 fc662c13f3fd. It leaves out lib/openssl, drivers/smc/smc_helps.S,
 cmd/sunxi_dma.c and board/sunxi/sunxi_challenge.c, and lets bootm use the
-device tree it is given. docs/bootchain-own.md lists what goes with them.
+device tree it is given. The network drivers do not name the Realtek switch
+code that source.py removes. docs/bootchain-own.md lists what goes with them.
 
 --- a/arch/arm/cpu/armv7/spare_head.c
 +++ b/arch/arm/cpu/armv7/spare_head.c
@@ -131,6 +132,14 @@ device tree it is given. docs/bootchain-own.md lists what goes with them.
  #if defined(CONFIG_OF_SEPARATE) && !defined(CONFIG_SUNXI_NECESSARY_REPLACE_FDT)
  /* If CONFIG_SUNXI_REPLACE_FDT_FROM_PARTITION is defined,
   * the dtb in the partition will be used and will not be executed here.
+--- a/drivers/net/Kconfig
++++ b/drivers/net/Kconfig
+@@ -1,5 +1,4 @@
+ source "drivers/net/phy/Kconfig"
+-source "drivers/net/rtl8363_nb/Kconfig"
+ source "drivers/net/pfe_eth/Kconfig"
+ 
+ config DM_ETH
 --- a/drivers/smc/Makefile
 +++ b/drivers/smc/Makefile
 @@ -1,4 +1,4 @@

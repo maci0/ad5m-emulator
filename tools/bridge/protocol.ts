@@ -4,6 +4,8 @@
 
 export const BRIDGE_PROTO_VERSION = 1;
 export const FRAME_HEADER_SIZE = 8;
+/** Close code: the machine has ended. Any other code means that the connection was lost. */
+export const CLOSE_ENDED = 4000;
 
 export const FrameType = {
   // Server -> Client

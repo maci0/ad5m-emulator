@@ -12,6 +12,7 @@ import { Stage } from './scene/stage';
 import { Timeline } from './scene/timeline';
 import type { TwinSnapshot } from './twin/backend';
 import { Ad5mFault, Ad5mInput } from './twin/layout.gen';
+import { openSource } from './twin/native-page';
 import { OpeningView } from './twin/opening';
 import { Alerts, alertsOf, THERM_BED_LOOSE, THERM_HOTEND_LOOSE } from './ui/alerts';
 import { Callouts, PartNote } from './ui/callouts';
@@ -487,7 +488,7 @@ async function run(): Promise<void> {
       growth.update(page ? showing : line.now, S.temp.chamber, view, height);
     });
   };
-  void twin.start();
+  openSource(twin);
   requestAnimationFrame(frame);
   if (import.meta.env.DEV) Object.assign(window, { applyQuality, chamberPicture, sound, stage, growth, rig, line, twin, quality, go, SHOTS, link, setRoom, setThermal, dock });
 }

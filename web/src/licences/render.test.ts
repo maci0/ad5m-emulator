@@ -43,6 +43,15 @@ test("every component is on the page with all its texts", () => {
   expect(html).not.toMatch(/<(?!\/?(?:section|h[23]|span|dl|dt|dd|ul|li|p|a|table|thead|tbody|tr|th|td|details|summary|pre|code)\b)/);
 });
 
+test("the cut U-Boot archive names its origin", () => {
+  const { texts } = reload();
+  const { source } = part("u-boot");
+  expect(source.file).toEndWith("-cut.tar.bz2");
+  const html = render(data, texts, { release: "packs-1", packs: [], sources: [{ name: source.file ?? "", size: 1, sha256: source.sha256 ?? "" }] });
+  expect(html).toContain(`made from <a href="${source.url}">uboot-src.zip</a> (SHA-256 <code>${source.from_sha256}</code>)`);
+  expect(html).toContain(`packs-1/${source.file}">our copy</a>`);
+});
+
 test("a missing, empty or left over text stops the build", () => {
   const file = part("three.js").texts[0]!.file;
   const text = readFileSync(join(dir, "texts", file), "utf8");

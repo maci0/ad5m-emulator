@@ -137,6 +137,8 @@ describe('packs', () => {
     const wasm = at('site', 'vm', 'qemu-system-arm.wasm');
     mkdirSync(at('site', 'vm'));
     writeFileSync(wasm, 'wasm');
+    const js = at('site', 'vm', 'qemu-system-arm.js');
+    writeFileSync(js, 'js');
     await expect(get()).rejects.toThrow('qemu-system-arm.wasm is not the pinned build');
 
     commit('local', { 'wasm/build.sh': 'w' });
@@ -148,7 +150,7 @@ describe('packs', () => {
     for (const name of archives.qemu.keys()) writeFileSync(at('src', name), name);
     list = stage('r2');
     expect(list.commit).toBe(build.commit);
-    expect(list.qemu).toEqual({ wasm: { size: 4, sha256: hash('wasm') } });
+    expect(list.qemu).toEqual({ wasm: { size: 4, sha256: hash('wasm') }, js: { size: 2, sha256: hash('js') } });
     expect(list.sources.find((s) => s.name === ownSource(build.commit))).toEqual(stage('r3').sources.at(-1));
 
     // The server still offers the first release, without the new archives.
@@ -158,6 +160,11 @@ describe('packs', () => {
     writeFileSync(wasm, 'newer');
     await expect(get()).rejects.toThrow('qemu-system-arm.wasm is not the pinned build');
     writeFileSync(wasm, 'wasm');
+    writeFileSync(js, 'newer');
+    await expect(get()).rejects.toThrow('qemu-system-arm.js is not the pinned build');
+    rmSync(js);
+    await expect(get()).rejects.toThrow('qemu-system-arm.js is not the pinned build');
+    writeFileSync(js, 'js');
     list.sources = list.sources.filter((s) => s.name !== 'dtc-1.tar.gz');
     await expect(get()).rejects.toThrow('dtc-1.tar.gz is missing');
   });
@@ -196,7 +203,7 @@ describe('packs', () => {
     expect([...found.qemu.keys()].map((n) => n.split('-')[0]).sort()).toEqual(['dtc', 'emscripten', 'glib', 'qemu', 'zlib']);
     // The archive that tools/bootchain/own/build.sh builds from.
     const pins = readFileSync(join(import.meta.dir, '../bootchain/sources.tsv'), 'utf8');
-    expect(pins).toContain(`${found.boot.get('uboot-src.zip')}\tuboot-src.zip\t`);
+    expect(pins).toContain(`${found.boot.get('u-boot-2018.05-fc662c13f3fd-cut.tar.bz2')}\tu-boot-2018.05-fc662c13f3fd-cut.tar.bz2\t`);
     expect(found.boot.size).toBe(1);
     expect(() => readArchives(data.replace(/"sha256": "e115[0-9a-f]+"/, '"other": ""'))).toThrow('libfdt: source archive without SHA-256');
   });

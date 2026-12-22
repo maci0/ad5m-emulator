@@ -4,6 +4,7 @@
 // to. Supports play, pause, seek and speed.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { fetchBytes } from '../fetch-bytes';
 import type {
   BackendStatus,
   DepositionBatch,
@@ -23,7 +24,6 @@ import { parseManifest, type TraceManifest } from './trace-records';
 const TICK_MS = 1000 / 60;
 /** A background tab gets few timer calls; do not leap ahead after one. */
 const MAX_STEP_MS = 250;
-const LOAD_TIMEOUT_MS = 30_000;
 const NO_MARK: SnapshotMark = { depositions: 0, uart: 0, mmio: 0, fbRects: 0, mmioCounts: 0, dramHeat: 0, consoleBytes: 0 };
 
 export class ReplayBackend implements TwinBackend {
@@ -89,9 +89,7 @@ export class ReplayBackend implements TwinBackend {
   async start(): Promise<void> {
     this.setStatus({ phase: 'loading', label: 'Loading trace manifest', done: 0, total: 1 });
     try {
-      const res = await fetch(`${this.baseUrl}/manifest.json`, { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) });
-      if (!res.ok) throw new Error(`HTTP ${res.status} loading manifest.json`);
-      this.manifest = parseManifest(await res.json());
+      this.manifest = parseManifest(JSON.parse(new TextDecoder().decode(await fetchBytes(`${this.baseUrl}/manifest.json`))));
       if (this.disposed) return;
       this.worker = new Worker(new URL('./replay-worker.ts', import.meta.url), { type: 'module' });
       this.worker.onmessage = (ev: MessageEvent<LoadReply>) => {

@@ -10,6 +10,8 @@ The page <https://maci0.github.io/ad5m-emulator/> opens with a recording: the of
 scripts/build-native.sh   # build/native/qemu-system-arm
 ```
 
+`bun tools/bridge/live.ts DISK.img --mcus CONTROL_DIR` runs the stock firmware on your computer and shows the printer in the browser ([docs/running.md](docs/running.md#see-it)).
+
 The repository contains no FlashForge software. The emulator reads the official OTA package that you supply or that the page fetches from the public archive.
 
 Hardware facts come from [ad5m-decomp](https://github.com/maci0/ad5m-decomp). This project is not affiliated with FlashForge. Licence: GPL-2.0-or-later.

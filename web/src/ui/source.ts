@@ -12,6 +12,9 @@ const DETAIL: Record<OpeningSource, string> = {
   simulated: 'The official printer firmware is not running in this version yet.',
   live: 'The official firmware is running in this browser.',
 };
+const NATIVE = 'The official firmware is running in QEMU on this computer';
+/** Wall time over which the speed of a live machine is measured. */
+const RATE_MS = 2000;
 
 /** Why door and lid do nothing, or null when they work. */
 export const INACTIVE: Record<OpeningSource, string | null> = {
@@ -46,6 +49,10 @@ export class SourceBar {
   private readonly chapters = document.createElement('div');
   private chapterCount = -1;
   private held = false;
+  private readonly ended = document.createElement('p');
+  private readonly open: HTMLButtonElement;
+  private rateFrom: { wall: number; ns: bigint } | null = null;
+  private rate = '';
 
   constructor(
     private readonly view: OpeningView,
@@ -79,6 +86,11 @@ export class SourceBar {
     open.setAttribute('aria-expanded', 'false');
     open.setAttribute('aria-controls', panel.id);
     label.after(open);
+    this.open = open;
+    this.ended.className = 'ended';
+    this.ended.setAttribute('role', 'alert');
+    this.ended.hidden = true;
+    panel.before(this.ended);
     const close = button('Close', () => show(false));
     let mounted = false;
     const show = (on: boolean) => {
@@ -115,10 +127,15 @@ export class SourceBar {
   /** Everything but the position; call on every OpeningView state. */
   changed(s: OpeningState): void {
     this.name.textContent = `${s.label}.`;
-    this.detail.textContent = DETAIL[s.source];
+    this.detail.textContent = this.describe(s);
+    this.open.hidden = s.source === 'live';
     const why = s.problem !== null && (this.expected || !s.problem.startsWith('Recording')) ? s.problem : '';
     this.problem.textContent = why;
     this.problem.hidden = why === '';
+    if (this.ended.hidden === s.ended) {
+      this.ended.textContent = s.ended ? `${s.problem ?? s.label} This is its last picture.` : '';
+      this.ended.hidden = !s.ended;
+    }
     const r = s.recording;
     this.transport.hidden = r === null;
     this.playing.textContent = s.playing ? 'Pause' : r?.ended ? 'Play again' : 'Play';
@@ -137,8 +154,31 @@ export class SourceBar {
     return r.chapters.findLast((c) => c.ns <= r.atNs)?.label ?? 'Power on';
   }
 
+  private describe(s: OpeningState): string {
+    if (s.ended) return '';
+    return s.source === 'live' && this.view.kind === 'native' ? `${NATIVE}${this.rate}.` : DETAIL[s.source];
+  }
+
+  /** Virtual against wall time of a live machine. The words change every 2 s, so that they can be read. */
+  private measure(s: OpeningState): void {
+    const ns = this.view.machineTimeNs();
+    const wall = performance.now();
+    if (s.source !== 'live' || s.ended || ns === null) {
+      this.rateFrom = null;
+      return;
+    }
+    if (this.rateFrom && wall - this.rateFrom.wall < RATE_MS) return;
+    if (this.rateFrom) {
+      const x = seconds(ns - this.rateFrom.ns) / ((wall - this.rateFrom.wall) / 1000);
+      this.rate = `: ${clock(seconds(ns))} of its own time, now ${x.toFixed(2)} s per second`;
+      this.detail.textContent = this.describe(s);
+    }
+    this.rateFrom = { wall, ns };
+  }
+
   /** The position; call a few times per second. */
   move(): void {
+    this.measure(this.view.state());
     const r = this.view.state().recording;
     if (!r || this.held) return;
     const at = seconds(r.atNs - r.startNs);

@@ -29,6 +29,7 @@ from machine import QEMU_IMG, QEMU_IO, ROOT, Machine
 
 sys.path.append(str(ROOT / "tests/display"))
 
+P6_OFFSET = 219148 * 512
 STAGES = (
     ("boot0", r"HELLO! BOOT0 is starting"),
     ("DRAM", r"dram size =128"),
@@ -60,6 +61,27 @@ def make_overlay(image: Path, area: Path, overlay: Path) -> None:
         check=True,
         timeout=90,
     )
+
+
+def copy_with_files(image: Path, copy: Path, files: dict[str, str]) -> Path:
+    """Clone a disk and add executable files to its root file system (p6)."""
+    subprocess.run(
+        ["cp", "--reflink=auto", "--sparse=always", image, copy],
+        check=True,
+        timeout=60,
+    )
+    source = copy.with_suffix(".file")
+    for name, text in files.items():
+        source.write_text(text)
+        for command in (f"write {source} {name}", f"sif {name} mode 0100755"):
+            subprocess.run(
+                ["debugfs", "-w", "-R", command, f"{copy}?offset={P6_OFFSET}"],
+                check=True,
+                timeout=30,
+                capture_output=True,
+            )
+    source.unlink()
+    return copy
 
 
 def mcu_props(folder: Path) -> str:
@@ -111,13 +133,16 @@ class Screen:
         struct.pack_into("<I", self.mem, at, (head + 1) & 0xFFFFFFFF)
 
     def tap(self, page: str) -> None:
+        self.tap_at(*ICONS[page])
+
+    def tap_at(self, x: int, y: int) -> None:
         """Hold for 0.3 s of virtual time, whatever the speed."""
-        self.touch(*ICONS[page], True)
+        self.touch(x, y, True)
         end = self.get("vtime_ns", "<Q") + 300_000_000
         limit = time.monotonic() + 30
         while self.get("vtime_ns", "<Q") < end and time.monotonic() < limit:
             time.sleep(0.02)
-        self.touch(*ICONS[page], False)
+        self.touch(x, y, False)
 
 
 def main() -> int:

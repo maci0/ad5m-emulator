@@ -91,6 +91,7 @@ let finished = false;
 const snapshotNs = BigInt(Math.round(1e9 / opts.snapshotHz));
 let nextSnapshotNs = 0n;
 let lastState: Uint8Array | null = null;
+let announced = false;
 let lastStateNs = 0n;
 /** Records of states that were thinned out, waiting for the next kept one. */
 let held: [tag: TraceTag, payload: Uint8Array][] = [];
@@ -248,9 +249,11 @@ ws.onmessage = (ev) => {
       if (payload.byteLength < AD5M_TWIN_STATE_SIZE) break;
       const pdv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
       const vtimeNs = pdv.getBigUint64(8, true);
+      // A machine is switched on only after this line: say it for a paused one too.
+      if (!announced) console.log('[record] recording');
+      announced = true;
       // Until its first period the machine has published nothing but zeros.
       if (vtimeNs === 0n) break;
-      if (!lastState) console.log('[record] recording');
       lastState = payload.slice(0, AD5M_TWIN_STATE_SIZE);
       lastStateNs = vtimeNs;
       if (vtimeNs < nextSnapshotNs) break;

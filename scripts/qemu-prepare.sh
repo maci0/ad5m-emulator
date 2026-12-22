@@ -36,4 +36,12 @@ while IFS= read -r -d '' f; do
     ln -sfn "$f" "$src/$rel"
 done < <(find "$root/qemu/overlay" -type f -print0)
 
+# Meson skips overlay files that do not exist yet. When the list changes, a
+# newer meson.build makes ninja configure an existing build again.
+files=$(cd "$root/qemu/overlay" && find . -type f | LC_ALL=C sort)
+if [[ ! -f $src/.ad5m-files || $(<"$src/.ad5m-files") != "$files" ]]; then
+    touch "$src/hw/arm/meson.build"
+    echo "$files" >"$src/.ad5m-files"
+fi
+
 echo "$src"

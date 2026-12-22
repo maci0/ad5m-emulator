@@ -41,7 +41,7 @@ UART3 = 0x02500C00
 class Qtest:
     """One QEMU under qtest control; virtual time moves only on request."""
 
-    def __init__(self, *args: str) -> None:
+    def __init__(self, *args: str, nic: tuple[str, ...] = ("-nic", "none")) -> None:
         self.dir = tempfile.TemporaryDirectory()
         path = f"{self.dir.name}/qtest"
         listener = socket.socket(socket.AF_UNIX)
@@ -51,7 +51,7 @@ class Qtest:
         self.proc = subprocess.Popen(
             [QEMU, "-M", "ad5m", "-accel", "qtest", "-qtest", f"unix:{path}",
              "-qtest-log", "none",
-             "-display", "none", "-monitor", "none", "-nic", "none", *args],
+             "-display", "none", "-monitor", "none", *nic, *args],
             stdin=subprocess.DEVNULL,
         )
         self.sock, _ = listener.accept()

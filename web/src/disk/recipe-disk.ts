@@ -2,6 +2,7 @@
 // recipe, the URL of its base pack and the whole official package.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { fetchBytes } from "../fetch-bytes";
 import { createOtaReader } from "./ota-source";
 import { createResolver, type DiskRecipe, type DiskResolver } from "./resolver";
 
@@ -44,13 +45,6 @@ async function openRecipeDisk({ recipe, packUrl, ota }: RecipeSource): Promise<D
   return createResolver(recipe, {
     ota: reader,
     readAheadChunks: 1,
-    fetchBaseRange: async (offset, length) => {
-      const response = await fetch(packUrl, { headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
-      if (response.status !== 206) {
-        await response.body?.cancel();
-        throw new Error(`The base files answered HTTP ${response.status} to a range request`);
-      }
-      return new Uint8Array(await response.arrayBuffer());
-    },
+    fetchBaseRange: async (offset, length) => new Uint8Array(await fetchBytes(packUrl, { range: { offset, length } })),
   });
 }

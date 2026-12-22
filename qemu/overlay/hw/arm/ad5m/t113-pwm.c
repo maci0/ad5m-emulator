@@ -16,6 +16,7 @@
 
 #define PWM_CHANNELS 8
 #define PWM_BACKLIGHT 7 /* lcd_pwm_ch in the stock DTS */
+#define PWM_BUZZER 6    /* buzzerPlay in firmwareExe: pwmchip0/pwm6 */
 
 REG32(PIER, 0x00)
 REG32(PISR, 0x04)
@@ -80,21 +81,14 @@ static double t113_pwm_output(T113PwmState *s, unsigned ch, double *hz)
 static void t113_pwm_publish(T113PwmState *s)
 {
     Ad5mTwinState *twin = ad5m_twin_state();
-    double hz, duty, buzzer = 0;
-    unsigned ch;
+    double hz, duty;
 
     if (!twin) {
         return;
     }
     twin->lcd_backlight = t113_pwm_output(s, PWM_BACKLIGHT, &hz);
-    /* Which channel drives the buzzer is not known: report any that toggles. */
-    for (ch = 0; ch < PWM_BACKLIGHT; ch++) {
-        duty = t113_pwm_output(s, ch, &hz);
-        if (duty > 0 && duty < 1) {
-            buzzer = hz;
-        }
-    }
-    twin->buzzer_hz = buzzer;
+    duty = t113_pwm_output(s, PWM_BUZZER, &hz);
+    twin->buzzer_hz = duty > 0 && duty < 1 ? hz : 0;
 }
 
 static uint64_t t113_pwm_read(void *opaque, hwaddr offset, unsigned size)

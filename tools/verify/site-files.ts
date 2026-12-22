@@ -83,7 +83,13 @@ export function checkDir(dir: string): string[] {
 }
 
 async function get(url: URL): Promise<Uint8Array> {
-  const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(FILE_TIMEOUT_MS) });
+  let res: Response;
+  for (let attempt = 1; ; attempt++) {
+    res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(FILE_TIMEOUT_MS) });
+    // A server error says nothing about the file; the page tries three times too.
+    if (res.status < 500 || attempt === 3) break;
+    await Bun.sleep(500 * attempt);
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }

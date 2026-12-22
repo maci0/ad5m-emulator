@@ -5,6 +5,38 @@ Needed: the QEMU build (`scripts/build-native.sh`), the eboard bootloader
 package for the kernel and the controller images. No vendor file is in the
 repository.
 
+## See it
+
+One command runs the printer and shows it in the browser: the 3D view, the
+display with touch, the instruments and the plastic.
+
+    scripts/build-native.sh
+    scripts/build-iap.sh
+    tools/bootchain/own/build.sh build/bootchain-own
+    bun install --frozen-lockfile --cwd web
+    bun tools/bridge/live.ts DISK.img --mcus CONTROL_DIR
+
+Open the address that the last command prints. Ctrl-C ends QEMU, the bridge and
+the page server. `DISK.img` and `CONTROL_DIR` are the same as below; changes to
+the disk are discarded.
+
+- The machine starts from power on with the boot area of
+  [bootchain-own.md](bootchain-own.md). `--flash-boot` uses the boot chain that
+  the image holds, `--direct` or `--kernel FILE` starts the kernel without one.
+- The page names the machine "Live machine, native" and shows its own time and
+  how many of its seconds pass per second. Below 1 the host is too slow for real
+  time; the printer does not notice.
+- When the machine ends or the connection is lost, the page says so over the last
+  picture.
+- The page can be opened late or reloaded: the bridge keeps the plastic and the
+  console text from before.
+- Page and bridge listen on 127.0.0.1 only. The address holds a token that allows
+  control of the machine, so do not pass it on. The page takes it out of the
+  address bar and keeps it for the tab. A page from any other address, the
+  public site included, does not connect.
+- `--attach FILE` shows a machine that already runs, given the file of
+  `run-native.sh --twin FILE`. Tested with `tools/bridge/fake-twin.c` only.
+
 ## By hand
 
     scripts/run-native.sh --disk DISK.img --mcus CONTROL_DIR
@@ -32,6 +64,12 @@ OP-TEE and U-Boot, see [bootchain.md](bootchain.md).
   per virtual second, shared by both A7 cores and both controllers. With larger
   values Klipper gets less CPU time: the guest was 95, 91 and about 51 % idle on
   the home screen at shift 1, 2 and 3.
+- At `shift=1` the chamber light stays off after the start, though its button on
+  the screen is blue. The stock UI switches the light on about 14.5 s after it
+  starts Klipper, without asking whether Klipper is ready; here Klipper needs
+  about a second longer and refuses the command. The first press on the button
+  then only changes the button, the second turns the light on. At `shift=0` the
+  light comes on by itself. No log of a real printer was available to compare.
 - `align=on` prints "The guest is now late by ... seconds" when the host is too
   slow. The guest then falls behind the wall clock. Its own time stays
   consistent, so the controllers and Klipper do not notice.

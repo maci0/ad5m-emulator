@@ -200,7 +200,7 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
             "licence": entry["spdx"].replace("LicenseRef-", ""),
             "contains": entry.get("contains", []),
             "copyright": list(lines),
-            "source": {k: source[k] for k in ("url", "file", "sha256") if k in source},
+            "source": {k: source[k] for k in ("url", "file", "sha256", "from", "from_sha256") if k in source},
             "texts": [builder.text(text_name, text) for text_name, text in texts.items()],
         }
         if "path" in source:

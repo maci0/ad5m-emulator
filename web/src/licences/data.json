@@ -1185,8 +1185,10 @@
    ],
    "source": {
     "url": "https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576",
-    "file": "uboot-src.zip",
-    "sha256": "d4233e9c0f3695b5adf2ec8bb385b9f0f8e4b2e87748704a22367511ecd8b0ec"
+    "file": "u-boot-2018.05-fc662c13f3fd-cut.tar.bz2",
+    "sha256": "d5d1508974759714fc5044d68aa8500fc7b639e084ff072e9ad77cfd3d226325",
+    "from": "uboot-src.zip",
+    "from_sha256": "d4233e9c0f3695b5adf2ec8bb385b9f0f8e4b2e87748704a22367511ecd8b0ec"
    },
    "texts": [
     {

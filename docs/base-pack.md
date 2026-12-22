@@ -19,7 +19,7 @@ from the root file system of 2026-12-23 (`rootfs.tar` `322824a5`, commit
 5. The Pages workflow runs `packs.ts fetch dist`. It compares size and SHA-256
    with the list, refuses `local_only` recipes, and stops if the release lacks
    a source file. A pack needs the U-Boot archive of the licence page with the
-   same SHA-256, and our own source. A `qemu*.wasm` in the site has to be the
+   same SHA-256, and our own source. A `qemu*.wasm` in the site, with its `.js`, has to be the
    build pinned in the list, and needs every archive of the QEMU group and our
    own source. Then the file list is written and the scanner runs over the whole
    site.
@@ -67,7 +67,7 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 46 files, 785 MB without the WebAssembly file, which goes to the site | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 46 files, 769 MB without the WebAssembly file, which goes to the site | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 42 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
 | "Published GitHub Pages sites may be no larger than 1 GB" | 96 MB with both packs, without the WebAssembly file | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,200 visitors who read a whole pack | same page |
@@ -89,7 +89,7 @@ A reading of the licences, not legal advice.
 - **Credits** to FreeType, the Independent JPEG Group, OpenSSL, Eric Young and
   the University of California: on the same page.
 - **Source of the pack:** the archives and patches of the components marked
-  "complete source", in the same release: 17 archives, 465,460,546 bytes. Qt
+  "complete source", in the same release: 17 archives, 448,782,898 bytes. Qt
   alone is 242 MB.
 - **Build scripts of the pack:** `tools/rootfs` of this repository, Buildroot,
   and the files of `ad5m-decomp` listed below.
@@ -97,29 +97,23 @@ A reading of the licences, not legal advice.
 ### Loader and U-Boot
 
 The boot area is ours: `tools/bootchain/own` builds it from our loader and from
-U-Boot, which is GPL-2.0. The source is `uboot-src.zip` (30,928,349 bytes,
-`d4233e9c`) with `u-boot.patch`, `u-boot.config` and `ad5m.dts` in our own
-source. The boot chain made from the stock parts is refused twice: no entry with
+U-Boot, which is GPL-2.0. The source is
+`u-boot-2018.05-fc662c13f3fd-cut.tar.bz2` (14,250,701 bytes, `d5d15089`) with
+`u-boot.patch`, `u-boot.config` and `ad5m.dts` in our own source. The boot chain made from the stock parts is refused twice: no entry with
 a licence question has its hash in `boot-area.tsv`, and the scanner finds 1,170
 listed blocks in it. 11 blocks of our U-Boot, each in both copies, are in the
 stock U-Boot too: clock and scaler tables and MMC messages from GPL-2.0 files.
 `derive-open-blocks.ts` takes them from the pinned build.
 
-**The archive holds binaries that must not be published.** They are not part of
-our build:
-
-| File in `uboot-src.zip` | What it is |
-|---|---|
-| `drivers/sunxi_flash/nand/*/libnand-sun*` (4 files) | Allwinner's NAND library, object code |
-| `drivers/video/sunxi/disp2/hdmi/libhdmi_sun*` (2 files) | HDMI library, object code |
-| `arch/arm/lib/soft_fp_from_gcc/soft_fp_from_gcc` | object code from libgcc |
-
-It also has the files that our build leaves out for their unclear licence:
-`lib/openssl`, `drivers/smc/smc_helps.S`, `cmd/sunxi_dma.c`. The scanner fails
-the archive. Two builds, one without the seven binaries and one also without
-those sources, gave the same `boot-area.bin` and `env.bin`. So an archive without
-them is still the complete source. The licence page and the release check pin the
-full archive until that is decided.
+The archive is ours: `tools/bootchain/own/source.py` makes it from
+`uboot-src.zip` (30,928,349 bytes, `d4233e9c`), which holds files that must not
+be published. `REMOVED.tsv` in the archive lists the 256 files that are left
+out, with the reason. The build does not need them: `build.sh` with this archive
+alone gives the pinned `boot-area.bin` and `env.bin`. See
+[bootchain-own.md](bootchain-own.md), "Source archive". The licence page, the
+component list and the release check pin this archive; the page and the list name
+the original as its origin. `open-blocks.tsv` names the original only, because it
+records where the bytes come from.
 
 ### QEMU in the browser
 
@@ -209,7 +203,6 @@ needed to name the source.
    `qemu/`, `scripts/` and `tools/bootchain/`.
 4. No file of this repository names a copyright holder. The licence page says
    "the authors of the ad5m-emulator repository"; the owner may want a name.
-5. The U-Boot archive needs a version without the binaries listed above.
 
 ## Components
 
@@ -236,7 +229,7 @@ needed to name the source.
 | libnl | 3.12.0 | LGPL-2.1-or-later | 872,448 | [libnl-3.12.0.tar.gz](https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz) | 1,191,546 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
 | gcc-runtime | 4.9-2017.01 | GPL-3.0-or-later WITH GCC-exception-3.1 | 815,104 | [gcc-linaro-4.9-2017.01-0b32d70b.tar.gz](https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz) | 105,886,705 | licence text with copyright notices; complete source with patches and build scripts |
 | cffi | 1.15.1 | MIT | 806,912 | [cffi-1.15.1.tar.gz](https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz) | 508,501 | licence text with copyright notices |
-| u-boot | 2018.05-fc662c13f3fd | GPL-2.0-only; contains files under GPL-2.0-or-later, LGPL code of uClibc and XySSL (LGPL-2.1-or-later, LGPL-2.1-only), include/bcd.h (LGPL-2.0-or-later), zlib (Zlib), xyzModem and CRC-16 of eCos (eCos-2.0), IP checksum of FreeBSD, headers of Android, OP-TEE and libfdt (BSD-2-Clause), include/elf.h (BSD-3-Clause), include/bzlib.h (bzip2-1.0.6), include/miiphy.h (GPL-2.0-only OR IBM-pibs), SLRE (Beerware), LZMA decoder and malloc interface (public domain) | 745,472 | [uboot-src.zip](https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576) | 30,928,349 | licence text with copyright notices; complete source with patches and build scripts |
+| u-boot | 2018.05-fc662c13f3fd | GPL-2.0-only; contains files under GPL-2.0-or-later, LGPL code of uClibc and XySSL (LGPL-2.1-or-later, LGPL-2.1-only), include/bcd.h (LGPL-2.0-or-later), zlib (Zlib), xyzModem and CRC-16 of eCos (eCos-2.0), IP checksum of FreeBSD, headers of Android, OP-TEE and libfdt (BSD-2-Clause), include/elf.h (BSD-3-Clause), include/bzlib.h (bzip2-1.0.6), include/miiphy.h (GPL-2.0-only OR IBM-pibs), SLRE (Beerware), LZMA decoder and malloc interface (public domain) | 745,472 | u-boot-2018.05-fc662c13f3fd-cut.tar.bz2, made from [uboot-src.zip](https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576) | 14,250,701 | licence text with copyright notices; complete source with patches and build scripts |
 | socketio | 1.6.1 | MIT; contains websocketpp (BSD-3-Clause), rapidjson (MIT), Boost.Asio (BSL-1.0) | 704,512 | [socket.io-client-cpp-1.6.1.tar.gz](https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz) | 72,627 | licence text with copyright notices |
 | pyserial | 3.5 | BSD-3-Clause | 684,032 | [pyserial-3.5.tar.gz](https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz) | 159,125 | licence text with copyright notices |
 | x264 | 20170101-2245-stable | GPL-2.0-or-later | 606,208 | [x264-snapshot-20170101-2245-stable.tar.bz2](https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2) | 733,605 | licence text with copyright notices; complete source with patches and build scripts |
@@ -261,4 +254,4 @@ needed to name the source.
 | ext4 and FAT32 structures | | generated | 7,229,952 | this repository | | nothing |
 | partition tables, environment, identity files | | generated | 25,088 | this repository | | nothing |
 
-Source archives to offer: 17 files, 465,460,546 bytes; not downloaded or without SHA-256: none.
+Source archives to offer: 17 files, 448,782,898 bytes; not downloaded or without SHA-256: none.

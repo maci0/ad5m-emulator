@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 QEMU = Path(os.environ.get("AD5M_QEMU", ROOT / "build/native/qemu-system-arm"))
 QEMU_IMG = QEMU.with_name("qemu-img")
 QEMU_IO = QEMU.with_name("qemu-io")
-# Working value of the boot chain; the SoC tests own the real one.
-ICOUNT = os.environ.get("AD5M_ICOUNT", "shift=3,sleep=off")
+# The clock of run-native.sh and full_stack.py (docs/running.md), idle time skipped.
+ICOUNT = os.environ.get("AD5M_ICOUNT", "shift=1,sleep=off")
 
 # A terminated test still leaves its with blocks, so QEMU ends too.
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))

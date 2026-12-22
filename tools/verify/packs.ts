@@ -7,7 +7,7 @@
 //       copies the recipe and pack of every VERSION and the source archives in
 //       --sources to OUT, under the names the release needs, and writes
 //       OUT/published-packs.json. Uploads nothing. --qemu pins the WebAssembly
-//       file. --commit is the commit of the public repository that OUT gets as
+//       file and the .js beside it. --commit is the commit of the public repository that OUT gets as
 //       our own source, --public a clone that has it. --built is the commit of
 //       this repository that boot area and QEMU were built from.
 //       stage stops if --sources lacks an archive that the licence page names
@@ -23,7 +23,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { packDir, type PinnedFile, type PublishedPack, type PublishedPacks } from '../../web/src/disk/published.ts';
@@ -58,7 +58,7 @@ export function parsePacks(text: string): PublishedPacks {
   }
   for (const s of list.sources) if (!NAME.test(s.name) || !pinned(s)) throw new Error(`bad source entry: ${JSON.stringify(s)}`);
   if (list.commit !== undefined && !COMMIT.test(list.commit)) throw new Error(`not a full commit id: ${list.commit}`);
-  if (list.qemu && !pinned(list.qemu.wasm)) throw new Error(`bad QEMU entry: ${JSON.stringify(list.qemu)}`);
+  if (list.qemu && !(pinned(list.qemu.wasm) && pinned(list.qemu.js))) throw new Error(`bad QEMU entry: ${JSON.stringify(list.qemu)}`);
   if (new Set(list.packs.map((p) => p.version)).size !== list.packs.length) throw new Error('a version is listed twice');
   if (list.packs.length + list.sources.length > 0 && (typeof list.release !== 'string' || !NAME.test(list.release))) throw new Error('files without a release');
   if (list.packs.length > 0 && list.sources.length === 0) throw new Error('packs without their source archives');
@@ -129,11 +129,17 @@ export function sourceGaps(list: PublishedPacks, archives: Archives): string[] {
   return list.sources.some((s) => s.name === own) ? gaps : [...gaps, `${own} is missing`];
 }
 
+/** The script that the same link wrote beside a .wasm file. */
+const loaderOf = (wasm: string): string => wasm.replace(/\.wasm$/, '.js');
+
 /** Throws if site holds a QEMU build that is not pinned, or if the release lacks source. */
 export function checkSource(list: PublishedPacks, site: string, archives: Archives): void {
   const gaps = sourceGaps(list, archives);
   for (const f of readdirSync(site, { recursive: true, encoding: 'utf8' }).filter((f) => /qemu[^/]*\.wasm$/.test(f))) {
-    if (!list.qemu || sha256(readFileSync(join(site, f))) !== list.qemu.wasm.sha256) gaps.push(`${f} is not the pinned build`);
+    for (const [file, want] of [[f, list.qemu?.wasm], [loaderOf(f), list.qemu?.js]] as const) {
+      const path = join(site, file);
+      if (!want || !existsSync(path) || sha256(readFileSync(path)) !== want.sha256) gaps.push(`${file} is not the pinned build`);
+    }
   }
   if (gaps.length > 0) throw new Error(`the source of the release is not complete: ${gaps.join('; ')}`);
 }
@@ -174,6 +180,7 @@ export interface Build {
   repo: string;
   built: string;
   archives: Archives;
+  /** qemu-system-arm.wasm, with its .js beside it. */
   wasm?: string;
 }
 
@@ -233,7 +240,7 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   const { commit } = build;
   writeOwnSource(build.publicRepo, commit, out);
   sources.push({ name: ownSource(commit), ...pin(readFileSync(join(out, ownSource(commit)))) });
-  const qemu = build.wasm ? { qemu: { wasm: pin(readFileSync(build.wasm)) } } : {};
+  const qemu = build.wasm ? { qemu: { wasm: pin(readFileSync(build.wasm)), js: pin(readFileSync(loaderOf(build.wasm))) } } : {};
   const text = `${JSON.stringify({ release, commit, packs, sources, ...qemu }, null, 2)}\n`;
   const list = parsePacks(text);
   const gaps = sourceGaps(list, build.archives);

@@ -194,13 +194,13 @@ describe('falling back to the simulated run', () => {
 
   test('a chunk that fails while playing or seeking', async () => {
     for (const how of ['play', 'seek']) {
-      const { view, clock, log } = open((n) => (n === 'c1' ? new Response(null, { status: 500 }) : good(n)));
+      const { view, clock, log } = open((n) => (n === 'c1' ? new Response(null, { status: 404 }) : good(n)));
       await view.start();
       const x = view.snapshot()!.pos[0];
       expect(x).toBeGreaterThanOrEqual(90);
       if (how === 'seek') await view.seek(200n * MS);
       await until('the fallback', () => view.state().source === 'simulated');
-      expect(view.state().problem).toContain('500');
+      expect(view.state().problem).toContain('404');
       expect(log.at(-1)).toBe('reset');
       expect(view.snapshot()!.pos[0]).toBeGreaterThanOrEqual(90);
       clock.ms += 5000;
@@ -240,7 +240,7 @@ describe('handing over to a live machine', () => {
     expect(view.state().source).toBe('recording');
     live.put(5, -100);
     view.snapshot();
-    expect(view.state()).toMatchObject({ source: 'live', label: 'Live machine', switching: true, interactive: true, playing: true, recording: null });
+    expect(view.state()).toMatchObject({ source: 'live', label: 'Live machine, native', switching: true, interactive: true, playing: true, recording: null });
     expect(view.kind).toBe('native');
     view.send({ op: 'touch', x: 1, y: 1, down: true });
     expect(live.sent).toBe(1);
@@ -295,7 +295,7 @@ describe('handing over to a live machine', () => {
     view.snapshot();
     live.set({ phase: 'error', message: 'stopped' });
     expect(view.status()).toEqual({ phase: 'error', message: 'stopped' });
-    expect(view.state()).toMatchObject({ source: 'live', playing: false });
+    expect(view.state()).toMatchObject({ source: 'live', label: 'Machine stopped', playing: false, interactive: false, ended: true, problem: 'Live machine: stopped' });
   });
 
   test('a machine that is ready before the recording has loaded wins', async () => {

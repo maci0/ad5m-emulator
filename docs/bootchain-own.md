@@ -95,16 +95,57 @@ dependency files, and ends the build when one of the files above is among them.
   `Licenses/README`. In a separate comparison, 82 of the 84 such files had
   the content of upstream U-Boot v2018.05. The other two, `lib/vsprintf.c` and
   `include/exports.h`, are upstream files with changes.
-- No prebuilt object is linked, libgcc neither. The source archive itself holds
-  some that this build never reads: Allwinner's `libnand-sun50iw3p1`,
-  `libnand-sun8iw7p1`, `libnand-sun8iw15p1`, `libnand-sun8iw18p1`,
-  `libhdmi_sun50iw1` and `libhdmi_sun8iw11`, objects of libgcc in
-  `arch/arm/lib/soft_fp_from_gcc/`, and six small test programs of binman. It
-  must not be published unchanged; a cut archive takes its place.
-- Publishing the binary needs its source next to it: the U-Boot archive named
-  in `tools/bootchain/sources.tsv`, cut as said above, and `tools/bootchain/own/`.
+- No prebuilt object is linked, libgcc neither.
+- Publishing the binary needs its source next to it: the cut archive below and
+  `tools/bootchain/own/`.
 
 Checked in the source files, not legal advice.
+
+## Source archive
+
+`uboot-src.zip` (`d4233e9c`) must not be published as it is. `source.py` makes
+`u-boot-2018.05-fc662c13f3fd-cut.tar.bz2` (`d5d15089`) from it, and `build.sh`
+builds from that. If the cut archive is not in the cache, `build.sh` makes it;
+with it, the original is not needed. The same input gives the same bytes (Python
+3.12 and 3.14). `source-removed.tsv` names what goes and why; `REMOVED.tsv` in
+the archive lists all 256 files with size and SHA-256. All other files are
+unchanged.
+
+| Left out | Why |
+|---|---|
+| 6 Allwinner libraries, libgcc objects, 6 binman test programs | prebuilt, no source |
+| `lib/openssl`, `drivers/smc/smc_helps.S`, `cmd/sunxi_dma.c` | licence unclear |
+| `rtl8363_nb` (driver and headers), `cmd/rtl8363.c` | Realtek: "only under an authorized license" |
+| `arch/x86/dts/microcode` | Intel microcode as numbers, no reverse engineering |
+| `xhci-rcar-r8a779x_usb3_v3.h`, `r8152_fw.c`, `MCD_tasks.c` | firmware of Renesas, Realtek and Freescale as numbers |
+| 25 files marked `SPDX: Intel` | the archive has no text of that licence |
+| `configs.tar`, key files, fonts, pictures, `tools/logos` | binary or logo, not used |
+
+`sunxi_challenge.c` was never in the archive; only the vendor's Makefile names
+it. `drivers/net/Kconfig` read a file of the Realtek driver, so `u-boot.patch`
+removes that line.
+
+How the 13,734 files were searched:
+
+- **Binaries under any name:** by content, every file with control characters.
+  40 files.
+- **Notices:** the phrases of `NOTICE` in `source.py`, such as "proprietary software of", "authorized license
+  from" and "not be distributed", on the text without comment marks and line
+  breaks. With the binaries 155 files. Seven matches in the cut archive do not
+  restrict the file; `source.py` names them with the reason. 21 files that are
+  not UTF-8 were searched for Chinese notices: none.
+- **Firmware as numbers:** 704 number tables in C, header and device tree files,
+  decoded to bytes and read by entropy and by name. 649 remain: checksum and
+  cipher tables, display, pin and clock tables, logos under the GPL.
+
+The first two run in `source.py` each time; it writes nothing if one finds a
+file that the table does not name. `tests/bootchain/test_source.py` has the
+control: the known files are found in the original, and planted samples too. The
+number tables were searched once, by a script that is not in this repository,
+with the 15 Intel microcode files as control; firmware in a small table or in
+another form can be missed.
+`source.py --find ARCHIVE` lists the matches. `hdmi2/hdmi_core/api/hdcp.c` has
+number constants under a GPL-2.0 notice and stays.
 
 ## Checks
 

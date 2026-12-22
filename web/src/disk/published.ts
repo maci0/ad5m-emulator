@@ -17,9 +17,10 @@ export interface PublishedPack {
   pack: PinnedFile;
 }
 
-/** The QEMU build that the site may hold. */
+/** The QEMU build that the site may hold. The two files work only as a pair. */
 export interface PublishedQemu {
   wasm: PinnedFile;
+  js: PinnedFile;
 }
 
 export interface PublishedPacks {

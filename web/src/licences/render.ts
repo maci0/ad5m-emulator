@@ -19,7 +19,7 @@ export interface Component {
   licence: string;
   contains: string[];
   copyright: string[];
-  source: { url: string; file?: string; sha256?: string; path?: string };
+  source: { url: string; file?: string; sha256?: string; path?: string; from?: string; from_sha256?: string };
   texts: { name: string; file: string }[];
   note?: string;
   /** Number of patches in the source release. */
@@ -111,7 +111,9 @@ function sourceLine(c: Component, packs: PublishedPacks): string {
   const copy = packs.sources.find((s) => s.name === file.replaceAll("+", "_"));
   const link = (url: string, text: string) => `<a href="${esc(url)}">${esc(text)}</a>`;
   return [
-    c.source.sha256 ? link(c.source.url, file) : link(c.source.url, c.source.url.replace("https://", "")),
+    // `from`: our archive is a changed copy of the one at the address.
+    c.source.from ? `${esc(file)}, made from ${link(c.source.url, c.source.from)} (SHA-256 <code>${c.source.from_sha256}</code>); its REMOVED.tsv lists what was left out and why`
+    : c.source.sha256 ? link(c.source.url, file) : link(c.source.url, c.source.url.replace("https://", "")),
     ...(c.source.path ? [`in it: <code>${esc(c.source.path)}</code>`] : []),
     ...(copy ? [link(`${RELEASES}${packs.release}/${copy.name}`, "our copy")] : []),
     ...(c.patches ? [`${c.patches} ${c.patches === 1 ? "patch" : "patches"} by Buildroot`] : []),

@@ -343,7 +343,11 @@ static void soc_create_optional(T113SocState *s)
     if (soc_has("t113-emac")) {
         dev = soc_new(s, "t113-emac", "emac");
         soc_set_dma(dev, sys);
-        qemu_configure_nic_device(dev, true, "emac");
+        /*
+         * Only a NIC that names the model. Without any network option QEMU
+         * makes one without a model, on a user network with a way out.
+         */
+        qemu_configure_nic_device(dev, false, "emac");
         soc_realize(dev);
         soc_map(dev, 0, "emac", 0x04500000, false);
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, soc_spi(s, 46));

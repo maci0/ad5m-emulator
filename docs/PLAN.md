@@ -118,7 +118,7 @@ Depth: **F** functional, **L** registers latch with the status bits drivers poll
 | CCU | `0x02001000` | L | PLL lock bits always settle |
 | GPADC, THS, TPADC, LRADC | `0x02009000`.. | L | THS returns a plausible SoC temperature |
 | IOMMU | `0x02010000` | F | page walk for DE master reads |
-| Audio codec, DMIC, I2S | `0x02030000`.. | L | DMA drains at the sample rate, samples to the page |
+| Audio codec, DMIC, I2S | `0x02030000`.. | L | Unused by the stock software, so registers only. The codec driver probes and `rcS` sets three mixer switches; nothing plays or records. Sound is the buzzer on PWM channel 6, whose frequency goes to the page |
 | Timer, WDT | `0x02050000` | F | watchdog reset works |
 | UART0..5 | `0x02500000` + n*0x400 | F | 1 eboard, 3 console, 5 mainboard |
 | TWI0..3 | `0x02502000` + n*0x400 | F | TWI3 to GT911 |
@@ -130,7 +130,7 @@ Depth: **F** functional, **L** registers latch with the status bits drivers poll
 | SMHC0..2 | `0x04020000`.. | F | v5p3x IDMAC, eMMC model |
 | SPI0, 1 | `0x04025000`.. | L | |
 | USB OTG, EHCI0/1, OHCI0/1 | `0x04100000`, `0x04101000`, `0x04200000` | F | USB stick on EHCI1 (`ad5m-usb-stick`); camera on EHCI0 (`ad5m-usb-camera`), where the printer has it on the hub of USB1 and probably with an isochronous endpoint instead of our bulk one; OTG and PHY registers latch only |
-| EMAC | `0x04500000` | F | `eth0`, isolated network; not built yet |
+| EMAC | `0x04500000` | F | `eth0`, isolated network, no link without one: [network.md](network.md) |
 | DE2 | `0x05000000` | F | UI and video layers, blender |
 | G2D, DI, TVE, TVD | `0x05400000`.. | S | |
 | TCON-LCD, TCON-TV | `0x05461000`, `0x05470000` | F | vblank interrupt at panel rate |
@@ -172,7 +172,7 @@ The leak scanner (`tools/verify/scan-artifact*`, `gen-vendor-hashes.ts`, the has
 
 The 3D printer must look like the real Adventurer 5M Pro: same parts, lights, materials and wear, driven by twin state. Acceptance is a side-by-side of reference photos and renders from matched cameras. Reference photos and third-party CAD stay out of the repo.
 
-Second wave, after the gates below: USB and EMAC, audio codec, local snapshot resume, virtual webcam fed from the scene.
+Second wave, after the gates below: local snapshot resume, virtual webcam fed from the scene.
 
 ## Gates
 

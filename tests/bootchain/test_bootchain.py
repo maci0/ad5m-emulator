@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/bootchain"))
 
-from boot import make_overlay
+from boot import copy_with_files, make_overlay
 from bootarea import STAMP, check_boot0, word_sum
 from machine import QEMU_IO, Machine
 
@@ -38,7 +38,6 @@ OWN_AREA = os.environ.get("AD5M_OWN_AREA", "")
 SRAM = 0x20000
 COPIES = (16 * 512, 256 * 512)
 P1_OFFSET = 73728 * 512
-P6_OFFSET = 219148 * 512
 # Init script for the root file system: one reboot after the login prompt.
 REBOOT_ONCE = """#!/bin/sh
 [ -e /etc/rebooted ] && exit 0
@@ -255,22 +254,9 @@ class ResetCase(unittest.TestCase):
 
 def reboot_disk(tmp: Path, area: Path) -> Path:
     """An overlay whose root file system reboots once after login."""
-    image = tmp / "disk.img"
-    subprocess.run(
-        ["cp", "--reflink=auto", "--sparse=always", DISK, image],
-        check=True,
-        timeout=60,
+    image = copy_with_files(
+        Path(DISK), tmp / "disk.img", {"/etc/init.d/S99reboot": REBOOT_ONCE}
     )
-    script = tmp / "S99reboot"
-    script.write_text(REBOOT_ONCE)
-    name = "/etc/init.d/S99reboot"
-    for command in (f"write {script} {name}", f"sif {name} mode 0100755"):
-        subprocess.run(
-            ["debugfs", "-w", "-R", command, f"{image}?offset={P6_OFFSET}"],
-            check=True,
-            timeout=30,
-            capture_output=True,
-        )
     make_overlay(image, area, tmp / "disk.qcow2")
     return tmp / "disk.qcow2"
 

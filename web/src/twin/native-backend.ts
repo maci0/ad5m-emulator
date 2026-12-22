@@ -18,6 +18,8 @@ const FB_WIDTH = 800;
 const FB_HEIGHT = 480;
 const STATE_SIZE = 256;
 const CMD_RECORD_SIZE = 32;
+/** The bridge closes with this code when the machine has ended (tools/bridge/protocol.ts). */
+const ENDED = 4000;
 
 const FrameType = {
   SNAPSHOT: 1,
@@ -166,6 +168,8 @@ export class NativeTwinBackend implements TwinBackend {
   private counts: Uint32Array | null = null;
   private heat: Uint8Array | null = null;
   private paused = false;
+  /** What the bridge sent from before the connection, until someone listens. */
+  private readonly early: { dep: DepositionBatch[]; console: Uint8Array[] } = { dep: [], console: [] };
 
   private readonly statusListeners = new Set<(s: BackendStatus) => void>();
   private readonly depListeners = new Set<(b: DepositionBatch) => void>();
@@ -175,6 +179,12 @@ export class NativeTwinBackend implements TwinBackend {
 
   constructor(url: string) {
     this.url = url;
+  }
+
+  /** After the caller is done: a new source first clears the plastic of the old one. */
+  private handOver<T>(held: T[], fn: (v: T) => void): void {
+    const list = held.splice(0);
+    if (list.length > 0) queueMicrotask(() => list.forEach(fn));
   }
 
   private setStatus(s: BackendStatus): void {
@@ -202,15 +212,15 @@ export class NativeTwinBackend implements TwinBackend {
         this.setStatus({ phase: 'running' });
         resolve();
       };
-      ws.onerror = () => {
-        this.setStatus({ phase: 'error', message: 'WebSocket connection failed' });
-        reject(new Error('WebSocket connection failed'));
-      };
-      ws.onclose = () => {
-        if (this.currentStatus.phase === 'running') {
-          this.setStatus({ phase: 'idle' });
-        }
+      ws.onclose = (ev) => {
+        if (this.ws !== ws) return;
         this.ws = null;
+        const { phase } = this.currentStatus;
+        const why = phase === 'loading' ? 'No answer. Is live.ts still running?'
+          : ev.code === ENDED ? 'The machine has ended. The terminal says why.'
+            : 'The connection was lost.';
+        if (phase !== 'error') this.setStatus({ phase: 'error', message: why });
+        reject(new Error(why));
       };
       ws.onmessage = (ev) => {
         if (!(ev.data instanceof ArrayBuffer)) return;
@@ -237,7 +247,7 @@ export class NativeTwinBackend implements TwinBackend {
         break;
       }
       case FrameType.DEP_RECORDS: {
-        if (payload.byteLength < 8 || this.depListeners.size === 0) break;
+        if (payload.byteLength < 8) break;
         const pdv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
         const count = pdv.getUint32(4, true);
         const f32 = new Float32Array(count * 6);
@@ -255,6 +265,7 @@ export class NativeTwinBackend implements TwinBackend {
           meta[i] = flags | (fan << 16);
         }
         const batch: DepositionBatch = { count, f32, meta };
+        if (this.depListeners.size === 0) this.early.dep.push(batch);
         for (const fn of this.depListeners) fn(batch);
         break;
       }
@@ -314,6 +325,7 @@ export class NativeTwinBackend implements TwinBackend {
         break;
       }
       case FrameType.CONSOLE_OUT: {
+        if (this.consoleListeners.size === 0) this.early.console.push(payload.slice());
         for (const fn of this.consoleListeners) fn(payload);
         break;
       }
@@ -348,8 +360,8 @@ export class NativeTwinBackend implements TwinBackend {
         break;
       }
       case FrameType.ERROR: {
-        const msg = new TextDecoder().decode(payload);
-        this.setStatus({ phase: 'error', message: msg });
+        // One refused command; the machine runs on.
+        console.warn(`Bridge: ${new TextDecoder().decode(payload)}`);
         break;
       }
     }
@@ -366,8 +378,9 @@ export class NativeTwinBackend implements TwinBackend {
   }
 
   dispose(): void {
-    this.ws?.close();
+    const ws = this.ws;
     this.ws = null;
+    ws?.close();
     this.setStatus({ phase: 'idle' });
   }
 
@@ -381,6 +394,7 @@ export class NativeTwinBackend implements TwinBackend {
 
   onDeposition(fn: (batch: DepositionBatch) => void): () => void {
     this.depListeners.add(fn);
+    this.handOver(this.early.dep, fn);
     return () => this.depListeners.delete(fn);
   }
 
@@ -396,6 +410,7 @@ export class NativeTwinBackend implements TwinBackend {
 
   onConsole(fn: (bytes: Uint8Array) => void): () => void {
     this.consoleListeners.add(fn);
+    this.handOver(this.early.console, fn);
     return () => this.consoleListeners.delete(fn);
   }
 

@@ -33,6 +33,7 @@ const LABEL: Record<OpeningSource, string> = {
   simulated: 'Simulated run, no firmware',
   live: 'Live machine',
 };
+const NATIVE = 'Live machine, native';
 
 const CHAPTER_LABEL: Record<ChapterId, string> = {
   power: 'Power on',
@@ -65,6 +66,8 @@ export interface OpeningState {
   } | null;
   /** Why the recording or the live machine is not shown, or null. */
   problem: string | null;
+  /** The live machine has stopped or is out of reach: what is shown is its last state. */
+  ended: boolean;
 }
 
 export interface OpeningOptions {
@@ -210,6 +213,13 @@ export class OpeningView implements TwinBackend {
     if (this.waiting !== live) return;
     this.waiting = null;
     live.dispose();
+    this.report(why);
+    // Opened for the machine alone, the page has shown nothing yet.
+    if (!this.source) void this.start();
+  }
+
+  /** Say why no live machine is shown. */
+  report(why: string): void {
     this.problem = `Live machine: ${why}`;
     this.changed();
   }
@@ -227,7 +237,8 @@ export class OpeningView implements TwinBackend {
   }
 
   private fallBack(why: string): void {
-    this.problem = `Recording: ${why}`;
+    // Why the machine is missing matters more.
+    this.problem ??= `Recording: ${why}`;
     const sim = this.makeFallback();
     this.use(sim, 'simulated');
     void sim.start();
@@ -244,6 +255,7 @@ export class OpeningView implements TwinBackend {
       src.onStatus((s) => {
         if (this.source !== src) return;
         if (src === this.replay && s.phase === 'error') this.fallBack(s.message);
+        else if (this.name === 'live' && s.phase === 'error') this.report(s.message);
         else this.changed();
       }),
     ];
@@ -282,16 +294,17 @@ export class OpeningView implements TwinBackend {
   }
 
   state(): OpeningState {
+    const ended = this.name === 'live' && this.status().phase === 'error';
     const trace = this.source === this.replay ? this.replay.trace() : null;
     const atNs = this.replay.snapshot()?.vtimeNs ?? 0n;
     const endNs = BigInt(trace?.chunks.at(-1)?.endNs ?? 0);
     return {
       source: this.name,
-      label: LABEL[this.name],
+      label: ended ? 'Machine stopped' : this.name === 'live' && this.kind === 'native' ? NATIVE : LABEL[this.name],
       switching: this.glide !== null,
       playing: this.status().phase === 'running',
       speed: this.speed,
-      interactive: this.name === 'simulated' || this.name === 'live',
+      interactive: this.name === 'simulated' || (this.name === 'live' && !ended),
       recording: trace && {
         atNs,
         startNs: BigInt(trace.chunks[0]!.startNs),
@@ -300,6 +313,7 @@ export class OpeningView implements TwinBackend {
         chapters: (trace.chapters ?? []).map((c) => ({ label: CHAPTER_LABEL[c.id], ns: BigInt(c.ns) })),
       },
       problem: this.problem,
+      ended,
     };
   }
 

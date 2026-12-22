@@ -400,6 +400,22 @@ button[aria-disabled="true"] {
   text-align: center;
   font-size: 13px;
 }
+.ended {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 40%;
+  max-width: min(420px, calc(100% - 32px));
+  padding: 14px 18px;
+  transform: translate(-50%, -50%);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-align: center;
+}
+#view:has(.ended:not([hidden])) canvas {
+  filter: grayscale(1) opacity(0.4);
+}
 .wait progress {
   width: 100%;
   height: 6px;

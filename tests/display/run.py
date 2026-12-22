@@ -432,8 +432,10 @@ def test_backlight_and_buzzer(m):
     eq(published("lcd_backlight"), 0.25, "active high")
     eq(published("buzzer_hz"), 0, "silent")
     channel(3, 0, 240)
+    eq(published("buzzer_hz"), 0, "another channel")
+    channel(6, 0, 240)
     eq(published("buzzer_hz"), 50000, "24 MHz / 480")
-    channel(3, 0, 0)
+    channel(6, 0, 0)
     eq(published("buzzer_hz"), 0, "steady level is silent")
 
 

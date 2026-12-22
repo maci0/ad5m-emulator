@@ -6,6 +6,10 @@
 //        [--origin ORIGIN] [--token TOKEN] [--hz 60] [--read-only]
 //
 // --read-only opens the twin file without write access and refuses commands.
+//
+// A client that joins late first gets the deposition records and the console
+// text from before, so its plastic is complete. SIGTERM means that the machine
+// has ended: clients are told so with the close code.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { randomBytes } from 'node:crypto';
@@ -34,7 +38,7 @@ import {
   type TwinHeader,
   UART_RECORD_SIZE,
 } from './layout.ts';
-import { decodeFrame, encodeFrame, FrameType } from './protocol.ts';
+import { CLOSE_ENDED, decodeFrame, encodeFrame, FrameType } from './protocol.ts';
 
 interface BridgeOptions {
   twinPath: string;
@@ -229,6 +233,12 @@ class TwinReader {
     return res;
   }
 
+  /** Without a client nobody misses the UART and MMIO records up to this state. */
+  skipOthers(dv: DataView): void {
+    this.uartTail = dv.getUint32(STATE_OFF.uart_head, true);
+    this.mmioTail = dv.getUint32(STATE_OFF.mmio_head, true);
+  }
+
   readFbDirty(fbSeq: number, forceFull = false): Uint8Array | null {
     if (!forceFull && fbSeq === this.lastFbSeq) return null;
     readSync(this.fd, this.fbCur, 0, AD5M_FB_BYTES, this.header.offFb);
@@ -315,6 +325,44 @@ const clients = new Set<ServerWebSocket<unknown>>();
 let consoleSock: Socket | null = null;
 let forceFb = false;
 
+/** Data kept for clients that join late, the oldest dropped above `max` bytes. */
+class History {
+  private parts: Uint8Array[] = [];
+  private bytes = 0;
+
+  constructor(private readonly max: number) {}
+
+  add(data: Uint8Array): void {
+    this.parts.push(data);
+    this.bytes += data.byteLength;
+    while (this.bytes > this.max) this.bytes -= this.parts.shift()!.byteLength;
+  }
+
+  all(): Uint8Array {
+    return Buffer.concat(this.parts);
+  }
+}
+
+/** Deposition records, about two million: days of printing. */
+const deposited = new History(64 << 20);
+/** Console text. */
+const said = new History(1 << 20);
+/** Records per frame, 2 MB. */
+const DEP_BATCH = 65536 * DEP_RECORD_SIZE;
+
+function sendHistory(ws: ServerWebSocket<unknown>): void {
+  const records = deposited.all();
+  for (let at = 0; at < records.byteLength; at += DEP_BATCH) {
+    const part = records.subarray(at, at + DEP_BATCH);
+    const payload = new Uint8Array(8 + part.byteLength);
+    new DataView(payload.buffer).setUint32(4, part.byteLength / DEP_RECORD_SIZE, true);
+    payload.set(part, 8);
+    ws.sendBinary(encodeFrame(FrameType.DEP_RECORDS, payload));
+  }
+  const text = said.all();
+  if (text.byteLength > 0) ws.sendBinary(encodeFrame(FrameType.CONSOLE_OUT, text));
+}
+
 function broadcast(frame: Uint8Array): void {
   for (const ws of clients) {
     ws.sendBinary(frame);
@@ -324,7 +372,8 @@ function broadcast(frame: Uint8Array): void {
 if (opts.consoleSocket) {
   consoleSock = connect(opts.consoleSocket);
   consoleSock.on('data', (chunk: Buffer) => {
-    broadcast(encodeFrame(FrameType.CONSOLE_OUT, new Uint8Array(chunk)));
+    said.add(chunk);
+    broadcast(encodeFrame(FrameType.CONSOLE_OUT, chunk));
   });
   consoleSock.on('error', (err) => {
     console.error(`[bridge] console socket error: ${err.message}`);
@@ -351,6 +400,7 @@ const server = Bun.serve({
   websocket: {
     open(ws) {
       clients.add(ws);
+      sendHistory(ws);
       ws.sendBinary(encodeFrame(FrameType.MMIO_DESC, reader.readMmioDesc()));
       forceFb = true;
     },
@@ -379,9 +429,14 @@ const server = Bun.serve({
 
 let tick = 0;
 const timer = setInterval(() => {
-  if (clients.size === 0) return;
   const snap = reader.readState();
   if (!snap) return;
+  if (clients.size === 0) {
+    const dep = reader.drainDep(snap.dv.getUint32(STATE_OFF.dep_head, true));
+    if (dep) deposited.add(dep.payload.subarray(8));
+    reader.skipOthers(snap.dv);
+    return;
+  }
 
   // The screen goes first, so whoever handles a state already has its picture.
   const fbSeq = snap.dv.getUint32(STATE_OFF.fb_seq, true);
@@ -396,7 +451,10 @@ const timer = setInterval(() => {
 
   const depHead = snap.dv.getUint32(STATE_OFF.dep_head, true);
   const dep = reader.drainDep(depHead);
-  if (dep) broadcast(encodeFrame(FrameType.DEP_RECORDS, dep.payload));
+  if (dep) {
+    deposited.add(dep.payload.subarray(8));
+    broadcast(encodeFrame(FrameType.DEP_RECORDS, dep.payload));
+  }
 
   const uartHead = snap.dv.getUint32(STATE_OFF.uart_head, true);
   const uart = reader.drainUart(uartHead);
@@ -419,9 +477,10 @@ console.log(`[bridge] listening on ${url}`);
 function shutdown(): void {
   clearInterval(timer);
   consoleSock?.destroy();
-  server.stop(true);
+  for (const ws of clients) ws.close(CLOSE_ENDED, 'The machine has ended');
   reader.close();
-  process.exit(0);
+  // The close frames need a moment to leave.
+  setTimeout(() => process.exit(0), 100);
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
