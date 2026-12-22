@@ -50,8 +50,8 @@ test('a recording without these events has no chapters', () => {
 
 test('a manifest with a malformed chapter is refused', () => {
   const manifest = (chapters: unknown) => ({
-    format: 'ad5m-trace', version: 1, durationNs: '9', framebuffer: 'omitted', mmioRegions: [], chapters,
-    chunks: [{ file: 'c', startNs: '0', endNs: '9', byteLength: 0, keyframe: true }],
+    format: 'ad5m-trace', version: 1, durationNs: '9', framebuffer: 'omitted', mmioRegions: [], deposition: null, chapters,
+    chunks: [{ file: 'c', startNs: '0', endNs: '9', byteLength: 0, keyframe: true, depositionsBefore: 0 }],
   });
   expect(parseManifest(manifest([{ id: 'home', ns: '5' }])).chapters).toHaveLength(1);
   for (const bad of [[{ id: 'other', ns: '5' }], [{ id: 'home', ns: 5 }], [{ id: 'home', ns: '10' }], [{ id: 'home', ns: '5' }, { id: 'print', ns: '4' }]]) {

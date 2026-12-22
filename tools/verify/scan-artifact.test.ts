@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliCompressSync, crc32, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
 import { AD5M_TWIN_STATE_SIZE, Ad5mTwinStateLayout } from '../../web/src/twin/layout.gen.ts';
+import { depositionRecords, encodeDepositions } from '../../web/src/twin/deposition-file.ts';
 import { encodeRecord, encodeRect, type TraceTag } from '../../web/src/twin/trace-records.ts';
 import { encodeFrame, FrameType } from '../bridge/protocol.ts';
 import { deriveOpenList, isCached } from './derive-open-blocks.ts';
@@ -394,8 +395,8 @@ describe('approved screen recordings', () => {
     return report(await scanDirectory(join(dir, 'site'), hashes, undefined, approved ? approve(data) : undefined));
   };
   const manifest = (chunks: string[], framebuffer: string) => JSON.stringify({
-    format: 'ad5m-trace', version: 1, durationNs: '0', framebuffer, mmioRegions: [],
-    chunks: chunks.map((file) => ({ file, startNs: '0', endNs: '0', byteLength: 0, keyframe: true })),
+    format: 'ad5m-trace', version: 1, durationNs: '0', framebuffer, mmioRegions: [], deposition: null,
+    chunks: chunks.map((file) => ({ file, startNs: '0', endNs: '0', byteLength: 0, keyframe: true, depositionsBefore: 0 })),
   });
   const fails = (found: string[]) => found.filter((f) => f.startsWith('fail'));
 
@@ -492,6 +493,31 @@ describe('approved screen recordings', () => {
     expect((await check(manifest(['chunk-0000.bin.gz', 'gone.gz'], 'omitted'))).join()).toContain('gone.gz is missing');
     expect((await check(manifest(['../chunk-0000.bin.gz'], 'omitted'))).join()).toContain('unreadable recording');
     expect((await check('{"format":"ad5m-trace"')).join()).toContain('unreadable recording');
+  });
+
+  test('a deposition file must equal the records of its chunks', async () => {
+    const site = join(dir, 'site');
+    const dep = (seed: string) => {
+      const d = Buffer.alloc(4 + 64);
+      d.writeUInt32LE(2);
+      noise(64, seed).copy(d, 4);
+      return record(2, d);
+    };
+    const chunks = [dep('a'), Buffer.concat([dep('b'), dep('c')])];
+    chunks.forEach((c, i) => writeFileSync(join(site, `chunk-000${i}.bin.gz`), gzipSync(c)));
+    const text = manifest(['chunk-0000.bin.gz', 'chunk-0001.bin.gz'], 'omitted');
+    const check = async (data: Uint8Array, count: number) => {
+      writeFileSync(join(site, 'deposition.bin.gz'), data);
+      writeFileSync(join(site, 'manifest.json'), JSON.stringify({ ...JSON.parse(text), deposition: { file: 'deposition.bin.gz', count, byteLength: 0 } }));
+      return report(await scanDirectory(site, hashes)).join();
+    };
+    const planes = encodeDepositions(depositionRecords(chunks));
+    expect(await check(gzipSync(planes), 6)).toBe('');
+    expect(await check(gzipSync(planes.map((b, i) => (i === 50 ? b ^ 1 : b))), 6)).toContain('does not equal the deposition records');
+    expect(await check(gzipSync(planes), 5)).toContain('holds 6 records, not 5');
+    expect(await check(Buffer.from('text'), 6)).toContain('unreadable recording');
+    rmSync(join(site, 'manifest.json'));
+    expect(report(await scanDirectory(site, hashes)).join()).toContain('does not equal the deposition records');
   });
 
   test('a recording written by the recorder is recognised', async () => {

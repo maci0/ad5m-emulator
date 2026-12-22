@@ -111,6 +111,23 @@ function readSnapshotAt(v: DataView, s: number): TwinSnapshot {
   };
 }
 
+/** `count` raw Ad5mDepRecord structs at `at`. */
+export function readDepositions(v: DataView, at: number, count: number): DepositionBatch {
+  const f32 = new Float32Array(count * 6);
+  const meta = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    const r = at + i * AD5M_DEP_RECORD_SIZE;
+    f32[i * 6] = v.getFloat32(r + DepL.x, true);
+    f32[i * 6 + 1] = v.getFloat32(r + DepL.y, true);
+    f32[i * 6 + 2] = v.getFloat32(r + DepL.z, true);
+    f32[i * 6 + 3] = v.getFloat32(r + DepL.e_mm, true);
+    f32[i * 6 + 4] = v.getFloat32(r + DepL.dt_s, true);
+    f32[i * 6 + 5] = v.getFloat32(r + DepL.temp_c, true);
+    meta[i] = (v.getUint16(r + DepL.flags, true) | (v.getUint16(r + DepL.fan, true) << 16)) >>> 0;
+  }
+  return { count, f32, meta };
+}
+
 /** Decode a decompressed chunk into structured records. Throws on a damaged one. */
 export function decodeTraceChunk(buf: ArrayBuffer): DecodedChunk {
   const v = new DataView(buf);
@@ -149,21 +166,7 @@ export function decodeTraceChunk(buf: ArrayBuffer): DecodedChunk {
       }
       case TRACE_TAG.DEPOSITION: {
         const count = v.getUint32(p, true);
-        const f32 = new Float32Array(count * 6);
-        const meta = new Uint32Array(count);
-        for (let i = 0; i < count; i++) {
-          const r = p + 4 + i * AD5M_DEP_RECORD_SIZE;
-          f32[i * 6] = v.getFloat32(r + DepL.x, true);
-          f32[i * 6 + 1] = v.getFloat32(r + DepL.y, true);
-          f32[i * 6 + 2] = v.getFloat32(r + DepL.z, true);
-          f32[i * 6 + 3] = v.getFloat32(r + DepL.e_mm, true);
-          f32[i * 6 + 4] = v.getFloat32(r + DepL.dt_s, true);
-          f32[i * 6 + 5] = v.getFloat32(r + DepL.temp_c, true);
-          const flags = v.getUint16(r + DepL.flags, true);
-          const fan = v.getUint16(r + DepL.fan, true);
-          meta[i] = (flags | (fan << 16)) >>> 0;
-        }
-        out.depositions.push({ count, f32, meta });
+        out.depositions.push(readDepositions(v, p + 4, count));
         break;
       }
       case TRACE_TAG.UART: {

@@ -196,7 +196,7 @@ export function report(r: RoundTrip): boolean {
     console.log(`${name}: ${(Number(got.vtimeNs) / 1e9).toFixed(3)} s virtual, ${Object.keys(fields(got)).length} fields, ${d.length} differences`);
     for (const line of d) console.log(`  ${line}`);
   }
-  const bytes = r.manifest.chunks.reduce((a, c) => a + c.byteLength, 0);
+  const bytes = r.manifest.chunks.reduce((a, c) => a + c.byteLength, r.manifest.deposition?.byteLength ?? 0);
   console.log(`screen: ${r.manifest.framebuffer}, ${r.seeks} seeks, ${r.wrongScreens.length} wrong ${r.wrongScreens.join(', ')}`);
   console.log(`${r.manifest.chunks.length} chunks, ${bytes} bytes`);
   return bad === 0;

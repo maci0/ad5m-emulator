@@ -26,7 +26,7 @@ import { AD5M_FB_HEIGHT, AD5M_FB_WIDTH, AD5M_TWIN_STATE_SIZE } from '../../web/s
 import type { MmioRegion } from '../../web/src/twin/backend.ts';
 import { changedRects, type FbRect } from '../../web/src/twin/screen-codec.ts';
 import { encodeRecord, encodeRect, TRACE_TAG, type TraceChunkIndex, type TraceManifest, type TraceTag } from '../../web/src/twin/trace-records.ts';
-import { findChapters } from './chapters.ts';
+import { indexTrace } from './index-trace.ts';
 import { FRAME_HEADER_SIZE, FrameType } from './protocol.ts';
 
 const USAGE = 'Usage: record.ts --url WS_URL --out DIR [--duration-s N] [--chunk-s 10] [--snapshot-hz 30] [--gauge-s 1] [--fb-hz 10] [--key-s 30] [--no-fb]';
@@ -74,7 +74,7 @@ try {
 }
 mkdirSync(opts.outDir, { recursive: true });
 
-const chunks: TraceChunkIndex[] = [];
+const chunks: Omit<TraceChunkIndex, 'depositionsBefore'>[] = [];
 const mmioRegions: MmioRegion[] = [];
 let curRecords: Uint8Array[] = [];
 let curBytes = 0;
@@ -204,8 +204,7 @@ function finish(): void {
     fbWidth: AD5M_FB_WIDTH,
     fbHeight: AD5M_FB_HEIGHT,
     mmioRegions,
-    chunks,
-    chapters: findChapters(opts.outDir, chunks),
+    ...indexTrace(opts.outDir, chunks),
   };
   writeFileSync(join(opts.outDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   console.log(

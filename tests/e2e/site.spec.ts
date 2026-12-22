@@ -20,15 +20,19 @@ function watch(page: Page, base: string): string[] {
   return problems;
 }
 
+/** Software rendering of the main page keeps a CI runner busy for 10 to 20 s per load. */
+const SCENE_TIMEOUT = 90_000;
+
 /** Open a page and wait until the service worker reload has isolated it. */
 async function openIsolated(page: Page, path: string): Promise<void> {
   await page.goto(path);
-  await page.waitForFunction(() => window.crossOriginIsolated, undefined, { timeout: 10_000 });
+  await page.waitForFunction(() => window.crossOriginIsolated, undefined, { timeout: path === './' ? 40_000 : 10_000 });
   await page.waitForLoadState('load');
 }
 
 for (const path of ['./', './panels.html']) {
   test(`${path} loads without console errors or requests outside the base path`, async ({ page, baseURL }) => {
+    if (path === './') test.setTimeout(SCENE_TIMEOUT);
     const problems = watch(page, baseURL!);
     await openIsolated(page, path);
     await page.waitForLoadState('networkidle');
@@ -36,13 +40,21 @@ for (const path of ['./', './panels.html']) {
   });
 
   test(`${path} is isolated by the service worker, after exactly one reload`, async ({ page, baseURL }) => {
+    if (path === './') test.setTimeout(SCENE_TIMEOUT);
     let loads = 0;
+    let documents = 0;
     page.on('load', () => loads++);
+    page.on('framenavigated', (f) => {
+      if (f === page.mainFrame()) documents++;
+    });
     const first = await page.goto(path);
     expect(first!.headers()['cross-origin-embedder-policy']).toBeUndefined();
-    await page.waitForFunction(() => window.crossOriginIsolated);
-    await page.waitForTimeout(500);
-    expect(loads).toBe(2);
+    await expect.poll(() => loads, { timeout: 40_000 }).toBeGreaterThanOrEqual(2);
+    // A page that is going to reload is never settled, so a third document
+    // is counted by the time one says so.
+    await page.waitForFunction(() => document.documentElement.dataset['isolation'] === 'settled');
+    expect(documents).toBe(2);
+    expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
     expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).scope)).toBe(baseURL!);
     expect(await page.evaluate(() => new SharedArrayBuffer(8).byteLength)).toBe(8);
   });
@@ -94,6 +106,7 @@ test('input toggles show the backend state', async ({ page }) => {
 });
 
 test('the main page prints a simulated part and says so', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
   await openIsolated(page, './');
   await expect(page.getByText('The official printer firmware is not running in this version yet.')).toBeVisible();
   await expect(page.getByText('Not affiliated with or endorsed by FlashForge.')).toBeVisible();

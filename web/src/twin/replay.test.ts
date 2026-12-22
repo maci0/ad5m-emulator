@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { AD5M_DEP_RECORD_SIZE, AD5M_TWIN_STATE_SIZE, Ad5mTwinStateLayout } from './layout.gen';
 import { ReplayBackend } from './replay';
 import { decodeTraceChunk, gunzip } from './replay-codec';
-import { TRACE_TAG, type TraceManifest } from './trace-records';
+import { DEPOSITION_FILE, TRACE_TAG, type TraceManifest } from './trace-records';
+import { depositionRecords, encodeDepositions } from './deposition-file';
 
 describe('replay chunk codec', () => {
   test('decodes snapshot, console and gzipped chunks', async () => {
@@ -53,26 +54,36 @@ describe('ReplayBackend', () => {
     new DataView(state.buffer).setBigUint64(Ad5mTwinStateLayout.vtime_ns, BigInt(ms) * 1_000_000n, true);
     const dep = new Uint8Array(4 + AD5M_DEP_RECORD_SIZE);
     new DataView(dep.buffer).setUint32(0, 1, true);
-    new DataView(dep.buffer).setFloat32(4, ms, true);
+    // Every field differs from record to record.
+    for (let o = 0; o < AD5M_DEP_RECORD_SIZE; o += 4) new DataView(dep.buffer).setFloat32(4 + o, ms * (1 + o) + o / 7, true);
     const counts = new Uint8Array(12);
     new DataView(counts.buffer).setUint32(0, 1, true);
     new DataView(counts.buffer).setUint32(4, ms, true);
     return [record(TRACE_TAG.SNAPSHOT, state), record(TRACE_TAG.DEPOSITION, dep), record(TRACE_TAG.MMIO_COUNTS, counts)];
   };
 
-  async function withReplay(framebuffer: TraceManifest['framebuffer'], use: (r: ReplayBackend, seen: number[]) => Promise<void>) {
-    const times = [[0, 50, 100], [150, 200, 250]];
+  async function withReplay(
+    framebuffer: TraceManifest['framebuffer'],
+    use: (r: ReplayBackend, seen: number[]) => Promise<void>,
+    times: number[][] = [[0, 50, 100], [150, 200, 250]],
+    damage = (planes: Uint8Array) => planes,
+  ) {
+    const chunk = (i: number) => Buffer.concat(times[i]!.flatMap(moment));
+    const count = times.flat().length;
+    const end = times.at(-1)!.at(-1)!;
     const manifest: TraceManifest = {
-      format: 'ad5m-trace', version: 1, snapshotHz: 20, durationNs: '250000000', framebuffer,
+      format: 'ad5m-trace', version: 1, snapshotHz: 20, durationNs: `${end}000000`, framebuffer,
       lost: { deposition: 0, uart: 0, mmio: 0 }, fbWidth: 800, fbHeight: 480, mmioRegions: [],
-      chunks: times.map((t, i) => ({ file: String(i), startNs: `${t[0]!}000000`, endNs: `${t[2]!}000000`, byteLength: 0, keyframe: true })),
+      chunks: times.map((t, i) => ({ file: String(i), startNs: `${t[0]!}000000`, endNs: `${t.at(-1)!}000000`, byteLength: 0, keyframe: true, depositionsBefore: times.slice(0, i).flat().length })),
+      deposition: { file: DEPOSITION_FILE, count, byteLength: 0 },
     };
     const http = Bun.serve({
       hostname: '127.0.0.1', port: 0,
       fetch: async (req) => {
         const name = new URL(req.url).pathname.slice(1);
         if (name === 'manifest.json') return Response.json(manifest);
-        return new Response(Bun.gzipSync(Buffer.concat(times[Number(name)]!.flatMap(moment))));
+        if (name === DEPOSITION_FILE) return new Response(Bun.gzipSync(new Uint8Array(damage(encodeDepositions(depositionRecords(times.map((_, i) => chunk(i))))))));
+        return new Response(Bun.gzipSync(chunk(Number(name))));
       },
     });
     const replay = new ReplayBackend(`http://127.0.0.1:${http.port}`);
@@ -114,6 +125,45 @@ describe('ReplayBackend', () => {
       expect(Number(r.snapshot()!.vtimeNs) / 1e6).toBe(at);
     }
   }));
+
+  const TIMES = [[0, 10], [20, 30, 40], [50], [60, 70, 80, 90]];
+  /** All fields of all records since the last seek. */
+  function plastic(r: ReplayBackend): () => string[] {
+    let list: string[] = [];
+    r.onSeek = () => (list = []);
+    r.onDeposition((b) => {
+      for (let i = 0; i < b.count; i++) list.push([...b.f32.slice(i * 6, i * 6 + 6), b.meta[i]].join());
+    });
+    return () => list;
+  }
+
+  test('a seek delivers the same records as playing to that time, forward and backward', () => withReplay('omitted', async (r) => {
+    const list = plastic(r);
+    r.pause();
+    await r.seek(0n);
+    const played = new Map([[0, [...list()]]]);
+    r.resume();
+    while (r.status().phase === 'running') {
+      await Bun.sleep(1);
+      played.set(Number(r.snapshot()!.vtimeNs) / 1e6, [...list()]);
+    }
+    expect(list()).toHaveLength(10);
+    expect(played.size).toBeGreaterThan(2);
+    const all = list();
+    for (const to of [40, 60, 90, 50, 20, 80, 10, 0, 70, 30]) {
+      await r.seek(BigInt(to) * 1_000_000n);
+      expect(list()).toEqual(all.slice(0, to / 10 + 1));
+      if (played.has(to)) expect(list()).toEqual(played.get(to)!);
+    }
+    // Playing on from a seek continues the same list.
+    r.resume();
+    while (r.status().phase === 'running') await Bun.sleep(1);
+    expect(list()).toEqual(all);
+  }, TIMES));
+
+  test('a damaged deposition file fails the seek', () => withReplay('omitted', async (r) => {
+    await expect(r.seek(60_000_000n)).rejects.toThrow('deposition file');
+  }, TIMES, (planes) => planes.subarray(1)));
 
   test('offers a screen only if one was recorded', async () => {
     await withReplay('omitted', async (r) => expect(r.framebuffer()).toBeNull());

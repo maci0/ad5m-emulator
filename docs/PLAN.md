@@ -66,7 +66,7 @@ Extents count sectors, not 4 KiB disk blocks, for two reasons: p2 to p7 start 2 
 
 The visitor can keep the package between visits (`package-store.ts`, Cache API, about 69 MB, one version at a time). The checkbox is off at first: storing on a visitor's device needs their own choice, and a ticked box is not one. It is on when something is stored already. Chunks are stored after their hash check and checked again when read, so a cancelled download continues, and a missing or damaged chunk is downloaded again. If the browser keeps nothing, the download works as without the checkbox.
 
-FlashForge's server gets 1.5 s to answer, then the archive is used. The test page and its server are in `tests/e2e/picker/`. Real packs can be used by hand: `AD5M_LOCAL_RECIPES=5.2.0=DIR node_modules/.bin/vite --config ../tests/e2e/picker/vite.config.ts` in `web/`, then `http://127.0.0.1:4188/?case=real&local`.
+FlashForge's server gets 1.5 s to answer, then the archive is used. The test page and its server are in `tests/e2e/picker/`. Real packs can be used by hand: `AD5M_LOCAL_RECIPES=5.2.0=DIR node_modules/.bin/vite --config ../tests/e2e/picker/vite.config.ts` in `web/`, then the address it prints with `?case=real&local`.
 
 ### A visitor's own image
 

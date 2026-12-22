@@ -11,6 +11,7 @@ A trace is a directory (or static HTTP prefix) containing:
 
 - `manifest.json`: index and metadata
 - `chunk-NNNN.bin.gz`: gzip-compressed binary chunks, 0-indexed
+- `deposition.bin.gz`: all deposition records once more, if there are any
 
 ## `manifest.json`
 
@@ -33,9 +34,11 @@ A trace is a directory (or static HTTP prefix) containing:
       "startNs": "0",
       "endNs": "10000000000",
       "byteLength": 148203,
-      "keyframe": true
+      "keyframe": true,
+      "depositionsBefore": 0
     }
   ],
+  "deposition": { "file": "deposition.bin.gz", "count": 45760, "byteLength": 262457 },
   "chapters": [{ "id": "home", "ns": "150610147223" }]
 }
 ```
@@ -52,12 +55,20 @@ A trace is a directory (or static HTTP prefix) containing:
   A `keyframe: true` chunk also starts with the whole screen. Seeking draws the
   screen updates from the last keyframe on, and reads everything else from the
   target chunk alone.
+- `deposition`: `null` if there are no deposition records. Otherwise the file
+  holds the `count` records of all chunks in order: each `uint32` of a record
+  minus the same one of the record before it (the first minus 0), modulo 2^32,
+  stored as 32 byte planes (byte 0 of every record, then byte 1, and so on).
+  The player loads it once. A seek delivers the first `depositionsBefore`
+  records of it, then those of the target chunk, so the plastic is complete
+  without the earlier chunks. The leak scanner checks that the file equals the
+  records of the chunks.
 - `chapters` (optional): found in the records by `web/src/twin/chapters.ts`, in
   order of time. `kernel`: first kernel line on the console. `start-screen`:
   first picture with more than four colours. `home`: first stock home page.
   `print`: first extrusion. A chapter that did not happen is left out.
-  `record.ts` writes them; `bun tools/bridge/chapters.ts DIR` adds them to an
-  older recording.
+  `record.ts` writes them; `bun tools/bridge/index-trace.ts DIR` adds them,
+  and `deposition`, to an older recording.
 
 ## Chunk Binary Format
 
@@ -153,5 +164,5 @@ twin.attachLive(new NativeTwinBackend(url));
   source in 1.2 s. `snapshot().vtimeNs` runs on across sources; the machine's own
   time is `machineTimeNs()`.
 - A recording ignores commands (`interactive` is false).
-- A seek delivers deposition records from the start of the target chunk only, so
-  a seek into a print does not show the plastic of earlier chunks.
+- A seek calls `onReset`, then delivers every deposition record up to the new
+  time, those of earlier chunks as one batch.

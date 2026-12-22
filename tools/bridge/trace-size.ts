@@ -37,7 +37,7 @@ for (const c of manifest.chunks) {
   }
 }
 
-const files = manifest.chunks.reduce((a, c) => a + c.byteLength, 0);
+const files = manifest.chunks.reduce((a, c) => a + c.byteLength, manifest.deposition?.byteLength ?? 0);
 const row = (name: string, ...v: number[]) => console.log(name.padEnd(12) + v.map((x) => Math.round(x).toLocaleString('en').padStart(14)).join(''));
 console.log(`${(minutes * 60).toFixed(1)} s virtual, ${manifest.chunks.length} chunks, ${files.toLocaleString('en')} bytes`);
 console.log(`${'per minute'.padEnd(12)}${['records', 'raw bytes', 'gzip bytes'].map((h) => h.padStart(14)).join('')}`);

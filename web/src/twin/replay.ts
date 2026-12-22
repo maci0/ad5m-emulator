@@ -16,6 +16,7 @@ import type {
 } from './backend';
 import { AD5M_FB_HEIGHT, AD5M_FB_WIDTH } from './layout.gen';
 import type { DecodedChunk, SnapshotMark } from './replay-codec';
+import type { LoadReply, LoadRequest } from './replay-worker';
 import { drawRect } from './screen-codec';
 import { parseManifest, type TraceManifest } from './trace-records';
 
@@ -32,7 +33,7 @@ export class ReplayBackend implements TwinBackend {
   private manifest: TraceManifest | null = null;
   private worker: Worker | null = null;
   private nextReqId = 1;
-  private pending = new Map<number, { resolve: (d: DecodedChunk) => void; reject: (e: Error) => void }>();
+  private pending = new Map<number, { resolve: (d: LoadReply & { ok: true }) => void; reject: (e: Error) => void }>();
 
   private st: BackendStatus = { phase: 'idle' };
   private statusListeners = new Set<(s: BackendStatus) => void>();
@@ -58,6 +59,8 @@ export class ReplayBackend implements TwinBackend {
   private speed = 1;
   private timer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
+  /** Every deposition record of the recording. */
+  private deposited: Promise<DepositionBatch> | null = null;
   /** Called after a seek has loaded, before the records of the new place. */
   onSeek: (() => void) | null = null;
 
@@ -89,12 +92,12 @@ export class ReplayBackend implements TwinBackend {
       this.manifest = parseManifest(await res.json());
       if (this.disposed) return;
       this.worker = new Worker(new URL('./replay-worker.ts', import.meta.url), { type: 'module' });
-      this.worker.onmessage = (ev: MessageEvent<{ id: number; ok: boolean; decoded?: DecodedChunk; error?: string }>) => {
+      this.worker.onmessage = (ev: MessageEvent<LoadReply>) => {
         const p = this.pending.get(ev.data.id);
         if (!p) return;
         this.pending.delete(ev.data.id);
-        if (ev.data.ok && ev.data.decoded) p.resolve(ev.data.decoded);
-        else p.reject(new Error(ev.data.error ?? 'Worker decode failed'));
+        if (ev.data.ok) p.resolve(ev.data);
+        else p.reject(new Error(ev.data.error));
       };
       this.worker.onerror = (ev) => {
         for (const p of this.pending.values()) p.reject(new Error(`Trace worker failed: ${ev.message}`));
@@ -102,6 +105,12 @@ export class ReplayBackend implements TwinBackend {
       };
       await this.enter(0, null);
       if (this.disposed) return;
+      const d = this.manifest.deposition;
+      if (d) {
+        this.deposited = this.load(d.file, d.count) as Promise<DepositionBatch>;
+        // A failure is reported by the first seek that needs it.
+        this.deposited.catch(() => {});
+      }
       this.setStatus({ phase: 'running' });
       this.startLoop();
     } catch (err) {
@@ -114,9 +123,14 @@ export class ReplayBackend implements TwinBackend {
     if (this.ahead?.idx === idx) return this.ahead.chunk;
     const entry = this.manifest?.chunks[idx];
     if (!entry || !this.worker) return Promise.reject(new Error(`No trace chunk ${idx}`));
+    return this.load(entry.file) as Promise<DecodedChunk>;
+  }
+
+  private load(file: string, records?: number): Promise<DecodedChunk | DepositionBatch> {
     const id = this.nextReqId++;
-    this.worker.postMessage({ id, url: `${this.baseUrl}/${entry.file}` });
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    const request: LoadRequest = { id, url: `${this.baseUrl}/${file}`, ...(records === undefined ? {} : { records }) };
+    this.worker!.postMessage(request);
+    return new Promise<LoadReply & { ok: true }>((resolve, reject) => this.pending.set(id, { resolve, reject })).then((r) => r.decoded);
   }
 
   /** The chunks from the last keyframe up to, not including, `idx`. */
@@ -133,7 +147,8 @@ export class ReplayBackend implements TwinBackend {
     this.entering = true;
     // Playing on, the screen is already there.
     const before = targetNs === null ? [] : this.sinceKeyframe(idx);
-    const [chunk, ...earlier] = await Promise.all([idx, ...before].map((i) => this.fetchChunk(i)));
+    const n = targetNs === null ? 0 : this.manifest!.chunks[idx]!.depositionsBefore;
+    const [past, chunk, ...earlier] = await Promise.all([n ? this.deposited : null, ...[idx, ...before].map((i) => this.fetchChunk(i))]);
     if (place !== this.place || !chunk) return;
     this.entering = false;
     for (const c of earlier) for (const r of c.fbRects) drawRect(this.fb, AD5M_FB_WIDTH, r);
@@ -142,6 +157,10 @@ export class ReplayBackend implements TwinBackend {
     this.chunkIdx = idx;
     this.released = NO_MARK;
     if (targetNs !== null) this.onSeek?.();
+    if (past) {
+      const batch = { count: n, f32: past.f32.subarray(0, n * 6), meta: past.meta.subarray(0, n) };
+      for (const fn of this.depListeners) fn(batch);
+    }
     const at = targetNs === null ? 0 : chunk.snapshots.findIndex((s) => s.vtimeNs >= targetNs);
     this.show(at >= 0 ? at : chunk.snapshots.length - 1);
     this.playNs = chunk.snapshots[this.snapIdx]!.vtimeNs;
@@ -211,9 +230,10 @@ export class ReplayBackend implements TwinBackend {
   }
 
   /**
-   * Jump to the first state at or after `targetNs`. Records from the start of
-   * its chunk on are delivered again. The screen is rebuilt from the last
-   * keyframe.
+   * Jump to the first state at or after `targetNs`. All deposition records up
+   * to it are delivered again, those of earlier chunks as one batch; other
+   * records only from the start of its chunk. The screen is rebuilt from the
+   * last keyframe.
    */
   async seek(targetNs: bigint): Promise<void> {
     if (!this.manifest) return;

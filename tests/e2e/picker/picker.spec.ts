@@ -5,13 +5,14 @@ import { writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { SECTOR, SMALL, SMALL_DISK, small } from '../../../web/src/disk/test-image';
+import { PICKER } from '../run.ts';
 import { baseRaw, pack } from './fixtures.ts';
 import type { PickerTestHooks } from './harness';
 
 type Hooked = Window & { hooks: PickerTestHooks };
 
 async function open(page: Page, name = 'ok', more = ''): Promise<void> {
-  await page.goto(`http://127.0.0.1:4188/?case=${name}${more}`);
+  await page.goto(`${PICKER.url}?case=${name}${more}`);
   await expect(page.getByRole('heading', { name: 'Start the live machine' })).toBeVisible();
 }
 const read = (page: Page, offset: number, length: number) =>
@@ -298,7 +299,7 @@ test('eviction, a full quota and a window without storage end in a normal downlo
 
   const full = await context.newPage();
   await full.addInitScript(() => { Cache.prototype.put = () => Promise.reject(new DOMException('full', 'QuotaExceededError')); });
-  await full.goto('http://127.0.0.1:4188/?case=ok');
+  await full.goto(`${PICKER.url}?case=ok`);
   await full.evaluate(async () => { for (const name of await caches.keys()) await caches.delete(name); });
   await full.reload();
   await keep(full).check();

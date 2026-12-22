@@ -32,7 +32,7 @@ const hooks: PickerTestHooks = {
 
 mountSourcePicker(document.getElementById('place')!, {
   machineAvailable: name !== 'nomachine',
-  firmware: name.startsWith('no') ? [] : ['5.2.0', '5.1.9'].map((version) => ({ version, recipeUrl: `/fw/${name}/${version}/recipe.json` })),
+  firmware: name.startsWith('no') ? [] : ['5.2.0', '5.1.9'].map((version) => ({ version, recipeUrl: `${new URL('.', location.href).pathname}fw/${name}/${version}/recipe.json` })),
   allowLocalOnly: query.has('local'),
   onDisk: (disk) => hooks.disks.push(disk),
   onRelease: () => { hooks.released++; },

@@ -29,7 +29,7 @@ A recorded run may show FlashForge's start screens (owner decision, 2026-12-22).
 - Any other match in the pixels fails, as does every match or secret in console, UART and all other records. The start screens fail as files of their own.
 - A chunk with screen records that is not listed fails even without a match. Partial, scaled or composed pictures do not match block by block, so a person has to look at them.
 - A chunk with an unknown record, a wrong length or trailing bytes gets no exception.
-- A file named `chunk-NNNN.bin.gz`, or listed in a trace manifest in the same directory, that does not read as a chunk fails as "unreadable recording". So does a manifest that is malformed, lists a missing file, or says `"framebuffer": "recorded"` while its chunks hold no screen record.
+- A file named `chunk-NNNN.bin.gz`, or listed in a trace manifest in the same directory, that does not read as a chunk fails as "unreadable recording". So does a manifest that is malformed, lists a missing file, or says `"framebuffer": "recorded"` while its chunks hold no screen record, and a `deposition.bin.gz` that does not equal the deposition records of its chunks.
 
 Recorder, player and scanner share one definition of the records, `web/src/twin/trace-records.ts`.
 

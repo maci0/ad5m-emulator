@@ -7,7 +7,8 @@ import { Timeline } from '../scene/timeline';
 import type { BackendStatus, DepositionBatch, TwinBackend, TwinSnapshot } from './backend';
 import { AD5M_DEP_RECORD_SIZE, AD5M_TWIN_STATE_SIZE, Ad5mTwinStateLayout as St } from './layout.gen';
 import { OpeningView } from './opening';
-import { encodeRecord, encodeRect, TRACE_TAG } from './trace-records';
+import { depositionRecords, encodeDepositions } from './deposition-file';
+import { DEPOSITION_FILE, encodeRecord, encodeRect, TRACE_TAG } from './trace-records';
 
 const MS = 1_000_000n;
 
@@ -31,7 +32,8 @@ const TIMES = [[0, 50, 100], [150, 200, 250]];
 const manifest = {
   format: 'ad5m-trace', version: 1, snapshotHz: 20, durationNs: '250000000', framebuffer: 'recorded',
   lost: { deposition: 0, uart: 0, mmio: 0 }, fbWidth: 800, fbHeight: 480, mmioRegions: [],
-  chunks: TIMES.map((t, i) => ({ file: `c${i}`, startNs: `${t[0]!}000000`, endNs: `${t[2]!}000000`, byteLength: 0, keyframe: true })),
+  chunks: TIMES.map((t, i) => ({ file: `c${i}`, startNs: `${t[0]!}000000`, endNs: `${t[2]!}000000`, byteLength: 0, keyframe: true, depositionsBefore: i * 3 })),
+  deposition: { file: DEPOSITION_FILE, count: 6, byteLength: 0 },
   chapters: [{ id: 'kernel', ns: '50000000' }, { id: 'home', ns: '200000000' }],
 };
 const chunk = (i: number) => {
@@ -100,10 +102,16 @@ function open(files: (name: string) => Response | Promise<Response>) {
   cleanup.push(() => http.stop(true), () => view.dispose());
   const log: (string | number)[] = [];
   view.onReset(() => log.push('reset'));
-  view.onDeposition((b) => log.push(b.f32[0]!));
+  view.onDeposition((b) => {
+    for (let i = 0; i < b.count; i++) log.push(b.f32[i * 6]!);
+  });
   return { view, clock, sim, log };
 }
-const good = (name: string) => (name === 'manifest.json' ? Response.json(manifest) : chunk(Number(name[1])));
+const good = (name: string) => {
+  if (name === 'manifest.json') return Response.json(manifest);
+  if (name !== DEPOSITION_FILE) return chunk(Number(name[1]));
+  return new Response(Bun.gzipSync(new Uint8Array(encodeDepositions(depositionRecords(TIMES.map((t) => Buffer.concat(t.flatMap(moment))))))));
+};
 
 /** Bounded wait for the player's own timer or a request. */
 async function until(what: string, ok: () => boolean): Promise<void> {
@@ -146,9 +154,9 @@ describe('playing the recording', () => {
     log.length = 0;
     await view.seek(200n * MS);
     expect(ms(view)).toBe(200);
-    expect(log).toEqual(['reset', 150, 200]);
+    expect(log).toEqual(['reset', 0, 50, 100, 150, 200]);
     await view.seek(50n * MS);
-    expect(log.slice(3)).toEqual(['reset', 0, 50]);
+    expect(log.slice(6)).toEqual(['reset', 0, 50]);
     expect(view.state().playing).toBe(false);
   });
 

@@ -113,7 +113,11 @@ export interface TraceChunkIndex {
   endNs: string;
   byteLength: number;
   keyframe: boolean;
+  /** Deposition records in all chunks before this one. */
+  depositionsBefore: number;
 }
+
+export const DEPOSITION_FILE = 'deposition.bin.gz';
 
 export const CHAPTER_IDS = ['kernel', 'start-screen', 'home', 'print'] as const;
 export type ChapterId = (typeof CHAPTER_IDS)[number];
@@ -136,6 +140,8 @@ export interface TraceManifest {
   fbHeight: number;
   mmioRegions: MmioRegion[];
   chunks: TraceChunkIndex[];
+  /** The records of all chunks once more, for seeking; null if there are none. */
+  deposition: { file: string; count: number; byteLength: number } | null;
   /** In order of time; found in the records by chapters.ts. */
   chapters?: TraceChapter[];
 }
@@ -146,6 +152,10 @@ export function parseManifest(json: unknown): TraceManifest {
   if (typeof m !== 'object' || m === null || m.format !== 'ad5m-trace' || m.version !== 1) throw new Error('not an ad5m-trace version 1 manifest');
   if (m.framebuffer !== 'omitted' && m.framebuffer !== 'recorded') throw new Error('manifest does not say whether the screen was recorded');
   if (!Array.isArray(m.mmioRegions) || !Array.isArray(m.chunks) || m.chunks.length === 0) throw new Error('manifest lists no chunks or no regions');
+  const natural = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+  const d = m.deposition;
+  if (d === undefined || (d !== null && (d.file !== DEPOSITION_FILE || !natural(d.count) || d.count === 0))) throw new Error('manifest has no deposition index');
+  let deposited = 0;
   const ns = (v: unknown) => typeof v === 'string' && /^\d{1,20}$/.test(v);
   let end = 0n;
   for (const c of m.chunks) {
@@ -153,6 +163,8 @@ export function parseManifest(json: unknown): TraceManifest {
     if (typeof c?.file !== 'string' || !/^[\w-][\w.-]*$/.test(c.file) || !ns(c.startNs) || !ns(c.endNs)) throw new Error('manifest has a malformed chunk entry');
     if (BigInt(c.startNs) < end || BigInt(c.endNs) < BigInt(c.startNs)) throw new Error('manifest chunks are out of order');
     end = BigInt(c.endNs);
+    if (!natural(c.depositionsBefore) || c.depositionsBefore < deposited || c.depositionsBefore > (d?.count ?? 0)) throw new Error('manifest has a malformed deposition index');
+    deposited = c.depositionsBefore;
   }
   if (!ns(m.durationNs) || !m.chunks[0]!.keyframe) throw new Error('manifest has no duration or no first keyframe');
   let at = 0n;

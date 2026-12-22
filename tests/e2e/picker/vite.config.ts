@@ -1,6 +1,6 @@
-// Test server of the firmware source picker. Port 4188 serves the page, the
-// recipes and the base pack; port 4189 stands in for FlashForge's server (no
-// CORS header) and the archive.
+// Test servers of the firmware source picker, at the addresses of ../run.ts: one
+// serves the page, the recipes and the base pack; the other stands in for
+// FlashForge's server (no CORS header) and the archive.
 //
 // Cases, as /fw/CASE/VERSION/recipe.json:
 //   ok        FlashForge refuses, the archive delivers
@@ -18,9 +18,9 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CACHE_DIR, PICKER, REMOTE } from '../run.ts';
 import { basePack, pack, recipe, VERSIONS, type Version } from './fixtures.ts';
 
-const REMOTE = 4189;
 const packs = Object.fromEntries((Object.keys(VERSIONS) as Version[]).map((v) => [v, pack(v)])) as Record<Version, Buffer>;
 const real = new Map((process.env.AD5M_LOCAL_RECIPES ?? '').split(':').filter(Boolean).map((e) => e.split('=') as [string, string]));
 
@@ -35,8 +35,11 @@ function sendRange(req: IncomingMessage, res: ServerResponse, data: Buffer): voi
   res.writeHead(206, { 'content-type': 'application/octet-stream' }).end(data.subarray(r[0], r[1] + 1));
 }
 
+/** The path below the word of this run, or '' for a request from elsewhere. */
+const below = (base: string, req: IncomingMessage) => (req.url?.startsWith(base) ? req.url.slice(base.length - 1) : '');
+
 function remote(req: IncomingMessage, res: ServerResponse): void {
-  const [, server, name, version] = /^\/(vendor|archive)\/(\w+)\/([\d.]+)\.tgz$/.exec(req.url ?? '') ?? [];
+  const [, server, name, version] = /^\/(vendor|archive)\/(\w+)\/([\d.]+)\.tgz$/.exec(below(REMOTE.base, req)) ?? [];
   if (req.method !== 'GET' || !server || !version || !(version in packs)) return void res.writeHead(405).end();
   if (server === 'archive' || name === 'vendor') res.setHeader('access-control-allow-origin', '*');
   if (server === 'vendor' && name === 'silent') return;
@@ -51,7 +54,7 @@ function remote(req: IncomingMessage, res: ServerResponse): void {
 }
 
 function local(req: IncomingMessage, res: ServerResponse, next: () => void): void {
-  const [, name, version, file] = /^\/fw\/(\w+)\/([\d.]+)\/(recipe\.json|base\.pack)$/.exec(req.url ?? '') ?? [];
+  const [, name, version, file] = /^\/fw\/(\w+)\/([\d.]+)\/(recipe\.json|base\.pack)$/.exec(below(PICKER.base, req)) ?? [];
   if (!name || !version || !file) return next();
   if (name === 'real') {
     const path = join(real.get(version) ?? '/nonexistent', file);
@@ -62,7 +65,7 @@ function local(req: IncomingMessage, res: ServerResponse, next: () => void): voi
     return;
   }
   if (file === 'base.pack') return sendRange(req, res, basePack);
-  const at = (server: string) => `http://127.0.0.1:${REMOTE}/${server}/${name}/${version}.tgz`;
+  const at = (server: string) => `${REMOTE.url}${server}/${name}/${version}.tgz`;
   const body = recipe(version as Version, { vendor: at('vendor'), archive: at('archive') }, name === 'local');
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 }
@@ -71,16 +74,17 @@ const isolation = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-E
 
 export default {
   root: fileURLToPath(new URL('.', import.meta.url)),
-  cacheDir: fileURLToPath(new URL('../../../.scratch/vite-picker', import.meta.url)),
+  base: PICKER.base,
+  cacheDir: CACHE_DIR,
   server: {
-    host: '127.0.0.1', port: 4188, strictPort: true, headers: isolation, hmr: false,
+    host: '127.0.0.1', port: PICKER.port, strictPort: true, headers: isolation, hmr: false,
     fs: { allow: [fileURLToPath(new URL('../../..', import.meta.url))] },
   },
   plugins: [{
     name: 'picker-servers',
     configureServer(server: { middlewares: { use(handler: typeof local): void }; httpServer: { on(event: 'close', f: () => void): void } | null }) {
       server.middlewares.use(local);
-      const other = createServer(remote).listen(REMOTE, '127.0.0.1');
+      const other = createServer(remote).listen(REMOTE.port, '127.0.0.1');
       server.httpServer?.on('close', () => other.close());
     },
   }],

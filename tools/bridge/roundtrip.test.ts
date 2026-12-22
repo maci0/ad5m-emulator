@@ -7,8 +7,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { Ad5mFault, Ad5mInput } from '../../web/src/twin/layout.gen.ts';
+import { ReplayBackend } from '../../web/src/twin/replay.ts';
 import { decodeTraceChunk } from '../../web/src/twin/replay-codec.ts';
-import { findChapters } from './chapters.ts';
+import { indexTrace } from './index-trace.ts';
 import { decodeFrame, FrameType } from './protocol.ts';
 import { diff, fields, roundTrip, type RoundTrip, until } from './roundtrip.ts';
 
@@ -77,10 +78,41 @@ afterAll(() => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-test('the manifest holds the chapters found in the records', () => {
-  expect(main.manifest.chapters).toEqual(findChapters(join(dir, 'trace'), main.manifest.chunks));
+test('the manifest holds what is derived from the records', () => {
+  expect(main.manifest).toMatchObject(indexTrace(join(dir, 'trace'), main.manifest.chunks));
+  expect(main.manifest.deposition!.count).toBeGreaterThan(0);
   expect(main.manifest.chapters!.map((c) => c.id)).toContain('print');
 });
+
+test('plastic after a seek equals the plastic after playing, forward and backward', async () => {
+  const http = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: (req) => new Response(Bun.file(join(dir, 'trace', new URL(req.url).pathname))) });
+  const replay = new ReplayBackend(`http://127.0.0.1:${http.port}`);
+  const list: string[] = [];
+  replay.onSeek = () => void (list.length = 0);
+  replay.onDeposition((b) => {
+    for (let i = 0; i < b.count; i++) list.push([...b.f32.slice(i * 6, i * 6 + 6), b.meta[i]].join());
+  });
+  try {
+    await replay.start();
+    /** The list after each state that playback stopped at. */
+    const played = new Map<bigint, string[]>();
+    for (let last = -1n; replay.status().phase === 'running'; await Bun.sleep(5)) {
+      const ns = replay.snapshot()!.vtimeNs;
+      if (ns !== last) played.set((last = ns), [...list]);
+    }
+    expect(list).toHaveLength(main.manifest.deposition!.count);
+    const times = [...played.keys()];
+    const some = times.filter((_, i) => i % 7 === 0 || i === times.length - 1);
+    for (const ns of [...some, ...[...some].reverse()]) {
+      await replay.seek(ns);
+      expect(list).toEqual(played.get(ns)!);
+    }
+    expect(some.length).toBeGreaterThan(3);
+  } finally {
+    replay.dispose();
+    await http.stop(true);
+  }
+}, 60_000);
 
 test('the recording spans several chunks and most of the requested time', () => {
   expect(main.manifest.chunks.length).toBeGreaterThan(1);

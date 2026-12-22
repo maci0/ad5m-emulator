@@ -1,5 +1,5 @@
 // Headless Chromium against the built site in dist/, served by vite preview
-// below /ad5m-emulator/ as on GitHub Pages.
+// in a directory ad5m-emulator/ as on GitHub Pages. run.ts chooses the ports.
 // Set E2E_BASE_URL, with a trailing slash,
 // to test a site that already runs.
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -7,21 +7,23 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, firefox } from '@playwright/test';
+import { PICKER, RESULTS_DIR, SITE } from './run.ts';
 
 const external = process.env.E2E_BASE_URL;
-const local = 'http://127.0.0.1:4187/ad5m-emulator/';
 
 const web = fileURLToPath(new URL('../../web', import.meta.url));
 
 export default defineConfig({
   testDir: '.',
-  outputDir: '../../.scratch/e2e-results',
+  outputDir: RESULTS_DIR,
+  globalTeardown: './teardown.ts',
   timeout: 30_000,
-  globalTimeout: 110_000,
+  globalTimeout: 240_000,
   fullyParallel: true,
-  workers: 4,
+  // A CI runner has four CPUs, and software rendering takes them all.
+  workers: process.env.CI ? 2 : 4,
   reporter: 'list',
-  use: { baseURL: external ?? local },
+  use: { baseURL: external ?? SITE.url },
   projects: [
     // The firmware source picker has a test page of its own, not on the site.
     { name: 'chromium', use: { browserName: 'chromium' }, testIgnore: external ? /picker/ : [] },
@@ -34,17 +36,18 @@ export default defineConfig({
     ? {}
     : {
         webServer: [
+          // The lock is per project; run.ts keeps runs apart.
           {
-            command: 'node_modules/.bin/vite preview --base /ad5m-emulator/ --host 127.0.0.1 --port 4187 --strictPort',
+            command: `node_modules/.bin/vite preview --base ${SITE.base} --host 127.0.0.1 --port ${SITE.port} --strictPort --bypass-lock`,
             cwd: web,
-            url: local,
+            url: SITE.url,
             reuseExistingServer: false,
             timeout: 20_000,
           },
           {
-            command: 'node_modules/.bin/vite --config ../tests/e2e/picker/vite.config.ts',
+            command: 'node_modules/.bin/vite --config ../tests/e2e/picker/vite.config.ts --bypass-lock',
             cwd: web,
-            url: 'http://127.0.0.1:4188/',
+            url: PICKER.url,
             reuseExistingServer: false,
             timeout: 20_000,
           },

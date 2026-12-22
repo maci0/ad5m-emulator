@@ -23,8 +23,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
-import { brotliDecompressSync, constants, crc32, inflateRawSync, zstdDecompressSync } from 'node:zlib';
-import { parseManifest } from '../../web/src/twin/trace-records.ts';
+import { brotliDecompressSync, constants, crc32, gunzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib';
+import { decodeDepositions, depositionRecords } from '../../web/src/twin/deposition-file.ts';
+import { DEPOSITION_FILE, parseManifest } from '../../web/src/twin/trace-records.ts';
 import { decodeBase64, decodeFormats, decodeTrace, fileType, MAX_OUTPUT } from './formats.ts';
 import { HashIndex, parseOpenList, type Severity } from './hash-list.ts';
 
@@ -82,8 +83,9 @@ export function parseApproved(text: string): Approved {
   );
 }
 
+/** Files below dir, in an order that does not depend on the file system. */
 function walkFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((entry) => {
+  return readdirSync(dir).sort().flatMap((entry) => {
     const full = join(dir, entry);
     const st = statSync(full);
     return st.isDirectory() ? walkFiles(full) : st.isFile() ? [full] : [];
@@ -213,6 +215,9 @@ function checkRecordings(files: string[], chunks: ReadonlyMap<string, number>): 
   const findings: ScanFinding[] = [];
   const fail = (path: string, detail: string) => findings.push({ path, kind: 'recording', severity: 'fail', detail });
   const claimed = new Set(files.filter((f) => /^chunk-\d+\.bin\.gz$/i.test(basename(f))));
+  /** Deposition files that equal the records of their chunks. */
+  const proven = new Set<string>();
+  const unpack = (path: string) => gunzipSync(readFileSync(path), { maxOutputLength: MAX_OUTPUT });
   for (const path of files.filter((f) => /\.json$/i.test(f))) {
     const text = readFileSync(path, 'utf8');
     if (!text.includes('ad5m-trace')) continue;
@@ -226,9 +231,17 @@ function checkRecordings(files: string[], chunks: ReadonlyMap<string, number>): 
       if (manifest.framebuffer === 'recorded' && !listed.some((file) => chunks.get(file))) {
         fail(path, 'unreadable recording: the manifest promises a screen, but no screen record was found');
       }
+      if (manifest.deposition && listed.every((file) => chunks.has(file))) {
+        const file = join(dirname(path), manifest.deposition.file);
+        const held = decodeDepositions(unpack(file), manifest.deposition.count);
+        if (Buffer.compare(held, depositionRecords(listed.map(unpack))) === 0) proven.add(file);
+      }
     } catch (err) {
       fail(path, `unreadable recording: ${(err as Error).message}`);
     }
+  }
+  for (const path of files) {
+    if (basename(path).toLowerCase() === DEPOSITION_FILE && !proven.has(path)) fail(path, 'unreadable recording: does not equal the deposition records of a recording');
   }
   for (const path of claimed) if (!chunks.has(path)) fail(path, 'unreadable recording: not a well-formed trace chunk');
   return findings;
