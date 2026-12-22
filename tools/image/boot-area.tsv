@@ -1,0 +1,12 @@
+# Publishing evidence for the boot area of tools/bootchain/own/build.sh.
+# Only an entry with exactly these bytes may enter base.pack. Never add a hash
+# of the area that tools/bootchain/build.sh makes from the stock parts.
+# The licence of every source file: docs/bootchain-own-licences.md.
+path	component	version	licence	source	sha256
+boot-area/boot0	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	16e858a92e696835ba78afd975eaeee7b9c9b641e8df12c09a71703058769b1b
+boot-area/boot0-backup	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	16e858a92e696835ba78afd975eaeee7b9c9b641e8df12c09a71703058769b1b
+boot-area/sdmmc_arg	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	582b14ebd5a7132bdd079da0eda6745be7f4021c635eb149512c1f9fbef4410b
+boot-area/toc1	u-boot	2018.05-fc662c13f3fd	GPL-2.0-only	https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576	2f7fd2e4f3a6fe391c80ab91852e587b6ce983fe2e3829e4adac082e98604f60
+boot-area/toc1-backup	u-boot	2018.05-fc662c13f3fd	GPL-2.0-only	https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576	2f7fd2e4f3a6fe391c80ab91852e587b6ce983fe2e3829e4adac082e98604f60
+boot-area/env	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	cf121e22f97d0d8a2bc8c2d81f3b060200fd9dd07be787d495b7aed5aae4928e
+boot-area/env-redund	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	cf121e22f97d0d8a2bc8c2d81f3b060200fd9dd07be787d495b7aed5aae4928e

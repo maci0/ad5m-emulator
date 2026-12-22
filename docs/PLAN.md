@@ -129,7 +129,7 @@ Depth: **F** functional, **L** registers latch with the status bits drivers poll
 | DRAM controller | `0x03102000` | L | training status for boot0 |
 | SMHC0..2 | `0x04020000`.. | F | v5p3x IDMAC, eMMC model |
 | SPI0, 1 | `0x04025000`.. | L | |
-| USB OTG, EHCI0/1, OHCI0/1 | `0x04100000`, `0x04101000`, `0x04200000` | F | USB stick on EHCI1 (`ad5m-usb-stick`); OTG and PHY registers latch only |
+| USB OTG, EHCI0/1, OHCI0/1 | `0x04100000`, `0x04101000`, `0x04200000` | F | USB stick on EHCI1 (`ad5m-usb-stick`); camera on EHCI0 (`ad5m-usb-camera`), where the printer has it on the hub of USB1 and probably with an isochronous endpoint instead of our bulk one; OTG and PHY registers latch only |
 | EMAC | `0x04500000` | F | `eth0`, isolated network; not built yet |
 | DE2 | `0x05000000` | F | UI and video layers, blender |
 | G2D, DI, TVE, TVD | `0x05400000`.. | S | |

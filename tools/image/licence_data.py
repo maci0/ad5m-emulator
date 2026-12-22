@@ -6,7 +6,7 @@ Usage:
     --components tools/rootfs/components.json --sources DIR [--sources DIR]...
 
 The base pack part comes from components.json and the licence texts in
-rootfs.tar. The browser build of QEMU and the parts of the page come from
+rootfs.tar. The boot area, the browser build of QEMU and the parts of the page come from
 licence-sources.json, their texts from the source archives, which are checked
 by SHA-256, and from web/. Copyright lines are read from the licence texts and
 from the source files named in licence-sources.json. A component without
@@ -165,7 +165,7 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
     entries: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
     for name, entry in sorted(pack.items()):
         entries.append(("pack", name, entry, hand["pack"].get(name, {})))
-    for group in ("qemu", "page"):
+    for group in ("boot", "qemu", "page"):
         for name, entry in hand[group].items():
             entries.append((group, name, entry, entry))
     for _, _, entry, extra in entries:
@@ -245,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.collect:
         args.collect.mkdir(parents=True, exist_ok=True)
         hand = json.loads(args.hand.read_text())
-        for entry in (*hand["qemu"].values(), *hand["page"].values()):
+        for entry in (e for group in ("boot", "qemu", "page") for e in hand[group].values()):
             if entry.get("offer"):
                 path = builder.archive(entry["source"])
                 shutil.copyfile(path, args.collect / path.name)

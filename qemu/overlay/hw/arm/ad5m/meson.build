@@ -9,8 +9,8 @@ foreach f : [
   # display and touch
   't113-de.c', 't113-tcon.c', 't113-iommu.c', 't113-twi.c', 't113-pwm.c',
   'gt911.c', 't113-tpadc.c', 'boot-stage.c', 'boot-logo.c',
-  # USB stick in the front port
-  'usb-stick.c',
+  # USB stick in the front port, chamber camera
+  'usb-stick.c', 'usb-camera.c',
   # N32G455 microcontrollers
   'n32g455-soc.c', 'n32g455-rcc.c', 'n32g455-gpio.c', 'n32g455-usart.c',
   'n32g455-adc.c', 'n32g455-tim.c', 'n32g455-dma.c', 'n32g455-misc.c',

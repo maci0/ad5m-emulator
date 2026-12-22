@@ -53,3 +53,19 @@ describe('Timeline.reset', () => {
     expect(line.now).toBeLessThanOrEqual(2);
   });
 });
+
+test('after a long gap, as in a hidden tab, one call shows the newest state with all plastic', () => {
+  const { twin, state, add } = fakeTwin();
+  const line = new Timeline(twin);
+  const got: number[] = [];
+  line.onRecords = (r) => got.push(...Array.from({ length: r.count }, (_, i) => r.f32[i * 6]!));
+  state.vtimeNs = 1_000_000_000n;
+  line.tick(0.016);
+  for (let x = 1; x <= 50; x++) add(x);
+  state.vtimeNs = 61_000_000_000n;
+  state.pos = [50, 0, 0.2];
+  line.tick(60);
+  expect(got).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
+  expect(line.now).toBeGreaterThan(60.7);
+  expect(line.pose[0]).toBeGreaterThan(20);
+});

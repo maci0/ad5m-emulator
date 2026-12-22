@@ -1119,6 +1119,124 @@
    ]
   },
   {
+   "group": "boot",
+   "name": "ad5m-loader",
+   "version": "in-tree",
+   "licence": "GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright 2026 the authors of the ad5m-emulator repository",
+    "(C) Copyright 2007-2013 Allwinner Technology Co., Ltd. (include/private_toc.h and include/private_uboot.h of U-Boot)"
+   ],
+   "source": {
+    "url": "https://github.com/maci0/ad5m-emulator",
+    "path": "tools/bootchain/own"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "bd41c14f6da6700e.txt"
+    }
+   ],
+   "note": "First stage loader, its records and the U-Boot environment. It works only in the emulator. Two headers of U-Boot are compiled in."
+  },
+  {
+   "group": "boot",
+   "name": "u-boot",
+   "version": "2018.05-fc662c13f3fd",
+   "licence": "GPL-2.0-only",
+   "contains": [
+    "files under GPL-2.0-or-later",
+    "LGPL code of uClibc and XySSL (LGPL-2.1-or-later, LGPL-2.1-only)",
+    "include/bcd.h (LGPL-2.0-or-later)",
+    "zlib (Zlib)",
+    "xyzModem and CRC-16 of eCos (eCos-2.0)",
+    "IP checksum of FreeBSD, headers of Android, OP-TEE and libfdt (BSD-2-Clause)",
+    "include/elf.h (BSD-3-Clause)",
+    "include/bzlib.h (bzip2-1.0.6)",
+    "include/miiphy.h (GPL-2.0-only OR IBM-pibs)",
+    "SLRE (Beerware)",
+    "LZMA decoder and malloc interface (public domain)"
+   ],
+   "copyright": [
+    "Copyright (C) 1995-2005 Jean-loup Gailly and Mark Adler",
+    "Copyright (C) 1998, 1999, 2000, 2001, 2002 Red Hat, Inc.",
+    "Copyright (C) 1996-2002 Julian R Seward",
+    "Copyright (c) 2004-2005 Sergey Lyubka <valenok@gmail.com>",
+    "COPYRIGHT I B M CORPORATION 1995 LICENSED MATERIAL - PROGRAM PROPERTY OF I B M",
+    "Copyright 2000 Wolfgang Denk, DENX Software Engineering, wd@denx.de.",
+    "Copyright (c) 2012 Albert ARIBAUD <albert.u.boot@aribaud.net>",
+    "Copyright 2008, Freescale Semiconductor, Inc",
+    "Copyright 2007-2011 Allwinner Technology Co., Ltd. <www.allwinnertech.com>",
+    "Copyright (c) 2013 Allwinnertech Co., Ltd.",
+    "Copyright (C) 1991, 1992 Linus Torvalds",
+    "Copyright (C) 2010-2013 Wolfgang Denk <wd@denx.de>",
+    "Copyright (C) 1993, 1995, 1996, 1997, 2002 Free Software Foundation, Inc.",
+    "Copyright (C) 1995-1998 Mark Adler",
+    "Copyright (c) 2001 Charles Mott <cm@linktel.net>",
+    "Copyright (c) 2008 coresystems GmbH",
+    "Copyright (C) 2017 The Android Open Source Project",
+    "Copyright (C) 2008 The Android Open Source Project",
+    "Copyright 2016 Linaro Limited",
+    "Copyright (c) 1995, 1996, 2001, 2002 Erik Theisen",
+    "Copyright (C) 2003-2006 Christophe Devine",
+    "Copyright 2009 Industrie Dial Face S.p.A.",
+    "Copyright (C) 2006 David Gibson, IBM Corporation."
+   ],
+   "source": {
+    "url": "https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576",
+    "file": "uboot-src.zip",
+    "sha256": "d4233e9c0f3695b5adf2ec8bb385b9f0f8e4b2e87748704a22367511ecd8b0ec"
+   },
+   "texts": [
+    {
+     "name": "README",
+     "file": "e9a469ab343dbfc2.txt"
+    },
+    {
+     "name": "gpl-2.0.txt",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "lgpl-2.1.txt",
+     "file": "dbc8eab1421212bf.txt"
+    },
+    {
+     "name": "lgpl-2.0.txt",
+     "file": "ea1ccdca2d788da7.txt"
+    },
+    {
+     "name": "include/u-boot/zlib.h",
+     "file": "5e0351818250533a.txt"
+    },
+    {
+     "name": "eCos-2.0.txt",
+     "file": "8fce3e36a3199b78.txt"
+    },
+    {
+     "name": "bsd-2-clause.txt",
+     "file": "3139f288c2e4cbe4.txt"
+    },
+    {
+     "name": "bsd-3-clause.txt",
+     "file": "e27a3e87706b3aa5.txt"
+    },
+    {
+     "name": "include/bzlib.h",
+     "file": "68a16768d2a82541.txt"
+    },
+    {
+     "name": "lib/slre.c",
+     "file": "b5a287b015f684ed.txt"
+    },
+    {
+     "name": "ibm-pibs.txt",
+     "file": "6c6dae9021bcb770.txt"
+    }
+   ],
+   "note": "Changed by us: u-boot.patch, u-boot.config and ad5m.dts in tools/bootchain/own. The licence of every source file is in docs/bootchain-own-licences.md of the repository."
+  },
+  {
    "group": "qemu",
    "name": "qemu",
    "version": "11.2.0",

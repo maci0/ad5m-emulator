@@ -17,15 +17,16 @@ export interface PublishedPack {
   pack: PinnedFile;
 }
 
-/** The QEMU build that the site may hold, and the commit it was built from. */
+/** The QEMU build that the site may hold. */
 export interface PublishedQemu {
-  commit: string;
   wasm: PinnedFile;
 }
 
 export interface PublishedPacks {
   /** Tag of the release that holds the files. */
   release: string | null;
+  /** Commit of the public repository with the source of what we built. */
+  commit?: string;
   packs: PublishedPack[];
   /** Files with the source code of the packs and of QEMU, in the same release. */
   sources: (PinnedFile & { name: string })[];

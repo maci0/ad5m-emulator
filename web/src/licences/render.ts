@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Plugin } from "vite";
 import type { PublishedPacks } from "../disk/published";
 
-export type Group = "pack" | "qemu" | "page";
+export type Group = "pack" | "boot" | "qemu" | "page";
 
 export interface Component {
   group: Group;
@@ -38,9 +38,10 @@ export interface LicenceData {
 const TITLES: Record<Group, string> = {
   page: "Parts of the page",
   qemu: "Emulator in the browser",
+  boot: "Boot loader of the emulated printer",
   pack: "Base system of the emulated printer",
 };
-const GROUPS: Group[] = ["page", "qemu", "pack"];
+const GROUPS: Group[] = ["page", "qemu", "boot", "pack"];
 
 const HTML: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 const esc = (text: string): string => text.replace(/[&<>"]/g, (c) => HTML[c]!);
@@ -140,6 +141,9 @@ function intro(group: Group, packs: PublishedPacks): string {
     return packs.sources.some((s) => s.name.startsWith("qemu-"))
       ? "QEMU and the libraries inside its WebAssembly file."
       : "QEMU and the libraries inside its WebAssembly file. It is not part of this site yet.";
+  }
+  if (group === "boot") {
+    return `Starts the emulated printer when no full dump is loaded. It does not work on a real printer.${packs.packs.length > 0 ? "" : " It is not part of this site yet."}`;
   }
   return packs.packs.length > 0
     ? "Open software on the emulated printer's storage. FlashForge's own software is not in it: it comes from the firmware package that you choose."

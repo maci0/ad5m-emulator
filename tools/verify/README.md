@@ -28,8 +28,9 @@ FlashForge's and NetEase's binaries include open-source code, so a match alone d
 | klipper 0.11.0 | `tmc.py` in the archive |
 | glibc 2.21 | constants of libc and libm in the Linaro toolchain archive |
 | openssl 1.0.2d, 1.1.1w, 3.6.5; ffmpeg 4.0.2; x264; qt 4.8.6 | constants of the libraries that `tools/rootfs/build.sh` builds from the archives, pinned by SHA-256; for openssl 1.0.2d also the code |
+| u-boot 2018.05 | the boot area that `tools/bootchain/own/build.sh` builds from the archive, pinned by SHA-256 |
 
-The built libraries come from `AD5M_ROOTFS_TAR` the first time and are then kept in the cache. If a rebuild changes one, update its hash in the table only after `tools/rootfs` shows why.
+The built libraries come from `AD5M_ROOTFS_TAR` and the boot area from `AD5M_OWN_AREA` the first time; both are then kept in the cache. If a rebuild changes one, update its hash in the table only after `tools/rootfs` shows why.
 
 ## Approved screen recordings
 

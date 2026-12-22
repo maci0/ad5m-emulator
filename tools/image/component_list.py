@@ -7,7 +7,7 @@ Usage:
 
 SUMMARY.json is the output of make_recipe.py. The source archives are looked up
 by name below the --sources directories and checked against the SHA-256 in
-components.json. --collect DIR also copies the archives and patches that have
+components.json. Loader and U-Boot come from licence-sources.json. --collect DIR also copies the archives and patches that have
 to be offered, for `packs.ts stage`. The table goes to stdout as Markdown.
 """
 
@@ -26,10 +26,11 @@ from typing import Any
 # texts, not legal advice.
 SOURCE = "complete source with patches and build scripts"
 TEXT = "licence text with copyright notices"
+REPLACEABLE = "library stays replaceable (it is a shared file)"
 ADVERTISING = "acknowledgement in advertising that names its features"
 DUTIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"\bL?GPL-", (TEXT, SOURCE)),
-    (r"\bLGPL-", ("library stays replaceable (it is a shared file)",)),
+    (r"\bLGPL-", (REPLACEABLE,)),
     (r"\bMPL-2\.0", (TEXT, SOURCE)),
     (r"\bApache-2\.0", (TEXT, "NOTICE file if there is one", "note of changes")),
     (r"\bOpenSSL\b", (TEXT, ADVERTISING)),
@@ -37,10 +38,16 @@ DUTIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"\b(MIT|BSD-[23]-Clause|ISC|curl|BSL-1\.0|Python-2\.0|bzip2-1\.0\.6)\b", (TEXT,)),
     (r"\bFTL\b", ("credit to the FreeType project in the documentation",)),
     (r"\bIJG\b", ("credit to the Independent JPEG Group in the documentation",)),
+    (r"\beCos-2\.0", (TEXT, SOURCE)),
+    (r"\b(Beerware|IBM-pibs)\b", (TEXT,)),
     (r"\b(Zlib|Libpng)\b|public.domain", ()),
 )
 # Offered under a choice of licences; the one without a source duty is taken.
 CHOSEN = {"wqy-microhei": "Apache-2.0"}
+HAND = Path(__file__).with_name("licence-sources.json")
+IN_TREE = {"ad5m-emulator", "ad5m-loader"}
+# One program under the GPL as a whole, which section 3 of the LGPL allows.
+ONE_PROGRAM = {"u-boot"}
 OURS = {"fs-metadata": "ext4 and FAT32 structures", "generated": "partition tables, environment, identity files"}
 
 
@@ -52,6 +59,8 @@ def duties(name: str, spdx: str, contains: list[str]) -> list[str]:
         if not rules:
             raise ValueError(f"{name}: no rule for licence {text}")
         found.update(dict.fromkeys(duty for asked in rules for duty in asked))
+    if name in ONE_PROGRAM:
+        found.pop(REPLACEABLE, None)
     return list(found)
 
 
@@ -72,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     sizes: dict[str, int] = json.loads(args.summary.read_text())["base_bytes_by_component"]
     components: dict[str, dict[str, Any]] = json.loads(args.components.read_text())["components"]
+    components |= json.loads(HAND.read_text())["boot"]
     unknown = set(sizes) - set(components) - set(OURS)
     if unknown:
         raise ValueError(f"not in {args.components}: {', '.join(sorted(unknown))}")
@@ -88,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         entry = components[name]
         source = entry["source"]
         asked = duties(name, entry["spdx"], entry.get("contains", []))
-        if name == "ad5m-emulator":
+        if name in IN_TREE:
             print(f"| {name} | {entry['version']} | {entry['spdx']} | {sizes[name]:,} | this repository | | {'; '.join(asked)} |")
             continue
         file_name = source.get("file") or source["url"].rsplit("/", 1)[-1]

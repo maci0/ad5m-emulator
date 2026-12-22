@@ -10,6 +10,7 @@ import { LEVELS, Pacer, QualityControl, startLevel } from './scene/quality';
 import { CameraRig, SHOTS, type Shot } from './scene/rig';
 import { Stage } from './scene/stage';
 import { Timeline } from './scene/timeline';
+import type { TwinSnapshot } from './twin/backend';
 import { Ad5mFault, Ad5mInput } from './twin/layout.gen';
 import { OpeningView } from './twin/opening';
 import { Alerts, alertsOf, THERM_BED_LOOSE, THERM_HOTEND_LOOSE } from './ui/alerts';
@@ -364,26 +365,47 @@ async function run(): Promise<void> {
   let heard = NaN;
   let quiet = 0;
   let faults = 0;
+  /** Bring the scene's state up to the machine's, `dt` seconds after the last call. */
+  const follow = (dt: number): TwinSnapshot | null => {
+    line.tick(dt);
+    const s = line.latest;
+    if (!s) return null;
+    S.pos = [line.pose[0]!, line.pose[1]!, line.pose[2]!];
+    S.steps = [line.steps[0]!, line.steps[1]!, line.steps[2]!, line.steps[3]!];
+    S.filamentMm = line.pose[3]!;
+    S.temp = s.temp;
+    S.fan = s.fan;
+    S.led = s.ledChamber;
+    S.backlight = s.lcdBacklight;
+    S.servoDeg = s.servoDeg;
+    S.doorClosed = (s.inputs & Ad5mInput.AD5M_IN_DOOR_CLOSED) !== 0;
+    S.lidClosed = (s.inputs & Ad5mInput.AD5M_IN_LID_CLOSED) !== 0;
+    S.stalled = s.motorStalled;
+    S.stepHz = s.motorStepHz;
+    S.hotendSensorLoose = (s.faults & THERM_HOTEND_LOOSE) !== 0;
+    S.bedSensorLoose = (s.faults & THERM_BED_LOOSE) !== 0;
+    S.filament = (s.inputs & Ad5mInput.AD5M_IN_FILAMENT) !== 0;
+    growth.setLoose((s.faults & Ad5mFault.AD5M_FAULT_BED_DETACH) !== 0);
+    const past = look === null ? undefined : growth.layers[look];
+    if (past && growth.pose(past.tEnd, nozzle)) {
+      S.pos = [...nozzle];
+      S.stalled = 0;
+      showing = past.tEnd;
+    } else {
+      look = null;
+      showing = line.now;
+    }
+    return s;
+  };
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const ms = now - last;
     last = now;
     const dt = Math.min(0.1, Math.max(0, ms / 1000));
     demo?.advance(5);
-    line.tick(dt);
-    const s = line.latest;
+    const s = follow(dt);
     if (s) {
       wait.hidden = true;
-      S.pos = [line.pose[0]!, line.pose[1]!, line.pose[2]!];
-      S.steps = [line.steps[0]!, line.steps[1]!, line.steps[2]!, line.steps[3]!];
-      S.filamentMm = line.pose[3]!;
-      S.temp = s.temp;
-      S.fan = s.fan;
-      S.led = s.ledChamber;
-      S.backlight = s.lcdBacklight;
-      S.servoDeg = s.servoDeg;
-      S.doorClosed = (s.inputs & Ad5mInput.AD5M_IN_DOOR_CLOSED) !== 0;
-      S.lidClosed = (s.inputs & Ad5mInput.AD5M_IN_LID_CLOSED) !== 0;
       if (shown === 'simulated') {
         if (now >= screenDue) {
           screenDue = now + 500;
@@ -393,21 +415,6 @@ async function run(): Promise<void> {
         const px = twin.framebuffer();
         if (px) stage.uploadScreen(px);
         fbSeq = s.fbSeq;
-      }
-      S.stalled = s.motorStalled;
-      S.stepHz = s.motorStepHz;
-      S.hotendSensorLoose = (s.faults & THERM_HOTEND_LOOSE) !== 0;
-      S.bedSensorLoose = (s.faults & THERM_BED_LOOSE) !== 0;
-      S.filament = (s.inputs & Ad5mInput.AD5M_IN_FILAMENT) !== 0;
-      growth.setLoose((s.faults & Ad5mFault.AD5M_FAULT_BED_DETACH) !== 0);
-      const past = look === null ? undefined : growth.layers[look];
-      if (past && growth.pose(past.tEnd, nozzle)) {
-        S.pos = [...nozzle];
-        S.stalled = 0;
-        showing = past.tEnd;
-      } else {
-        look = null;
-        showing = line.now;
       }
       if (line.now !== heard) quiet = now + 300;
       heard = line.now;
@@ -467,6 +474,12 @@ async function run(): Promise<void> {
   };
   /** For the emulated USB camera, once a live machine asks for pictures. */
   const chamberPicture = () => {
+    // No animation frames come while the tab is hidden, so nothing else follows the machine.
+    if (document.hidden) {
+      const now = performance.now();
+      follow((now - last) / 1000);
+      last = now;
+    }
     const colour = growth.getView();
     return stage.chamberPicture([line.pose[0]!, line.pose[1]!, line.pose[2]!], (view, height) => {
       const page = view === stage.camera;

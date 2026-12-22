@@ -47,6 +47,7 @@
 #if __has_include("hw/ad5m/plant.h")
 #include "hw/ad5m/plant.h"
 #include "hw/ad5m/twin.h"
+#include "usb-camera.h"
 #include "usb-stick.h"
 #define HAVE_PLANT 1
 #else
@@ -188,6 +189,7 @@ static void ad5m_init(MachineState *machine)
         .eboard_app = m->str[STR_EBOARD_FW],
         .eboard_boot = m->str[STR_EBOARD_BOOT],
     };
+    Object *usb;
 #endif
     DriveInfo *emmc;
 
@@ -243,13 +245,16 @@ static void ad5m_init(MachineState *machine)
         t113_secure_boot_create(m->soc, blk_by_legacy_dinfo(emmc));
     }
 #if HAVE_PLANT
+    usb = object_resolve_path_component(OBJECT(m->soc), "usb");
     /* The front port is on USB1. */
     ad5m_usb_stick_create(OBJECT(machine),
-                          DEVICE(object_resolve_path_component(
-                              object_resolve_path_component(OBJECT(m->soc),
-                                                            "usb"),
-                              "ehci[1]")),
+                          DEVICE(object_resolve_path_component(usb,
+                                                               "ehci[1]")),
                           &error_fatal);
+    ad5m_usb_camera_create(OBJECT(machine),
+                           DEVICE(object_resolve_path_component(usb,
+                                                                "ehci[0]")),
+                           &error_fatal);
 #endif
 
     if (!machine->kernel_cmdline || !*machine->kernel_cmdline) {

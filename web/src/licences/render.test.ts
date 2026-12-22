@@ -33,6 +33,9 @@ test("every component is on the page with all its texts", () => {
   expect(html.split("<details>").length - 1).toBe(data.components.reduce((n, c) => n + c.texts.length, 0));
   expect(html).toContain("The FreeType Project (www.freetype.org)");
   expect(html).toContain("Independent JPEG Group.");
+  for (const text of ["THE BEER-WARE LICENSE", "available to you by IBM on an AS-IS", "The eCos license version 2.0", "Copyright (C) 1996-2002 Julian R Seward"]) {
+    expect(html).toContain(text);
+  }
   expect(html).toContain("SIL OPEN FONT LICENSE Version 1.1");
   const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
   for (const [, to] of html.matchAll(/href="#([^"]+)"/g)) expect(ids.has(to!)).toBe(true);
@@ -73,6 +76,6 @@ test("a published release is linked next to the origin", () => {
   const sources = ["glib-2.84.0.tar.xz", "qemu-11.2.0.tar.xz"].map((name) => ({ name, size: 1, sha256: "0".repeat(64) }));
   const html = render(data, texts, { release: "packs-1", packs: [], sources });
   expect(html).toContain('<a href="https://github.com/maci0/ad5m-emulator/releases/download/packs-1/glib-2.84.0.tar.xz">our copy</a>');
-  expect(html.match(/It is not part of this site yet/g)).toHaveLength(1);
-  expect(render(data, texts, none).match(/It is not part of this site yet/g)).toHaveLength(2);
+  expect(html.match(/It is not part of this site yet/g)).toHaveLength(2);
+  expect(render(data, texts, none).match(/It is not part of this site yet/g)).toHaveLength(3);
 });

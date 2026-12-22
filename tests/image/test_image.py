@@ -139,6 +139,7 @@ class TestComponentList(unittest.TestCase):
         ):
             self.assertEqual(source in component_list.duties("x", spdx, []), needed, spdx)
         self.assertNotIn("library stays", " ".join(component_list.duties("x", "GPL-2.0-only", [])))
+        self.assertNotIn("library stays", " ".join(component_list.duties("u-boot", "GPL-2.0-only", ["uClibc (LGPL-2.1-or-later)"])))
         self.assertIn("FreeType", " ".join(component_list.duties("qt", "LGPL-2.1-only", ["FreeType (FTL)"])))
         with self.assertRaisesRegex(ValueError, "no rule"):
             component_list.duties("x", "Proprietary", [])
@@ -423,12 +424,30 @@ class TestFinishedImage(unittest.TestCase):
                 with self.assertRaisesRegex(make_recipe.NotPublishable, "outside partitions"):
                     make(text, area)
                 self.assertEqual(list(out.iterdir()), [])
-            self.assertFalse(make("".join(rows), self.area)["local_only"])
+            summary = make("".join(rows), self.area)
+            self.assertFalse(summary["local_only"])
+            sizes = summary["base_bytes_by_component"]
+            assert isinstance(sizes, dict)
+            self.assertGreater(sizes["loader"], sum(len(data) for _, _, data in self.area_parts))
             raw = gzip.decompress((out / "base.pack").read_bytes())
             for _, _, data in self.area_parts:
                 self.assertIn(data, raw)
             _, bad, _ = verify_recipe.verify(self.with_area, out, self.ota, jobs=2)
             self.assertEqual(bad, {"zero": 0, "base": 0, "ota": 0})
+
+    def test_only_the_listed_boot_area_may_be_published(self) -> None:
+        rows = {e.path: e for e in make_recipe.load_manifest(make_recipe.BOOT_AREA_MANIFEST)}
+        names = {"boot0", "boot0-backup", "sdmmc_arg", "toc1", "toc1-backup", "env", "env-redund"}
+        self.assertEqual(set(rows), {f"boot-area/{n}" for n in names})
+        self.assertTrue(all(len(e.sha256) == 64 for e in rows.values()))
+        boot = json.loads(component_list.HAND.read_text())["boot"]
+        self.assertEqual({e.component: (e.version, e.licence) for e in rows.values()}, {n: (c["version"], c["spdx"]) for n, c in boot.items()})
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(make_recipe.NotPublishable, "outside partitions"):
+                make_recipe.make_recipe(
+                    self.with_area, self.ota, Path(tmp), manifests=(self.manifest, make_recipe.BOOT_AREA_MANIFEST), boot_area=self.area
+                )
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_vendor_files_come_from_the_ota_to_the_last_sector(self) -> None:
         _, extents = verify_recipe.load_recipe(self.out)
@@ -484,6 +503,28 @@ class TestFinishedImage(unittest.TestCase):
         with ThreadPoolExecutor(2) as pool:
             first, second = pool.map(build_disk.sha256_file, (self.disk, self.again))
         self.assertEqual(first, second)
+
+
+class TestRealBootAreas(unittest.TestCase):
+    """AD5M_OWN_AREA is the output of tools/bootchain/own/build.sh, AD5M_STOCK_AREA that of tools/bootchain/build.sh."""
+
+    def accepted(self, variable: str) -> tuple[set[int], set[int]]:
+        path = os.environ.get(variable)
+        if not path:
+            self.skipTest(f"{variable} not set")
+        classifier = make_recipe.Classifier(make_recipe.load_manifest(make_recipe.BOOT_AREA_MANIFEST))
+        ranges = make_recipe.boot_area_ranges(Path(path), classifier)
+        return {start // 512 for start, _, _ in ranges}, {sector for sector, _, _ in build_disk.load_boot_area(Path(path))}
+
+    def test_own_area_is_accepted(self) -> None:
+        accepted, every = self.accepted("AD5M_OWN_AREA")
+        self.assertEqual(accepted, every)
+
+    def test_stock_area_is_refused(self) -> None:
+        accepted, every = self.accepted("AD5M_STOCK_AREA")
+        # The tuning record is written by tools/bootchain/bootarea.py for both.
+        self.assertLessEqual(accepted, {24504})
+        self.assertEqual(len(every), 7)
 
 
 class TestRealInputs(unittest.TestCase):

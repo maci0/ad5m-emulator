@@ -13,6 +13,7 @@ Builds the emulated AD5M Pro eMMC image (`disk.img`) and the recipe (`recipe.jso
 | `licence_data.py` | data and texts of the licence page (`web/src/licences`), from the root file system, the source archives and `licence-sources.json` |
 | `geometry.py` | partition table, GPT and U-Boot environment |
 | `open-source.tsv` | publishing evidence for files in `base.pack` |
+| `boot-area.tsv` | publishing evidence for the boot area, by SHA-256 |
 
 ## Build a disk image
 
@@ -37,7 +38,7 @@ uv run tools/image/build_disk.py --rootfs ROOTFS.tar --ota Adventurer5MPro-5.2.0
 ## Build and check a recipe
 
 ```sh
-uv run tools/image/make_recipe.py --disk .scratch/disk.img --ota OTA.tgz --out-dir .scratch/recipe --manifest ROOTFS-manifest.tsv
+uv run tools/image/make_recipe.py --disk .scratch/disk.img --ota OTA.tgz --out-dir .scratch/recipe --manifest ROOTFS-manifest.tsv [--boot-area DIR]
 uv run tools/image/verify_recipe.py --disk .scratch/disk.img --recipe-dir .scratch/recipe --ota OTA.tgz --file firmwareExe
 ```
 
@@ -51,7 +52,7 @@ FlashForge and NetEase names are refused even if a manifest lists them. If anyth
 
 A manifest is a tab-separated file with the header `path component version licence source` and optionally `sha256`. `path` is relative to the rootfs and may be a glob (`*` also matches `/`), `source` is a URL, `version` may be empty. With `sha256`, the file on the disk must match. `data/` stands for `p7` and `boot-resource/` for `p1`.
 
-A boot area is refused too, unless `make_recipe.py --boot-area DIR` gets the same directory and a manifest has a row `boot-area/NAME` with the `sha256` of that entry. A glob is not enough. The area built from the stock parts must not get such rows, see [docs/bootchain.md](../../docs/bootchain.md).
+A boot area is refused too, unless `make_recipe.py --boot-area DIR` gets the same directory and `boot-area.tsv` has a row `boot-area/NAME` with the `sha256` of that entry. A glob is not enough. The rows are those of `tools/bootchain/own/build.sh` ([docs/bootchain-own.md](../../docs/bootchain-own.md)). Any change to that build needs new rows, and the new hash in `tools/verify/derive-open-blocks.ts`. The area built from the stock parts must not get rows, see [docs/bootchain.md](../../docs/bootchain.md).
 
 `ota.sources` lists FlashForge's server and the public archive for every version in `geometry.py`; the URLs are in `make_recipe.py`.
 
@@ -86,5 +87,7 @@ uv run --no-project --with pytest pytest -rs tests/image
 ```
 
 `web/src/disk/ota-source.live.test.ts` reads two chunks from every live source and compares them with the recipes in `AD5M_RECIPES`. It needs the network and is not for CI.
+
+`TestRealBootAreas` needs `AD5M_OWN_AREA` and `AD5M_STOCK_AREA`, the output of `tools/bootchain/own/build.sh` and `tools/bootchain/build.sh`: every entry of the first is accepted, and of the second only the tuning record, which `bootarea.py` writes for both.
 
 `test_double_build` builds the real image twice and compares SHA-256. It is skipped unless `AD5M_ROOTFS` and `AD5M_OTA` name existing inputs.

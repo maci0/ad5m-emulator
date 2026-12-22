@@ -2,38 +2,53 @@
 
 Nothing is published yet. This list is for the owner's decision. The table is
 from the root file system of 2026-12-23 (`rootfs.tar` `322824a5`, commit
-`3128d2d`). Regenerate it with `tools/image/component_list.py` when that changes.
+`3128d2d`) and the boot area of `tools/bootchain/own` (`6772dca9`). Regenerate it with `tools/image/component_list.py` when that changes.
 
 ## Way into the page
 
-1. `make_recipe.py` builds `recipe.json` and `base.pack` per firmware version.
+1. `build_disk.py --boot-area` and `make_recipe.py --boot-area` build
+   `recipe.json` and `base.pack` per firmware version.
 2. `component_list.py --collect SRC` gathers the source archives and patches of
    the pack. `licence_data.py --collect SRC` adds those of QEMU, and without
    `--check` it writes the data of the licence page.
-3. `bun tools/verify/packs.ts stage TAG OUT --sources SRC 5.2.0=DIR 5.1.9=DIR`
-   puts the release files into `OUT`, with `published-packs.json`.
+3. `bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE
+   --commit COMMIT --built COMMIT --qemu WASM 5.2.0=DIR 5.1.9=DIR` puts the
+   release files into `OUT`, with `published-packs.json`. See "Our own source".
 4. By hand: create release `TAG` with these files, then commit
    `published-packs.json` to `web/src/disk/`.
 5. The Pages workflow runs `packs.ts fetch dist`. It compares size and SHA-256
    with the list, refuses `local_only` recipes, and stops if the release lacks
-   a source file. If the site has a `qemu*.wasm`, it also has to be the build
-   pinned in the list, and the release has to hold its source: every archive of
-   the QEMU group of the licence page with the same SHA-256, and this repository
-   at the commit of the build. `stage` writes these with `--qemu WASM COMMIT`. Then the file list is written and the scanner runs over the
-   whole site.
+   a source file. A pack needs the U-Boot archive of the licence page with the
+   same SHA-256, and our own source. A `qemu*.wasm` in the site has to be the
+   build pinned in the list, and needs every archive of the QEMU group and our
+   own source. Then the file list is written and the scanner runs over the whole
+   site.
 
 `publishedFirmware()` in `web/src/disk/published.ts` gives the source picker its
-`firmware` option. With an empty list the workflow adds nothing. A boot area in
-the pack changes neither the recipe format nor these steps.
+`firmware` option. With an empty list the workflow adds nothing.
+
+## Our own source
+
+The release holds this repository as `ad5m-emulator-COMMIT.tar.gz`. `COMMIT` is
+one of the public repository, since nobody else can find a local one. A public
+commit is a snapshot, so `stage` compares contents: `qemu/`, `scripts/`, `wasm/`
+and `tools/bootchain/` must have the same git tree there and in the local commit
+that the binaries were built from (`--built`). It also stops if the commit is not
+on the public `main`, or has a file of `tools/rootfs/patches/ad5m-decomp`, which
+is held back until the owner decides. `--public` names a clone; `stage` does not
+fetch, so update it first.
+
+`tools/rootfs` is not compared. As long as its patches are held back, no public
+commit has the complete build scripts of the pack.
 
 ## Sizes and time
 
 | | 5.2.0 | 5.1.9 |
 |---|---:|---:|
-| Raw base data | 118,871,040 | 118,871,040 |
-| `base.pack` | 43,819,949 | 43,819,844 |
-| `recipe.json` | 76,086 | 76,086 |
-| `recipe.json` with gzip | 28,363 | 28,313 |
+| Raw base data | 119,628,800 | 119,628,800 |
+| `base.pack` | 44,219,753 | 44,219,387 |
+| `recipe.json` | 77,035 | 77,035 |
+| `recipe.json` with gzip | 28,497 | 28,461 |
 
 `verify_recipe.py` finds no wrong sector in either, and the scanner passes both.
 
@@ -52,7 +67,7 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 44 files, 748 MB | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 46 files, 785 MB without the WebAssembly file, which goes to the site | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 42 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
 | "Published GitHub Pages sites may be no larger than 1 GB" | 96 MB with both packs, without the WebAssembly file | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,200 visitors who read a whole pack | same page |
@@ -74,10 +89,37 @@ A reading of the licences, not legal advice.
 - **Credits** to FreeType, the Independent JPEG Group, OpenSSL, Eric Young and
   the University of California: on the same page.
 - **Source of the pack:** the archives and patches of the components marked
-  "complete source", in the same release: 16 archives, 434,532,197 bytes. Qt
+  "complete source", in the same release: 17 archives, 465,460,546 bytes. Qt
   alone is 242 MB.
 - **Build scripts of the pack:** `tools/rootfs` of this repository, Buildroot,
   and the files of `ad5m-decomp` listed below.
+
+### Loader and U-Boot
+
+The boot area is ours: `tools/bootchain/own` builds it from our loader and from
+U-Boot, which is GPL-2.0. The source is `uboot-src.zip` (30,928,349 bytes,
+`d4233e9c`) with `u-boot.patch`, `u-boot.config` and `ad5m.dts` in our own
+source. The boot chain made from the stock parts is refused twice: no entry with
+a licence question has its hash in `boot-area.tsv`, and the scanner finds 1,170
+listed blocks in it. 11 blocks of our U-Boot, each in both copies, are in the
+stock U-Boot too: clock and scaler tables and MMC messages from GPL-2.0 files.
+`derive-open-blocks.ts` takes them from the pinned build.
+
+**The archive holds binaries that must not be published.** They are not part of
+our build:
+
+| File in `uboot-src.zip` | What it is |
+|---|---|
+| `drivers/sunxi_flash/nand/*/libnand-sun*` (4 files) | Allwinner's NAND library, object code |
+| `drivers/video/sunxi/disp2/hdmi/libhdmi_sun*` (2 files) | HDMI library, object code |
+| `arch/arm/lib/soft_fp_from_gcc/soft_fp_from_gcc` | object code from libgcc |
+
+It also has the files that our build leaves out for their unclear licence:
+`lib/openssl`, `drivers/smc/smc_helps.S`, `cmd/sunxi_dma.c`. The scanner fails
+the archive. Two builds, one without the seven binaries and one also without
+those sources, gave the same `boot-area.bin` and `env.bin`. So an archive without
+them is still the complete source. The licence page and the release check pin the
+full archive until that is decided.
 
 ### QEMU in the browser
 
@@ -89,7 +131,7 @@ site points to needs the complete source of the WebAssembly file:
 | QEMU 11.2.0, 183,816,732 bytes | `qemu-11.2.0.tar.xz` |
 | libfdt, 205,556 bytes | `dtc-b6910bec1161.tar.gz`. The QEMU archive lacks it; the build clones this commit |
 | glib 2.84.0, 5,613,328 bytes | `glib-2.84.0.tar.xz` |
-| Our patches, devices and build scripts | `ad5m-emulator-COMMIT.tar.gz`, this repository at the commit that the WebAssembly file was built from. `packs.ts stage --qemu` makes it |
+| Our patches, devices and build scripts | `ad5m-emulator-COMMIT.tar.gz`, see "Our own source" |
 
 zlib 1.3.2 and Emscripten 5.0.2 (with musl, compiler-rt and dlmalloc) do not ask
 for source. Their archives, 36 MB, go along so that the build can be repeated.
@@ -162,9 +204,12 @@ needed to name the source.
 1. The owner's choice about the ten files above.
 2. A long comparison run on the root file system is still going. A new
    `rootfs.tar` means new packs and a new list.
-3. The commit that built the WebAssembly file has to be fixed.
+3. The WebAssembly file and the commit that built it have to be fixed, and a
+   public commit with the same sources has to exist. `18b2777` differs in
+   `qemu/`, `scripts/` and `tools/bootchain/`.
 4. No file of this repository names a copyright holder. The licence page says
    "the authors of the ad5m-emulator repository"; the owner may want a name.
+5. The U-Boot archive needs a version without the binaries listed above.
 
 ## Components
 
@@ -191,6 +236,7 @@ needed to name the source.
 | libnl | 3.12.0 | LGPL-2.1-or-later | 872,448 | [libnl-3.12.0.tar.gz](https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz) | 1,191,546 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
 | gcc-runtime | 4.9-2017.01 | GPL-3.0-or-later WITH GCC-exception-3.1 | 815,104 | [gcc-linaro-4.9-2017.01-0b32d70b.tar.gz](https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz) | 105,886,705 | licence text with copyright notices; complete source with patches and build scripts |
 | cffi | 1.15.1 | MIT | 806,912 | [cffi-1.15.1.tar.gz](https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz) | 508,501 | licence text with copyright notices |
+| u-boot | 2018.05-fc662c13f3fd | GPL-2.0-only; contains files under GPL-2.0-or-later, LGPL code of uClibc and XySSL (LGPL-2.1-or-later, LGPL-2.1-only), include/bcd.h (LGPL-2.0-or-later), zlib (Zlib), xyzModem and CRC-16 of eCos (eCos-2.0), IP checksum of FreeBSD, headers of Android, OP-TEE and libfdt (BSD-2-Clause), include/elf.h (BSD-3-Clause), include/bzlib.h (bzip2-1.0.6), include/miiphy.h (GPL-2.0-only OR IBM-pibs), SLRE (Beerware), LZMA decoder and malloc interface (public domain) | 745,472 | [uboot-src.zip](https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576) | 30,928,349 | licence text with copyright notices; complete source with patches and build scripts |
 | socketio | 1.6.1 | MIT; contains websocketpp (BSD-3-Clause), rapidjson (MIT), Boost.Asio (BSL-1.0) | 704,512 | [socket.io-client-cpp-1.6.1.tar.gz](https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz) | 72,627 | licence text with copyright notices |
 | pyserial | 3.5 | BSD-3-Clause | 684,032 | [pyserial-3.5.tar.gz](https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz) | 159,125 | licence text with copyright notices |
 | x264 | 20170101-2245-stable | GPL-2.0-or-later | 606,208 | [x264-snapshot-20170101-2245-stable.tar.bz2](https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2) | 733,605 | licence text with copyright notices; complete source with patches and build scripts |
@@ -208,10 +254,11 @@ needed to name the source.
 | markupsafe | 2.1.2 | BSD-3-Clause | 73,728 | [MarkupSafe-2.1.2.tar.gz](https://files.pythonhosted.org/packages/95/7e/68018b70268fb4a2a605e2be44ab7b4dd7ce7808adae6c5ef32e34f4b55a/MarkupSafe-2.1.2.tar.gz) | 19,080 | licence text with copyright notices |
 | ad5m-emulator | in-tree | GPL-2.0-or-later | 61,440 | this repository | | licence text with copyright notices; complete source with patches and build scripts |
 | libffi | 3.4.4 | MIT | 45,056 | [libffi-3.4.4.tar.gz](https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz) | 1,362,394 | licence text with copyright notices |
+| ad5m-loader | in-tree | GPL-2.0-or-later | 20,480 | this repository | | licence text with copyright notices; complete source with patches and build scripts |
 | websocketpp | ac5d7ea5af97 | BSD-3-Clause | 8,192 | [websocketpp-ac5d7ea5af97.tar.gz](https://github.com/zaphoyd/websocketpp/archive/ac5d7ea5af9734de965688b54a7860259887b537.tar.gz) | 643,415 | licence text with copyright notices |
 | rapidjson | a36110e11874 | MIT | 4,096 | [rapidjson-a36110e11874.tar.gz](https://github.com/Tencent/rapidjson/archive/a36110e11874bcf35af854940e0ce910c19a8b49.tar.gz) | 583,149 | licence text with copyright notices |
 | zlib | 1.3.1 | Zlib | 4,096 | [zlib-1.3.1.tar.gz](https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz) | 1,512,791 | nothing |
 | ext4 and FAT32 structures | | generated | 7,229,952 | this repository | | nothing |
-| partition tables, environment, identity files | | generated | 33,280 | this repository | | nothing |
+| partition tables, environment, identity files | | generated | 25,088 | this repository | | nothing |
 
-Source archives to offer: 16 files, 434,532,197 bytes; not downloaded or without SHA-256: none.
+Source archives to offer: 17 files, 465,460,546 bytes; not downloaded or without SHA-256: none.

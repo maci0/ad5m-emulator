@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Writes open-blocks.tsv: 4 KiB blocks of upstream open-source releases that
 // vendor files contain as well. The bytes come from a pinned release archive,
-// or from a library that tools/rootfs builds from one. Only then are they
+// or from a library or boot area that this repository builds from one. Only then are they
 // looked up in the vendor list, so that the file holds the few blocks that
 // matter. A hash reported by a scan is never an input.
 //
@@ -10,6 +10,7 @@
 //                      (default ~/.cache/ad5m-emulator/upstream)
 //   AD5M_ROOTFS_TAR    rootfs.tar of tools/rootfs, read when a built library
 //                      is not in the cache yet
+//   AD5M_OWN_AREA      output of tools/bootchain/own/build.sh, likewise
 // Needs tar, clang and llvm-objcopy.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -21,8 +22,8 @@ import { basename, join } from 'node:path';
 import { BLOCK_SIZE, encodeOpenList, HashIndex, type OpenEntry } from './hash-list.ts';
 
 interface Component extends Omit<OpenEntry, 'block'> {
-  /** Library that tools/rootfs/build.sh makes from the archive. */
-  built?: { path: string; sha256: string };
+  /** File that our build makes from the archive: member of `from`. */
+  built?: { from: 'AD5M_ROOTFS_TAR' | 'AD5M_OWN_AREA'; path: string; sha256: string };
   /** Returns bytes made from the unpacked archive or, if set, from `built`. */
   derive(source: string, work: string): Uint8Array[];
 }
@@ -44,11 +45,13 @@ type Release = Pick<Component, 'component' | 'version' | 'licence' | 'source' | 
 function builtTables(release: Release, files: Record<string, string>, sections = ['.rodata']): Component[] {
   return Object.entries(files).map(([path, sha256]) => ({
     ...release,
-    built: { path, sha256 },
+    built: { from: 'AD5M_ROOTFS_TAR', path, sha256 },
     derivation: `${sections.join(' and ')} of /${path} as built by tools/rootfs/build.sh, SHA-256 ${sha256}`,
     derive: (file, work) => sections.map((name) => section(name, file, work)),
   }));
 }
+
+const OWN_AREA_SHA256 = '6772dca924205d5e6716af433fc678510b356affff436910d2bc7d47236e7462';
 
 export const COMPONENTS: Component[] = [
   {
@@ -153,6 +156,16 @@ export const COMPONENTS: Component[] = [
     },
     { 'opt/qt-4.8.6/lib/libQtCore.so.4.8.6': 'f2051302a3e9ce822b3f4f8396f32aa5a097b983a232c85092e87ecc498eb728' },
   ),
+  {
+    // Clock and scaler tables and MMC messages. The build reads no vendor file,
+    // and docs/bootchain-own-licences.md has the licence of every source file.
+    component: 'u-boot', version: '2018.05-fc662c13f3fd', licence: 'GPL-2.0-only',
+    source: 'https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576',
+    archiveSha256: 'd4233e9c0f3695b5adf2ec8bb385b9f0f8e4b2e87748704a22367511ecd8b0ec',
+    built: { from: 'AD5M_OWN_AREA', path: 'boot-area.bin', sha256: OWN_AREA_SHA256 },
+    derivation: `boot-area.bin as built by tools/bootchain/own/build.sh, SHA-256 ${OWN_AREA_SHA256}`,
+    derive: (file) => [readFileSync(file)],
+  },
 ];
 
 function cachePath(c: Component): string {
@@ -165,15 +178,17 @@ function sha256(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
-/** Path of a checked copy of a library that tools/rootfs built. */
+/** Path of a checked copy of a file that our build made. */
 function builtFile(c: Component, built: NonNullable<Component['built']>): string {
   const path = cachePath(c);
   if (!existsSync(path)) {
-    const tar = process.env.AD5M_ROOTFS_TAR;
-    if (!tar) throw new Error(`${path} is missing: set AD5M_ROOTFS_TAR to the rootfs.tar of tools/rootfs`);
-    const data = execFileSync('tar', ['-xOf', tar, built.path], { timeout: 60_000, maxBuffer: 1 << 28 });
+    const from = process.env[built.from];
+    if (!from) throw new Error(`${path} is missing: set ${built.from} to our build of it`);
+    const data = built.from === 'AD5M_OWN_AREA'
+      ? readFileSync(join(from, built.path))
+      : execFileSync('tar', ['-xOf', from, built.path], { timeout: 60_000, maxBuffer: 1 << 28 });
     writeFileSync(`${path}.part`, data);
-    if (sha256(data) !== built.sha256) throw new Error(`${tar}: ${built.path} has SHA-256 ${sha256(data)}, expected ${built.sha256}`);
+    if (sha256(data) !== built.sha256) throw new Error(`${from}: ${built.path} has SHA-256 ${sha256(data)}, expected ${built.sha256}`);
     renameSync(`${path}.part`, path);
   }
   const sha = sha256(readFileSync(path));

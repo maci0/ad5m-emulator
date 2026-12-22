@@ -95,9 +95,14 @@ dependency files, and ends the build when one of the files above is among them.
   `Licenses/README`. In a separate comparison, 82 of the 84 such files had
   the content of upstream U-Boot v2018.05. The other two, `lib/vsprintf.c` and
   `include/exports.h`, are upstream files with changes.
-- The source archive holds no prebuilt object. libgcc is not linked.
+- No prebuilt object is linked, libgcc neither. The source archive itself holds
+  some that this build never reads: Allwinner's `libnand-sun50iw3p1`,
+  `libnand-sun8iw7p1`, `libnand-sun8iw15p1`, `libnand-sun8iw18p1`,
+  `libhdmi_sun50iw1` and `libhdmi_sun8iw11`, objects of libgcc in
+  `arch/arm/lib/soft_fp_from_gcc/`, and six small test programs of binman. It
+  must not be published unchanged; a cut archive takes its place.
 - Publishing the binary needs its source next to it: the U-Boot archive named
-  in `tools/bootchain/sources.tsv` and `tools/bootchain/own/`.
+  in `tools/bootchain/sources.tsv`, cut as said above, and `tools/bootchain/own/`.
 
 Checked in the source files, not legal advice.
 

@@ -41,15 +41,14 @@ for (const path of ['./', './panels.html', './licences.html']) {
 
   test(`${path} is isolated by the service worker, after exactly one reload`, async ({ page, baseURL }) => {
     if (path === './') test.setTimeout(SCENE_TIMEOUT);
-    let loads = 0;
     let documents = 0;
-    page.on('load', () => loads++);
     page.on('framenavigated', (f) => {
       if (f === page.mainFrame()) documents++;
     });
     const first = await page.goto(path);
     expect(first!.headers()['cross-origin-embedder-policy']).toBeUndefined();
-    await expect.poll(() => loads, { timeout: 40_000 }).toBeGreaterThanOrEqual(2);
+    // Not the load events: a small page reloads before its first one.
+    await expect.poll(() => documents, { timeout: 40_000 }).toBeGreaterThanOrEqual(2);
     // A page that is going to reload is never settled, so a third document
     // is counted by the time one says so.
     await page.waitForFunction(() => document.documentElement.dataset['isolation'] === 'settled');

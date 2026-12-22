@@ -2,29 +2,41 @@
 // Base packs of the public site. They are too large for git, so a release of
 // this repository holds them and published-packs.json pins them by SHA-256.
 //
-//   packs.ts stage TAG OUT --sources DIR [--qemu WASM COMMIT] VERSION=DIR...
+//   packs.ts stage TAG OUT --sources DIR --public CLONE --commit COMMIT
+//                  --built COMMIT [--qemu WASM] VERSION=DIR...
 //       copies the recipe and pack of every VERSION and the source archives in
 //       --sources to OUT, under the names the release needs, and writes
 //       OUT/published-packs.json. Uploads nothing. --qemu pins the WebAssembly
-//       file, adds this repository at COMMIT, and stops unless --sources holds
-//       every archive of the QEMU group of the licence page.
+//       file. --commit is the commit of the public repository that OUT gets as
+//       our own source, --public a clone that has it. --built is the commit of
+//       this repository that boot area and QEMU were built from.
+//       stage stops if --sources lacks an archive that the licence page names
+//       for the boot area or QEMU, if the two commits differ in BUILT_FROM, or
+//       if the public one has a file of HELD_BACK.
 //   packs.ts fetch SITE_DIR
 //       downloads the pinned packs into SITE_DIR, for the Pages workflow
 //
 // fetch stops, and leaves no pack behind, if a file differs from its pin, a
-// recipe is not publishable, the release lacks a source archive, or the site
-// has a QEMU build that is not pinned or whose source is not complete. Run scan-artifact.ts on
-// SITE_DIR afterwards.
+// recipe is not publishable, the source of the boot area or of QEMU is not
+// complete, the release lacks a source archive, or the site has a QEMU build
+// that is not pinned. Run scan-artifact.ts on SITE_DIR afterwards.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu } from '../../web/src/disk/published.ts';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { packDir, type PinnedFile, type PublishedPack, type PublishedPacks } from '../../web/src/disk/published.ts';
 
 const LIST = join(import.meta.dir, '../../web/src/disk/published-packs.json');
 const LICENCES = join(import.meta.dir, '../../web/src/licences/data.json');
-const RELEASES = 'https://github.com/maci0/ad5m-emulator/releases/download/';
+const REPOSITORY = 'https://github.com/maci0/ad5m-emulator';
+const RELEASES = `${REPOSITORY}/releases/download/`;
+/** Directories that boot area and QEMU are built from. */
+const BUILT_FROM = ['qemu', 'scripts', 'wasm', 'tools/bootchain'];
+/** Not public until the owner decides, see docs/base-pack.md. */
+const HELD_BACK = ['tools/rootfs/patches/ad5m-decomp'];
+const COMMIT = /^[0-9a-f]{40}$/;
 /** GitHub: "Each file included in a release must be under 2 GiB." */
 const MAX_ASSET = 2 ** 31 - 1;
 const TIMEOUT_MS = 120_000;
@@ -45,7 +57,8 @@ export function parsePacks(text: string): PublishedPacks {
     if (!/^\d+\.\d+\.\d+$/.test(p.version) || !pinned(p.recipe) || !pinned(p.pack)) throw new Error(`bad pack entry: ${JSON.stringify(p)}`);
   }
   for (const s of list.sources) if (!NAME.test(s.name) || !pinned(s)) throw new Error(`bad source entry: ${JSON.stringify(s)}`);
-  if (list.qemu && (!/^[0-9a-f]{40}$/.test(list.qemu.commit) || !pinned(list.qemu.wasm))) throw new Error(`bad QEMU entry: ${JSON.stringify(list.qemu)}`);
+  if (list.commit !== undefined && !COMMIT.test(list.commit)) throw new Error(`not a full commit id: ${list.commit}`);
+  if (list.qemu && !pinned(list.qemu.wasm)) throw new Error(`bad QEMU entry: ${JSON.stringify(list.qemu)}`);
   if (new Set(list.packs.map((p) => p.version)).size !== list.packs.length) throw new Error('a version is listed twice');
   if (list.packs.length + list.sources.length > 0 && (typeof list.release !== 'string' || !NAME.test(list.release))) throw new Error('files without a release');
   if (list.packs.length > 0 && list.sources.length === 0) throw new Error('packs without their source archives');
@@ -77,49 +90,58 @@ async function download(url: string, want: PinnedFile): Promise<Uint8Array> {
   return data;
 }
 
-/** Archives of QEMU and all it links, with the hashes of the licence page. */
-export function qemuArchives(data: string): Map<string, string> {
-  const { components } = JSON.parse(data) as { components: { group: string; name: string; source: { url: string; file?: string; sha256?: string } }[] };
-  const found = new Map<string, string>();
-  for (const { group, name, source } of components) {
-    if (group !== 'qemu') continue;
-    if (!source.sha256) throw new Error(`${name}: source archive without SHA-256`);
-    found.set(source.file ?? source.url.split('/').at(-1)!, source.sha256);
-  }
-  if (found.size === 0) throw new Error('no source archive of QEMU is listed');
-  return found;
+/** Source archives of what we build, by name, with the hashes of the licence page. */
+export interface Archives {
+  boot: Map<string, string>;
+  qemu: Map<string, string>;
 }
 
-/** Our patches, devices and build scripts at the commit of the QEMU build. */
+export function readArchives(data: string): Archives {
+  const { components } = JSON.parse(data) as { components: { group: string; name: string; source: { url: string; file?: string; sha256?: string } }[] };
+  const of = (wanted: string) => {
+    const found = new Map<string, string>();
+    for (const { group, name, source } of components) {
+      // Our own source comes from the commit, see ownSource().
+      if (group !== wanted || source.url === REPOSITORY) continue;
+      if (!source.sha256) throw new Error(`${name}: source archive without SHA-256`);
+      found.set(source.file ?? source.url.split('/').at(-1)!, source.sha256);
+    }
+    if (found.size === 0) throw new Error(`no source archive of group ${wanted} is listed`);
+    return found;
+  };
+  return { boot: of('boot'), qemu: of('qemu') };
+}
+
+/** Loader, patches, devices and build scripts at the public commit. */
 export const ownSource = (commit: string): string => `ad5m-emulator-${commit.slice(0, 12)}.tar.gz`;
 
-/** What keeps a release from being the complete source of its QEMU build. */
-export function qemuGaps(list: PublishedPacks, archives: Map<string, string>): string[] {
-  if (!list.qemu) return ['published-packs.json does not name the commit of the QEMU build'];
-  const gaps = [...archives].flatMap(([name, want]) => {
+/** What keeps a release from being the complete source of its boot area and QEMU build. */
+export function sourceGaps(list: PublishedPacks, archives: Archives): string[] {
+  if (list.packs.length === 0 && !list.qemu) return [];
+  const needed = [...(list.packs.length > 0 ? archives.boot : []), ...(list.qemu ? archives.qemu : [])];
+  const gaps = needed.flatMap(([name, want]) => {
     const got = list.sources.find((s) => s.name === name);
     if (!got) return [`${name} is missing`];
     return got.sha256 === want ? [] : [`${name} has SHA-256 ${got.sha256}, the licence page names ${want}`];
   });
-  const own = ownSource(list.qemu.commit);
+  if (!list.commit) return [...gaps, 'the commit of our own source is not named'];
+  const own = ownSource(list.commit);
   return list.sources.some((s) => s.name === own) ? gaps : [...gaps, `${own} is missing`];
 }
 
-/** Throws if site holds a QEMU build other than the pinned one, or one without its source. */
-export function checkQemuSource(list: PublishedPacks, site: string, archives: Map<string, string>): void {
-  const files = readdirSync(site, { recursive: true, encoding: 'utf8' }).filter((f) => /qemu[^/]*\.wasm$/.test(f));
-  if (files.length === 0) return;
-  const gaps = qemuGaps(list, archives);
-  for (const f of files) {
-    if (list.qemu && sha256(readFileSync(join(site, f))) !== list.qemu.wasm.sha256) gaps.push(`${f} is not the pinned build`);
+/** Throws if site holds a QEMU build that is not pinned, or if the release lacks source. */
+export function checkSource(list: PublishedPacks, site: string, archives: Archives): void {
+  const gaps = sourceGaps(list, archives);
+  for (const f of readdirSync(site, { recursive: true, encoding: 'utf8' }).filter((f) => /qemu[^/]*\.wasm$/.test(f))) {
+    if (!list.qemu || sha256(readFileSync(join(site, f))) !== list.qemu.wasm.sha256) gaps.push(`${f} is not the pinned build`);
   }
-  if (gaps.length > 0) throw new Error(`the site has QEMU, but its source is not complete: ${gaps.join('; ')}`);
+  if (gaps.length > 0) throw new Error(`the source of the release is not complete: ${gaps.join('; ')}`);
 }
 
 /** Puts every pinned pack into site and returns their directories. */
-export async function fetchPacks(list: PublishedPacks, site: string, archives: Map<string, string>, releases = RELEASES): Promise<string[]> {
+export async function fetchPacks(list: PublishedPacks, site: string, archives: Archives, releases = RELEASES): Promise<string[]> {
   rmSync(join(site, 'firmware'), { recursive: true, force: true });
-  checkQemuSource(list, site, archives);
+  checkSource(list, site, archives);
   const at = (name: string) => `${releases}${list.release}/${name}`;
   // The licences ask for the source next to the binaries.
   await Promise.all(list.sources.map(async (s) => {
@@ -143,27 +165,57 @@ export async function fetchPacks(list: PublishedPacks, site: string, archives: M
   });
 }
 
-export interface QemuBuild {
-  wasm: string;
+export interface Build {
+  /** Clone of the public repository. */
+  publicRepo: string;
+  /** Commit of publicRepo, on its published main branch. */
   commit: string;
-  archives: Map<string, string>;
-  /** Clone of this repository that has the commit. */
+  /** Repository and commit that boot area and QEMU were built from. */
   repo: string;
+  built: string;
+  archives: Archives;
+  wasm?: string;
 }
 
-/** Writes this repository at a commit. The same commit gives the same bytes. */
+function git(repo: string, ...args: string[]): { ok: boolean; out: string; err: string } {
+  const run = Bun.spawnSync(['git', '-C', repo, ...args], { timeout: TIMEOUT_MS });
+  return { ok: run.success, out: run.stdout.toString().trim(), err: run.stderr.toString().trim() };
+}
+
+/** Throws unless the public commit has the source that the binaries were built from. */
+export function checkPublicCommit({ publicRepo, commit, repo, built, wasm }: Build): void {
+  for (const [where, id] of [[publicRepo, commit], [repo, built]] as const) {
+    if (!COMMIT.test(id)) throw new Error(`not a full commit id: ${id}`);
+    if (!git(where, 'cat-file', '-e', `${id}^{commit}`).ok) throw new Error(`${where} has no commit ${id}`);
+  }
+  const origin = git(publicRepo, 'config', '--get', 'remote.origin.url').out;
+  if (origin.replace(/\.git$/, '') !== REPOSITORY) throw new Error(`${publicRepo} is not a clone of ${REPOSITORY}`);
+  if (!git(publicRepo, 'merge-base', '--is-ancestor', commit, 'refs/remotes/origin/main').ok) throw new Error(`${commit} is not on the public main branch`);
+  const held = git(publicRepo, 'ls-tree', '-r', '--name-only', commit, '--', ...HELD_BACK);
+  if (!held.ok) throw new Error(`git ls-tree ${commit}: ${held.err}`);
+  if (held.out) throw new Error(`${commit} has files that are held back: ${held.out.replaceAll('\n', ', ')}`);
+  // A tree id covers names, modes and contents of everything below it.
+  const tree = (where: string, id: string, dir: string) => git(where, 'rev-parse', '--verify', '--quiet', `${id}:${dir}`).out;
+  const different = BUILT_FROM.filter((dir) => {
+    const want = tree(repo, built, dir);
+    if (!want && (dir !== 'wasm' || wasm)) throw new Error(`${built} has no ${dir}/`);
+    return tree(publicRepo, commit, dir) !== want;
+  });
+  if (different.length > 0) throw new Error(`public commit ${commit} differs from ${built} in ${different.map((d) => `${d}/`).join(', ')}`);
+}
+
+/** Writes the public commit as an archive. The same commit gives the same bytes. */
 function writeOwnSource(repo: string, commit: string, out: string): void {
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`not a full commit id: ${commit}`);
-  const file = join(out, ownSource(commit));
   const prefix = `ad5m-emulator-${commit.slice(0, 12)}/`;
-  const run = Bun.spawnSync(['git', '-C', repo, 'archive', '--format=tar.gz', `--prefix=${prefix}`, `--output=${file}`, commit], { timeout: TIMEOUT_MS });
-  if (!run.success) throw new Error(`git archive ${commit}: ${run.stderr.toString().trim()}`);
+  const run = git(repo, 'archive', '--format=tar.gz', `--prefix=${prefix}`, `--output=${resolve(out, ownSource(commit))}`, commit);
+  if (!run.ok) throw new Error(`git archive ${commit}: ${run.err}`);
 }
 
 /** Collects the files of a release in out. */
-export function stagePacks(release: string, out: string, sourceDir: string, dirs: [version: string, dir: string][], build?: QemuBuild): PublishedPacks {
+export function stagePacks(release: string, out: string, sourceDir: string, dirs: [version: string, dir: string][], build: Build): PublishedPacks {
   mkdirSync(out, { recursive: true });
   if (readdirSync(out).length > 0) throw new Error(`${out} is not empty`);
+  checkPublicCommit(build);
   const packs = dirs.map(([version, dir]) => {
     const recipe = readFileSync(join(dir, 'recipe.json'));
     const pack = readFileSync(join(dir, 'base.pack'));
@@ -178,37 +230,38 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
     copyFileSync(from, join(out, name));
     return { name, ...pin(readFileSync(from)) };
   });
-  let qemu: PublishedQemu | undefined;
-  if (build) {
-    writeOwnSource(build.repo, build.commit, out);
-    const name = ownSource(build.commit);
-    sources.push({ name, ...pin(readFileSync(join(out, name))) });
-    qemu = { commit: build.commit, wasm: pin(readFileSync(build.wasm)) };
-  }
-  const text = `${JSON.stringify({ release, packs, sources, ...(qemu ? { qemu } : {}) }, null, 2)}\n`;
+  const { commit } = build;
+  writeOwnSource(build.publicRepo, commit, out);
+  sources.push({ name: ownSource(commit), ...pin(readFileSync(join(out, ownSource(commit)))) });
+  const qemu = build.wasm ? { qemu: { wasm: pin(readFileSync(build.wasm)) } } : {};
+  const text = `${JSON.stringify({ release, commit, packs, sources, ...qemu }, null, 2)}\n`;
   const list = parsePacks(text);
-  const gaps = build ? qemuGaps(list, build.archives) : [];
-  if (gaps.length > 0) throw new Error(`source of QEMU: ${gaps.join('; ')}`);
+  const gaps = sourceGaps(list, build.archives);
+  if (gaps.length > 0) throw new Error(`the source of the release is not complete: ${gaps.join('; ')}`);
   writeFileSync(join(out, 'published-packs.json'), text);
   return list;
 }
 
-async function main(argv: string[]): Promise<void> {
-  const [cmd, a, b, flag, sources, ...rest] = argv;
-  const archives = () => qemuArchives(readFileSync(LICENCES, 'utf8'));
-  const [wasm, commit] = rest[0] === '--qemu' ? rest.splice(0, 3).slice(1) : [];
-  if (argv.includes('--qemu') && !commit) throw new Error('--qemu needs WASM and COMMIT');
+const USAGE = 'usage: packs.ts fetch SITE_DIR | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM] VERSION=DIR...';
+
+async function main(args: string[]): Promise<void> {
+  const text = { type: 'string' } as const;
+  const { values: v, positionals } = parseArgs({
+    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text },
+  });
+  const [cmd, a, b, ...dirs] = positionals;
+  const archives = readArchives(readFileSync(LICENCES, 'utf8'));
   if (cmd === 'fetch' && a && !b) {
-    const made = await fetchPacks(parsePacks(readFileSync(LIST, 'utf8')), a, archives());
+    const made = await fetchPacks(parsePacks(readFileSync(LIST, 'utf8')), a, archives);
     console.log(`[packs] ${made.length ? made.join(', ') : 'no pack is published'}`);
-  } else if (cmd === 'stage' && a && b && flag === '--sources' && sources && rest.length > 0) {
-    const list = stagePacks(a, b, sources, rest.map((d) => {
+  } else if (cmd === 'stage' && a && b && v.sources && v.public && v.commit && v.built && dirs.length > 0) {
+    const list = stagePacks(a, b, v.sources, dirs.map((d) => {
       const i = d.indexOf('=');
       return [d.slice(0, i), d.slice(i + 1)];
-    }), wasm && commit ? { wasm, commit, archives: archives(), repo: join(import.meta.dir, '../..') } : undefined);
+    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu });
     console.log(`[packs] ${list.packs.length} packs and ${list.sources.length} source files in ${b}`);
   } else {
-    throw new Error('usage: packs.ts fetch SITE_DIR | stage TAG OUT --sources DIR [--qemu WASM COMMIT] VERSION=DIR...');
+    throw new Error(USAGE);
   }
 }
 

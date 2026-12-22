@@ -39,7 +39,9 @@ export class ChamberCamera {
     this.post.exposure = exposure;
     this.post.render(scene, this.camera, this.out);
     this.gl.setRenderTarget(null);
-    await this.gl.readRenderTargetPixelsAsync(this.out, 0, 0, PICTURE.width, PICTURE.height, this.px);
+    // The wait for the graphics card polls with timers, which a hidden tab slows to seconds.
+    if (document.hidden) this.gl.readRenderTargetPixels(this.out, 0, 0, PICTURE.width, PICTURE.height, this.px);
+    else await this.gl.readRenderTargetPixelsAsync(this.out, 0, 0, PICTURE.width, PICTURE.height, this.px);
     this.ctx.putImageData(new ImageData(topDown(this.px, PICTURE.width, PICTURE.height), PICTURE.width), 0, 0);
     const file = await this.canvas.convertToBlob({ type: 'image/jpeg', quality });
     if (file.type !== 'image/jpeg') throw new Error('This browser cannot write a JPEG file');

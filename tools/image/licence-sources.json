@@ -20,6 +20,79 @@
     "util-linux": { "copyright_from": ["libblkid/src/init.c", "libuuid/src/gen_uuid.c", "libmount/src/context.c"] },
     "x264": { "copyright_from": ["common/common.c"] }
   },
+  "boot": {
+    "ad5m-loader": {
+      "version": "in-tree",
+      "spdx": "GPL-2.0-or-later",
+      "note": "First stage loader, its records and the U-Boot environment. It works only in the emulator. Two headers of U-Boot are compiled in.",
+      "source": {
+        "url": "https://github.com/maci0/ad5m-emulator",
+        "path": "tools/bootchain/own"
+      },
+      "copyright": [
+        "Copyright 2026 the authors of the ad5m-emulator repository",
+        "(C) Copyright 2007-2013 Allwinner Technology Co., Ltd. (include/private_toc.h and include/private_uboot.h of U-Boot)"
+      ],
+      "texts": [
+        { "name": "LICENSE", "path": "LICENSE" }
+      ]
+    },
+    "u-boot": {
+      "version": "2018.05-fc662c13f3fd",
+      "spdx": "GPL-2.0-only",
+      "contains": [
+        "files under GPL-2.0-or-later",
+        "LGPL code of uClibc and XySSL (LGPL-2.1-or-later, LGPL-2.1-only)",
+        "include/bcd.h (LGPL-2.0-or-later)",
+        "zlib (Zlib)",
+        "xyzModem and CRC-16 of eCos (eCos-2.0)",
+        "IP checksum of FreeBSD, headers of Android, OP-TEE and libfdt (BSD-2-Clause)",
+        "include/elf.h (BSD-3-Clause)",
+        "include/bzlib.h (bzip2-1.0.6)",
+        "include/miiphy.h (GPL-2.0-only OR IBM-pibs)",
+        "SLRE (Beerware)",
+        "LZMA decoder and malloc interface (public domain)"
+      ],
+      "note": "Changed by us: u-boot.patch, u-boot.config and ad5m.dts in tools/bootchain/own. The licence of every source file is in docs/bootchain-own-licences.md of the repository.",
+      "source": {
+        "url": "https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576",
+        "file": "uboot-src.zip",
+        "sha256": "d4233e9c0f3695b5adf2ec8bb385b9f0f8e4b2e87748704a22367511ecd8b0ec"
+      },
+      "offer": true,
+      "copyright_from": [
+        "common/main.c",
+        "arch/arm/lib/crt0.S",
+        "drivers/mmc/mmc.c",
+        "drivers/mmc/sunxi_mmc.c",
+        "drivers/video/sunxi/disp2/disp/dev_disp.c",
+        "lib/vsprintf.c",
+        "lib/hashtable.c",
+        "lib/crc32.c",
+        "net/checksum.c",
+        "include/android_ab.h",
+        "include/android_image.h",
+        "include/tee/optee.h",
+        "include/elf.h",
+        "include/u-boot/sha1.h",
+        "include/miiphy.h",
+        "scripts/dtc/libfdt/fdt.c"
+      ],
+      "texts": [
+        { "name": "README", "member": "Licenses/README" },
+        { "name": "gpl-2.0.txt", "member": "Licenses/gpl-2.0.txt" },
+        { "name": "lgpl-2.1.txt", "member": "Licenses/lgpl-2.1.txt" },
+        { "name": "lgpl-2.0.txt", "member": "Licenses/lgpl-2.0.txt" },
+        { "name": "include/u-boot/zlib.h", "member": "include/u-boot/zlib.h", "from": "Copyright (C) 1995-2005 Jean-loup Gailly and Mark Adler", "to": "jloup@gzip.org" },
+        { "name": "eCos-2.0.txt", "member": "Licenses/eCos-2.0.txt" },
+        { "name": "bsd-2-clause.txt", "member": "Licenses/bsd-2-clause.txt" },
+        { "name": "bsd-3-clause.txt", "member": "Licenses/bsd-3-clause.txt" },
+        { "name": "include/bzlib.h", "member": "include/bzlib.h", "from": "Copyright (C) 1996-2002 Julian R Seward", "to": "SOFTWARE, EVEN IF ADVISED" },
+        { "name": "lib/slre.c", "member": "lib/slre.c", "from": "Copyright (c) 2004-2005 Sergey Lyubka", "to": "this stuff is worth it" },
+        { "name": "ibm-pibs.txt", "member": "Licenses/ibm-pibs.txt" }
+      ]
+    }
+  },
   "qemu": {
     "qemu": {
       "version": "11.2.0",
