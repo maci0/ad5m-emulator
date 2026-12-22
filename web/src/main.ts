@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import { Sound } from './audio/sound';
 import { BEAD_VIEWS, PrintGrowth } from './scene/beads';
 import { DEMO } from './scene/demo-gcode';
+import { KY, NOZZLE_Y } from './scene/dims';
+import { apartFrom, follow, type Frame, frameOf } from './scene/framing';
 import { LEVELS, Pacer, QualityControl, startLevel } from './scene/quality';
 import { CameraRig, SHOTS, type Shot } from './scene/rig';
 import { Stage } from './scene/stage';
@@ -21,7 +23,7 @@ import { Demo, DemoScreen, layerOf } from './ui/demo';
 import { Dock } from './ui/dock';
 import { link } from './ui/link';
 import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from './ui/map/blocks';
-import { INACTIVE, SourceBar, TOUCH } from './ui/source';
+import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
 import { TouchInput } from './ui/touch';
 
 function el<T extends HTMLElement>(id: string): T {
@@ -79,6 +81,18 @@ async function run(): Promise<void> {
   const pacer = new Pacer(stage.renderer.getContext() as WebGL2RenderingContext);
   const rig = new CameraRig(stage.camera, canvas, still);
   stage.camera.fov = 26;
+  let framed: Frame | null = null;
+  rig.live = (s, dt) => {
+    if (!s.follows) {
+      framed = null;
+      return s;
+    }
+    const want = frameOf(growth.extent(), stage.state.pos, stage.camera.aspect, s.az);
+    // With reduced motion the picture stands still until it has to move.
+    if (!still()) framed = follow(framed, want, dt);
+    else if (!framed || dt === Infinity || apartFrom(framed, want) > 15) framed = want;
+    return { ...s, target: [framed.x, NOZZLE_Y + framed.up, -KY - framed.y], w: framed.w, h: framed.h };
+  };
 
   const applyQuality = () => {
     const q = LEVELS[quality.level]!;
@@ -164,6 +178,7 @@ async function run(): Promise<void> {
         opened.add(bit);
       } else if (s.open !== name && opened.delete(bit)) setInput(bit, true);
     }
+    stage.seeThrough = s.open !== undefined && !twin.state().interactive ? s.open : null;
     mark();
   };
   const hint = el('hint');
@@ -189,7 +204,7 @@ async function run(): Promise<void> {
   });
   const mark = () => {
     SHOTS.forEach((s, i) => shotButtons[i]!.setAttribute('aria-pressed', String(s === rig.current)));
-    hint.textContent = TOUCH[twin.state().source];
+    hint.textContent = touchHint(twin.state());
     hint.hidden = rig.current?.id !== 'screen';
   };
   rig.onFree = mark;
@@ -255,10 +270,13 @@ async function run(): Promise<void> {
   });
   more.className = 'more';
   more.setAttribute('aria-expanded', 'false');
+  // Always in reach; on a phone only the first, and the speed of a recording.
   room.classList.add('keep');
+  loud.classList.add('keep-wide');
   const speed = select('Speed', [['1', '1x'], ['4', '4x'], ['16', '16x']], '1', (v) => twin.setSpeed(Number(v)));
+  speed.classList.add('keep-wide');
   tools.append(
-    more, room, loud, door, lid, why, apart, back,
+    more, room, loud, speed, door, lid, why, apart, back,
     select('Colour by', VIEW_OPTIONS, 'plastic', (v) => {
       growth.setView(BEAD_VIEWS.find((b) => b === v) ?? 'plastic', false);
       stage.stale = true;
@@ -266,7 +284,6 @@ async function run(): Promise<void> {
     }),
     thermal,
     select('Filament', FILAMENTS, fill, setFilament),
-    speed,
   );
   tools.hidden = false;
 
@@ -316,15 +333,17 @@ async function run(): Promise<void> {
   let shown = '';
   twin.onState((s) => {
     source.changed(s);
-    if (s.source === shown) return;
-    shown = s.source;
+    const key = s.ended ? 'ended' : s.source;
+    if (key === shown) return;
+    shown = key;
     document.title = `AD5M digital twin: ${s.label}`;
-    const reason = INACTIVE[s.source];
+    const reason = inactive(s);
     for (const b of [door, lid]) b.setAttribute('aria-disabled', String(reason !== null));
-    why.textContent = reason === null ? '' : `${reason}: door and lid follow it.`;
+    why.textContent = reason === null ? '' : `${reason}: door and lid ${s.ended ? 'stay as they are' : 'follow it'}.`;
     why.hidden = reason === null;
     // A recording is long: its speed stays in reach on a phone.
     speed.classList.toggle('keep', s.source === 'recording');
+    speed.hidden = !hasSpeed(s);
     // What a view opened belongs to the previous source.
     opened.clear();
     fbSeq = -1;
@@ -367,7 +386,7 @@ async function run(): Promise<void> {
   let quiet = 0;
   let faults = 0;
   /** Bring the scene's state up to the machine's, `dt` seconds after the last call. */
-  const follow = (dt: number): TwinSnapshot | null => {
+  const catchUp = (dt: number): TwinSnapshot | null => {
     line.tick(dt);
     const s = line.latest;
     if (!s) return null;
@@ -404,7 +423,7 @@ async function run(): Promise<void> {
     last = now;
     const dt = Math.min(0.1, Math.max(0, ms / 1000));
     demo?.advance(5);
-    const s = follow(dt);
+    const s = catchUp(dt);
     if (s) {
       wait.hidden = true;
       if (shown === 'simulated') {
@@ -478,7 +497,7 @@ async function run(): Promise<void> {
     // No animation frames come while the tab is hidden, so nothing else follows the machine.
     if (document.hidden) {
       const now = performance.now();
-      follow((now - last) / 1000);
+      catchUp((now - last) / 1000);
       last = now;
     }
     const colour = growth.getView();

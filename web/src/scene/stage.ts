@@ -5,12 +5,12 @@
 import * as THREE from 'three';
 import groundUrl from './model/ao-ground.png?url';
 import { APART, LIFT, travel } from './explode';
-import { boardTexture, chipTexture, doorText, headerText, headLabel, hotendText, plateText, ratingPlate, serviceLabel, supplyLabel } from './decals';
+import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, serviceLabel, supplyLabel } from './decals';
 import { ChamberCamera, PICTURE } from './chamber';
 import { DIMS, FAN_RPM, GLOW_FROM, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
 import { makeEnvironment, type RoomLight } from './env';
 import { PartMarks } from './marks';
-import { makeSurface, patchLightChunks, PROBE, shared, type Surface, type SurfaceTextures } from './materials';
+import { makeSurface, PANE_FILTER, type PaneFilter, patchLightChunks, PROBE, shared, type Surface, type SurfaceTextures } from './materials';
 import { Belt, beltMaterial, CableChain, coreXyPath, LiveTube, makeZBelt, RibbonCable } from './motion';
 import { Post, type PostSettings } from './post';
 import { loadPrinter, type PrinterModel } from './printer';
@@ -41,11 +41,12 @@ export interface MachineState {
 }
 
 const TAU = Math.PI * 2;
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 const UP = new THREE.Vector3(0, 1, 0);
 const ROOM = {
-  studio: { bg: 0xd3d7d6, floor: 0xc3c8c7, key: 2.6, fill: 0.8, env: 0.62, exposure: 0.92 },
-  dark: { bg: 0x0a0b0e, floor: 0x15161a, key: 0.0, fill: 0.1, env: 1.6, exposure: 1.9 },
+  studio: { bg: 0xd3d7d6, floor: 0xc3c8c7, key: 2.6, fill: 0.8, env: 0.62, exposure: 0.92, chamber: 2.4 },
+  dark: { bg: 0x0a0b0e, floor: 0x15161a, key: 0.0, fill: 0.1, env: 1.6, exposure: 1.9, chamber: 1.25 },
 } as const;
 
 /** A flat rectangle by the corner and the edges of its picture, in the axes of the mesh. */
@@ -109,6 +110,12 @@ export class Stage {
   private keepProbe = false;
   private doorAngle = 0;
   private lidAngle = 0;
+  /**
+   * The pane the view looks through although it is shut. A recorded machine
+   * keeps its door and lid as they were, so the smoke colour fades instead.
+   */
+  seeThrough: 'door' | 'lid' | null = null;
+  private readonly panes: ['door' | 'lid', PaneFilter][] = [];
   private lastShadowKey = '';
   screenTexture!: THREE.DataTexture;
   private lcd!: Surface;
@@ -270,18 +277,27 @@ void main(){
     const T = DIMS.shell.tilt;
     const head = (z: number) => (z - DIMS.shell.stripZ) / Math.cos(T);
     add('header', headerText(), -104, head(412), 2.72);
-    add('door', doorText(), 176, 37, 5.3);
+    add('header', powerMark(), 151.5, head(415), 1.95);
+    // Printed on the outside of the pane, so drawn after it.
+    const front = doorText();
+    front.renderOrder = 11;
+    add('door', front, 176, 37, 5.3);
     const plate = plateText();
     const warning = headLabel();
     const mark = hotendText();
     for (const m of [plate, warning, mark]) (m.material as THREE.Material).userData['inside'] = true;
     add('build_plate', plate, 0, 0.06, 90, -Math.PI / 2);
     add('th_front', warning, 0, 50.6, 30.5);
-    mark.scale.setScalar(0.74);
-    add('hotend', mark, 0, 22.4, 9.66);
+    mark.scale.setScalar(0.82);
+    add('hotend', mark, 0, 22.4, 9.95, 0.08);
     add('panel_rear', ratingPlate(), -116.5, 61, -(DIMS.shell.rear + 0.24), 0, Math.PI);
     add('panel_rear', serviceLabel(), -42, 51, -(DIMS.shell.rear + 0.24), 0, Math.PI);
     add('psu', supplyLabel(), 0, -72, -24.6, 0, Math.PI);
+    for (const name of ['door', 'lid'] as const) {
+      this.part(name).traverse((o) => {
+        if (o.name === PANE_FILTER) this.panes.push([name, o as PaneFilter]);
+      });
+    }
     M.root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       const s = o.material as Surface;
@@ -570,6 +586,10 @@ void main(){
     this.lidAngle += ((s.lidClosed ? 0 : -1.15) - this.lidAngle) * ease;
     this.part('door').rotation.y = this.doorAngle;
     this.part('lid').rotation.x = this.lidAngle;
+    for (const [name, pane] of this.panes) {
+      const clear = pane.material.uniforms.uClear;
+      clear.value += (Number(this.seeThrough === name) - clear.value) * ease;
+    }
 
     this.chain.update(x, y);
     this.part('cable_bracket').rotation.y = this.chain.lines.bracket;
@@ -661,11 +681,22 @@ void main(){
     }
   }
 
+  /**
+   * How far the chamber is seen through smoked panes, 0 to 1. The eye adapts to
+   * that; the picture has one exposure, so the chamber gets more light instead.
+   * How much is chosen by eye.
+   */
+  private smoked(): number {
+    let shut = clamp01(1 + this.doorAngle / 1.95) * clamp01(1 + this.lidAngle / 1.15);
+    for (const [, pane] of this.panes) shut *= 1 - pane.material.uniforms.uClear.value;
+    return shut;
+  }
+
   private updateLight(): void {
     const s = this.state;
     const L = s.power ? s.led : 0;
     // The bar is about 6 W of white LEDs; scale chosen by eye against photos.
-    this.led.intensity = L * (this.room === 'dark' ? 190000 : 340000);
+    this.led.intensity = L * (this.room === 'dark' ? 160000 : 270000) * (1 + 1.2 * this.smoked());
     this.ledMat.emissiveIntensity = L * 16;
     this.lcd.emissiveIntensity = s.power ? s.backlight * (this.room === 'studio' ? 1.05 : 0.7) : 0;
     shared.uLed.value = L;
@@ -677,14 +708,32 @@ void main(){
       this.lastShadowKey = sk;
       this.key.shadow.needsUpdate = true;
     }
-    const pk = `${this.room}|${Math.round(L * 12)}|${s.doorClosed}|${s.lidClosed}|${this.explode > 0.4}`;
+    // Taken when door and lid have come to rest, not while they swing.
+    const still = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle) < 0.05;
+    if (still) this.openings = `${s.doorClosed}|${s.lidClosed}`;
+    else if (this.probeKey === '') this.openings = 'moving';
+    const pk = `${this.room}|${Math.round(L * 12)}|${this.openings}|${this.explode > 0.4}`;
     if (plain.on) {
       setPlainLight({ room: this.room, key: this.key, rim: this.rim, lamp: this.led, level: L, bay: this.bay, apart: this.explode > 0.4 });
     } else if (pk !== this.probeKey && !this.keepProbe) {
       this.probeKey = pk;
       this.captureProbe();
     }
+    this.gainProbe();
   }
+
+  /** Give the chamber the light of the cube map, more of it behind smoked panes. */
+  private gainProbe(): void {
+    if (!this.probe || shared.uProbe.value === 0) return;
+    const gain = ROOM[this.room].chamber * (1 + 0.7 * this.smoked());
+    if (Math.abs(gain - this.probeGain) < 1e-3) return;
+    this.probeGain = gain;
+    for (const m of this.probed) m.envMapIntensity = gain * (m.spec.envGain ?? 1);
+    this.onProbe?.(this.probe.texture, gain);
+  }
+  private openings = '';
+  private probeGain = 0;
+  private probed: Surface[] = [];
 
   /**
    * Reflections and bounce light inside the chamber come from a cube map
@@ -718,22 +767,21 @@ void main(){
     const gen = new THREE.PMREMGenerator(this.renderer);
     const thermal = shared.uThermal.value;
     shared.uThermal.value = 0;
+    // Without the old cube map: the result must not depend on what was before.
+    shared.uProbe.value = 0;
     for (const m of all) {
-      if (!m.envMap) m.envMapIntensity = 0.12;
+      m.envMap = null;
+      m.envMapIntensity = 0.12;
     }
     this.probe = gen.fromScene(this.scene, 0, 8, 6000, { size: 256, position: new THREE.Vector3(...PROBE.at) });
     shared.uThermal.value = thermal;
     gen.dispose();
     bed.visible = was[0]!;
     tool.visible = was[1]!;
-    for (const m of all) {
-      const first = !m.envMap;
-      m.envMap = this.probe.texture;
-      m.envMapIntensity = 1.25 * (m.spec.envGain ?? 1);
-      if (first) m.needsUpdate = true;
-    }
+    for (const m of all) m.envMap = this.probe.texture;
+    this.probed = all;
+    this.probeGain = 0;
     shared.uProbe.value = 1;
-    this.onProbe?.(this.probe.texture, 1.25);
     old?.dispose();
   }
 
@@ -789,7 +837,8 @@ void main(){
       ...s.pos, ...s.steps, s.filamentMm, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
       ...(this.thermal ? Object.values(s.temp) : []),
     ];
-    const door = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle);
+    const door = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle)
+      + this.panes.reduce((sum, [name, pane]) => sum + Math.abs(Number(this.seeThrough === name) - pane.material.uniforms.uClear.value), 0);
     const same = !this.stale && door < 0.002 && now.length === this.drawn.length && now.every((v, i) => v === this.drawn[i]);
     this.drawn = now;
     return !same;

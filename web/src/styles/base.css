@@ -386,7 +386,7 @@ button[aria-disabled="true"] {
   color: inherit;
 }
 .note {
-  width: fit-content;
+  flex: 1 1 320px;
   font-size: 12px;
   color: var(--muted);
 }
@@ -471,7 +471,8 @@ button[aria-disabled="true"] {
   min-width: 0;
 }
 
-.more {
+/* Rare controls wait behind one button. */
+.tools:not([data-open]) > :not(.more, .keep, .keep-wide) {
   display: none;
 }
 
@@ -554,11 +555,31 @@ button[aria-disabled="true"] {
   .chapters button {
     flex: none;
   }
-  .more {
-    display: inline-block;
-  }
-  .tools:not([data-open]) > :not(.more, .keep) {
+  .tools:not([data-open]) > .keep-wide:not(.keep) {
     display: none;
+  }
+  .note {
+    flex-basis: 100%;
+  }
+  .tool {
+    padding-inline: 9px;
+  }
+  .tool input[type="range"] {
+    width: 58px;
+  }
+  .tool output {
+    min-width: 62px;
+  }
+  .tool select {
+    max-width: 104px;
+  }
+  /* What the controls change must stay in view. */
+  .foot:has(.tools[data-open]) :is(.shots, .chapters) {
+    display: none;
+  }
+  .tools[data-open] {
+    max-height: 42dvh;
+    overflow-y: auto;
   }
   .legend {
     width: 180px;

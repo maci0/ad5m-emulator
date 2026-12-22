@@ -40,6 +40,20 @@ export function headerText(): THREE.Mesh {
   });
 }
 
+/** The symbol moulded into the power button. */
+export function powerMark(): THREE.Mesh {
+  return decal(8, 8, 32, (c, w, h) => {
+    c.strokeStyle = '#08080a';
+    c.lineWidth = w * 0.085;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.arc(w / 2, h * 0.54, w * 0.31, -Math.PI / 2 + 0.62, (Math.PI * 3) / 2 - 0.62);
+    c.moveTo(w / 2, h * 0.14);
+    c.lineTo(w / 2, h * 0.48);
+    c.stroke();
+  });
+}
+
 export function doorText(): THREE.Mesh {
   return decal(134, 14, 8, (c, w, h) => {
     c.fillStyle = '#a9adb1';
@@ -103,7 +117,10 @@ export function headLabel(): THREE.Mesh {
   return decal(31.8, 9, 40, (c, w, h) => {
     const ink = '#17181a';
     c.fillStyle = '#c6c7c2';
-    c.fillRect(0, 0, w, h);
+    c.beginPath();
+    c.roundRect(0, 0, w, h, h * 0.145);
+    c.fill();
+    c.beginPath();
     const gear = (x: number, y: number, r: number) => {
       for (let i = 0; i < 24; i++) {
         const a = (i / 24) * Math.PI * 2;

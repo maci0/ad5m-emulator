@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { FILAMENT_AREA } from './dims';
+import type { Extent } from './framing';
 import { shared } from './materials';
 import { plain, plainBeads } from './plain';
 import type { TimedRecords } from './timeline';
@@ -282,6 +283,18 @@ export interface BeadStyle {
   roughness: number;
 }
 
+/** Plastic above this height, mm, belongs to the part and not to a purge line. */
+const OFF_PLATE = 0.7;
+
+type Bounds = Omit<Extent, 'top'>;
+const nothing = (): Bounds => ({ x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
+function grow(b: Bounds, ax: number, ay: number, bx: number, by: number): void {
+  b.x0 = Math.min(b.x0, ax, bx);
+  b.x1 = Math.max(b.x1, ax, bx);
+  b.y0 = Math.min(b.y0, ay, by);
+  b.y1 = Math.max(b.y1, ay, by);
+}
+
 export class PrintGrowth {
   readonly group = new THREE.Group();
   /** End time of every finished layer and its top height. */
@@ -416,6 +429,15 @@ export class PrintGrowth {
     return this.view;
   }
 
+  private readonly all = nothing();
+  private readonly tall = nothing();
+
+  /** The part in plan, without the purge line once it stands above that, up to the layer shown. */
+  extent(): Extent | null {
+    const b = this.tall.x1 >= this.tall.x0 ? this.tall : this.all;
+    return b.x1 >= b.x0 ? { ...b, top: this.uniforms.uTopY.value } : null;
+  }
+
   /** Set while plastic does not stick to the plate. */
   private loose: { reach: number; yaw: number; last: [number, number] } | null = null;
 
@@ -435,7 +457,7 @@ export class PrintGrowth {
     const box = new THREE.Box3();
     for (const c of this.chunks) {
       const P = c.pos.array as Float32Array;
-      for (let i = 8; i < (c.n + 2) * 4; i += 4) if (P[i + 1]! > 0.7 && P[i + 3]! <= u.uNow.value) box.expandByPoint(this.tmp.set(P[i]!, P[i + 1]!, P[i + 2]!));
+      for (let i = 8; i < (c.n + 2) * 4; i += 4) if (P[i + 1]! > OFF_PLATE && P[i + 3]! <= u.uNow.value) box.expandByPoint(this.tmp.set(P[i]!, P[i + 1]!, P[i + 2]!));
     }
     if (box.isEmpty()) return;
     const reach = Math.hypot(box.max.x - box.min.x, box.max.z - box.min.z) / 2 + 1;
@@ -502,6 +524,8 @@ export class PrintGrowth {
     }
     this.chunks = [];
     this.layers.length = 0;
+    Object.assign(this.all, nothing());
+    Object.assign(this.tall, nothing());
     this.field.clear();
     this.records = 0;
     this.has = false;
@@ -600,6 +624,8 @@ export class PrintGrowth {
     }
     const v = dt > 0 ? len / dt : 0;
     const flow = dt > 0 ? (e * FILAMENT_AREA) / dt : 0;
+    grow(this.all, px, py, x, y);
+    if (z > OFF_PLATE) grow(this.tall, px, py, x, y);
     const L = this.layers[this.layers.length - 1];
     if (!L || z > L.z + 0.02) this.layers.push({ z, tEnd: t, first: this.records });
     else if (z > L.z - 0.02) L.tEnd = t;

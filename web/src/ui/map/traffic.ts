@@ -11,8 +11,13 @@ const STALE_S = 2.5;
 export class CountRates {
   readonly reads: Float64Array;
   readonly writes: Float64Array;
+  /** False until two reports in a row give a rate; the arrays are 0 then. */
+  known = false;
   private last: Uint32Array | null = null;
+  /** Machine time of the last report, and of the last call. */
   private lastT = 0;
+  private calledT = 0;
+  private primed = false;
 
   constructor(private readonly regions: number) {
     this.reads = new Float64Array(regions);
@@ -24,11 +29,15 @@ export class CountRates {
     if (!counts) return;
     const n = this.regions * 2;
     const last = this.last;
-    if (!last || t < this.lastT) {
+    const step = t - this.calledT;
+    this.calledT = t;
+    // The first look, or the clock jumped.
+    if (!last || step < 0 || step > STALE_S) {
       this.reads.fill(0);
       this.writes.fill(0);
       this.last = counts.slice(0, n);
       this.lastT = t;
+      this.known = this.primed = false;
       return;
     }
     let changed = false;
@@ -38,7 +47,15 @@ export class CountRates {
       if (dt > STALE_S) {
         this.reads.fill(0);
         this.writes.fill(0);
+        this.known = true;
       }
+      return;
+    }
+    // A recording reports once per second, so the first look lies somewhere between two reports.
+    if (!this.primed) {
+      this.primed = true;
+      last.set(counts.subarray(0, n));
+      this.lastT = t;
       return;
     }
     // A live backend counts all the time; average over a tenth of a second.
@@ -48,6 +65,7 @@ export class CountRates {
       this.reads[i] = ((counts[i * 2]! - last[i * 2]!) >>> 0) / dt;
       this.writes[i] = ((counts[i * 2 + 1]! - last[i * 2 + 1]!) >>> 0) / dt;
     }
+    this.known = true;
     last.set(counts.subarray(0, n));
     this.lastT = t;
   }
@@ -83,6 +101,11 @@ export class UartRates {
       b.unshift(0);
       b.length = 6;
     }
+  }
+
+  /** False until a whole second was counted. */
+  get known(): boolean {
+    return this.spans.reduce((s, v) => s + v, 0) >= 0.95;
   }
 
   /** `dir` 0 is from the T113, 1 to it. */
@@ -129,6 +152,9 @@ export function dotsPerSecond(rate: number): number {
 export function level(rate: number): number {
   return rate > 0 ? Math.min(1, Math.log10(1 + rate) / 6) : 0;
 }
+
+/** Stands for a rate that is not known yet. */
+export const UNKNOWN = '…';
 
 export function fmtRate(r: number): string {
   if (r <= 0) return '0';

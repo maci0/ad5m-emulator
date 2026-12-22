@@ -100,7 +100,7 @@ function zBeltPath(): PathPoint[] {
 
 const BELT_PARS = /* glsl */ `varying vec3 vBelt;`;
 
-/** GT2 belt: 2 mm pitch teeth on the inner face, smooth back. */
+/** GT2 belt: 2 mm pitch teeth on the inner face. */
 export function beltMaterial(base: Surface, offset: { value: number }): Surface {
   const m = base;
   const prev = m.onBeforeCompile;
@@ -109,19 +109,30 @@ export function beltMaterial(base: Surface, offset: { value: number }): Surface 
     if (plain.on) return;
     sh.uniforms['uBeltOffset'] = offset;
     sh.vertexShader = `attribute vec3 belt; ${BELT_PARS}\n${sh.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBelt = belt;');
-    sh.fragmentShader = `${BELT_PARS} uniform float uBeltOffset;\n${sh.fragmentShader}`.replace(
+    const swap = (from: string, to: string): void => {
+      if (!sh.fragmentShader.includes(from)) throw new Error(`Surface shader changed: "${from}" not found`);
+      sh.fragmentShader = sh.fragmentShader.replace(from, to);
+    };
+    // The path turns over at the front idler, so the winding says nothing about
+    // which way a face looks; the normals of Belt.update() do.
+    swap('normal *= faceDirection;', '');
+    swap('reflectedLight.directSpecular *= mix(', 'reflectedLight.directSpecular *= beltDark; reflectedLight.indirectSpecular *= beltDark;\n\treflectedLight.directSpecular *= mix(');
+    swap(
       'roughnessFactor = clamp(',
       `{
 	float ph = ( vBelt.x + uBeltOffset ) / ${B.pitch.toFixed(1)};
 	float aa = fwidth( ph );
 	float w = abs( fract( ph ) - 0.5 ) * 2.0;
 	float tooth = mix( smoothstep( 0.35, 0.62, w ), 0.5, smoothstep( 0.3, 0.9, aa ) );
-	if ( vBelt.y < -0.5 ) diffuseColor.rgb *= mix( 0.28, 1.35, tooth );
-	else diffuseColor.rgb *= mix( 0.86, 1.06, tooth );
+	// Photos show ribs on the side to the front of all four X runs, so the back
+	// gets them too, fainter.
+	beltDark = mix( 1.0, mix( 0.1, 1.0, tooth ), vBelt.y < -0.5 ? 1.0 : 0.75 );
+	diffuseColor.rgb *= beltDark;
 	roughnessFactor = 0.62;
 	}
 	roughnessFactor = clamp(`,
     );
+    sh.fragmentShader = `${BELT_PARS} uniform float uBeltOffset; float beltDark = 1.0;\n${sh.fragmentShader}`;
   };
   const key = m.customProgramCacheKey.bind(m);
   m.customProgramCacheKey = () => (plain.on ? key() : `${key()}|belt`);

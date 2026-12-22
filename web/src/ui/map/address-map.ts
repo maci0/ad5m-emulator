@@ -7,7 +7,7 @@ import type { MmioRegion } from '../../twin/backend';
 import type { BlockId } from '../link';
 import { blockName, CHIPS, type Register, registersIn } from './blocks';
 import { address, clampRange, flight, placeLabels, type Range, ticks, zoomAt } from './scale';
-import { type CountRates, dotsPerSecond, fmtRate, type LastSeen, level, type UartRates } from './traffic';
+import { type CountRates, dotsPerSecond, fmtRate, UNKNOWN, type LastSeen, level, type UartRates } from './traffic';
 
 export const MONO = '"B612 Mono", ui-monospace, monospace';
 const UI = '"B612", system-ui, sans-serif';
@@ -464,7 +464,7 @@ export class AddressMap {
     const below = outside((b) => b.base >= hi);
     const open = s.rows.find((q) => q.register)?.block;
     if (open) {
-      const rate = `R ${fmtRate(rates.reads[open.index] ?? 0)}  W ${fmtRate(rates.writes[open.index] ?? 0)}`;
+      const rate = rates.known ? `R ${fmtRate(rates.reads[open.index] ?? 0)}  W ${fmtRate(rates.writes[open.index] ?? 0)}` : `R ${UNKNOWN}  W ${UNKNOWN}`;
       this.text(open.name, lx, top - 8, c.text, `700 11px ${UI}`);
       this.text(rate, s.x + s.w - 3, top - 8, c.text, `10px ${MONO}`, 'right');
     } else if (above) this.text(`${above} active above`, lx, top - 8, c.muted, `10px ${UI}`);
@@ -569,7 +569,7 @@ export class AddressMap {
       }
       const cx = (x0 + x1) / 2;
       this.text(cut ? 'cut' : `UART${port}`, cx, 17, cut ? c.write : c.text, `10px ${UI}`, 'center');
-      const sum = `${fmtRate(to + back)} B/s`;
+      const sum = `${uart.known ? fmtRate(to + back) : UNKNOWN} B/s`;
       this.text(sum, cx, 44, c.muted, `10px ${MONO}`, 'center');
     }
     for (const b of boxes) {
@@ -590,8 +590,8 @@ export class AddressMap {
       this.text(this.fit(chip.name, b.w - 14, `700 12px ${UI}`), b.x + 8, 18, ink, `700 12px ${UI}`);
       if (!this.narrow) this.text(this.fit(chip.cpu, b.w - 14, `10px ${UI}`), b.x + 8, 33, ink, `10px ${UI}`);
       const y = this.narrow ? 38 : 48;
-      this.text(`R ${fmtRate(r)}`, b.x + 8, y, ink, `10px ${MONO}`);
-      this.text(`W ${fmtRate(w)}`, b.x + (this.narrow ? 8 : b.w / 2), this.narrow ? 51 : 48, ink, `10px ${MONO}`);
+      this.text(`R ${rates.known ? fmtRate(r) : UNKNOWN}`, b.x + 8, y, ink, `10px ${MONO}`);
+      this.text(`W ${rates.known ? fmtRate(w) : UNKNOWN}`, b.x + (this.narrow ? 8 : b.w / 2), this.narrow ? 51 : 48, ink, `10px ${MONO}`);
     }
   }
 }

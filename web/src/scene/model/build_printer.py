@@ -41,6 +41,7 @@ MATS = {
     "pei": (0.03, 0.03, 0.032), "heater": (0.12, 0.075, 0.07),
     "bedrim": (0.36, 0.37, 0.39), "toolgrey": (0.42, 0.44, 0.47),
     "toolgrey2": (0.33, 0.35, 0.38), "black": (0.02, 0.02, 0.022),
+    "joint": (0.02, 0.02, 0.022),
     "sock": (0.016, 0.016, 0.017), "clip": (0.62, 0.03, 0.07),
     "brass": (0.72, 0.5, 0.2), "copper": (0.75, 0.33, 0.18),
     "nozzle": (0.6, 0.56, 0.5), "glass": (0.1, 0.09, 0.08),
@@ -171,6 +172,19 @@ def prism(name, pts, h, mat, plane="XY", at=0.0, bev=0.0, seg=2, angle=40,
     if bev:
         bevel_bm(bm, bev, seg, angle)
     return from_bm(bm, name, mat, parent, loc)
+
+
+def loft(name, rings, mat, parent=None):
+    """Skin over closed outlines (points, z) of equal length, from bottom to top."""
+    bm = bmesh.new()
+    rows = [[bm.verts.new((u, v, z)) for u, v in pts] for pts, z in rings]
+    n = len(rows[0])
+    for lo, hi in zip(rows, rows[1:]):
+        for i in range(n):
+            bm.faces.new((lo[i], lo[(i + 1) % n], hi[(i + 1) % n], hi[i]))
+    bm.faces.new(rows[0][::-1])
+    bm.faces.new(rows[-1])
+    return from_bm(bm, name, mat, parent)
 
 
 def lathe(name, prof, mat, n=32, loc=(0, 0, 0), axis="Z", parent=None):
@@ -373,6 +387,16 @@ boolean(outer, [
 boolean(outer, [prism("c", rrect(318, 289, 5, 4, 0, -17.5), 60, "liner", "XY", T - 40)])
 
 
+def dull_joint(o):
+    """Matte faces on the ledges below the horizontal joints. The rear light
+    casts no shadow, and the ledges are narrower than a texel of the baked map."""
+    o.data.materials.append(bpy.data.materials["joint"])
+    slot = len(o.data.materials) - 1
+    for f in o.data.polygons:
+        if f.normal.z > 0.3 and any(-1.2 < f.center.z - z < 0 for z in (COVER_Z, SKIRT_Z)):
+            f.material_index = slot
+
+
 def piece(name, lo, hi, outline=None):
     """Part of the shell between two heights, inside a box or a plan outline."""
     o = dup(outer, name, ROOT)
@@ -382,6 +406,7 @@ def piece(name, lo, hi, outline=None):
         k = box("k", [(a + b) / 2 for a, b in zip(lo, hi)], [b - a for a, b in zip(lo, hi)], "shell", 0)
     boolean(o, [k], "INTERSECT")
     soften(o, 0.45, 2, 40)
+    dull_joint(o)
     o["n"] = 1
     return o
 
@@ -429,9 +454,16 @@ kill(lip)
 
 # Rear panel. Positions from a photograph of the rear; x is the world axis.
 cut = []
+hoods = []
 for cx_, n_ in ((-75, 15), (-19.6, 15), (36, 15), (92, 7)):
     for row in range(n_):
-        cut.append(box("c", (cx_, R, 98.5 + row * 12.3), (43.5, 12, 4.2), "liner", 2, 2))
+        z = 98.5 + row * 12.3
+        cut.append(box("c", (cx_, R, z), (43.5, 12, 4.2), "liner", 2, 2))
+        # Pressed louvre: a sheet that leans out over the slot, open below.
+        sheet = [(R - 0.2, z + 3.4), (R + 3.4, z - 0.8), (R + 3.4, z - 2.4), (R + 2.5, z - 2.4), (R + 2.5, z - 1.2), (R - 0.2, z + 1.9)]
+        hoods.append(prism("hood", sheet, 43.6, "shell", "YZ", cx_ - 21.8))
+        side = [(R - 0.2, z + 3.4), (R + 3.4, z - 0.8), (R + 3.4, z - 2.4), (R - 0.2, z - 2.4)]
+        hoods += [prism("hood", side, 1, "shell", "YZ", cx_ + e) for e in (-21.8, 20.8)]
 for ring in range(5):
     k = max(1, ring * 7)
     for i in range(k):
@@ -445,7 +477,7 @@ for i in range(7):
 for sx in (151, 105):
     cut.append(cyl("c", (sx, R, 265), 2.6, 12, "liner", "Y", 16))
 boolean(PREAR, cut)
-rear = [PREAR]
+rear = [PREAR] + hoods
 for sx, sz in ((119, 355), (-124, 336)):
     for k in (-10, 10):
         rear.append(screw_head((sx + k, R - 5, sz), 3.1, "Y", "alu"))
@@ -491,17 +523,21 @@ def head(z):
 fas = prism("fascia", round_poly([(-FP + 1, 3), (FP - 1, 3), (FP - 1, 84), (-FP + 1, 84)],
                                  [1, 1, 15, 15], 8), 3.2, "shell", "XZ", -2.6, 0.9, 3, 40, parent=HEAD)
 sx, sz = D["screen"]["x"], head(401.5)
-boolean(fas, [prism("c", rrect(101.8, 63.8, 3.2, 5, sx, sz), 20, "black", "XZ", -10),
+# The screen lies at the bottom of a broad slope that is part of the front.
+frame = loft("c", [(rrect(97.6, 59.4, 1.6, 6), -6), (rrect(97.6, 59.4, 1.6, 6), 0.9),
+                   (rrect(103.6, 65.6, 4.4, 6), 2.7), (rrect(103.6, 65.6, 4.4, 6), 6)], "shell")
+frame.data.transform(Matrix.Translation((sx, 0, sz)) @ Matrix.Rotation(math.radians(90), 4, "X"))
+boolean(fas, [frame,
               cyl("c", (151.5, 0, head(415)), 9.6, 20, "black", "Y", 48),
               box("c", (149, 0, head(383)), (15.6, 20, 8.4), "black", 1, 2)])
-soften(fas, 0.7, 3, 40)
+soften(fas, 0.45, 3, 30)
 box("strip", (0, -1.6, -0.2), (2 * FP - 2, 3.4, 6.4), "strip", 0.6, 2, HEAD)
-prism("bezel", rrect(101.2, 63.2, 3, 5, sx, sz), 3.4, "black", "XZ", -2.6, 1.3, 2, 40, parent=HEAD)
-prism("screen_glass", rrect(97.4, 59.4, 1.4, 4, sx, sz), 0.6, "screenglass", "XZ", -2.72, parent=HEAD)
+prism("bezel", rrect(99, 61, 2, 5, sx, sz), 1, "black", "XZ", -0.4, parent=HEAD)
+prism("screen_glass", rrect(98, 59.8, 1.6, 4, sx, sz), 0.4, "screenglass", "XZ", -0.5, parent=HEAD)
 lcd = bpy.data.meshes.new("lcd")
 w2, h2 = D["screen"]["w"] / 2, D["screen"]["h"] / 2
-lcd.from_pydata([(sx - w2, -2.82, sz - h2), (sx + w2, -2.82, sz - h2),
-                 (sx + w2, -2.82, sz + h2), (sx - w2, -2.82, sz + h2)], [], [(0, 1, 2, 3)])
+lcd.from_pydata([(sx - w2, -0.58, sz - h2), (sx + w2, -0.58, sz - h2),
+                 (sx + w2, -0.58, sz + h2), (sx - w2, -0.58, sz + h2)], [], [(0, 1, 2, 3)])
 uv = lcd.uv_layers.new(name="UVMap")
 for i, c in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
     uv.data[i].uv = c
@@ -644,6 +680,8 @@ for k in range(30):
     lin.append(box("l", (173, -57 + k * 6, 307), (1.2, 1.2, 30), "liner", 0))
 lin += [box("l", (169, 75, 262), (10, 24, 16), "black", 1, 2), box("l", (163.8, 72, 262), (1.2, 14, 11), "chip", 0.2, 1),
         prism("l", round_poly([(66, 271), (86, 285), (82, 290), (62, 276)], 1, 2), 0.6, "label", "YZ", 164.6)]
+# Double lip along the left wall, above the duct of the blower.
+lin += [box("l", (-170.5, 14, z), (7, 232, 1.4), "liner", 0.3, 1) for z in (311, 317.4)]
 merge(lin, "liner")
 bpy.data.objects["liner"].parent = LINER
 
@@ -661,7 +699,7 @@ for i, fz in enumerate((102, 256)):
 
 # Chamber blower on the left wall.
 CF = node("chamber_fan", ROOT, (-172, 51, 169))
-hs = prism("blower", round_poly([(77, -74), (-62, -67), (-62, 71), (-8, 71), (-76, 149), (77, 149)],
+hs = prism("blower", round_poly([(77, -74), (-62, -67), (-62, 71), (-8, 71), (-76, 140), (77, 140)],
                                 [4, 10, 8, 4, 4, 4], 6), 18, "liner", "YZ", 0, 1.6, 3, 40)
 boolean(hs, [cyl("c", (18, 0, 0), 40.5, 26, "liner", "X", 56)])
 hs.parent = CF
@@ -690,7 +728,7 @@ def rotor(parent, r, hub, h, blades, axis, mat="black", squirrel=True):
     return o
 
 
-rotor(CR, 39, 23, 10, 40, "X")
+rotor(CR, 39, 27, 10, 40, "X")
 
 for i, (gx, gz) in enumerate(((131, 102), (131, 256))):
     E = node(("external_fan", "internal_fan")[i], ROOT, (gx, 150, gz))
@@ -827,16 +865,41 @@ idler("idler_rb", FIX, -(b["inner"] - rI), b["rear"] - rI, b["zB"], False)
 GX = node("gantry", ROOT, (0, KY + D["xRod"]["dy"], 0))
 merge([cyl("xrods", (0, 0, z), 4, 306, "rod", "X", 24, 0.5, parent=GX)
        for z in (D["xRod"]["zTop"], D["xRod"]["zBottom"])], "xrods")
+# The ends are thin printed brackets, open to the middle, with windows for the
+# belts and slanted ribs, as in the photos from the front and from above.
+X0, X1 = 138.5, 174
 for sx_, nm in ((-1, "l"), (1, "r")):
-    blk = box("xend_" + nm, (sx_ * 156, 0, 353), (34, 36, 66), "black", 2.2, 3)
-    boolean(blk, [box("c", (sx_ * 148, 0, 352.5), (30, 60, 31), "black", 1.2, 2),
-                  box("c", (sx_ * 166, 0, 340), (12, 24, 24), "black", 1.2, 2)])
-    soften(blk, 0.5, 2, 40)
+    def span(x0, x1):
+        return sx_ * (x0 + x1) / 2, x1 - x0
+
+    def slab(x0, x1, y0, y1, z0, z1, bev=0.6):
+        cx_, w = span(x0, x1)
+        return box("c", (cx_, (y0 + y1) / 2, (z0 + z1) / 2), (w, y1 - y0, z1 - z0), "black", bev, 2)
+
+    blk = slab(X0, X1, -18, 18, 320, 386, 2.2)
+    blk.name = "xend_" + nm
+    cuts = [slab(X0 - 2, X1 - 3, -15.4, 15.4, 323.4, 382.6)]
+    for zb in (b["zA"], b["zB"]):
+        cuts.append(slab(b["inner"] - 5, X1 - 6, -30, 30, zb - 5.5, zb + 5.5))
+    boolean(blk, cuts)
+    # The front wall is cut back at the open corners.
+    for z, up in ((386, 1), (320, -1)):
+        boolean(blk, [prism("c", [(sx_ * (X0 - 1), z + up), (sx_ * (X0 + 8), z + up), (sx_ * (X0 - 1), z - up * 12)],
+                            5, "black", "XZ", -19)])
+    soften(blk, 0.4, 2, 40)
     blk.parent = GX
     ps = [blk, cyl("x", (sx_ * D["yRod"]["x"], 0, D["yRod"]["z"]), 7.6, 40, "alu", "Y", 28, 0.8, parent=GX)]
+    for z in (D["xRod"]["zTop"], D["xRod"]["zBottom"]):
+        ps.append(cyl("x", (sx_ * 152, 0, z), 6.2, 9, "black", "X", 24, 0.6, parent=GX))
+    for z in (331, 352.5, 370):
+        cx_, w = span(X0 + 3, X1 - 3)
+        o = box("x", (0, 0, 0), (w, 31.4, 1.3), "black", 0)
+        o.data.transform(Matrix.Translation((cx_, 0, z)) @ Matrix.Rotation(math.radians(14), 4, "X"))
+        o.parent = GX
+        ps.append(o)
     for q in (-12, 12):
         for z in (330, 376):
-            ps.append(screw_head((sx_ * 173, q, z), 2.6, "X", "fastener", GX))
+            ps.append(screw_head((sx_ * X1, q, z), 2.6, "X", "fastener", GX))
             if sx_ < 0:
                 mirrored(ps[-1], 0)
     merge(ps, "xend_" + nm)
@@ -881,10 +944,11 @@ for i in range(60):
     for side in (1, -1):
         rng = range(6) if side > 0 else range(5, -1, -1)
         for k in rng:
-            q = 16.4 + (FR - 16.4) * k / 5
-            a = a0 + 0.62 * (k / 5) ** 1.1 + side * 0.42 / q
+            q = 15.8 + (FR - 15.8) * k / 5
+            a = a0 + 0.62 * (k / 5) ** 1.1 + side * 0.33 / q
             pts.append((q * math.cos(a), FZ + q * math.sin(a)))
-    slots.append(prism("c", pts, 14, "black", "XZ", -37))
+    # Grooves 1.4 mm deep; the photos show no light behind them.
+    slots.append(prism("c", pts, 8.6, "black", "XZ", -37))
 boolean(fs, slots)
 # The parting line splits the front into the cowl and the darker duct.
 def seam_z(x):
@@ -893,15 +957,15 @@ def seam_z(x):
 
 line = [(x, seam_z(x)) for x in [-36 + k * 6 for k in range(13)]]
 duct = dup(fs, "front_duct", FS)
-boolean(duct, [prism("c", [(x, z - 0.2) for x, z in line] + [(36, -20), (-36, -20)], 90, "toolgrey", "XZ", -45)], "INTERSECT")
-boolean(fs, [prism("c", [(x, z + 0.2) for x, z in line] + [(36, 140), (-36, 140)], 90, "toolgrey", "XZ", -45)], "INTERSECT")
+boolean(duct, [prism("c", [(x, z - 0.12) for x, z in line] + [(36, -20), (-36, -20)], 90, "toolgrey", "XZ", -45)], "INTERSECT")
+boolean(fs, [prism("c", [(x, z + 0.12) for x, z in line] + [(36, 140), (-36, 140)], 90, "toolgrey", "XZ", -45)], "INTERSECT")
 for k in range(len(duct.data.materials)):
     duct.data.materials[k] = bpy.data.materials["toolgrey2"]
 duct.data.update()
-soften(duct, 0.4, 2, 45)
-soften(fs, 0.4, 2, 45)
+soften(duct, 0.25, 2, 45)
+soften(fs, 0.25, 2, 45)
 fs.parent = FS
-box("warn_label", (0, -30.2, 48.2 + 2.4), (31.8, 0.5, 9), "label", 0.15, 1, FS)
+prism("warn_label", rrect(31.8, 9, 1.3, 5, 0, 50.6), 0.5, "label", "XZ", -30.45, parent=FS)
 # Duct outlets either side of the nozzle.
 for sx_ in (-1, 1):
     prism("duct", round_poly([(-14, 5), (6, 5), (9, 22), (-16, 22)], 3), 4, "toolgrey2", "YZ",
@@ -913,6 +977,8 @@ vol = lathe("part_fan_case", [(27, -9), (27.4, -8.4), (27.4, 8.4), (27, 9), (24.
 cyl("part_fan_back", (0, 8.6, 0), 26.8, 1, "sock", "Y", 40, parent=PFR)
 PFROT = node("part_fan_rotor", PFR, (0, -1.5, 0))
 r_ = rotor(PFROT, 24, 12.6, 15, 38, "Y")
+r_ = merge([r_, lathe("m", [(1.4, 7.4), (1.4, 7.9), (2, 7.9), (2, 7.4)], "black", 20, (0, 0, 0), "Y", PFROT),
+            lathe("m", [(1.4, -7.4), (1.4, -7.9), (2, -7.9), (2, -7.4)], "black", 20, (0, 0, 0), "Y", PFROT)], "rotor")
 mirrored(r_, 1)
 
 BS = node("th_back", TH, (0, 0, 0))
@@ -1035,10 +1101,13 @@ for k in range(13):
 fins += [(3.4, 70), (6.6, 70), (6.6, 74), (0, 74)]
 lathe("heatsink", fins, "copper", 36, (0, 0, 0), "Z", HE)
 cyl("heatbreak", (0, 0, 33), 2.4, 5, "alu", "Z", 20, parent=HE)
-sk = prism("sock", rrect(18.4, 18.4, 6.4, 6), 18.6, "sock", "XY", 13.6, 1.6, 3, 40, parent=HE)
-merge([sk, lathe("s", [(0, 6.2), (4.6, 6.2), (5.6, 7), (7, 10.4), (7.6, 11.6), (7.6, 12.2), (8.4, 12.4), (8.4, 15), (0, 15)],
-                 "sock", 40, (0, 0, 0), "Z", HE),
-       cyl("s", (0, 0, 32), 5.4, 3, "sock", "Z", 32, 0.8, parent=HE)], "sock")
+# A rounded block that narrows downwards, with a groove above the nozzle.
+rings = [(9, 4.4, 6.2), (11.6, 5.4, 6.5), (13.8, 6, 7.8), (15.6, 6.2, 10.6), (16.3, 6.2, 12.2), (15.5, 5.8, 12.6),
+         (15.7, 5.8, 13.6), (17.1, 6.2, 14), (18.6, 6, 18), (19.8, 5.8, 23), (20.4, 5.8, 27.5), (20.4, 5.8, 30.6),
+         (19.6, 5.6, 31.6), (17.6, 5, 32.2)]
+sk = loft("sock", [(rrect(w, w, q, 6), z) for w, q, z in rings], "sock", HE)
+soften(sk, 0.2, 2, 50)
+merge([sk, cyl("s", (0, 0, 32.6), 5.4, 3, "sock", "Z", 32, 0.8, parent=HE)], "sock")
 hex_ = [(3.6 * math.cos(math.pi * i / 3), 3.6 * math.sin(math.pi * i / 3)) for i in range(6)]
 merge([lathe("nozzle", [(0, 0), (0.42, 0), (0.5, 0.05), (2.6, 2.5), (3.0, 2.7), (3.0, 3.4), (0, 3.4)], "nozzle", 36, (0, 0, 0), "Z", HE),
        prism("n", hex_, 3.4, "nozzle", "XY", 3.2, 0.35, 2, 20, parent=HE)], "nozzle")
@@ -1426,7 +1495,7 @@ if BAKE:
         o.hide_render = True
     for g, (roots, size) in GROUPS.items():
         objs = [o for o in bpy.data.objects if o.type == "MESH" and o not in taken
-                and under(o, roots) and o.name not in NO_AO and not o.name.endswith("_top")]
+                and under(o, roots) and o.name.split(".")[0] not in NO_AO and not o.name.endswith("_top")]
         taken.update(objs)
         prepare_uv(objs)
         img = bpy.data.images.new("ao-" + g, size, size, alpha=False)

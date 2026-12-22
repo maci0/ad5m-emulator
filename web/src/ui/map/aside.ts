@@ -5,7 +5,7 @@
 import { DRAM_BUCKET_SIZE, DRAM_BASE, EMMC_PARTITIONS } from '../../panels/memory-data';
 import type { BlockId } from '../link';
 import { address } from './scale';
-import { fmtRate } from './traffic';
+import { fmtRate, UNKNOWN } from './traffic';
 
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -119,8 +119,10 @@ export class Emmc {
     this.root = h('section', 'mm-emmc', h('h4', '', `eMMC, ${((SECTORS * 512) / 2 ** 30).toFixed(1)} GiB`), strip(SECTORS), svg, strip(ZOOM_END), list, this.rate, go);
   }
 
-  update(read: number, write: number): void {
-    this.rate.textContent = `Register accesses of the controller: ${fmtRate(read)} reads and ${fmtRate(write)} writes per second. The machine does not report which sectors it moves.`;
+  /** `rate` is null while it is not known. */
+  update(rate: { read: number; write: number } | null): void {
+    const now = rate ? `${fmtRate(rate.read)} reads and ${fmtRate(rate.write)} writes per second` : 'counting';
+    this.rate.textContent = `Register accesses of the controller: ${now}. The machine does not report which sectors it moves.`;
   }
 }
 
@@ -135,7 +137,7 @@ const STEPS: readonly { name: string; base: number; what: string }[] = [
 export class PicturePath {
   readonly root: HTMLElement;
   private readonly rates = new Map<number, HTMLElement>();
-  private readonly frames = h('b', '', '0');
+  private readonly frames = h('b', '', UNKNOWN);
   private readonly table = h('p', 'mm-note');
 
   constructor(onSelect: (b: BlockId) => void) {
@@ -159,12 +161,13 @@ export class PicturePath {
     );
   }
 
-  update(rate: (base: number) => number | null, frames: number, pageTable: number | null): void {
+  /** `rate` gives null for a step without counters; `frames` is null while it is not known. */
+  update(rate: (base: number) => number | null, known: boolean, frames: number | null, pageTable: number | null): void {
     for (const [base, e] of this.rates) {
       const r = base === 0x40000000 ? null : rate(base);
-      e.textContent = r === null ? ' ' : `${fmtRate(r)}/s`;
+      e.textContent = r === null ? ' ' : `${known ? fmtRate(r) : UNKNOWN}/s`;
     }
-    this.frames.textContent = frames < 10 ? frames.toFixed(1) : frames.toFixed(0);
+    this.frames.textContent = frames === null ? UNKNOWN : frames < 10 ? frames.toFixed(1) : frames.toFixed(0);
     this.table.hidden = pageTable === null;
     if (pageTable !== null) this.table.textContent = `Page table of the IOMMU at ${address(pageTable)}, from the last access to IOMMU_TTB_REG.`;
   }

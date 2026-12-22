@@ -16,21 +16,28 @@ const NATIVE = 'The official firmware is running in QEMU on this computer';
 /** Wall time over which the speed of a live machine is measured. */
 const RATE_MS = 2000;
 
-/** Why door and lid do nothing, or null when they work. */
-export const INACTIVE: Record<OpeningSource, string | null> = {
+const INACTIVE: Record<OpeningSource, string | null> = {
   loading: 'Nothing is running yet',
   recording: 'A recording cannot be changed',
   simulated: null,
   live: null,
 };
 
-/** What a touch on the display does. */
-export const TOUCH: Record<OpeningSource, string> = {
+const TOUCH: Record<OpeningSource, string> = {
   loading: '',
   recording: 'A recording does not react to touch.',
   simulated: 'Touch works, but no firmware is there to answer. The picture marks the place.',
   live: 'Touch the display. With the keyboard: arrow keys and Enter.',
 };
+
+/** Why door, lid and faults do nothing, or null when they work. */
+export const inactive = (s: OpeningState): string | null => (s.ended ? 'The machine has stopped' : INACTIVE[s.source]);
+
+/** What a touch on the display does. */
+export const touchHint = (s: OpeningState): string => (s.ended ? 'The machine has stopped. It does not react to touch.' : TOUCH[s.source]);
+
+/** Only a recording and the simulated run have a speed to choose; a live machine runs as fast as it can. */
+export const hasSpeed = (s: OpeningState): boolean => s.source !== 'live';
 
 const seconds = (ns: bigint) => Number(ns / 1_000_000n) / 1000;
 

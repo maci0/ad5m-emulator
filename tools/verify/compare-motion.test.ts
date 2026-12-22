@@ -141,10 +141,10 @@ describe('compareMotion', () => {
     expect(r.pausesMs[0]!).toBeCloseTo(40, 0);
   });
 
-  test('the extruder may be 2 ms late, not 3, and 0.5 % too little filament fails', () => {
+  test('the extruder may be 4 ms late, not 6, and 0.5 % too little filament fails', () => {
     const late = (s: number) => print(limits, gcode, 0.04, s);
-    expect(check(late(0.0015)).pass).toBe(true);
-    expect(check(late(0.003)).failures.join()).toContain('filament');
+    expect(check(late(0.004)).pass).toBe(true);
+    expect(check(late(0.006)).failures.join()).toContain('filament');
     expect(check(good.map((d) => ({ ...d, e: d.e * 0.995 }))).failures.join()).toContain('filament');
   });
 
@@ -232,9 +232,9 @@ describe('compareMotion', () => {
     expect(r.outside.printing - before.printing).toBe(3);
   });
 
-  test('a clock error of 20 ppm passes, 1000 ppm does not', () => {
+  test('a clock error of 20 ppm passes, one of more than 5 ms does not', () => {
     expect(check(good.map((d) => ({ ...d, t: 30 + (d.t - 30) * 1.00002 }))).failures).toEqual([]);
-    expect(check(good.map((d) => ({ ...d, t: 30 + (d.t - 30) * 1.001 }))).pass).toBe(false);
+    expect(check(good.map((d) => ({ ...d, t: 30 + (d.t - 30) * 1.003 }))).pass).toBe(false);
   });
 
   const half = good.length / 2;

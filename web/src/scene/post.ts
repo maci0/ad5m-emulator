@@ -11,18 +11,21 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D tDepth; uniform vec4 uProj; uniform vec2 uNF; uniform vec2 uPx;
 float viewZ(float d){ float z=d*2.-1.; return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-z*(uNF.y-uNF.x)); }
-vec3 viewPos(vec2 uv){ float z=viewZ(texture2D(tDepth,uv).r); return vec3((uv*2.-1.)*uProj.xy*z,-z); }
+// The place of the depth pixel that is read. At half resolution uv falls between
+// pixels, and depth and place of different ones draw ridges on a grazing plane.
+vec3 viewPos(vec2 uv){ uv=(floor(uv/uPx)+.5)*uPx; float z=viewZ(texture2D(tDepth,uv).r); return vec3((uv*2.-1.)*uProj.xy*z,-z); }
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
 `;
 
 const AO = /* glsl */ `${COMMON}
 uniform float uRadius; uniform float uDirs;
 void main(){
-  float d0=texture2D(tDepth,vUv).r;
+  vec2 at=(floor(vUv/uPx)+.5)*uPx;
+  float d0=texture2D(tDepth,at).r;
   if(d0>=.99999){ gl_FragColor=vec4(1.); return; }
-  vec3 p=viewPos(vUv);
-  vec3 r1=viewPos(vUv+vec2(uPx.x,0.))-p, r2=p-viewPos(vUv-vec2(uPx.x,0.));
-  vec3 u1=viewPos(vUv+vec2(0.,uPx.y))-p, u2=p-viewPos(vUv-vec2(0.,uPx.y));
+  vec3 p=viewPos(at);
+  vec3 r1=viewPos(at+vec2(uPx.x,0.))-p, r2=p-viewPos(at-vec2(uPx.x,0.));
+  vec3 u1=viewPos(at+vec2(0.,uPx.y))-p, u2=p-viewPos(at-vec2(0.,uPx.y));
   vec3 dx=abs(r1.z)<abs(r2.z)?r1:r2, dy=abs(u1.z)<abs(u2.z)?u1:u2;
   vec3 n=normalize(cross(dx,dy)); vec3 v=normalize(-p);
   float rad=min(uRadius/(-p.z*uProj.y*2.),.12);
@@ -32,7 +35,7 @@ void main(){
     float a=phi+i*3.14159*2./uDirs; vec2 dir=vec2(cos(a),sin(a))*vec2(uPx.x/uPx.y,1.);
     float h=0.;
     for(float k=0.;k<3.;k++){
-      vec2 q=vUv+dir*rad*(k+.35+.65*jit)/3.*((k+1.)/3.+.2);
+      vec2 q=at+dir*rad*(k+.35+.65*jit)/3.*((k+1.)/3.+.2);
       vec3 s=viewPos(q)-p; float l=length(s)+1e-4;
       float c=dot(s/l,n)-.06; h=max(h,c*smoothstep(1.,.2,l/uRadius));
     }

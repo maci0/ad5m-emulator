@@ -84,6 +84,13 @@ test('connects, hides the token, shows the speed and touches the machine', async
   await expect(page.getByRole('button', { name: 'Live machine' })).toBeHidden();
   await expect(page.locator('.ended')).toBeHidden();
 
+  const controls = page.getByRole('button', { name: 'Controls', exact: true });
+  await controls.click();
+  await expect(page.getByRole('button', { name: 'Door open' })).toHaveAttribute('aria-disabled', 'false');
+  await expect(page.getByRole('combobox', { name: 'Speed' })).toBeHidden();
+  // On a narrow page the open controls take the place of the views.
+  await controls.click();
+
   await page.getByRole('button', { name: 'Screen', exact: true }).click();
   const pad = page.locator('.touchpad');
   await expect(pad).toBeVisible();
@@ -103,6 +110,8 @@ for (const [name, signal, text] of [
     await expect(page.locator('.ended')).toContainText(text);
     await expect(page.locator('#source')).toContainText('Machine stopped.');
     await page.getByRole('button', { name: 'Screen', exact: true }).click();
+    await expect(page.locator('#hint')).toHaveText('The machine has stopped. It does not react to touch.');
+    await expect(page.getByRole('button', { name: 'Door open', includeHidden: true })).toHaveAttribute('aria-disabled', 'true');
     const pad = page.locator('.touchpad');
     await expect(pad).toBeVisible();
     await pad.focus();

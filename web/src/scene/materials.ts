@@ -87,36 +87,40 @@ export interface SurfaceSpec {
   inside?: boolean;
   coat?: number;
   envGain?: number;
-  /** Fixed temperature above the shared chamber gradient is set per material. */
   glass?: boolean;
+  /** Share of light a glass pane lets through at normal incidence, linear RGB. */
+  through?: readonly [number, number, number];
   opacity?: number;
   /** Trapezoidal screw thread along object y: pitch in mm, four starts. */
   thread?: number;
 }
 
 const SPECS: Record<string, SurfaceSpec> = {
-  shell: { color: 0x2a2b2e, rough: 0.5, kind: 'grain', tile: 17, bump: 0.32, roughVar: 0.14, smudge: 0.05, dust: 0.3 },
-  liner: { color: 0x222223, rough: 0.5, kind: 'grain', tile: 15, bump: 0.36, roughVar: 0.14, smudge: 0.06, dust: 0.35, inside: true },
+  shell: { color: 0x222224, rough: 0.5, kind: 'grain', tile: 17, bump: 0.32, roughVar: 0.14, smudge: 0.05, dust: 0.3 },
+  liner: { color: 0x2b2b2f, rough: 0.64, kind: 'grain', tile: 15, bump: 0.36, roughVar: 0.14, smudge: 0.06, dust: 0.35, inside: true },
   frame: { color: 0x36373a, rough: 0.52, metal: 0.0, kind: 'powder', tile: 20, bump: 0.55, roughVar: 0.18, smudge: 0.05, dust: 0.35, inside: true },
   rod: { color: 0xc2c5c9, rough: 0.13, metal: 1, kind: 'polish', tile: 16, bump: 0.05, roughVar: 0.1, smudge: 0.12, inside: true },
   screw: { color: 0xb9b8b4, rough: 0.27, metal: 1, kind: 'polish', tile: 9, bump: 0.6, thread: 2, roughVar: 0.2, smudge: 0.2, inside: true },
   fastener: { color: 0x26262a, rough: 0.36, metal: 0.75, kind: 'polish', tile: 6, bump: 0.1, roughVar: 0.2, inside: true },
   alu: { color: 0xb6b9bd, rough: 0.34, metal: 1, kind: 'polish', tile: 12, bump: 0.12, roughVar: 0.25, smudge: 0.1, inside: true },
   strip: { color: 0xdfe2e5, rough: 0.34, metal: 0.55, kind: 'polish', tile: 14, bump: 0.08, roughVar: 0.2, smudge: 0.1 },
-  pei: { color: 0x131312, rough: 0.5, kind: 'pei', tile: 22, bump: 1.3, roughVar: 0.4, smudge: 0.05, dust: 0.15, inside: true },
+  pei: { color: 0x2a2a29, rough: 0.58, kind: 'pei', tile: 22, bump: 1.9, roughVar: 0.5, smudge: 0.05, dust: 0.15, inside: true },
   heater: { color: 0x3c2723, rough: 0.3, metal: 0.25, kind: 'polish', tile: 26, bump: 0.05, roughVar: 0.12, smudge: 0.25, inside: true },
   bedrim: { color: 0x7d8084, rough: 0.5, kind: 'grain', tile: 15, bump: 0.3, roughVar: 0.16, smudge: 0.12, dust: 0.4, inside: true },
-  toolgrey: { color: 0x8a8f94, rough: 0.52, kind: 'grain', tile: 13, bump: 0.34, roughVar: 0.18, smudge: 0.12, dust: 0.3, inside: true },
-  toolgrey2: { color: 0x74787d, rough: 0.52, kind: 'grain', tile: 13, bump: 0.34, roughVar: 0.18, smudge: 0.12, dust: 0.3, inside: true },
+  toolgrey: { color: 0x9a9d9f, rough: 0.52, kind: 'grain', tile: 13, bump: 0.34, roughVar: 0.18, smudge: 0.12, dust: 0.3, inside: true },
+  toolgrey2: { color: 0x828588, rough: 0.52, kind: 'grain', tile: 13, bump: 0.34, roughVar: 0.18, smudge: 0.12, dust: 0.3, inside: true },
   black: { color: 0x1a1a1c, rough: 0.48, kind: 'grain', tile: 13, bump: 0.3, roughVar: 0.18, smudge: 0.12, dust: 0.4, inside: true },
+  joint: { color: 0x0c0c0d, rough: 1, kind: 'grain', tile: 13, bump: 0, roughVar: 0 },
   sock: { color: 0x141414, rough: 0.66, kind: 'rubber', tile: 10, bump: 0.35, roughVar: 0.2, dust: 0.9, inside: true },
   rubber: { color: 0x121213, rough: 0.78, kind: 'rubber', tile: 10, bump: 0.3, roughVar: 0.15, dust: 0.7, inside: true },
   clip: { color: 0x8c1024, rough: 0.36, kind: 'grain', tile: 12, bump: 0.16, roughVar: 0.12, inside: true },
   brass: { color: 0xc79a45, rough: 0.3, metal: 1, kind: 'polish', tile: 9, bump: 0.12, roughVar: 0.25, smudge: 0.2, inside: true },
   copper: { color: 0xc8643a, rough: 0.27, metal: 1, kind: 'polish', tile: 9, bump: 0.1, roughVar: 0.25, smudge: 0.2, inside: true },
   nozzle: { color: 0xaea99e, rough: 0.33, metal: 1, kind: 'polish', tile: 5, bump: 0.16, roughVar: 0.35, smudge: 0.4, inside: true },
-  glass: { color: 0x0b0908, rough: 0.05, glass: true, opacity: 0.32, smudge: 0.32 },
-  lidglass: { color: 0x101112, rough: 0.05, glass: true, opacity: 0.2, smudge: 0.4 },
+  // The panes are smoked brown acrylic. The share is read from one photo of the
+  // lid in front of a brick wall, inside against outside the pane.
+  glass: { color: 0x0b0908, rough: 0.05, glass: true, opacity: 0.03, smudge: 0.32, through: [0.5, 0.41, 0.35] },
+  lidglass: { color: 0x101112, rough: 0.05, glass: true, opacity: 0.03, smudge: 0.4, through: [0.41, 0.3, 0.25] },
   led: { color: 0x222222, rough: 0.6, inside: true },
   pcbblack: { color: 0x0d0e10, rough: 0.34, kind: 'polish', tile: 20, bump: 0.03, roughVar: 0.1, inside: true },
   pcbgreen: { color: 0x0d4a26, rough: 0.32, kind: 'polish', tile: 20, bump: 0.03, roughVar: 0.1, inside: true },
@@ -131,11 +135,12 @@ const SPECS: Record<string, SurfaceSpec> = {
   label: { color: 0xe9e8e3, rough: 0.44 },
   motor: { color: 0x141416, rough: 0.4, metal: 0.3, kind: 'powder', tile: 16, bump: 0.22, roughVar: 0.15, inside: true },
   tape: { color: 0xd8b01c, rough: 0.5 },
-  filter: { color: 0x9b9a93, rough: 0.9, kind: 'rubber', tile: 8, bump: 0.8, inside: true },
+  filter: { color: 0xb4b2aa, rough: 0.9, kind: 'rubber', tile: 8, bump: 0.8, inside: true, envGain: 1.6 },
   foam: { color: 0x38383a, rough: 0.95, kind: 'pei', tile: 16, bump: 1.6, roughVar: 0.1, inside: true },
-  screenglass: { color: 0x050506, rough: 0.06, smudge: 0.3 },
+  // The film of the resistive touch panel blurs reflections.
+  screenglass: { color: 0x050506, rough: 0.24, smudge: 0.3 },
   lcd: { color: 0x000000, rough: 0.1 },
-  chain: { color: 0x343432, rough: 0.58, kind: 'grain', tile: 9, bump: 0.22, roughVar: 0.14, smudge: 0.08, dust: 0.5, inside: true },
+  chain: { color: 0x232324, rough: 0.4, kind: 'grain', tile: 9, bump: 0.22, roughVar: 0.14, smudge: 0.08, dust: 0.5, inside: true },
   wire: { color: 0x17171a, rough: 0.46, kind: 'grain', tile: 9, bump: 0.12, roughVar: 0.12, dust: 0.3, inside: true },
   filament: { color: 0xe3d51c, rough: 0.34, inside: true },
 };
@@ -235,7 +240,8 @@ const FRAG_AO = /* glsl */ `
 	reflectedLight.indirectDiffuse *= ao;
 	reflectedLight.indirectSpecular *= computeSpecularOcclusion( dnv, ao, material.roughness );
 	reflectedLight.directDiffuse *= mix( 0.45, 1.0, aoS );
-	reflectedLight.directSpecular *= mix( 0.3, 1.0, aoS );
+	// The rear light casts no shadow, so grooves would glint without this.
+	reflectedLight.directSpecular *= mix( 0.04, 1.0, aoS * aoS );
 }
 #endif
 `;
@@ -263,13 +269,32 @@ function boxedEnv(): string {
   const src = THREE.ShaderChunk.envmap_physical_pars_fragment;
   const at = 'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );';
   if (!src.includes(at)) throw new Error('three.js shader changed: reflection lookup not found');
-  return src.replace(at, `${at}
+  const facing = 'vec3 worldNormal = transformNormalByInverseViewMatrix( normal, viewMatrix );';
+  if (!src.includes(facing)) throw new Error('three.js shader changed: irradiance lookup not found');
+  // Most light enters at the top front, by the lid and the door. From the side
+  // walls these openings stand more in view than from the centre, where the
+  // cube map was taken, so the lookup leans that way. Strength chosen by eye.
+  return src.replace(facing, `${facing}
+			if ( uBoxed * uProbe > 0.5 ) worldNormal = normalize( worldNormal + 1.0 * normalize( vec3( 0.0, ${PROBE.max[1].toFixed(1)}, ${PROBE.max[2].toFixed(1)} ) - vWP ) );`).replace(at, `${at}
 			if ( uBoxed * uProbe > 0.5 ) {
 				vec3 p = clamp( vWP, ${glVec(PROBE.min)}, ${glVec(PROBE.max)} );
 				vec3 r = reflectVec + vec3( 1e-5 );
 				vec3 q = max( ( ${glVec(PROBE.min)} - p ) / r, ( ${glVec(PROBE.max)} - p ) / r );
 				reflectVec = normalize( p + reflectVec * min( q.x, min( q.y, q.z ) ) - ${glVec(PROBE.at)} );
 			}`);
+}
+
+/**
+ * The room light is one direction with a sharp shadow. In the chamber the real
+ * soft boxes are partly hidden by the opening everywhere, so there it counts
+ * for less and the light of the cube map for more. Share chosen by eye against
+ * photographs.
+ */
+function keyInside(): string {
+  const src = THREE.ShaderChunk.lights_fragment_begin;
+  const at = 'getDirectionalLightInfo( directionalLight, directLight );';
+  if (!src.includes(at)) throw new Error('three.js shader changed: directional light not found');
+  return src.replace(at, `${at}\n\t\tdirectLight.color *= mix( 1.0, 0.4, uBoxed * uProbe );`);
 }
 
 export type Surface = THREE.MeshStandardMaterial & {
@@ -326,6 +351,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', FRAG_PARS)
       .replace('#include <roughnessmap_fragment>', FRAG_ROUGH)
+      .replace('#include <lights_fragment_begin>', keyInside())
       .replace('#include <normal_fragment_maps>', FRAG_NORMAL)
       .replace('#include <envmap_physical_pars_fragment>', boxedEnv())
       .replace('#include <aomap_fragment>', FRAG_AO)
@@ -334,4 +360,49 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
   };
   m.customProgramCacheKey = () => `${plain.on ? 'plain' : 'surface'}:${flags.join(',')}`;
   return m;
+}
+
+export const PANE_FILTER = 'pane filter';
+
+/** `uClear` goes from 0, the real pane, to 1, almost no colour. */
+export type PaneFilter = THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial & { uniforms: { uClear: { value: number } } }>;
+
+/**
+ * The light a pane absorbs. Drawn before the pane itself, which adds only what
+ * it reflects. The path through the slab grows with the angle, and along the
+ * cut edges it is long, so those are dark lines.
+ */
+export function paneFilter(pane: THREE.BufferGeometry, through: readonly [number, number, number]): PaneFilter {
+  pane.computeBoundingBox();
+  const size = pane.boundingBox!.getSize(new THREE.Vector3());
+  const least = Math.min(size.x, size.y, size.z);
+  const thin = new THREE.Vector3(Number(size.x === least), Number(size.y === least), Number(size.z === least));
+  const mesh = new THREE.Mesh(
+    pane,
+    new THREE.ShaderMaterial({
+      uniforms: { uClear: { value: 0 }, uThrough: { value: new THREE.Vector3(...through) }, uThin: { value: thin } },
+      vertexShader: `uniform vec3 uThin; varying vec3 vN; varying vec3 vV; varying float vEdge;
+void main() {
+	vec4 p = modelViewMatrix * vec4( position, 1.0 );
+	vN = normalMatrix * normal; vV = - p.xyz; vEdge = 1.0 - abs( dot( normal, uThin ) );
+	gl_Position = projectionMatrix * p;
+}`,
+      fragmentShader: `uniform float uClear; uniform vec3 uThrough; varying vec3 vN; varying vec3 vV; varying float vEdge;
+void main() {
+	// Samples outside a thin triangle extrapolate, hence the clamps.
+	float c = clamp( abs( dot( normalize( vN ), normalize( vV ) ) ), 0.0, 1.0 );
+	float inside = sqrt( 1.0 - ( 1.0 - c * c ) / 2.22 );
+	float f = 0.04 + 0.96 * pow( 1.0 - c, 5.0 );
+	gl_FragColor = vec4( pow( uThrough, vec3( mix( ( 1.0 - 0.85 * uClear ) / inside, 4.0, clamp( vEdge, 0.0, 1.0 ) ) ) ) * ( 1.0 - f ), 1.0 );
+}`,
+      blending: THREE.MultiplyBlending,
+      premultipliedAlpha: true,
+      transparent: true,
+      depthWrite: false,
+    }),
+  ) as PaneFilter;
+  mesh.name = PANE_FILTER;
+  mesh.renderOrder = 9;
+  mesh.raycast = () => {};
+  return mesh;
 }

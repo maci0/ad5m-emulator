@@ -10,7 +10,7 @@ import { DramGrid, Emmc, h, PicturePath } from '../ui/map/aside';
 import { CHIPS, describe, partsOf, peerOf, type Register, registersIn } from '../ui/map/blocks';
 import '../ui/map/map.css';
 import { type Range, WHOLE } from '../ui/map/scale';
-import { CountRates, fmtRate, LastSeen, UartRates } from '../ui/map/traffic';
+import { CountRates, fmtRate, UNKNOWN, LastSeen, UartRates } from '../ui/map/traffic';
 import type { Panel } from './panel';
 import { fmtHex, fmtSize, isHostVisible } from './visibility';
 
@@ -71,7 +71,8 @@ export const memoryMapPanel: Panel = {
       i.style.background = colour;
       return i;
     };
-    const legend = h('p', 'mm-legend', dot(c.read), 'read', dot(c.write), 'write, accesses per second. Dots and bars are logarithmic.');
+    const waiting = h('span', '', 'Counting: a rate needs two reports from the machine.');
+    const legend = h('p', 'mm-legend', dot(c.read), 'read', dot(c.write), 'write, accesses per second. Dots and bars are logarithmic.', waiting);
     const chips = CHIPS.map((chip) => button(chip.name, () => activate(chip.core)));
     const chipRow = h('div', 'mm-row', ...chips, h('span', 'mm-gap'));
     const views = h('div', 'mm-row mm-slide');
@@ -244,10 +245,11 @@ export const memoryMapPanel: Panel = {
       if (!shown) return;
       const { block: b, register: r } = shown;
       const counts = twin.mmioCounts();
+      const perSecond = (r: number | undefined) => `${rates.known ? fmtRate(r ?? 0) : UNKNOWN}/s`;
       const total = (i: number) => (counts?.[b.index * 2 + i] ?? 0).toLocaleString('en');
       const lines = [
         `${fmtHex(b.base)} to ${fmtHex(b.end - 1)}, ${fmtSize(b.region.size)}`,
-        counts ? `read ${total(0)} (${fmtRate(rates.reads[b.index] ?? 0)}/s), written ${total(1)} (${fmtRate(rates.writes[b.index] ?? 0)}/s)` : 'no counters reported',
+        counts ? `read ${total(0)} (${perSecond(rates.reads[b.index])}), written ${total(1)} (${perSecond(rates.writes[b.index])})` : 'no counters reported',
       ];
       if (r) {
         const hit = seen.get(b.region.core, r.addr);
@@ -337,7 +339,7 @@ export const memoryMapPanel: Panel = {
     let last = performance.now();
     let slow = 0;
     let frames = 0;
-    let fps = 0;
+    let fps: number | null = null;
     let fbAt = { seq: 0, t: -1 };
     const frame = (t: number) => {
       raf = requestAnimationFrame(frame);
@@ -349,7 +351,10 @@ export const memoryMapPanel: Panel = {
         const machine = Number(s.vtimeNs) / 1e9;
         rates.update(twin.mmioCounts(), machine);
         uart.tick(machine);
-        if (machine < fbAt.t || fbAt.t < 0) fbAt = { seq: s.fbSeq, t: machine };
+        if (machine < fbAt.t || fbAt.t < 0) {
+          fbAt = { seq: s.fbSeq, t: machine };
+          fps = null;
+        }
         else if (machine - fbAt.t >= 1) {
           fps = (s.fbSeq - fbAt.seq) / (machine - fbAt.t);
           fbAt = { seq: s.fbSeq, t: machine };
@@ -359,14 +364,15 @@ export const memoryMapPanel: Panel = {
       map.draw(t);
       if (t < slow) return;
       slow = t + 250;
+      waiting.hidden = rates.known || twin.mmioCounts() === null;
       numbersNow();
       const rate = (id: BlockId): number | null => {
         const b = map.find(id);
         return b && (rates.reads[b.index] ?? 0) + (rates.writes[b.index] ?? 0);
       };
       const mmc = map.find(SMHC0);
-      emmc.update(mmc ? rates.reads[mmc.index]! : 0, mmc ? rates.writes[mmc.index]! : 0);
-      path.update((base) => rate({ core: 0, base }), Math.max(0, fps), seen.get(0, IOMMU_TTB)?.value ?? null);
+      emmc.update(rates.known && mmc ? { read: rates.reads[mmc.index]!, write: rates.writes[mmc.index]! } : null);
+      path.update((base) => rate({ core: 0, base }), rates.known, fps === null ? null : Math.max(0, fps), seen.get(0, IOMMU_TTB)?.value ?? null);
       if (frames++ % 2 === 0) dram.update(twin.dramHeat());
       root.dataset['active'] = String(regions.reduce((n, _, i) => n + ((rates.reads[i] ?? 0) + (rates.writes[i] ?? 0) > 0 ? 1 : 0), 0));
     };

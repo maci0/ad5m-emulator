@@ -163,6 +163,12 @@ test('an earlier layer can be looked at, and sound starts and stops', async ({ p
   await openIsolated(page, './');
   await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
   const layer = page.getByRole('slider', { name: 'Layer' });
+  // Rare controls are folded away, and the keyboard gets to them.
+  await expect(layer).toBeHidden();
+  const more = page.getByRole('button', { name: 'Controls' });
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(async () => Number(await layer.getAttribute('max'))).toBeGreaterThan(3);
   await layer.fill('2');
   await expect(page.getByText('Looking back at layer 3.')).toBeVisible();

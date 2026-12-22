@@ -11,7 +11,7 @@ import aoSky from './model/ao-body-sky.png?url';
 import aoTool from './model/ao-tool.png?url';
 import aoBed from './model/ao-bed.png?url';
 import aoElec from './model/ao-elec.png?url';
-import { makeSurface, type Surface, type SurfaceTextures } from './materials';
+import { makeSurface, paneFilter, type Surface, type SurfaceTextures } from './materials';
 import { plain } from './plain';
 import type { DetailKind } from './textures';
 
@@ -87,11 +87,11 @@ export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Textu
     ]),
   };
   const surfaces = new Map<string, Surface>();
-  const surfaceFor = (name: string, ao: string | null): Surface => {
-    const key = `${name}|${ao ?? ''}`;
+  const surfaceFor = (name: string, ao: string | null, room = false): Surface => {
+    const key = `${name}|${ao ?? ''}${room ? '|room' : ''}`;
     let s = surfaces.get(key);
     if (!s) {
-      s = makeSurface(name, textures, ao);
+      s = makeSurface(name, textures, ao, room ? { inside: false } : {});
       surfaces.set(key, s);
     }
     return s;
@@ -120,6 +120,7 @@ export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Textu
       mesh.castShadow = !s.spec.glass;
       mesh.receiveShadow = true;
       if (s.spec.glass) mesh.renderOrder = 10;
+      if (s.spec.through) mesh.add(paneFilter(g, s.spec.through));
       o.add(mesh);
     };
     const walk = (node: THREE.Object3D, base: THREE.Matrix4, tag: string | null): void => {
@@ -127,7 +128,9 @@ export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Textu
       const m = base.clone().multiply(node.matrix);
       if (node instanceof THREE.Mesh) {
         const name = (node.material as THREE.Material).name;
-        const s = surfaceFor(name, tag);
+        // The rim of the lid opening is lit by the room, not by the chamber.
+        // The baked map holds only shade for the filters: they lie behind a grille.
+        const s = surfaceFor(name, name === 'filter' ? null : tag, src.name === 'cover_top');
         const g = toMillimetres(node, m);
         if (name === 'chiptop' || name === 'lcd') own(g, s, node.name);
         else buckets.set(s, [...(buckets.get(s) ?? []), g]);

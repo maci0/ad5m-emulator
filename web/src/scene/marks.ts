@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
+import { PANE_FILTER } from './materials';
 
 const VERT = /* glsl */ `
 varying vec3 vN, vV;
@@ -47,7 +48,7 @@ export class PartMarks {
     for (const name of parts) {
       const meshes: THREE.Mesh[] = [];
       this.part(name).traverse((o) => {
-        if (o instanceof THREE.Mesh && o.name !== 'decal' && o.name !== 'mark') meshes.push(o);
+        if (o instanceof THREE.Mesh && o.name !== 'decal' && o.name !== 'mark' && o.name !== PANE_FILTER) meshes.push(o);
       });
       for (const m of meshes) {
         for (const [mat, order] of [[this.through, 900], [this.front, 901]] as const) {

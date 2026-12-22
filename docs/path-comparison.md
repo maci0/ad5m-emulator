@@ -50,7 +50,7 @@ its own time, so it cannot match another line nearby.
 |---|---|---|
 | Distance from the expected path | 0.02 mm | The right print stays within 0.0061 mm, half a microstep (0.0125 mm), travels of a whole print within 0.0076 mm. The errors planted below give 0.033 mm or more in both runs |
 | Shift of the whole print | 0.05 mm | At most 0.045 mm on `ad5m-boards`, below 0.001 mm in two prints on the full machine; see below. It is the same for every record, so it is measured and judged on its own |
-| Filament pushed so far, right within 2 ms of its time | 0.003 mm | 0.0008 mm measured on two whole prints on the full machine, 0.0007 mm on 900 lines; about three times that. One step of the motor is 0.0015 mm. Without pressure advance 0.25 mm |
+| Filament pushed so far, right within 5 ms of its time | 0.003 mm | 0.0008 mm measured on two whole prints on the full machine, 0.0007 mm on 900 lines; about three times that. One step of the motor is 0.0015 mm. Without pressure advance 0.25 mm |
 | Height | 0.02 mm | 0.004 mm measured; shaping does not change it |
 | Printing without a record | 1 mm | 0.12 mm in the right print |
 
@@ -69,17 +69,25 @@ moment, so that a few records which fit by chance are no match.
 
 ## Timing of the extruder
 
-The motor of the extruder hangs on the second controller, whose clock Klipper
-corrects all the time (`adj` in its log). In a whole print on the full machine X
-and Y kept to the plan within 0.15 ms, the extruder only within 1.2 ms, which is
-0.044 mm while filament is pulled back at 37 mm/s. So the amount counts as right
-if it is right within 2 ms, and its limit holds no timing. `filamentWorst` gives
-the largest difference with the timing in it, and the speed there.
+The motor of the extruder hangs on the second controller, and klippy misjudges
+the clock of that controller by some milliseconds. This is normal for the stock
+firmware: neither controller publishes `SERIAL_BAUD`, so klippy takes the wire
+time for zero, stamps a clock query at the end of a burst of blocks up to 33 ms
+too early, and corrects a clock error that does not exist. Logs of a real printer
+show the same round trips (3, 16 and 26 ms median, 99th percentile and maximum;
+3, 16 and 19 ms here).
 
-One of five runs, on `ad5m-boards` with three jobs on a busy host, had the
-extruder up to 2.6 ms late for 10 s and fails with 0.025 mm, although no filament
-is missing while the extruder stands (`filamentAtRestMm` 0.0007 mm). That pair of
-values means a clock error, not lost filament.
+In prints on the full machine X and Y kept to the plan within 0.15 ms, the extruder
+within 1.0 to 2.7 ms, which is up to 0.1 mm while filament is pulled back at
+37 mm/s. So an amount counts as right if it is right within the 5 ms that every
+record has, and its limit holds no timing. `filamentWorst` gives the largest
+difference with the timing in it, and the speed there; `filamentAtRestMm` the one
+while the extruder stands. A large first value beside a small second one means a
+clock error, not lost filament.
+
+Errors planted in a whole print with the extruder 2.7 ms late, all rejected: 0.5 %
+too little filament, 0.01 mm missing in one record, the extruder 8 ms later still,
+20 % less pressure advance, and a clock 200 ppm wrong.
 
 The error does not grow with the length of the print: over 362 s it changes by
 0.0002 mm in 100 s.

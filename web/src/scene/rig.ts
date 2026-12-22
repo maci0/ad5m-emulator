@@ -22,6 +22,8 @@ export interface Shot {
   open?: 'door' | 'lid';
   /** Look into the electronics bay: the rear panel and spool are off. */
   bay?: boolean;
+  /** Target and size follow the nozzle and the part. */
+  follows?: boolean;
 }
 
 const KY = -DIMS.klipperY0;
@@ -30,7 +32,7 @@ const FAR = 9000;
 
 export const SHOTS: readonly Shot[] = [
   { id: 'printer', label: 'Printer', target: [0, 212, 0], az: -24, el: 9, w: 560, h: 600 },
-  { id: 'print', label: 'Print', target: [0, 281, KY], az: -20, el: 13, w: 150, h: 112, open: 'door' },
+  { id: 'print', label: 'Print', target: [0, 281, KY], az: -20, el: 12, w: 150, h: 112, open: 'door', follows: true },
   { id: 'screen', label: 'Screen', target: [79, 402, 196], az: 0, el: 12, w: 118, h: 80 },
   { id: 'gantry', label: 'Gantry', target: [0, 360, 0], az: -14, el: 58, w: 400, h: 330, open: 'lid' },
   { id: 'boards', label: 'Electronics', target: [-2, 196, -170], az: 187, el: 7, w: 420, h: 345, bay: true },
@@ -44,6 +46,8 @@ export class CameraRig {
   private k = 1;
   current: Shot | null = null;
   onFree: (() => void) | null = null;
+  /** Gives the current view its frame when that follows the machine; `dt` in s. */
+  live: ((s: Shot, dt: number) => Shot) | null = null;
 
   constructor(readonly camera: THREE.PerspectiveCamera, dom: HTMLElement, private readonly still: () => boolean) {
     this.controls = new OrbitControls(camera, dom);
@@ -111,7 +115,7 @@ export class CameraRig {
     this.current = s;
     this.from.pos.copy(this.camera.position);
     this.from.target.copy(this.controls.target);
-    this.pose(s, this.to.pos, this.to.target);
+    this.pose(this.live?.(s, Infinity) ?? s, this.to.pos, this.to.target);
     this.k = instant || this.still() ? 1 : 0;
     if (this.k === 1) this.place(1);
   }
@@ -119,7 +123,7 @@ export class CameraRig {
   /** Keep an authored view framed when the window changes shape. */
   reframe(): void {
     if (!this.current) return;
-    this.pose(this.current, this.to.pos, this.to.target);
+    this.pose(this.live?.(this.current, 0) ?? this.current, this.to.pos, this.to.target);
     if (this.k >= 1) this.place(1);
   }
 
@@ -150,11 +154,15 @@ export class CameraRig {
   }
 
   update(dt: number): void {
+    if (this.current && this.live) {
+      this.pose(this.live(this.current, dt), this.to.pos, this.to.target);
+      if (this.k >= 1) this.place(1);
+    }
     if (this.k < 1) {
       this.k = Math.min(1, this.k + dt / 1.5);
       const e = this.k * this.k * this.k * (this.k * (this.k * 6 - 15) + 10);
       this.place(e);
-    } else this.controls.update(dt);
+    } else if (!this.current || !this.live) this.controls.update(dt);
     // Keep the near plane as far out as the view allows; depth is precious.
     const d = this.camera.position.distanceTo(this.controls.target);
     this.camera.near = Math.min(60, Math.max(8, d * 0.06));

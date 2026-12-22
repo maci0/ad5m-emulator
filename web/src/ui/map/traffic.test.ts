@@ -3,35 +3,54 @@ import { describe, expect, test } from 'bun:test';
 import { CountRates, dotsPerSecond, fmtRate, LastSeen, UartRates } from './traffic';
 
 describe('CountRates', () => {
+  const counts = (...v: number[]) => new Uint32Array(v);
+
   test('divides by the machine time between two reports', () => {
     const r = new CountRates(2);
-    r.update(new Uint32Array([10, 0, 5, 5]), 1);
+    r.update(counts(10, 0, 5, 5), 1.7);
+    // The report at 2 s began before the first look, so it gives no rate yet.
+    r.update(counts(110, 40, 5, 5), 2);
+    expect(r.known).toBe(false);
     expect([...r.reads]).toEqual([0, 0]);
-    r.update(new Uint32Array([10, 0, 5, 5]), 1.5);
-    r.update(new Uint32Array([110, 40, 5, 5]), 2);
+    r.update(counts(110, 40, 5, 5), 2.5);
+    r.update(counts(210, 60, 5, 5), 3);
+    expect(r.known).toBe(true);
     expect([...r.reads]).toEqual([100, 0]);
-    expect([...r.writes]).toEqual([40, 0]);
+    expect([...r.writes]).toEqual([20, 0]);
   });
 
-  test('is silent without counters and after they stop', () => {
+  test('is unknown without counters and while the clock stands', () => {
     const r = new CountRates(1);
     r.update(null, 1);
-    r.update(new Uint32Array([0, 0]), 1);
-    r.update(new Uint32Array([50, 0]), 2);
-    expect(r.reads[0]).toBe(50);
-    r.update(new Uint32Array([50, 0]), 3);
-    expect(r.reads[0]).toBe(50);
-    r.update(new Uint32Array([50, 0]), 5);
-    expect(r.reads[0]).toBe(0);
+    for (let i = 0; i < 50; i++) r.update(counts(7, 0), 1);
+    expect(r.known).toBe(false);
   });
 
-  test('survives a wrap and a rewind', () => {
+  test('is a known zero once nothing was counted for a while', () => {
     const r = new CountRates(1);
-    r.update(new Uint32Array([0xffffffff, 0]), 1);
-    r.update(new Uint32Array([9, 0]), 2);
-    expect(r.reads[0]).toBe(10);
-    r.update(new Uint32Array([3, 0]), 0.5);
+    r.update(counts(0, 0), 1);
+    r.update(counts(50, 0), 2);
+    r.update(counts(100, 0), 3);
+    r.update(counts(100, 0), 5);
+    expect(r.reads[0]).toBe(50);
+    r.update(counts(100, 0), 5.6);
     expect(r.reads[0]).toBe(0);
+    expect(r.known).toBe(true);
+  });
+
+  test('survives a wrap; a jump of the clock starts again', () => {
+    const r = new CountRates(1);
+    r.update(counts(0xfffffff0, 0), 1);
+    r.update(counts(0xffffffff, 0), 2);
+    r.update(counts(9, 0), 3);
+    expect(r.reads[0]).toBe(10);
+    r.update(counts(90000, 0), 300);
+    expect([r.known, r.reads[0]]).toEqual([false, 0]);
+    r.update(counts(90010, 0), 301);
+    r.update(counts(90030, 0), 302);
+    expect([r.known, r.reads[0]]).toEqual([true, 20]);
+    r.update(counts(3, 0), 0.5);
+    expect([r.known, r.reads[0]]).toEqual([false, 0]);
   });
 });
 
@@ -44,7 +63,9 @@ test('UART bytes are counted by port and direction over one second', () => {
   u.tick(900.2);
   expect(u.rate(5, 1)).toBe(30);
   expect(u.rate(5, 0)).toBe(0);
+  expect(u.known).toBe(false);
   for (let i = 1; i <= 5; i++) u.tick(900.2 + i * 0.21);
+  expect(u.known).toBe(true);
   expect(u.rate(5, 1)).toBe(0);
 });
 

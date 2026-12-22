@@ -530,7 +530,16 @@ def case_stepper_burst(tmp: Path, m: Machine) -> str:
 TICK_SEC = 0x2000018C
 TICK_SUBSEC = 0x20000190
 TICK_CLOCKS = CLOCK_HZ // 100_000
-TIM4_CCEN = 0x40000820
+TIM4 = 0x40000800
+TIM4_VECTOR = 16 + 30
+# Any of these makes the timer more than a source of update interrupts:
+# offset, value, value of the running firmware
+TIM4_OTHER_USES = {
+    "a compare channel": (0x20, 0x1, 0x0),
+    "trigger output": (0x04, 0x20, 0x0),
+    "slave mode": (0x08, 0x4, 0x0),
+    "a DMA request": (0x0C, 0x101, 0x1),
+}
 
 
 def tick_lag(tmp: Path, m: Machine, clocks: int) -> tuple[int, list[int]]:
@@ -556,6 +565,21 @@ def tick_lag(tmp: Path, m: Machine, clocks: int) -> tuple[int, list[int]]:
     return count, lags
 
 
+def poke_stopped(g: GdbRemote, words: dict[int, int]) -> None:
+    for addr, val in words.items():
+        data = val.to_bytes(4, "little").hex()
+        check(g.call(f"M{addr:x},4:{data}") == "OK", f"write {addr:#x}")
+
+
+def poke(tmp: Path, m: Machine, words: dict[int, int]) -> None:
+    """Write words into the running machine and let it settle."""
+    g = GdbRemote(tmp / "gdb", m.left(10))
+    poke_stopped(g, words)
+    g.call("D")
+    g.close()
+    time.sleep(0.05)
+
+
 def case_tick(tmp: Path, m: Machine, burst: int) -> str:
     """No update interrupt is lost over one virtual second."""
     m.identify()
@@ -566,15 +590,47 @@ def case_tick(tmp: Path, m: Machine, burst: int) -> str:
     if not burst:
         return f"{count} interrupts, never more than {spread} behind"
     check(spread > 2, f"no bursts: {lags}")
-    # A compare channel makes the timer exact again.
-    g = GdbRemote(tmp / "gdb", m.left(10))
-    check(g.call(f"M{TIM4_CCEN:x},4:01000000") == "OK", "write CCEN")
+    for use, (reg, value, normal) in TIM4_OTHER_USES.items():
+        for val, exact in ((value, True), (normal, False)):
+            poke(tmp, m, {TIM4 + reg: val})
+            lags = tick_lag(tmp, m, CLOCK_HZ // 5)[1]
+            check(
+                (max(lags) - min(lags) <= 2) == exact,
+                f"{use} {'set' if exact else 'cleared'}: {lags}",
+            )
+    return f"{count} interrupts, up to {spread} together; single in four other uses"
+
+
+def case_tick_one_shot(tmp: Path, m: Machine) -> str:
+    """With burst-us=200 a one-shot still interrupts once, after one period."""
+    m.identify()
+    # No interrupt may be owed from a burst when the one-shot starts.
+    poke(tmp, m, {TIM4 + 0x20: 1})
+    time.sleep(0.05)
+    # Nor may the CPU be stopped in the handler or with the flag raised.
+    while True:
+        g = GdbRemote(tmp / "gdb", m.left(10))
+        if not g.word(TIM4 + 0x10) & 1 and not g.reg("xpsr") & 0x1FF:
+            break
+        g.call("D")
+        g.close()
+        time.sleep(0.003)
+    ctrl1 = g.word(TIM4)
+    poke_stopped(g, {TIM4 + 0x20: 0, TIM4: ctrl1 | 0x8})
+    start, before = g.word(0xE0001004), g.word(TICK_SUBSEC)
+    g.run_to(g.word(g.word(0xE000ED08) + 4 * TIM4_VECTOR) & ~1)
+    late = (g.word(0xE0001004) - start) & 0xFFFFFFFF
     g.call("D")
     g.close()
-    time.sleep(0.05)
-    exact = tick_lag(tmp, m, CLOCK_HZ // 5)[1]
-    check(max(exact) - min(exact) <= 2, f"bursts with a compare channel: {exact}")
-    return f"{count} interrupts, up to {spread} together, none with CCEN set"
+    time.sleep(0.1)
+    g = GdbRemote(tmp / "gdb", m.left(10))
+    count = (g.word(TICK_SUBSEC) - before) % 100_000
+    running = g.word(TIM4) & 1
+    g.call("D")
+    g.close()
+    check(late <= 2 * TICK_CLOCKS, f"one-shot after {late} clocks")
+    check(count == 1 and not running, f"{count} interrupts, enabled {running}")
+    return f"one interrupt after {late} clocks, then stopped"
 
 
 def case_adc(tmp: Path, m: Machine) -> str:
@@ -1126,6 +1182,13 @@ CASES: dict[str, Case] = {
     "tick_burst": (
         lambda tmp: gdb_mainboard(tmp, tim_burst(200)),
         lambda tmp, m: case_tick(tmp, m, 200),
+    ),
+    "tick_one_shot": (
+        # Without align an idle machine runs ahead and fills the unread link.
+        lambda tmp: gdb_mainboard(
+            tmp, [*tim_burst(200), "-icount", "shift=1,sleep=on,align=on"]
+        ),
+        case_tick_one_shot,
     ),
     "adc": (mainboard, case_adc),
     "pwm": (mainboard, case_pwm),

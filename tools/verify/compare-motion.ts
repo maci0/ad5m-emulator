@@ -85,7 +85,7 @@ export interface MotionReport {
   driftMs: number;
   /** Difference in time between record and motion, ms. */
   lagMs: { min: number; max: number };
-  /** Largest difference of the filament pushed so far, beyond 2 ms of timing, mm. */
+  /** Largest difference of the filament pushed so far, beyond `tol.ms` of timing, mm. */
   filamentMm: number;
   /** Largest difference while the extruder stands. */
   filamentAtRestMm: number;
@@ -120,9 +120,6 @@ function lineDistance(x: number, y: number, ax: number, ay: number, bx: number, 
 
 /** Standstill before the first move in the expected motion, s. */
 const LEAD = 0.1;
-
-/** The extruder may be this much early or late, s. */
-const FILAMENT_S = 0.002;
 
 /** A curve of the motion at time t. */
 function at(m: Motion, curve: Float64Array, t: number): number {
@@ -263,11 +260,12 @@ function toMotionTime(m: Motion, all: readonly Deposit[], shift: number): { reco
 
 /**
  * Filament pushed so far against the motion. The extruder motor hangs on the
- * second controller, whose clock Klipper corrects all the time, so an amount
- * counts as right if it is right within FILAMENT_S of its time.
+ * second controller, whose clock Klipper misjudges by some milliseconds with the
+ * stock firmware (docs/path-comparison.md), so an amount counts as right if it
+ * is right within `windowS` of its time, like the position.
  */
-function compareFilament(m: Motion, records: readonly Deposit[]): { filament: number; resting: number; filamentWorst: MotionReport['filamentWorst'] } {
-  const reach = Math.round(FILAMENT_S / m.step);
+function compareFilament(m: Motion, records: readonly Deposit[], windowS: number): { filament: number; resting: number; filamentWorst: MotionReport['filamentWorst'] } {
+  const reach = Math.round(windowS / m.step);
   let pushed = 0;
   const seen = records.map((d) => {
     pushed += d.e;
@@ -312,7 +310,7 @@ export function compareMotion(gcode: string, limits: MachineLimits, all: readonl
   const reach = Math.round(tol.ms / 1000 / m.step);
   const off: { d: Deposit; mm: number; at: number }[] = [];
   const [printing, travelling, lines, lag]: number[][] = [[], [], [], []];
-  const { filament, resting, filamentWorst } = compareFilament(m, records);
+  const { filament, resting, filamentWorst } = compareFilament(m, records, tol.ms / 1000);
   let [height, uncovered, start] = [0, 0, Math.round(from / m.step)];
   records.forEach((d, i) => {
     const mid = Math.min(m.n - 1, Math.max(0, Math.round(d.t / m.step)));
