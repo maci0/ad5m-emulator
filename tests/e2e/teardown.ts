@@ -7,5 +7,5 @@ import { CACHE_DIR, RESULTS_DIR } from './run.ts';
 
 export default function teardown(): void {
   rmSync(CACHE_DIR, { recursive: true, force: true });
-  if (existsSync(RESULTS_DIR) && readdirSync(RESULTS_DIR).length === 0) rmSync(RESULTS_DIR, { recursive: true });
+  if (existsSync(RESULTS_DIR) && readdirSync(RESULTS_DIR).every((f) => f === '.last-run.json')) rmSync(RESULTS_DIR, { recursive: true });
 }

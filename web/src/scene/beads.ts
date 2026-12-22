@@ -180,7 +180,7 @@ void beadVertex( out vec3 P, out vec3 N, out bool dead ) {
 
 const FRAG_PARS = /* glsl */ `
 varying vec4 vBead; varying vec4 vInfo; varying vec3 vSide; varying vec3 vUpV; varying vec4 vImp; varying float vAge; varying vec3 vWP;
-uniform float uMode, uThermal, uAmbient, uChamber; uniform vec2 uRange; uniform float uTopY; uniform sampler2D uSmudge;
+uniform float uMode, uThermal, uAmbient, uChamber; uniform vec2 uRange; uniform float uTopY, uPx; uniform sampler2D uSmudge;
 vec3 ramp( float t ) {
 	t = clamp( t, 0., 1. );
 	vec3 a = vec3( .07, .10, .34 ), b = vec3( .02, .36, .52 ), c = vec3( .10, .60, .40 ), d = vec3( .78, .76, .13 ), e = vec3( .94, .30, .09 );
@@ -211,6 +211,13 @@ const FRAG_NORMAL = /* glsl */ `
 	float n2 = texture2D( uSmudge, vWP.zx * 0.11 + vWP.y * 0.37 ).a - 0.35;
 	normal = normalize( normal + vSide * ( n1 * 0.26 + n2 * 0.12 ) + vUpV * n1 * 0.06 );
 }
+{
+	// Beads thinner than a few pixels would beat against the pixel grid, so
+	// their profile fades into the wall or the top face they form.
+	float fine = smoothstep( 1.2, 3.8, 2. * vBead.w * uPx / vViewPosition.z );
+	vec3 wall = vSide * ( dot( normal, vSide ) < 0. ? -1. : 1. );
+	normal = normalize( mix( vWP.y > uTopY - vBead.w ? vUpV : wall, normal, max( fine, 0.1 ) ) );
+}
 `;
 
 export interface BeadStyle {
@@ -229,7 +236,7 @@ export class PrintGrowth {
   private readonly field = new HeightField();
   private readonly uniforms = {
     uNow: { value: 0 }, uThin: { value: 1 }, uMode: { value: 0 }, uAmbient: { value: 24 }, uChamber: { value: 30 },
-    uRange: { value: new THREE.Vector2(0, 1) }, uTopY: { value: 0 },
+    uRange: { value: new THREE.Vector2(0, 1) }, uTopY: { value: 0 }, uPx: { value: 1 },
   };
   readonly prism: THREE.MeshStandardMaterial;
   readonly strip: THREE.MeshStandardMaterial;
@@ -555,6 +562,8 @@ export class PrintGrowth {
     this.uniforms.uNow.value = now - this.base;
     this.uniforms.uChamber.value = chamber;
     const pxAt1 = viewH / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    this.uniforms.uPx.value = pxAt1;
+    this.uniforms.uTopY.value = this.layers.at(-1)?.z ?? 0;
     this.triangles = 0;
     for (const c of this.chunks) {
       this.tmp.copy(c.sphere.center).applyMatrix4(this.group.matrixWorld);

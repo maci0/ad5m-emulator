@@ -76,6 +76,7 @@ struct Ad5mMachineState {
     struct arm_boot_info bootinfo;
     T113SocState *soc;
     char *str[STR_COUNT];
+    bool idle_skip;
 };
 
 /*
@@ -203,7 +204,7 @@ static void ad5m_init(MachineState *machine)
 #if HAVE_PLANT
     if (want_boards) {
         /* The cables report their bytes to the twin themselves. */
-        m->soc->uart_untapped = (1 << 1) | (1 << 5);
+        m->soc->uart_cabled = (1 << 1) | (1 << 5);
         ad5m_serial_cable("ad5m-eboard", 1, &m->soc->uart_chr[1],
                           &boards.eboard_host);
         ad5m_serial_cable("ad5m-main", 5, &m->soc->uart_chr[5],
@@ -235,6 +236,9 @@ static void ad5m_init(MachineState *machine)
     arm_load_kernel(m->soc->cpus[0], machine, &m->bootinfo);
 #if HAVE_PLANT
     if (want_boards) {
+        /* A default: -global n32g455-soc.idle-skip still wins. */
+        object_register_sugar_prop("n32g455-soc", "idle-skip",
+                                   m->idle_skip ? "on" : "off", false);
         ad5m_boards_create(OBJECT(machine), &boards, &error_fatal);
     }
 #endif
@@ -268,6 +272,21 @@ STR_ACCESSORS(twin, STR_TWIN)
 STR_ACCESSORS(main_fw, STR_MAIN_FW)
 STR_ACCESSORS(eboard_fw, STR_EBOARD_FW)
 STR_ACCESSORS(eboard_boot, STR_EBOARD_BOOT)
+
+static bool ad5m_get_idle_skip(Object *obj, Error **errp)
+{
+    return AD5M_MACHINE(obj)->idle_skip;
+}
+
+static void ad5m_set_idle_skip(Object *obj, bool value, Error **errp)
+{
+    AD5M_MACHINE(obj)->idle_skip = value;
+}
+
+static void ad5m_machine_instance_init(Object *obj)
+{
+    AD5M_MACHINE(obj)->idle_skip = true;
+}
 
 static void ad5m_machine_finalize(Object *obj)
 {
@@ -313,6 +332,10 @@ static void ad5m_machine_class_init(ObjectClass *oc, const void *data)
         object_class_property_set_description(oc, ad5m_strings[i].name,
                                               ad5m_strings[i].help);
     }
+    object_class_property_add_bool(oc, "idle-skip", ad5m_get_idle_skip,
+                                   ad5m_set_idle_skip);
+    object_class_property_set_description(oc, "idle-skip",
+        "Halt the controller boards in their idle loop (default on)");
 }
 
 static const TypeInfo ad5m_machine_types[] = {
@@ -320,7 +343,8 @@ static const TypeInfo ad5m_machine_types[] = {
         .name = TYPE_AD5M_MACHINE,
         .parent = TYPE_MACHINE,
         .instance_size = sizeof(Ad5mMachineState),
-        .instance_finalize = ad5m_machine_finalize,
+        .instance_init = ad5m_machine_instance_init,
+    .instance_finalize = ad5m_machine_finalize,
         .class_init = ad5m_machine_class_init,
     },
 };

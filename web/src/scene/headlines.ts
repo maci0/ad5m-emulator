@@ -41,11 +41,13 @@ const ENTRY: readonly (readonly [number, number, number])[] = [
 const TURN_DOWN = 18;
 const DROP = [18, 12, 6, 2, 0] as const;
 /** Angle between tube and chain at the exit; small where the wall is close. */
-const leave = (heading: number): number => 0.62 - 0.47 * Math.sin(heading) ** 4;
+const leave = (heading: number): number => 0.42 - 0.27 * Math.sin(heading) ** 4;
 /** Distance the tube keeps from the middle of the last links, mm. */
 const BESIDE = 9.5;
 /** Height it gains over its first links, so that it can pass over the chain. */
 const OVER = 9;
+/** Head position left of which the tube rises within two links, mm. */
+const RISE_EARLY = 5;
 
 /** The half that carries cable and tube is stiffer than the cable alone. */
 const chainStiffness = (i: number): number => 1 + 2.4 / (1 + Math.exp((i - 14.7) / 1.2));
@@ -256,9 +258,11 @@ export class HeadLines {
     for (const e of ENTRY) put(...e);
     for (let i = 0; i <= C.tubeExit; i++) beside(i, i === C.tubeExit ? C.halfWidth : i === C.tubeExit - 1 ? 3.6 : 2.4, 1);
     const top = z + 1 + OVER;
+    // On the left it crosses the chain soon after the exit and has to rise at once.
+    const rise = 1.8 + 1.3 / (1 + Math.exp((RISE_EARLY - x) / 10));
     for (let i = 1; i <= TUBE_LINKS - 2; i++) {
       // Out between the plates first, then up.
-      const f = Math.min(1, (i - 0.5) / 1.8);
+      const f = Math.min(1, (i - 0.5) / rise);
       put(h[2 * i]!, h[2 * i + 1]!, z + 1 + OVER * f * f * (3 - 2 * f));
     }
     for (const d of DROP) {

@@ -1,0 +1,37 @@
+Subject: target/arm: run the generic timer at its exact frequency
+
+QEMU counts whole nanoseconds per tick. At the 24 MHz of the T113 that is 41
+instead of 41.67, so the guest clock ran 1.6 % fast against the controller
+boards, which klippy measured as an MCU clock of 141.70 MHz instead of 144.
+Convert with muldiv64 in both directions; the expiry is rounded up, so the
+count has reached the compare value when the timer fires. The WFIT and WFET
+timeouts of Armv8 still use the truncated period; no CPU here has them.
+
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -1520,7 +1520,8 @@
+ {
+     ARMCPU *cpu = env_archcpu(env);
+ 
+-    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / gt_cntfrq_period_ns(cpu);
++    return muldiv64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), cpu->gt_cntfrq_hz,
++                    NANOSECONDS_PER_SECOND);
+ }
+ 
+ static void gt_update_gicv5_ppi(CPUARMState *env, int timeridx, bool level)
+@@ -1711,10 +1712,13 @@
+          * set the timer for as far in the future as possible. When the
+          * timer expires we will reset the timer for any remaining period.
+          */
+-        if (nexttick > INT64_MAX / gt_cntfrq_period_ns(cpu)) {
++        if (nexttick > INT64_MAX / (gt_cntfrq_period_ns(cpu) + 1)) {
+             timer_mod_ns(cpu->gt_timer[timeridx], INT64_MAX);
+         } else {
+-            timer_mod(cpu->gt_timer[timeridx], nexttick);
++            /* Rounded up, so that the count has reached nexttick by then. */
++            timer_mod_ns(cpu->gt_timer[timeridx],
++                         muldiv64_round_up(nexttick, NANOSECONDS_PER_SECOND,
++                                           cpu->gt_cntfrq_hz));
+         }
+         trace_arm_gt_recalc(timeridx, nexttick);
+     } else {

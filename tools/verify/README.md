@@ -1,12 +1,15 @@
 # tools/verify: artifact scanner
 
+The path comparison for gate G5 is described in `docs/path-comparison.md`.
+
 `scan-artifact.ts DIR` proves that a directory holds no vendor bytes before it is published. It exits 0 if clean, 1 on a finding and 2 if the hash list is missing, empty or damaged, or `DIR` has no files.
 
 - It finds any listed 4 KiB block at any byte offset, so any 8,191 consecutive bytes of a listed file, and whole files from 64 bytes up. A shorter fragment can go unseen.
 - It decodes gzip members, zstd frames, PNG pictures, zip entries and long base64 runs wherever they start, and `.br`, WOFF2 and GLB files, up to four levels deep. Consecutive gzip members count as one stream, so offsets in `base.pack` are offsets in the raw base data.
 - PNG pictures are also compared as a bottom-up BGR bitmap and a BGRA framebuffer, the layouts of the stock boot images. A scaled, cropped or recoloured picture does not match.
 - GLB buffers with meshopt compression need `web/node_modules/three`; without it such a GLB fails.
-- It reports private keys and Wi-Fi credentials.
+- It reports private keys and Wi-Fi credentials. `ssid="%s"`, exactly so, is a format string of `wpa_supplicant` and passes.
+- A link without a target fails.
 - `uImage`, `8821cu.ko` and the Klipper MCU images are GPL-derived and give a NOTICE.
 
 ## Files it cannot look into
@@ -17,9 +20,16 @@ WebP, KTX2, JPEG, audio, video and unknown types fail, as do encrypted or damage
 
 FlashForge's and NetEase's binaries include open-source code, so a match alone does not say who wrote the bytes. `open-blocks.tsv` lists blocks that come from an upstream release. They give a NOTICE with component and count; every other matching block in the same file still fails.
 
-`derive-open-blocks.ts` writes the file. It downloads the release named in its table, checks the archive's SHA-256, makes the bytes from it, and keeps the blocks that are in the vendor list. To add a component, add its release and derivation to that table. Never copy a hash from a scan. `--check` compares the committed file with a fresh derivation; the test does the same if clang, llvm-objcopy and the cached archives are there.
+`derive-open-blocks.ts` writes the file. Its table names the release, licence and SHA-256 of each archive and how the bytes are made; it keeps the blocks that are in the vendor list. To add a component, add its release and derivation. Never copy a hash from a scan. `--check` compares the committed file with a fresh derivation; the test does the same if clang, llvm-objcopy and the cached inputs are there.
 
-First entry: one block of the CRC tables of zlib 1.3.1, which `qemu-system-arm.wasm` and `libnim.so` share.
+| Component | Bytes taken from |
+|---|---|
+| zlib 1.3.1 | CRC tables, compiled from the archive |
+| klipper 0.11.0 | `tmc.py` in the archive |
+| glibc 2.21 | constants of libc and libm in the Linaro toolchain archive |
+| openssl 1.0.2d, 1.1.1w, 3.6.5; ffmpeg 4.0.2; x264; qt 4.8.6 | constants of the libraries that `tools/rootfs/build.sh` builds from the archives, pinned by SHA-256; for openssl 1.0.2d also the code |
+
+The built libraries come from `AD5M_ROOTFS_TAR` the first time and are then kept in the cache. If a rebuild changes one, update its hash in the table only after `tools/rootfs` shows why.
 
 ## Approved screen recordings
 
@@ -43,7 +53,7 @@ To see what a list would do before you change the real one, pass it with `--appr
 `vendor-hashes.bin` (layout in `hash-list.ts`) holds truncated hashes of all blocks of all listed packages, nested archives included, and no vendor bytes. Blocks that repeat one 1-, 2- or 4-byte value are left out: they are plain screen fills. To rebuild it:
 
 ```sh
-AD5M_OTA_FILES=/path/a.tgz:/path/b.tgz AD5M_DEPS_DIR=/path/to/boot-chain bun tools/verify/gen-vendor-hashes.ts
+AD5M_OTA_FILES=/path/a.tgz:/path/b.tgz AD5M_DEPS_DIR=/path/to/boot-chain AD5M_BOOT_AREA=/path/to/area bun tools/verify/gen-vendor-hashes.ts
 ```
 
-Needs `tar`, `unzip`, `unrar`, `gzip`, `xz`, `zstd` and `bzip2` for the formats in use. The committed list covers 28 stock packages, 5.1.9 and 5.2.0 included.
+Needs `tar`, `unzip`, `unrar`, `gzip`, `xz`, `zstd` and `bzip2` for the formats in use. The committed list covers 28 stock packages, 5.1.9 and 5.2.0 included, and the stock boot area: `boot0`, both TOC1 packages and the U-Boot environment. `AD5M_BOOT_AREA` is the output of `tools/bootchain/build.sh`. The environment is one block of text and zeros, so its text in another layout, for example as a list of lines, is not found. With `AD5M_BOOT_AREA` set, the test plants each part.

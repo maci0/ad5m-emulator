@@ -49,6 +49,8 @@ export function layerOf(z: number): number {
 /** Draws the display picture; says plainly that it is not the stock UI. */
 export class DemoScreen {
   private readonly ctx: CanvasRenderingContext2D;
+  /** The last touch; no firmware answers it, so the picture only shows where it was. */
+  touch: { x: number; y: number; down: boolean } | null = null;
 
   constructor() {
     const c = document.createElement('canvas');
@@ -88,6 +90,13 @@ export class DemoScreen {
     cell('Layer', `${l} / ${DEMO.layers}`, 400);
     cell('Height', `${Math.min(PART_HEIGHT, s.pos[2]).toFixed(1)} mm`, 610);
     text('The official firmware is not running.', 28, 446, 25, '#cfd9d7');
+    if (this.touch?.down) {
+      c.strokeStyle = '#f2f6f5';
+      c.lineWidth = 4;
+      c.beginPath();
+      c.arc(this.touch.x, this.touch.y, 26, 0, Math.PI * 2);
+      c.stroke();
+    }
     return c.getImageData(0, 0, 800, 480).data;
   }
 }

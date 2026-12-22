@@ -182,13 +182,15 @@ Second wave, after the gates below: USB and EMAC, audio codec, local snapshot re
 | G2 UI | `firmwareExe` home screen in the twin framebuffer; a touch changes the page |
 | G3 MCUs | stock MCU images answer `identify` and `get_config` over UART |
 | G4 ready | stock klippy reports ready against both emulated MCUs |
-| G5 print | `Cube-PLA-Test.gx` starts from the stock UI and finishes; deposited path is within 0.05 mm of the G-code |
+| G5 print | `Cube-PLA-Test.gx` starts from the stock UI and finishes; `tools/verify/compare-motion.ts` accepts the deposited plastic: path within 0.02 mm of the path expected with the stock input shaping and pressure advance, whole print shifted by at most 0.05 mm, filament within 0.05 mm, height within 0.02 mm ([docs/path-comparison.md](path-comparison.md)) |
 | G6 safety | an open thermistor makes the firmware shut down without help from us |
 | G7 browser | the same machine boots in headless Chromium; virtual/wall ratio measured and shown |
 | G9 full boot | from reset with no `-kernel`: `boot0`, OP-TEE and U-Boot messages on the console, boot logo in the framebuffer, then G1 and G2 on the same run |
 | G8 public | Pages site live; a scan of the deployed artifact finds no vendor file hashes |
 
-G1, G2 and G3 passed on 2026-12-22 in the native build.
+G1, G2 and G3 passed on 2026-12-22 in the native build. G4, G5 and G9 passed on
+2026-12-23 in the native build with the stock root file system; with the own root
+file system they are open.
 
 A gate passes only with a saved log or image and the command that produced it. Results go into `docs/provenance.md`.
 

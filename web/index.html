@@ -13,9 +13,9 @@
     <div id="app">
       <header class="head">
         <h1>Adventurer 5M Pro <span>digital twin, first version</span></h1>
-        <p class="label">Simulated demo. The official printer firmware is not running in this version yet.</p>
+        <p class="label" id="source">Simulated run, no firmware. The official printer firmware is not running in this version yet.</p>
         <dl class="read" id="read" hidden></dl>
-        <button type="button" class="open" id="dock-toggle" aria-expanded="false" aria-controls="dock">Instruments</button>
+        <button type="button" id="dock-toggle" aria-expanded="false" aria-controls="dock">Instruments</button>
       </header>
       <main id="view">
         <p class="sr" id="live" role="status"></p>
@@ -24,9 +24,12 @@
           <progress id="wait-bar" max="1" value="0" aria-labelledby="wait-text"></progress>
         </div>
         <div class="legend" id="legend" hidden></div>
+        <p class="hint" id="hint" hidden></p>
+        <div class="start" id="start" hidden></div>
       </main>
       <aside id="dock" aria-label="Instruments" hidden></aside>
       <footer class="foot">
+        <fieldset class="row transport" id="transport" aria-label="Recording" hidden></fieldset>
         <fieldset class="row shots" id="shots" aria-label="Camera views" hidden></fieldset>
         <fieldset class="row tools" id="tools" aria-label="Printer and view controls" hidden></fieldset>
         <p class="note" id="note">Independent project. Not affiliated with or endorsed by FlashForge.</p>

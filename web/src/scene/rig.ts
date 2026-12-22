@@ -25,14 +25,16 @@ export interface Shot {
 }
 
 const KY = -DIMS.klipperY0;
+const MAX_DISTANCE = 3600;
+const FAR = 9000;
 
 export const SHOTS: readonly Shot[] = [
   { id: 'printer', label: 'Printer', target: [0, 212, 0], az: -24, el: 9, w: 560, h: 600 },
   { id: 'print', label: 'Print', target: [0, 281, KY], az: -20, el: 13, w: 150, h: 112, open: 'door' },
-  { id: 'screen', label: 'Screen', target: [44, 396, 196], az: 4, el: 14, w: 240, h: 130 },
+  { id: 'screen', label: 'Screen', target: [79, 402, 196], az: 0, el: 12, w: 118, h: 80 },
   { id: 'gantry', label: 'Gantry', target: [0, 360, 0], az: -14, el: 58, w: 400, h: 330, open: 'lid' },
   { id: 'boards', label: 'Electronics', target: [-2, 196, -170], az: 187, el: 7, w: 420, h: 345, bay: true },
-  { id: 'exploded', label: 'Exploded', target: [0, 290, 0], az: -32, el: 17, w: 1060, h: 1160, explode: 1 },
+  { id: 'exploded', label: 'Exploded', target: [20, 520, 0], az: -32, el: 16, w: 1720, h: 1330, explode: 1 },
 ];
 
 export class CameraRig {
@@ -51,7 +53,7 @@ export class CameraRig {
     c.rotateSpeed = 0.7;
     c.zoomSpeed = 0.8;
     c.minDistance = 90;
-    c.maxDistance = 3600;
+    c.maxDistance = MAX_DISTANCE;
     c.maxPolarAngle = Math.PI * 0.53;
     c.zoomToCursor = true;
     c.addEventListener('start', () => this.free());
@@ -98,6 +100,9 @@ export class CameraRig {
     const d = Math.max(s.h / 2 / t, s.w / 2 / (t * this.camera.aspect));
     const a = (s.az * Math.PI) / 180;
     const e = (s.el * Math.PI) / 180;
+    // A tall, narrow window needs a longer distance to fit a wide view.
+    this.controls.maxDistance = Math.max(MAX_DISTANCE, d * 1.15);
+    this.camera.far = Math.max(FAR, d + 2600);
     target.set(...s.target);
     pos.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(d).add(target);
   }

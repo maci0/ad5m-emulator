@@ -387,7 +387,10 @@ static void soc_create_uarts(T113SocState *s)
         DeviceState *dev = soc_new(s, TYPE_T113_UART, name);
 
         s->uart[i] = dev;
-        if (!(s->uart_untapped & (1u << i))) {
+        if (s->uart_cabled & (1u << i)) {
+            /* The cable reports the bytes to the twin and keeps the pace. */
+            qdev_prop_set_bit(dev, "line-rate", true);
+        } else {
             qdev_prop_set_uint8(dev, "port", i);
         }
         if (s->uart_chr[i]) {

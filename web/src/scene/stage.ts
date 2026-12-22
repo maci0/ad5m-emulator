@@ -4,11 +4,12 @@
 
 import * as THREE from 'three';
 import groundUrl from './model/ao-ground.png?url';
-import { boardTexture, chipTexture, doorText, headerText, hotendText, plateText, ratingPlate, supplyLabel } from './decals';
+import { APART, LIFT, travel } from './explode';
+import { boardTexture, chipTexture, doorText, headerText, headLabel, hotendText, plateText, ratingPlate, serviceLabel, supplyLabel } from './decals';
 import { DIMS, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
 import { makeEnvironment, type RoomLight } from './env';
-import { makeSurface, patchLightChunks, shared, type Surface } from './materials';
-import { Belt, beltMaterial, CableChain, coreXyPath, LiveTube, makeZBelt } from './motion';
+import { makeSurface, patchLightChunks, PROBE, shared, type Surface } from './materials';
+import { Belt, beltMaterial, CableChain, coreXyPath, LiveTube, makeZBelt, RibbonCable } from './motion';
 import { Post, type PostSettings } from './post';
 import { loadPrinter, type PrinterModel } from './printer';
 import { makeDetailTextures } from './textures';
@@ -29,10 +30,32 @@ export interface MachineState {
 
 const TAU = Math.PI * 2;
 
+const UP = new THREE.Vector3(0, 1, 0);
 const ROOM = {
   studio: { bg: 0xd3d7d6, floor: 0xc3c8c7, key: 2.6, fill: 0.8, env: 0.62, exposure: 0.92 },
   dark: { bg: 0x0a0b0e, floor: 0x15161a, key: 0.0, fill: 0.1, env: 1.6, exposure: 1.9 },
 } as const;
+
+/** A flat rectangle by the corner and the edges of its picture, in the axes of the mesh. */
+interface Quad {
+  mesh: THREE.Mesh;
+  origin: THREE.Vector3;
+  across: THREE.Vector3;
+  down: THREE.Vector3;
+}
+
+function quad(mesh: THREE.Mesh): Quad {
+  const g = mesh.geometry as THREE.BufferGeometry;
+  const uv = g.getAttribute('uv');
+  const at = (u: number, v: number) => {
+    for (let i = 0; i < uv.count; i++) {
+      if (Math.abs(uv.getX(i) - u) < 0.01 && Math.abs(uv.getY(i) - v) < 0.01) return new THREE.Vector3().fromBufferAttribute(g.getAttribute('position'), i);
+    }
+    throw new Error('The display of the model has no picture corner');
+  };
+  const origin = at(0, 0);
+  return { mesh, origin, across: at(1, 0).sub(origin), down: at(0, 1).sub(origin) };
+}
 
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -54,11 +77,14 @@ export class Stage {
   private envs = new Map<RoomLight, THREE.Texture>();
   private readonly key = new THREE.DirectionalLight(0xffffff, 2);
   private readonly rim = new THREE.DirectionalLight(0xdfe9ff, 0.8);
-  readonly led = new THREE.SpotLight(0xfff4e2, 0, 1400, 1.28, 0.5, 2);
+  readonly led = new THREE.SpotLight(0xfff7ea, 0, 1400, 1.28, 0.5, 2);
   private floor!: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private beltA!: Belt;
   private beltB!: Belt;
   private readonly zOffset = { value: 0 };
+  private ribbon!: RibbonCable;
+  /** Fixed wiring between parts; it has no exploded position. */
+  private readonly loom: THREE.Object3D[] = [];
   private chain!: CableChain;
   private feed!: LiveTube;
   private readonly fanAngle: Record<string, number> = {};
@@ -70,6 +96,7 @@ export class Stage {
   private lastShadowKey = '';
   screenTexture!: THREE.DataTexture;
   private lcd!: Surface;
+  private display!: Quad;
   private ledMat!: Surface;
   readonly state: MachineState = {
     pos: [0, 0, 60], steps: [0, 0, 0, 0], filamentMm: 0,
@@ -101,7 +128,7 @@ export class Stage {
     this.key.shadow.needsUpdate = true;
     this.rim.position.set(700, 500, -900);
     this.led.position.set(0, 347, 172);
-    this.led.target.position.set(0, 60, -30);
+    this.led.target.position.set(0, 347 - 286, 172 - 200);
     this.led.castShadow = true;
     this.led.shadow.mapSize.set(1024, 1024);
     this.led.shadow.camera.near = 6;
@@ -205,13 +232,15 @@ void main(){
     };
     const T = DIMS.shell.tilt;
     const head = (z: number) => (z - DIMS.shell.stripZ) / Math.cos(T);
-    add('header', headerText(), -103, head(415), 2.72);
-    add('door', doorText(), 176, 42, 5.3);
-    add('build_plate', plateText(), 0, 0.06, 98, -Math.PI / 2);
+    add('header', headerText(), -104, head(412), 2.72);
+    add('door', doorText(), 176, 37, 5.3);
+    add('build_plate', plateText(), 0, 0.06, 90, -Math.PI / 2);
+    add('th_front', headLabel(), 0, 50.6, 30.5);
     const mark = hotendText();
     mark.scale.setScalar(0.74);
     add('hotend', mark, 0, 22.4, 9.66);
-    add('panel_rear', ratingPlate(), -108, 92, -(DIMS.shell.rear + 0.32), 0, Math.PI);
+    add('panel_rear', ratingPlate(), -116.5, 61, -(DIMS.shell.rear + 0.24), 0, Math.PI);
+    add('panel_rear', serviceLabel(), -42, 51, -(DIMS.shell.rear + 0.24), 0, Math.PI);
     add('psu', supplyLabel(), 0, -72, -24.6, 0, Math.PI);
     M.root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
@@ -250,6 +279,7 @@ void main(){
     this.screenTexture.generateMipmaps = true;
     this.screenTexture.anisotropy = 8;
     const lcdMesh = this.findMesh('lcd');
+    this.display = quad(lcdMesh);
     this.lcd = makeSurface('screenglass', M.textures, null);
     this.lcd.emissive.set(0xffffff);
     this.lcd.emissiveMap = this.screenTexture;
@@ -262,14 +292,17 @@ void main(){
     this.beltB = new Belt(coreXyPath(0, 0, true).length, DIMS.belt.zB, DIMS.belt.width, beltMat());
     this.part('gantry_fixed').add(this.beltA.mesh, this.beltB.mesh);
     this.part('zdrive').add(makeZBelt(beltMaterial(makeSurface('rubber', M.textures, null), this.zOffset)).mesh);
-    const ptfeMat = makeSurface('white', M.textures, null, { color: 0xe6ebee, rough: 0.28, kind: 'polish', bump: 0.02 });
-    ptfeMat.emissive.set(0x3a4044);
+    const ptfeMat = makeSurface('white', M.textures, null, { color: 0xf4f8fb, rough: 0.28, kind: 'polish', bump: 0.02 });
+    ptfeMat.emissive.set(0x50585e);
     this.chain = new CableChain(M.linkGeometry, M.linkMaterial, ptfeMat, makeSurface('wire', M.textures, null));
     this.printer.add(this.chain.group);
     const fil = M.surfaces.get('filament|body') ?? makeSurface('filament', M.textures, null);
     this.feed = new LiveTube(48, 7, 0.875, fil);
     this.printer.add(this.feed.mesh);
     this.part('bed').add(this.bedSpace);
+    for (const m of this.part('electronics').children) if (m instanceof THREE.Mesh) this.loom.push(m);
+    this.ribbon = new RibbonCable(makeSurface('wire', M.textures, null, { color: 0x222225, rough: 0.3 }), 60, 196, -125.5, -118);
+    this.printer.add(this.ribbon.mesh);
 
     // Motion blur discs replace fan blades above a few hundred rpm.
     const disc = (part: string, r: number, rIn: number, axis: 'x' | 'z', color: number, off: number) => {
@@ -303,7 +336,7 @@ void main(){
     const r = ROOM[room];
     this.scene.environment = this.envs.get(room) ?? null;
     this.scene.environmentIntensity = r.env;
-    this.scene.background = new THREE.Color(r.bg);
+    this.setBackground();
     this.key.intensity = r.key;
     this.rim.intensity = this.bay ? 3.2 : r.fill;
     this.post.exposure = r.exposure;
@@ -314,14 +347,45 @@ void main(){
     this.probeKey = '';
   }
 
+  /** The thermal view reads red as degrees / 300, also where an edge pixel averages part and backdrop. */
+  private setBackground(): void {
+    this.scene.background = this.thermal ? new THREE.Color(this.state.temp.ambient / 300, 0, 0) : new THREE.Color(ROOM[this.room].bg);
+  }
+
   setThermal(on: boolean): void {
     this.thermal = on;
+    this.setBackground();
     this.post.thermal = on;
     shared.uThermal.value = on ? 1 : 0;
     this.model.root.traverse((o) => {
       if (o.name === 'decal' || (o instanceof THREE.Mesh && (o.material as Surface).spec?.glass)) o.visible = !on;
     });
     for (const b of Object.values(this.blur)) b.visible = !on;
+  }
+
+  /** Where a ray through the view meets the display, 0 to 1 from its top left; null from behind. */
+  onDisplay(ndcX: number, ndcY: number): { u: number; v: number; inside: boolean } | null {
+    const { mesh, origin, across, down } = this.display;
+    const from = mesh.worldToLocal(this.camera.position.clone());
+    const dir = mesh.worldToLocal(new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera)).sub(from);
+    // The picture is seen from the side its axes point away from.
+    const normal = new THREE.Vector3().crossVectors(across, down);
+    const facing = dir.dot(normal);
+    if (facing <= 0) return null;
+    const p = from.clone().addScaledVector(dir, origin.clone().sub(from).dot(normal) / facing).sub(origin);
+    const u = p.dot(across) / across.lengthSq();
+    const v = p.dot(down) / down.lengthSq();
+    return { u, v, inside: u >= 0 && u < 1 && v >= 0 && v < 1 };
+  }
+
+  /** The corners of the display and one point on it, 0 to 1 across the view from its top left. */
+  displayCorners(u: number, v: number): { corners: { x: number; y: number }[]; point: { x: number; y: number } } {
+    const { mesh, origin, across, down } = this.display;
+    const at = (a: number, b: number) => {
+      const p = mesh.localToWorld(origin.clone().addScaledVector(across, a).addScaledVector(down, b)).project(this.camera);
+      return { x: (p.x + 1) / 2, y: (1 - p.y) / 2 };
+    };
+    return { corners: [at(0, 0), at(1, 0), at(1, 1), at(0, 1)], point: at(u, v) };
   }
 
   uploadScreen(px: Uint8ClampedArray): void {
@@ -331,31 +395,42 @@ void main(){
 
   /** Base position in Blender axes plus this part's exploded offset. */
   private place(name: string, x: number, y: number, z: number): void {
-    const o = this.part(name);
-    const e = (o.userData['explode'] as number[] | undefined) ?? [0, 0, 0];
-    const k = this.explode;
-    o.position.set(x + e[0]! * k, z + e[2]! * k, -(y + e[1]! * k));
+    const a = APART[name];
+    const k = a ? travel(a.stage, this.explode) : 0;
+    const [ex, ey, ez] = a?.by ?? [0, 0, 0];
+    this.part(name).position.set(x + ex * k, z + ez * k, -(y + ey * k));
   }
 
   /** Move everything to the current machine state. dt is wall time. */
   applyState(dt: number): void {
     const s = this.state;
-    const [x, y, z] = s.pos;
     const st = s.steps;
     const k = this.explode;
+    // The head rests at the centre while the printer lies apart.
+    const hold = 1 - travel(1, k);
+    const x = s.pos[0] * hold;
+    const y = s.pos[1] * hold;
+    const z = s.pos[2];
     if (k > 0 || this.wasExploded) {
-      for (const o of this.model.parts.values()) {
-        const e = o.userData['explode'] as number[] | undefined;
-        if (!e) continue;
+      for (const [name, a] of Object.entries(APART)) {
+        const o = this.part(name);
         const r = o.userData['rest'] as THREE.Vector3;
-        o.position.set(r.x + e[0]! * k, r.y + e[2]! * k, r.z - e[1]! * k);
+        const t = travel(a.stage, k);
+        o.position.set(r.x + a.by[0] * t, r.y + a.by[2] * t, r.z - a.by[1] * t);
+        if (a.yaw) o.quaternion.setFromAxisAngle(UP, (a.yaw * Math.PI * t) / 180).multiply(o.userData['turn'] as THREE.Quaternion);
       }
+      this.printer.position.y = LIFT * travel(0, k);
+      this.bedSpace.position.y = APART['build_plate']!.by[2] * travel(1, k);
+      const bare = k > 0.02;
+      this.ribbon.mesh.visible = this.part('chain_mount').visible = !bare;
+      this.loom.forEach((m) => (m.visible = !bare));
       this.wasExploded = k > 0;
       this.key.shadow.needsUpdate = true;
     }
     this.place('gantry', 0, KY + y + DIMS.xRod.dy, 0);
     this.place('toolhead', x, KY + y, NOZZLE_Y);
     this.place('bed', 0, KY, NOZZLE_Y - z);
+    this.ribbon.update(NOZZLE_Y - z - 12);
     const a = (st[0] / STEPS_PER_REV) * TAU;
     const b = (st[1] / STEPS_PER_REV) * TAU;
     this.part('pulley_a').rotation.y = a;
@@ -422,11 +497,12 @@ void main(){
     const wob = ((this.state.filamentMm / (TAU * sp.wind)) % 1) * TAU;
     const oy = Math.sin(wob * 0.06) * 18;
     F[0]!.set(sp.x + sp.wind, sp.z - 12, -(sp.y + oy));
-    F[1]!.set(sp.x + sp.wind + 4, sp.z + 40, -(sp.y + oy));
-    F[2]!.set(sp.x + sp.wind + 2, sp.z + 100, -(sp.y - 6));
-    F[3]!.set(sp.x + 78, 425, -216);
-    F[4]!.set(152, 431, -196);
-    F[5]!.set(150, 428, -182);
+    F[1]!.set(sp.x + sp.wind, sp.z + 34, -(sp.y + oy * 0.8));
+    F[2]!.set(sp.x + sp.wind - 14, sp.z + 76, -(sp.y - 5 + oy * 0.4));
+    // Into the white inlet tube at the rear edge of the cover.
+    F[3]!.set(177, 369, -222);
+    F[4]!.set(162.5, 388, -219.8);
+    F[5]!.set(158, 407, -215.6);
     this.feed.mesh.visible = this.explode < 0.02 && !this.bay;
     this.feed.update(F);
   }
@@ -463,10 +539,12 @@ void main(){
     const s = this.state;
     const L = s.power ? s.led : 0;
     // The bar is about 6 W of white LEDs; scale chosen by eye against photos.
-    this.led.intensity = L * 165000;
+    this.led.intensity = L * (this.room === 'dark' ? 190000 : 340000);
     this.ledMat.emissiveIntensity = L * 16;
     this.lcd.emissiveIntensity = s.power ? s.backlight * (this.room === 'studio' ? 1.05 : 0.7) : 0;
     shared.uLed.value = L;
+    // Dark parts on a light table: the camera opens up when they lie apart.
+    this.post.exposure = ROOM[this.room].exposure * (1 + 0.32 * travel(0, this.explode));
     this.floor.material.uniforms['uSpill']!.value = L * (this.room === 'dark' ? 1.5 : 0.05) * (1 + 0.8 * Math.min(1, -this.doorAngle));
     const sk = `${this.doorAngle.toFixed(2)}|${this.lidAngle.toFixed(2)}|${this.explode.toFixed(3)}`;
     if (sk !== this.lastShadowKey) {
@@ -499,6 +577,7 @@ void main(){
         m.envMap = null;
         m.envMapIntensity = m.spec.envGain ?? 1;
       }
+      shared.uProbe.value = 0;
       this.onProbe?.(null, 1);
       return;
     }
@@ -514,7 +593,7 @@ void main(){
     for (const m of all) {
       if (!m.envMap) m.envMapIntensity = 0.12;
     }
-    this.probe = gen.fromScene(this.scene, 0, 8, 6000, { size: 256, position: new THREE.Vector3(0, 235, 30) });
+    this.probe = gen.fromScene(this.scene, 0, 8, 6000, { size: 256, position: new THREE.Vector3(...PROBE.at) });
     shared.uThermal.value = thermal;
     gen.dispose();
     bed.visible = was[0]!;
@@ -525,6 +604,7 @@ void main(){
       m.envMapIntensity = 1.25 * (m.spec.envGain ?? 1);
       if (first) m.needsUpdate = true;
     }
+    shared.uProbe.value = 1;
     this.onProbe?.(this.probe.texture, 1.25);
     old?.dispose();
   }

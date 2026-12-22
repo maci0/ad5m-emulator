@@ -101,14 +101,13 @@ export async function loadPrinter(detail: Record<DetailKind, THREE.Texture>, onP
   let linkGeometry = new THREE.BufferGeometry();
 
   /**
-   * A named empty, or anything with an exploded offset, becomes an animated
-   * part. Meshes below it that are not parts themselves merge into one draw
-   * call per surface.
+   * A node the generator marks with `n` becomes a part that can move. Meshes
+   * below it that are not parts themselves merge into one draw call per
+   * surface.
    */
   const convert = (src: THREE.Object3D, parent: THREE.Object3D): void => {
     const o = new THREE.Group();
     o.name = src.name;
-    if (src.userData['explode']) o.userData['explode'] = src.userData['explode'];
     parent.add(o);
     parts.set(src.name, o);
     const buckets = new Map<Surface, THREE.BufferGeometry[]>();
@@ -137,17 +136,24 @@ export async function loadPrinter(detail: Record<DetailKind, THREE.Texture>, onP
       // The packer moves a mesh with children to an unnamed child node, and
       // the loader splits meshes by material; both keep the tags of the node.
       const split = c.userData['name'] === undefined;
-      if (!split && (c.userData['n'] === 1 || c.userData['explode'])) convert(c, o);
+      if (!split && c.userData['n'] === 1) convert(c, o);
       else walk(c, base, split ? tag : aoTag(c));
     };
+    // The packer stores the quantisation of a mesh as scale and offset of its
+    // node. The generator itself never scales a part, so scale means that.
+    const packed = Math.abs(src.scale.x - 1) > 1e-6;
     if (src instanceof THREE.Mesh) walk(src, new THREE.Matrix4(), aoTag(src));
-    else {
+    else if (packed) {
+      src.updateMatrix();
+      for (const c of src.children) descend(c, src.matrix, aoTag(src));
+    } else {
       o.position.copy(src.position);
       o.quaternion.copy(src.quaternion);
       o.scale.copy(src.scale);
       for (const c of src.children) descend(c, new THREE.Matrix4(), aoTag(src));
     }
     o.userData['rest'] = o.position.clone();
+    o.userData['turn'] = o.quaternion.clone();
     for (const [s, list] of buckets) {
       const g = list.length === 1 ? list[0]! : mergeGeometries(list, false);
       if (!g) throw new Error(`Cannot merge parts of ${src.name}`);

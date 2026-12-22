@@ -1,4 +1,5 @@
-// Entry page: the printer view on a simulated run, with instruments beside it.
+// Entry page: the printer view on a recording or a simulated run, with
+// instruments beside it.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
@@ -10,15 +11,26 @@ import { Stage } from './scene/stage';
 import { Timeline } from './scene/timeline';
 import fontLicence from './styles/fonts/OFL-B612.txt?url';
 import { Ad5mInput } from './twin/layout.gen';
+import { OpeningView } from './twin/opening';
+import { Callouts } from './ui/callouts';
 import { button, FILAMENTS, inkOn, select, showLegend, VIEW_OPTIONS } from './ui/controls';
 import { Demo, DemoScreen, layerOf } from './ui/demo';
 import { Dock } from './ui/dock';
+import { INACTIVE, SourceBar, TOUCH } from './ui/source';
+import { TouchInput } from './ui/touch';
 
 function el<T extends HTMLElement>(id: string): T {
   const e = document.getElementById(id);
   if (!e) throw new Error(`Missing #${id}`);
   return e as T;
 }
+
+/** Where the published recording lies; set when the site is built. */
+const RECORDING: unknown = import.meta.env['VITE_OPENING'];
+/** An empty manifest: OpeningView goes to the simulated run without a failing request. */
+const NO_RECORDING = 'data:application/json,{}#';
+/** By Ad5mBootStage. */
+const STAGES = ['Off', 'Boot ROM', 'Boot0', 'U-Boot', 'Kernel', 'System', 'Screen', 'Klipper'] as const;
 
 const view = el('view');
 const wait = el('wait');
@@ -87,18 +99,20 @@ async function run(): Promise<void> {
   stage.applyState(0);
   rig.update(0);
   stage.render(0);
-  waitText.textContent = 'Preparing the simulated print';
+  waitText.textContent = 'Preparing the first run';
   bar.removeAttribute('value');
   await nextFrame();
 
-  // Generating and parsing the G-code comes after the first picture.
-  const demo = new Demo();
-  const twin = demo.twin;
+  // Made only when there is no recording to show.
+  let demo: Demo | null = null;
+  const recorded = typeof RECORDING === 'string' && RECORDING !== '';
+  const twin = new OpeningView(recorded ? RECORDING : NO_RECORDING, { fallback: () => (demo = new Demo()).twin });
   const line = new Timeline(twin);
   line.onRecords = (r) => growth.add(r);
   line.onReset = () => growth.clear();
+  twin.onReset(() => line.reset());
   const screen = new DemoScreen();
-  wait.hidden = true;
+  let fbSeq = -1;
 
   const setFilament = (hex: string) => {
     growth.setStyle({ color: new THREE.Color(hex), roughness: 0.34 });
@@ -116,7 +130,9 @@ async function run(): Promise<void> {
   const shots = el('shots');
   let explodeTo = 0;
   const slider = document.createElement('input');
-  const setInput = (bit: number, on: boolean) => twin.send({ op: 'input', bit, active: on });
+  const setInput = (bit: number, on: boolean) => {
+    if (twin.state().interactive) twin.send({ op: 'input', bit, active: on });
+  };
   const isClosed = (bit: number) => ((twin.snapshot()?.inputs ?? bit) & bit) !== 0;
   const opened = new Set<number>();
   const go = (s: Shot, instant = false) => {
@@ -128,15 +144,39 @@ async function run(): Promise<void> {
     // A view may open the door or lid; the next one closes only what a view
     // opened, never what the visitor did.
     for (const [name, bit] of [['door', Ad5mInput.AD5M_IN_DOOR_CLOSED], ['lid', Ad5mInput.AD5M_IN_LID_CLOSED]] as const) {
-      if (s.open === name && isClosed(bit)) {
+      if (s.open === name && isClosed(bit) && twin.state().interactive) {
         setInput(bit, false);
         opened.add(bit);
       } else if (s.open !== name && opened.delete(bit)) setInput(bit, true);
     }
     mark();
   };
+  const hint = el('hint');
   const shotButtons = SHOTS.map((s) => button(s.label, () => go(s), s === rig.current));
-  const mark = () => SHOTS.forEach((s, i) => shotButtons[i]!.setAttribute('aria-pressed', String(s === rig.current)));
+  const screenButton = shotButtons[SHOTS.findIndex((s) => s.id === 'screen')]!;
+  const touch = new TouchInput(
+    stage,
+    canvas,
+    () => twin.state().interactive,
+    (p) => {
+      twin.send({ op: 'touch', ...p });
+      screen.touch = p;
+      screenDue = 0;
+      view.dataset['touch'] = `${p.x},${p.y},${p.down ? 'down' : 'up'}`;
+    },
+    () => screenButton.focus(),
+  );
+  // From the keyboard, the way to the display leads on to its keys.
+  screenButton.addEventListener('click', (e) => {
+    if (e.detail !== 0) return;
+    touch.update(true);
+    touch.pad.focus();
+  });
+  const mark = () => {
+    SHOTS.forEach((s, i) => shotButtons[i]!.setAttribute('aria-pressed', String(s === rig.current)));
+    hint.textContent = TOUCH[twin.state().source];
+    hint.hidden = rig.current?.id !== 'screen';
+  };
   rig.onFree = mark;
   shots.append(...shotButtons);
   shots.hidden = false;
@@ -145,6 +185,8 @@ async function run(): Promise<void> {
   const tools = el('tools');
   const door = button('Door open', () => setInput(Ad5mInput.AD5M_IN_DOOR_CLOSED, !isClosed(Ad5mInput.AD5M_IN_DOOR_CLOSED)), false);
   const lid = button('Lid open', () => setInput(Ad5mInput.AD5M_IN_LID_CLOSED, !isClosed(Ad5mInput.AD5M_IN_LID_CLOSED)), false);
+  const why = document.createElement('span');
+  why.className = 'why';
   const thermal = button('Thermal view', () => setThermal(!stage.thermal), false);
   const setThermal = (on: boolean) => {
     stage.setThermal(on);
@@ -183,7 +225,7 @@ async function run(): Promise<void> {
   more.setAttribute('aria-expanded', 'false');
   room.classList.add('keep');
   tools.append(
-    more, room, door, lid, apart,
+    more, room, door, lid, why, apart,
     select('Colour by', VIEW_OPTIONS, 'plastic', (v) => {
       growth.setView(BEAD_VIEWS.find((b) => b === v) ?? 'plastic', false);
       updateLegend();
@@ -194,12 +236,33 @@ async function run(): Promise<void> {
   );
   tools.hidden = false;
 
+  const callouts = new Callouts(view, (n) => stage.part(n));
   const dock = new Dock(el('dock'), el<HTMLButtonElement>('dock-toggle'), twin);
+  const source = new SourceBar(twin, el('source'), el('transport'), el('start'), recorded);
+  let shown = '';
+  twin.onState((s) => {
+    source.changed(s);
+    if (s.source === shown) return;
+    shown = s.source;
+    document.title = `AD5M digital twin: ${s.label}`;
+    const reason = INACTIVE[s.source];
+    for (const b of [door, lid]) b.setAttribute('aria-disabled', String(reason !== null));
+    why.textContent = reason === null ? '' : `${reason}: door and lid follow it.`;
+    why.hidden = reason === null;
+    // What a view opened belongs to the previous source.
+    opened.clear();
+    fbSeq = -1;
+    screenDue = sayDue = 0;
+    mark();
+    dock.refresh();
+  });
   new ResizeObserver(fit).observe(view);
 
+  const names: HTMLElement[] = [];
   const rows = ['Nozzle', 'Bed', 'Layer', 'Height'].map((k) => {
     const dt = document.createElement('dt');
     dt.textContent = k;
+    names.push(dt);
     const dd = document.createElement('dd');
     const pair = document.createElement('div');
     pair.append(dt, dd);
@@ -207,6 +270,9 @@ async function run(): Promise<void> {
     return dd;
   });
   read.hidden = false;
+
+  // Recordings carry chapters, not all of them a boot stage.
+  const stageOf = (n: number) => source.chapter() ?? STAGES[n] ?? String(n);
 
   const S = stage.state;
   let last = performance.now();
@@ -218,10 +284,11 @@ async function run(): Promise<void> {
     const ms = now - last;
     last = now;
     const dt = Math.min(0.1, Math.max(0, ms / 1000));
-    demo.advance(5);
+    demo?.advance(5);
     line.tick(dt);
     const s = line.latest;
     if (s) {
+      wait.hidden = true;
       S.pos = [line.pose[0]!, line.pose[1]!, line.pose[2]!];
       S.steps = [line.steps[0]!, line.steps[1]!, line.steps[2]!, line.steps[3]!];
       S.filamentMm = line.pose[3]!;
@@ -232,22 +299,32 @@ async function run(): Promise<void> {
       S.servoDeg = s.servoDeg;
       S.doorClosed = (s.inputs & Ad5mInput.AD5M_IN_DOOR_CLOSED) !== 0;
       S.lidClosed = (s.inputs & Ad5mInput.AD5M_IN_LID_CLOSED) !== 0;
-      if (now >= screenDue) {
-        screenDue = now + 500;
-        stage.uploadScreen(screen.draw(s, fill));
+      if (shown === 'simulated') {
+        if (now >= screenDue) {
+          screenDue = now + 500;
+          stage.uploadScreen(screen.draw(s, fill));
+        }
+      } else if (s.fbSeq !== fbSeq) {
+        const px = twin.framebuffer();
+        if (px) stage.uploadScreen(px);
+        fbSeq = s.fbSeq;
       }
       if (now >= readDue) {
         readDue = now + 250;
         view.dataset['x'] = S.pos[0].toFixed(2);
         view.dataset['beads'] = String(growth.records);
-        const text = [`${s.temp.hotend.toFixed(0)} °C`, `${s.temp.bed.toFixed(0)} °C`, `${layerOf(s.pos[2])} of ${DEMO.layers}`, `${s.pos[2].toFixed(2)} mm`];
+        const third = shown === 'simulated' ? `${layerOf(s.pos[2])} of ${DEMO.layers}` : stageOf(s.bootStage);
+        names[2]!.textContent = shown === 'simulated' ? 'Layer' : 'Stage';
+        const text = [`${s.temp.hotend.toFixed(0)} °C`, `${s.temp.bed.toFixed(0)} °C`, third, `${s.pos[2].toFixed(2)} mm`];
+        source.move();
         rows.forEach((r, i) => (r.textContent = text[i]!));
         door.setAttribute('aria-pressed', String(!S.doorClosed));
         lid.setAttribute('aria-pressed', String(!S.lidClosed));
       }
       if (now >= sayDue) {
         sayDue = now + 30000;
-        live.textContent = `Simulated print, layer ${layerOf(s.pos[2])} of ${DEMO.layers}, nozzle ${s.temp.hotend.toFixed(0)} degrees.`;
+        const what = shown === 'simulated' ? `layer ${layerOf(s.pos[2])} of ${DEMO.layers}` : `stage ${stageOf(s.bootStage)}`;
+        live.textContent = `${twin.state().label}: ${what}, nozzle ${s.temp.hotend.toFixed(0)} degrees.`;
       }
     }
     if (Math.abs(explodeTo - stage.explode) > 0.001) {
@@ -257,11 +334,14 @@ async function run(): Promise<void> {
     rig.update(dt);
     growth.update(line.now, S.temp.chamber, stage.camera, stage.post.height);
     stage.render(now / 1000);
-    if (++frames > 40 && demo.progress === 1 && quality.frame(ms)) applyQuality();
+    callouts.update(stage.camera, stage.explode);
+    touch.update(rig.current?.id === 'screen');
+    if (++frames > 40 && (demo?.progress ?? 1) === 1 && quality.frame(ms)) applyQuality();
     if (frames === 20) document.body.dataset['ready'] = '1';
   };
+  void twin.start();
   requestAnimationFrame(frame);
-  if (import.meta.env.DEV) Object.assign(window, { stage, growth, rig, line, demo, quality, go, SHOTS, setRoom, setThermal, dock });
+  if (import.meta.env.DEV) Object.assign(window, { stage, growth, rig, line, twin, quality, go, SHOTS, setRoom, setThermal, dock });
 }
 
 run().catch((e: unknown) => {

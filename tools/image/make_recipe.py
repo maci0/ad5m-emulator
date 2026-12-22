@@ -43,6 +43,7 @@ ZERO_BLOCK = bytes(BLOCK_SIZE)
 DEFAULT_CHUNK_BYTES = 512 * 1024
 OTA_HASH_CHUNK_BYTES = 1024 * 1024
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "open-source.tsv"
+BOOT_AREA_PREFIX = "boot-area/"
 MANIFEST_COLUMNS = ("path", "component", "version", "licence", "source")
 
 # Where the visitor's browser gets the package, in order of preference: first
@@ -260,22 +261,42 @@ def segment_disk(fh: BinaryIO, disk_size: int) -> list[Segment]:
     return segments
 
 
-def generated_ranges() -> list[tuple[int, bytes]]:
-    """Bytes outside the filesystems that build_disk.py writes."""
+def gpt_ranges() -> list[tuple[int, bytes]]:
     primary = geo.build_primary_gpt()
-    ranges = [
+    return [
         (0, primary),
         (geo.LBA_LOGICAL_OFFSET * SECTOR, primary),
         (geo.LBA_BACKUP_GPT_ENTRIES * SECTOR, geo.build_backup_gpt()),
     ]
+
+
+def generated_ranges() -> list[tuple[int, bytes]]:
+    """Bytes outside the filesystems that build_disk.py writes."""
+    ranges = gpt_ranges()
     for name, flag in (("env", 1), ("env-redund", 0)):
         start, _, size, _ = geo.PARTITION_BY_NAME[name]
         ranges.append((start * SECTOR, geo.build_uboot_env(flag=flag, part_size=size)))
     return ranges
 
 
+def boot_area_ranges(area: Path, classifier: Classifier) -> list[tuple[int, bytes]]:
+    """Bytes of the boot area entries that a manifest shows to be open source.
+
+    The manifest path is boot-area/NAME. Only a row with the SHA-256 of the
+    entry counts, never a glob.
+    """
+    ranges = []
+    for sector, data, name in build_disk.load_boot_area(area):
+        entry = classifier.exact.get(f"{BOOT_AREA_PREFIX}{name}")
+        if entry is None or not entry.sha256:
+            continue
+        if classifier.classify(entry.path, data)[1] == OPEN_SOURCE:
+            ranges.append((sector * SECTOR, data))
+    return ranges
+
+
 def is_generated(off: int, data: bytes, ranges: list[tuple[int, bytes]]) -> bool:
-    """True if every non-zero byte of data is one build_disk.py puts there."""
+    """True if data, at disk offset off, is exactly what ranges put there."""
     want = bytearray(len(data))
     for start, content in ranges:
         lo, hi = max(off, start), min(off + len(data), start + len(content))
@@ -287,17 +308,23 @@ def is_generated(off: int, data: bytes, ranges: list[tuple[int, bytes]]) -> bool
 Extent = tuple[int, int, str, int]  # start sector, sector count, src, byte offset
 
 
-def plan_extents(fh: BinaryIO, disk_size: int, ota: bytes | mmap.mmap) -> tuple[list[Extent], list[Owner]]:
+def plan_extents(
+    fh: BinaryIO, disk_size: int, ota: bytes | mmap.mmap, boot_area: list[tuple[int, bytes]] | None = None
+) -> tuple[list[Extent], list[Owner]]:
     """Return the extents and the owners that need bytes in base.pack.
 
+    boot_area holds the boot area entries that may be published.
     The offset of a base extent is its disk offset; write_pack replaces it.
     """
     index = index_ota(ota)
     generated = generated_ranges()
     generated_owner = Owner("partition tables and U-Boot environment", GENERATED)
+    area = [*gpt_ranges(), *(boot_area or [])]
+    area_owner = Owner("boot area with a manifest row", OPEN_SOURCE)
     segments = segment_disk(fh, disk_size)
     owners = {id(seg.owner): seg.owner for seg in segments}
     owners[id(generated_owner)] = generated_owner
+    owners[id(area_owner)] = area_owner
     for owner in owners.values():
         if owner.file is not None and owner.file.size in index.sizes:
             digest = hashlib.sha256(fsmap.read_file(fh, owner.file)).digest()
@@ -336,8 +363,11 @@ def plan_extents(fh: BinaryIO, disk_size: int, ota: bytes | mmap.mmap) -> tuple[
             if hit is not None and ota[hit : hit + BLOCK_SIZE] == block:
                 add(off, length, "ota", hit)
                 return
-        if owner.file is None and not owner.kind and is_generated(off, block, generated):
-            owner = generated_owner
+        if owner.file is None and not owner.kind:
+            if is_generated(off, block, generated):
+                owner = generated_owner
+            elif is_generated(off, block, area):
+                owner = area_owner
         owner.base_bytes += length
         add(off, length, "base", off)
 
@@ -447,6 +477,7 @@ def make_recipe(
     chunk_bytes: int = DEFAULT_CHUNK_BYTES,
     allow_local: bool = False,
     manifests: tuple[Path, ...] = (DEFAULT_MANIFEST,),
+    boot_area: Path | None = None,
 ) -> dict[str, object]:
     """Write recipe.json and base.pack, or raise NotPublishable and write neither."""
     disk_size = disk_path.stat().st_size
@@ -455,6 +486,7 @@ def make_recipe(
     if chunk_bytes % SECTOR:
         raise ValueError(f"Chunk size {chunk_bytes} is not a multiple of {SECTOR}")
     classifier = Classifier([entry for path in manifests for entry in load_manifest(path)])
+    area = boot_area_ranges(boot_area, classifier) if boot_area else []
 
     out_dir.mkdir(parents=True, exist_ok=True)
     recipe_path, pack_path = out_dir / "recipe.json", out_dir / "base.pack"
@@ -470,7 +502,7 @@ def make_recipe(
                 for i in range(0, len(ota), OTA_HASH_CHUNK_BYTES)
             ]
             ota_size = len(ota)
-            planned, owners = plan_extents(fh, disk_size, ota)
+            planned, owners = plan_extents(fh, disk_size, ota, area)
         rows = classify_owners(fh, owners, classifier)
         if not allow_local and any(kind not in PUBLISHABLE for kind, *_ in rows):
             raise NotPublishable(refusal_table(rows))
@@ -480,8 +512,11 @@ def make_recipe(
     for _, count, src, _ in extents:
         sectors[src] += count
     base_classes: dict[str, int] = {}
-    for kind, _, _, size in rows:
+    base_components: dict[str, int] = {}
+    for kind, origin, _, size in rows:
         base_classes[kind] = base_classes.get(kind, 0) + size
+        name = origin if kind == OPEN_SOURCE else kind
+        base_components[name] = base_components.get(name, 0) + size
     recipe: dict[str, object] = {
         "version": RECIPE_VERSION,
         "sector_size": SECTOR,
@@ -510,6 +545,7 @@ def make_recipe(
         "sectors": sectors,
         "base_pack_size": pack_size,
         "base_bytes_by_class": base_classes,
+        "base_bytes_by_component": dict(sorted(base_components.items())),
     }
 
 
@@ -526,6 +562,11 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Open-source manifest of the rootfs, in addition to tools/image/open-source.tsv (repeatable)",
     )
+    parser.add_argument(
+        "--boot-area",
+        type=Path,
+        help="Boot area of the disk; entries with a manifest row boot-area/NAME and their sha256 may be published",
+    )
     parser.add_argument("--allow-local", action="store_true", help="Pack unproven files too (marks local_only)")
     args = parser.parse_args(argv)
     try:
@@ -536,6 +577,7 @@ def main(argv: list[str] | None = None) -> int:
             chunk_bytes=args.chunk_kib * 1024,
             allow_local=args.allow_local,
             manifests=(DEFAULT_MANIFEST, *args.manifest),
+            boot_area=args.boot_area,
         )
     except NotPublishable as exc:
         print(exc, file=sys.stderr)

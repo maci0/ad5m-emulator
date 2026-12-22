@@ -10,14 +10,17 @@ Usage: scripts/run-native.sh [options] [-- QEMU arguments]
 
   --kernel FILE   uImage (default: .scratch/ota519/x-kernel-2.1.6/uImage)
   --dtb FILE      device tree (default: sunxi.dtb next to the kernel)
+                  bootlogo.bmp next to the kernel is the boot logo
   --disk FILE     raw eMMC image; without it the kernel finds no root
   --write         keep changes to the disk (default: discard them)
   --append ARGS   kernel command line instead of the stock one
   --mcus DIR      emulate both controller boards with the images in DIR,
                   an unpacked OTA control package
   --iap FILE      eboard bootloader for --mcus
-                  (default: ~/.cache/ad5m-emulator/iap/eboard_iap_64k.bin)
-  --icount        deterministic instruction counting, shift 3
+                  (default: build/iap/eboard_iap_64k.bin, see build-iap.sh)
+  --icount OPTS   instruction counting (default: shift=1,sleep=on,align=on);
+                  "off" follows the wall clock, and any host stall then
+                  shuts the controller boards down
   --gdb           wait for gdb on 127.0.0.1:1234
   --headless      no display window
   --log FILE      write the console to FILE instead of stdio
@@ -34,12 +37,13 @@ die() { echo "run-native.sh: $*" >&2; exit 2; }
 qemu=${QEMU:-$root/build/native/qemu-system-arm}
 kernel=$root/.scratch/ota519/x-kernel-2.1.6/uImage
 dtb='' disk='' log='' machine=ad5m snapshot=on net=0 headless=0 mcus=''
-iap=${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/iap/eboard_iap_64k.bin
+iap=$root/build/iap/eboard_iap_64k.bin
+icount=shift=1,sleep=on,align=on
 args=()
 
 while (($#)); do
     case $1 in
-    --kernel | --dtb | --disk | --append | --log | --twin | --mcus | --iap)
+    --kernel | --dtb | --disk | --append | --log | --twin | --mcus | --iap | --icount)
         (($# >= 2)) || die "$1 needs a value"
         case $1 in
         --kernel) kernel=$2 ;;
@@ -49,12 +53,12 @@ while (($#)); do
         --log) log=$2 ;;
         --mcus) mcus=$2 ;;
         --iap) iap=$2 ;;
+        --icount) icount=$2 ;;
         --twin) machine+=",twin=${2//,/,,}" ;;
         esac
         shift
         ;;
     --write) snapshot=off ;;
-    --icount) args+=(-icount "shift=3,sleep=off") ;;
     --gdb) args+=(-S -gdb tcp:127.0.0.1:1234) ;;
     --headless) headless=1 ;;
     --net) net=1 ;;
@@ -65,10 +69,14 @@ while (($#)); do
     shift
 done
 
+[[ $icount == off ]] || args+=(-icount "$icount")
 dtb=${dtb:-$(dirname "$kernel")/sunxi.dtb}
 [[ -x $qemu ]] || die "$qemu not found: run scripts/build-native.sh"
 [[ -r $kernel ]] || die "kernel $kernel not readable"
 [[ -r $dtb ]] || die "device tree $dtb not readable"
+# U-Boot draws this from partition 1; a direct boot has no U-Boot.
+logo=$(dirname "$kernel")/bootlogo.bmp
+[[ ! -r $logo ]] || args+=(-global "t113-de.boot-logo=$logo")
 
 if [[ -n $disk ]]; then
     [[ -r $disk ]] || die "disk $disk not readable"

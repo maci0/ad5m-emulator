@@ -192,6 +192,42 @@ class Registers(unittest.TestCase):
         q.step(130 * 85_334)
         self.assertEqual(q.r(UART3 + 0x14) & 0x60, 0x60)
 
+    def test_uart_fifo_reset_spares_the_byte_on_the_line(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            q = self.start("-serial", f"file:{tmp}/out")
+            q.w(UART3 + 0x0C, 0x83)
+            q.w(UART3 + 0x00, 16)
+            q.w(UART3 + 0x0C, 0x03)
+            for byte in b"Cxy":
+                q.w(UART3, byte)
+            q.w(UART3 + 0x08, 0x05)  # tcflush() right after write()
+            q.step(3 * 85_334)
+            self.assertEqual(q.r(UART3 + 0x14) & 0x60, 0x60)
+            self.assertEqual(Path(f"{tmp}/out").read_bytes(), b"C")
+
+    def test_unread_uart_loses_bytes_at_line_rate(self) -> None:
+        for paced, kept in (("on", False), ("off", True)):
+            with self.subTest(line_rate=paced), \
+                    tempfile.TemporaryDirectory(
+                        ignore_cleanup_errors=True) as tmp:
+                path = f"{tmp}/serial"
+                q = self.start("-serial", f"unix:{path},server=on,wait=off",
+                               "-global", f"t113-uart.line-rate={paced}")
+                q.r(UART3 + 0x14)  # answered once the sockets exist
+                with socket.socket(socket.AF_UNIX) as peer:
+                    peer.connect(path)
+                    peer.sendall(bytes(range(200)) + bytes(100))
+                    deadline = time.monotonic() + 10
+                    while q.r(UART3 + 0x84) < 256 or (
+                            paced == "on" and not q.r(UART3 + 0x14) & 2):
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.01)
+                    self.assertEqual(q.r(UART3), 0)
+                    self.assertEqual(q.r(UART3), 1)
+                    q.w(UART3 + 0x08, 0x03)  # the driver does this at open
+                    time.sleep(0.2)
+                    self.assertEqual(q.r(UART3 + 0x84) > 0, kept)
+
     def test_watchdog_interrupt_and_key(self) -> None:
         q = self.start()
         q.w(WDT + 0x18, 1)  # no key: ignored

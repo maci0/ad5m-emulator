@@ -6,9 +6,11 @@
 // Usage: bun tools/verify/gen-vendor-hashes.ts [--out FILE]
 //   AD5M_OTA_FILES  packages to list, separated by ':'
 //   AD5M_DEPS_DIR   directory with boot0, TOC1, OP-TEE, DSP and MCU images
+//   AD5M_BOOT_AREA  output of tools/bootchain/build.sh with the stock parts
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -98,6 +100,22 @@ function listFiles(dir: string): string[] {
     .sort();
 }
 
+/** Entries of a boot area without vendor content: bootarea.py makes them. */
+const OWN_ENTRIES = new Set(['sdmmc_arg']);
+
+/** Lists the parts of a boot area, each as a file of its own. */
+export function addBootArea(sets: HashSets, dir: string): string[] {
+  const layout = JSON.parse(readFileSync(join(dir, 'layout.json'), 'utf8')) as {
+    name: string; file: string; file_offset: number; size: number; sha256: string;
+  }[];
+  return layout.filter((e) => !OWN_ENTRIES.has(e.name)).map((e) => {
+    const data = readFileSync(join(dir, basename(e.file))).subarray(e.file_offset, e.file_offset + e.size);
+    if (createHash('sha256').update(data).digest('hex') !== e.sha256) throw new Error(`${dir}: ${e.name} has a wrong SHA-256`);
+    addFile(sets, e.name, data);
+    return e.name;
+  });
+}
+
 function requireEnv(name: string, what: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`set ${name} to the ${what}`);
@@ -108,7 +126,8 @@ function main(argv: string[]): void {
   const out = argv[0] === '--out' && argv[1] ? argv[1] : join(import.meta.dir, 'vendor-hashes.bin');
   const packages = requireEnv('AD5M_OTA_FILES', "OTA packages to list, separated by ':'").split(':');
   const deps = requireEnv('AD5M_DEPS_DIR', 'directory with the boot chain, OP-TEE, DSP and MCU images');
-  for (const path of [...packages, deps]) {
+  const bootArea = requireEnv('AD5M_BOOT_AREA', 'boot area of tools/bootchain with the stock parts');
+  for (const path of [...packages, deps, bootArea]) {
     if (!existsSync(path)) throw new Error(`no such input: ${path}`);
   }
 
@@ -136,6 +155,7 @@ function main(argv: string[]): void {
   try {
     for (const path of packages) visit(path);
     for (const path of listFiles(deps)) visit(path);
+    addBootArea(sets, bootArea);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

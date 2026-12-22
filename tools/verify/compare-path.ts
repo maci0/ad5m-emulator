@@ -441,7 +441,7 @@ export function compareSegments(gcode: Segment[], trace: Segment[], opts: Compar
     filamentPerLayer,
     notes: {
       squareCornerVelocity: 'Klipper changes speed at corners without rounding them; no allowance is made.',
-      inputShaping: 'Not inverted: shaping moves the real path off the commanded one near corners and counts as deviation.',
+      inputShaping: 'Not modelled: shaping moves the real path off the commanded one near corners and counts as deviation. Use compare-motion.ts with shaping on.',
       pressureAdvance: 'Compared as total extruded filament per layer rather than instantaneous E rate.',
       bedMeshZ: `Compared from above. Heights within ${zTolMm} mm belong together, so the bed mesh must stay below that.`,
     },

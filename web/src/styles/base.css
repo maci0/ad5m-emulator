@@ -122,7 +122,10 @@ select {
   line-height: 1.35;
   border-radius: var(--radius);
 }
-.open {
+.label .problem {
+  display: block;
+}
+#dock-toggle {
   margin-left: auto;
 }
 
@@ -168,6 +171,39 @@ button[aria-selected="true"] {
   white-space: nowrap;
 }
 
+.callouts {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  font-size: 13px;
+}
+
+.callouts svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  fill: var(--text);
+}
+
+.callouts polyline {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+.callout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 1px 6px;
+  background: var(--veil);
+  border-radius: var(--radius);
+  line-height: 23px;
+  white-space: nowrap;
+}
+
 .legend {
   position: absolute;
   right: 14px;
@@ -190,6 +226,37 @@ button[aria-selected="true"] {
   font-family: var(--font-mono);
 }
 
+.touchpad {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.touchpad i {
+  position: absolute;
+  top: -13px;
+  left: -13px;
+  width: 26px;
+  height: 26px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #14201f;
+  visibility: hidden;
+}
+.touchpad:focus-visible i {
+  visibility: visible;
+}
+.hint {
+  position: absolute;
+  bottom: 12px;
+  left: 16px;
+  max-width: calc(100% - 32px);
+  padding: 5px 9px;
+  background: var(--veil);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
 .foot {
   grid-area: foot;
   display: flex;
@@ -199,6 +266,49 @@ button[aria-selected="true"] {
   padding: 10px 16px;
   background: var(--surface);
   border-top: 1px solid var(--line);
+}
+.transport {
+  flex-basis: 100%;
+}
+.transport input {
+  flex: 1 1 220px;
+  min-width: 0;
+  accent-color: var(--text);
+}
+.transport output {
+  min-width: 13ch;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.start {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 16px;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100% - 24px);
+  padding: 12px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.start .source-picker {
+  width: 100%;
+  padding: 0;
+  border: 0;
+}
+button[aria-disabled="true"] {
+  color: var(--muted);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+.why {
+  font-size: 12px;
+  color: var(--muted);
 }
 .row {
   min-width: 0;
@@ -338,7 +448,15 @@ button[aria-selected="true"] {
     padding: 8px 12px;
   }
   .head h1 {
+    flex: 1 1 0;
+    min-width: 0;
     font-size: 15px;
+  }
+  .head button {
+    padding: 5px 8px;
+  }
+  .transport input {
+    flex-basis: 90px;
   }
   .label {
     order: 3;
@@ -373,6 +491,9 @@ button[aria-selected="true"] {
     padding: 3px 12px;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+  .transport output {
+    min-width: 0;
   }
   .shots button {
     flex: none;

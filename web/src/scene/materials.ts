@@ -12,7 +12,13 @@ export const shared = {
   uSmudge: { value: null as THREE.Texture | null },
   uLed: { value: 0 },
   uDust: { value: 1 },
+  /** 1 while surfaces inside the chamber are lit by its own cube map. */
+  uProbe: { value: 0 },
 };
+
+/** Centre of the chamber cube map and the walls it is projected on, mm. */
+export const PROBE = { at: [0, 235, 30], min: [-174, 44, -135], max: [174, 428, 190] } as const;
+const glVec = (v: readonly number[]): string => `vec3( ${v.map((n) => n.toFixed(1)).join(', ')} )`;
 
 /** Half length of the chamber lamp, mm. The spot light is stretched along x. */
 const LED_HALF = 108;
@@ -39,10 +45,13 @@ export function patchLightChunks(): void {
 		lVector -= barAxis * clamp( dot( lVector, barAxis ) * 0.86, -${LED_HALF.toFixed(1)}, ${LED_HALF.toFixed(1)} );`,
   );
   // Close to a line source the light falls off with 1/r, far away with 1/r^2.
+  // The diodes sit flat on a strip, so output follows the cosine to its normal.
+  // The added distance softens the first 100 mm: a camera exposed for the
+  // chamber would clip there. Chosen by eye against photographs.
   C.lights_pars_begin = swap(
     C.lights_pars_begin,
     'light.color = spotLight.color * spotAttenuation;',
-    `light.color = spotLight.color * spotAttenuation * lightDistance / sqrt( lightDistance * lightDistance + ${(LED_HALF * LED_HALF).toFixed(1)} );`,
+    `light.color = spotLight.color * spotAttenuation * saturate( angleCos ) * lightDistance * lightDistance / ( lightDistance * lightDistance + 16000.0 ) * lightDistance / sqrt( lightDistance * lightDistance + ${(LED_HALF * LED_HALF).toFixed(1)} );`,
   );
   const pcf = 'float getShadow( sampler2DShadow shadowMap,';
   C.shadowmap_pars_fragment = swap(
@@ -80,30 +89,32 @@ export interface SurfaceSpec {
   /** Fixed temperature above the shared chamber gradient is set per material. */
   glass?: boolean;
   opacity?: number;
+  /** Trapezoidal screw thread along object y: pitch in mm, four starts. */
+  thread?: number;
 }
 
 const SPECS: Record<string, SurfaceSpec> = {
-  shell: { color: 0x1c1d20, rough: 0.46, kind: 'grain', tile: 17, bump: 0.32, roughVar: 0.16, smudge: 0.16, dust: 0.5 },
-  liner: { color: 0x191a1c, rough: 0.5, kind: 'grain', tile: 15, bump: 0.36, roughVar: 0.16, smudge: 0.14, dust: 0.6, inside: true },
-  frame: { color: 0x1d1e20, rough: 0.52, metal: 0.0, kind: 'powder', tile: 20, bump: 0.55, roughVar: 0.18, smudge: 0.1, dust: 0.6, inside: true },
-  rod: { color: 0xd6d8dc, rough: 0.13, metal: 1, kind: 'polish', tile: 16, bump: 0.05, roughVar: 0.1, smudge: 0.12, inside: true },
-  screw: { color: 0xb9b8b4, rough: 0.27, metal: 1, kind: 'polish', tile: 9, bump: 0.1, roughVar: 0.2, smudge: 0.2, inside: true },
+  shell: { color: 0x2a2b2e, rough: 0.5, kind: 'grain', tile: 17, bump: 0.32, roughVar: 0.14, smudge: 0.05, dust: 0.3 },
+  liner: { color: 0x222223, rough: 0.5, kind: 'grain', tile: 15, bump: 0.36, roughVar: 0.14, smudge: 0.06, dust: 0.35, inside: true },
+  frame: { color: 0x36373a, rough: 0.52, metal: 0.0, kind: 'powder', tile: 20, bump: 0.55, roughVar: 0.18, smudge: 0.05, dust: 0.35, inside: true },
+  rod: { color: 0xc2c5c9, rough: 0.13, metal: 1, kind: 'polish', tile: 16, bump: 0.05, roughVar: 0.1, smudge: 0.12, inside: true },
+  screw: { color: 0xb9b8b4, rough: 0.27, metal: 1, kind: 'polish', tile: 9, bump: 0.6, thread: 2, roughVar: 0.2, smudge: 0.2, inside: true },
   fastener: { color: 0x26262a, rough: 0.36, metal: 0.75, kind: 'polish', tile: 6, bump: 0.1, roughVar: 0.2, inside: true },
   alu: { color: 0xb6b9bd, rough: 0.34, metal: 1, kind: 'polish', tile: 12, bump: 0.12, roughVar: 0.25, smudge: 0.1, inside: true },
-  strip: { color: 0xd3d6d9, rough: 0.26, metal: 1, kind: 'polish', tile: 14, bump: 0.08, roughVar: 0.2, smudge: 0.1 },
-  pei: { color: 0x1b1a19, rough: 0.6, kind: 'pei', tile: 8, bump: 0.55, roughVar: 0.3, smudge: 0.07, dust: 0.5, inside: true },
+  strip: { color: 0xdfe2e5, rough: 0.34, metal: 0.55, kind: 'polish', tile: 14, bump: 0.08, roughVar: 0.2, smudge: 0.1 },
+  pei: { color: 0x131312, rough: 0.5, kind: 'pei', tile: 22, bump: 1.3, roughVar: 0.4, smudge: 0.05, dust: 0.15, inside: true },
   heater: { color: 0x3c2723, rough: 0.3, metal: 0.25, kind: 'polish', tile: 26, bump: 0.05, roughVar: 0.12, smudge: 0.25, inside: true },
-  bedrim: { color: 0x8b8e92, rough: 0.5, kind: 'grain', tile: 15, bump: 0.3, roughVar: 0.16, smudge: 0.12, dust: 0.4, inside: true },
-  toolgrey: { color: 0x9da2a7, rough: 0.52, kind: 'grain', tile: 13, bump: 0.34, roughVar: 0.18, smudge: 0.12, dust: 0.3, inside: true },
-  toolgrey2: { color: 0x85898e, rough: 0.52, kind: 'grain', tile: 13, bump: 0.34, roughVar: 0.18, smudge: 0.12, dust: 0.3, inside: true },
-  black: { color: 0x151517, rough: 0.48, kind: 'grain', tile: 13, bump: 0.3, roughVar: 0.18, smudge: 0.12, dust: 0.4, inside: true },
+  bedrim: { color: 0x7d8084, rough: 0.5, kind: 'grain', tile: 15, bump: 0.3, roughVar: 0.16, smudge: 0.12, dust: 0.4, inside: true },
+  toolgrey: { color: 0x8a8f94, rough: 0.52, kind: 'grain', tile: 13, bump: 0.34, roughVar: 0.18, smudge: 0.12, dust: 0.3, inside: true },
+  toolgrey2: { color: 0x74787d, rough: 0.52, kind: 'grain', tile: 13, bump: 0.34, roughVar: 0.18, smudge: 0.12, dust: 0.3, inside: true },
+  black: { color: 0x1a1a1c, rough: 0.48, kind: 'grain', tile: 13, bump: 0.3, roughVar: 0.18, smudge: 0.12, dust: 0.4, inside: true },
   sock: { color: 0x141414, rough: 0.66, kind: 'rubber', tile: 10, bump: 0.35, roughVar: 0.2, dust: 0.9, inside: true },
   rubber: { color: 0x121213, rough: 0.78, kind: 'rubber', tile: 10, bump: 0.3, roughVar: 0.15, dust: 0.7, inside: true },
-  clip: { color: 0xb5122c, rough: 0.36, kind: 'grain', tile: 12, bump: 0.16, roughVar: 0.12, inside: true },
+  clip: { color: 0x8c1024, rough: 0.36, kind: 'grain', tile: 12, bump: 0.16, roughVar: 0.12, inside: true },
   brass: { color: 0xc79a45, rough: 0.3, metal: 1, kind: 'polish', tile: 9, bump: 0.12, roughVar: 0.25, smudge: 0.2, inside: true },
   copper: { color: 0xc8643a, rough: 0.27, metal: 1, kind: 'polish', tile: 9, bump: 0.1, roughVar: 0.25, smudge: 0.2, inside: true },
-  nozzle: { color: 0xb9a67c, rough: 0.33, metal: 1, kind: 'polish', tile: 5, bump: 0.16, roughVar: 0.35, smudge: 0.4, inside: true },
-  glass: { color: 0x0b0908, rough: 0.05, glass: true, opacity: 0.44, smudge: 0.32 },
+  nozzle: { color: 0xaea99e, rough: 0.33, metal: 1, kind: 'polish', tile: 5, bump: 0.16, roughVar: 0.35, smudge: 0.4, inside: true },
+  glass: { color: 0x0b0908, rough: 0.05, glass: true, opacity: 0.32, smudge: 0.32 },
   lidglass: { color: 0x101112, rough: 0.05, glass: true, opacity: 0.2, smudge: 0.4 },
   led: { color: 0x222222, rough: 0.6, inside: true },
   pcbblack: { color: 0x0d0e10, rough: 0.34, kind: 'polish', tile: 20, bump: 0.03, roughVar: 0.1, inside: true },
@@ -115,17 +126,21 @@ const SPECS: Record<string, SurfaceSpec> = {
   yellow: { color: 0xe0ac12, rough: 0.46, kind: 'grain', tile: 9, bump: 0.1, inside: true },
   blue: { color: 0x174fae, rough: 0.46, kind: 'grain', tile: 9, bump: 0.1, inside: true },
   red: { color: 0xb3141b, rough: 0.44, kind: 'grain', tile: 9, bump: 0.1, inside: true },
-  psu: { color: 0x9b9ea1, rough: 0.42, metal: 0.9, kind: 'powder', tile: 24, bump: 0.12, roughVar: 0.25, smudge: 0.25, inside: true },
+  psu: { color: 0x9b9ea1, rough: 0.42, metal: 0.9, kind: 'powder', tile: 24, bump: 0.12, roughVar: 0.2, smudge: 0.08, inside: true },
   label: { color: 0xe9e8e3, rough: 0.44 },
   motor: { color: 0x141416, rough: 0.4, metal: 0.3, kind: 'powder', tile: 16, bump: 0.22, roughVar: 0.15, inside: true },
   tape: { color: 0xd8b01c, rough: 0.5 },
-  filter: { color: 0xc9c7bb, rough: 0.9, kind: 'rubber', tile: 8, bump: 0.8, inside: true },
+  filter: { color: 0x9b9a93, rough: 0.9, kind: 'rubber', tile: 8, bump: 0.8, inside: true },
+  foam: { color: 0x38383a, rough: 0.95, kind: 'pei', tile: 16, bump: 1.6, roughVar: 0.1, inside: true },
   screenglass: { color: 0x050506, rough: 0.06, smudge: 0.3 },
   lcd: { color: 0x000000, rough: 0.1 },
-  chain: { color: 0x3d3d3a, rough: 0.58, kind: 'grain', tile: 9, bump: 0.22, roughVar: 0.14, smudge: 0.08, dust: 0.5, inside: true },
+  chain: { color: 0x343432, rough: 0.58, kind: 'grain', tile: 9, bump: 0.22, roughVar: 0.14, smudge: 0.08, dust: 0.5, inside: true },
   wire: { color: 0x17171a, rough: 0.46, kind: 'grain', tile: 9, bump: 0.12, roughVar: 0.12, dust: 0.3, inside: true },
   filament: { color: 0xe3d51c, rough: 0.34, inside: true },
 };
+
+/** Material names the generator may use. */
+export const SURFACE_NAMES: readonly string[] = Object.keys(SPECS);
 
 export interface SurfaceTextures {
   detail: Record<DetailKind, THREE.Texture>;
@@ -147,13 +162,13 @@ vAO = aoUv;
 #endif`;
 const FRAG_PARS = /* glsl */ `#include <common>
 varying vec3 vOP; varying vec3 vON; varying float vUpN; varying vec3 vWP;
-uniform float uThermal; uniform float uTempC; uniform float uTempGrad; uniform float uDust;
+uniform float uBoxed; uniform float uProbe; uniform float uThermal; uniform float uTempC; uniform float uTempGrad; uniform float uDust;
 uniform mat3 normalMatrix;
 #ifdef HAS_AO
 uniform sampler2D tAO; uniform sampler2D tSky; uniform float uOutside; varying vec2 vAO;
 #endif
 #ifdef HAS_DETAIL
-uniform sampler2D tDetail; uniform vec4 uDS;
+uniform sampler2D tDetail; uniform vec4 uDS; uniform float uThread;
 #endif
 #ifdef HAS_SMUDGE
 uniform sampler2D uSmudge; uniform vec2 uSM;
@@ -170,6 +185,17 @@ vec3 dGrad = vec3( 0.0 );
 	float dr = a.b * tw.x + b.b * tw.y + c.b * tw.z;
 	roughnessFactor += ( dr - 0.5 ) * uDS.z;
 	diffuseColor.rgb *= 0.94 + 0.12 * dr;
+	if ( uThread > 0.0 ) {
+		float q = vOP.y / uThread;
+		float f = fract( q - 4.0 * atan( vON.z, vON.x ) / PI2 );
+		// Fade by the footprint of one pixel; atan jumps, so only height counts.
+		float vis = 1.0 - smoothstep( 0.25, 0.7, fwidth( q ) );
+		float flank = smoothstep( 0.14, 0.2, f ) * ( 1.0 - smoothstep( 0.3, 0.36, f ) ) - smoothstep( 0.64, 0.7, f ) * ( 1.0 - smoothstep( 0.8, 0.86, f ) );
+		float root = smoothstep( 0.2, 0.32, f ) * ( 1.0 - smoothstep( 0.68, 0.8, f ) );
+		dGrad.y += flank * vis * 1.1;
+		roughnessFactor += 0.22 * ( 1.0 - vis );
+		diffuseColor.rgb *= mix( 0.62, 1.0 - 0.72 * root, vis );
+	}
 }
 #endif
 #ifdef HAS_SMUDGE
@@ -226,6 +252,24 @@ if ( uThermal > 0.5 ) {
 }
 `;
 
+/**
+ * The cube map is taken at one point. Reflections are looked up where the ray
+ * meets the chamber walls, so a rod at the rear mirrors the door as a narrow
+ * strip and not as if it stood at the centre.
+ */
+function boxedEnv(): string {
+  const src = THREE.ShaderChunk.envmap_physical_pars_fragment;
+  const at = 'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );';
+  if (!src.includes(at)) throw new Error('three.js shader changed: reflection lookup not found');
+  return src.replace(at, `${at}
+			if ( uBoxed * uProbe > 0.5 ) {
+				vec3 p = clamp( vWP, ${glVec(PROBE.min)}, ${glVec(PROBE.max)} );
+				vec3 r = reflectVec + vec3( 1e-5 );
+				vec3 q = max( ( ${glVec(PROBE.min)} - p ) / r, ( ${glVec(PROBE.max)} - p ) / r );
+				reflectVec = normalize( p + reflectVec * min( q.x, min( q.y, q.z ) ) - ${glVec(PROBE.at)} );
+			}`);
+}
+
 export type Surface = THREE.MeshStandardMaterial & {
   temp: { value: number };
   grad: { value: number };
@@ -267,6 +311,8 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
   m.defines = { ...m.defines };
   for (const f of flags) m.defines[f] = '';
   m.onBeforeCompile = (sh) => {
+    sh.uniforms['uProbe'] = shared.uProbe;
+    sh.uniforms['uBoxed'] = { value: s.inside ? 1 : 0 };
     sh.uniforms['uThermal'] = shared.uThermal;
     sh.uniforms['uDust'] = shared.uDust;
     sh.uniforms['uTempC'] = m.temp;
@@ -277,6 +323,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
     sh.uniforms['uOutside'] = { value: s.inside || ao !== 'body' ? 0 : 1 };
     sh.uniforms['tDetail'] = { value: tex.detail[s.kind ?? 'polish'] };
     sh.uniforms['uDS'] = { value: new THREE.Vector4(1 / (s.tile ?? 14), s.kind ? (s.bump ?? 0.3) * 1.6 : 0, s.roughVar ?? 0, 0) };
+    sh.uniforms['uThread'] = { value: s.thread ?? 0 };
     sh.uniforms['uSmudge'] = shared.uSmudge;
     sh.uniforms['uSM'] = { value: new THREE.Vector2(s.smudge ?? 0, s.dust ?? 0) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', VERT_PARS).replace('#include <begin_vertex>', VERT_MAIN);
@@ -284,6 +331,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
       .replace('#include <common>', FRAG_PARS)
       .replace('#include <roughnessmap_fragment>', FRAG_ROUGH)
       .replace('#include <normal_fragment_maps>', FRAG_NORMAL)
+      .replace('#include <envmap_physical_pars_fragment>', boxedEnv())
       .replace('#include <aomap_fragment>', FRAG_AO)
       .replace('#include <opaque_fragment>', FRAG_OUT)
       .replace('#include <premultiplied_alpha_fragment>', '');

@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliCompressSync, crc32, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
@@ -12,7 +12,7 @@ import { depositionRecords, encodeDepositions } from '../../web/src/twin/deposit
 import { encodeRecord, encodeRect, type TraceTag } from '../../web/src/twin/trace-records.ts';
 import { encodeFrame, FrameType } from '../bridge/protocol.ts';
 import { deriveOpenList, isCached } from './derive-open-blocks.ts';
-import { addFile, isScreenFile } from './gen-vendor-hashes.ts';
+import { addBootArea, addFile, isScreenFile } from './gen-vendor-hashes.ts';
 import { BLOCK_SIZE, emptySets, encodeHashList, HashIndex, parseOpenList } from './hash-list.ts';
 import { parseApproved, parseReviewed, scanDirectory, type Approved, type Reviewed, type ScanFinding } from './scan-artifact.ts';
 
@@ -135,6 +135,21 @@ describe('scan-artifact', () => {
     expect(await scan('broken.gz', noise(500, 'q'))).toContain('fail unchecked broken.gz cannot be decompressed');
   });
 
+  test('only the exact format string is not a network name', async () => {
+    expect(await scan('a.txt', Buffer.from('P2P ssid="%s" freq=%d\n\tssid="%s"\n'))).toEqual([]);
+    for (const value of ['%s-guest', 'x%s', '%s%s', '%d', '%s ', ' %s', 'backhaul']) {
+      expect([value, ...(await scan('a.txt', Buffer.from(`ssid="%s"\nssid="${value}"\n`)))]).toEqual([value, 'fail secret-string a.txt wifi-ssid']);
+    }
+  });
+
+  test('a link without a target fails and does not stop the scan', async () => {
+    symlinkSync('nowhere', join(dir, 'site', 'gone'));
+    expect(await scan('x.bin', lateBlock)).toEqual([
+      'fail unchecked gone link without a target',
+      'fail block-4k x.bin 1 blocks, first at offset 0',
+    ]);
+  });
+
   test('exit codes: 0 clean, 1 found, 2 for a missing, empty or cut list and an empty directory', async () => {
     const hashes = join(dir, 'list.bin');
     const site = join(dir, 'site');
@@ -151,6 +166,54 @@ describe('scan-artifact', () => {
     writeFileSync(join(site, 'vendor.bin'), vendor);
     expect(cli(site, '--hashes', hashes)).toBe(1);
   });
+});
+
+describe('boot area', () => {
+  const PARTS = ['boot0', 'boot0-backup', 'toc1', 'toc1-backup', 'env', 'env-redund'];
+  // SHA-256 of the stock parts, as in tools/bootchain/build.sh.
+  const STOCK = ['f9397c286a0faba8', '9345c28b17c90b99', '8f6d733683e8e3bb', '6c8985dc584a5078'];
+  const real = readFileSync(join(import.meta.dir, 'vendor-hashes.bin'));
+
+  test('every part but the generated record is listed, and a wrong hash is refused', async () => {
+    const parts = ['sdmmc_arg', ...PARTS].map((name, i) => ({ name, data: noise(BLOCK_SIZE + 512 * i + 124, name) }));
+    let at = 0;
+    const layout = parts.map(({ name, data }) => {
+      const e = { name, file: 'boot-area.bin', file_offset: at, sector: 0, size: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+      at += data.length;
+      return e;
+    });
+    writeFileSync(join(dir, 'boot-area.bin'), Buffer.concat(parts.map((p) => p.data)));
+    writeFileSync(join(dir, 'layout.json'), JSON.stringify(layout));
+    const listed = emptySets();
+    expect(addBootArea(listed, dir)).toEqual(PARTS);
+    addFile(listed, 'ota/firmwareExe', vendor);
+    const hashes = new HashIndex(encodeHashList(listed));
+    for (const { name, data } of parts) {
+      const found = await scan('disk.gz', gzipSync(Buffer.concat([noise(77, 'x'), data, noise(99, 'y')])), hashes);
+      expect(found.some((f) => f.startsWith('fail block-4k'))).toBe(name !== 'sdmmc_arg');
+    }
+    layout[1]!.sha256 = '0'.repeat(64);
+    writeFileSync(join(dir, 'layout.json'), JSON.stringify(layout));
+    expect(() => addBootArea(listed, dir)).toThrow('boot0 has a wrong SHA-256');
+  });
+
+  test('the committed list holds boot0, both TOC1 packages and the stock environment', () => {
+    for (const sha of STOCK) expect(real.includes(Buffer.from(sha, 'hex'))).toBe(true);
+  });
+
+  const area = process.env.AD5M_BOOT_AREA;
+  if (!area) console.warn('skipped: no stock boot parts planted; set AD5M_BOOT_AREA to the output of tools/bootchain/build.sh');
+  test.skipIf(!area)('each stock part fails, as a file and inside a published pack', async () => {
+    const layout = JSON.parse(readFileSync(join(area!, 'layout.json'), 'utf8')) as { name: string; file: string; file_offset: number; size: number }[];
+    const hashes = new HashIndex(real, parseOpenList(readFileSync(join(import.meta.dir, 'open-blocks.tsv'), 'utf8')));
+    for (const name of PARTS) {
+      const e = layout.find((l) => l.name === name)!;
+      const part = readFileSync(join(area!, e.file)).subarray(e.file_offset, e.file_offset + e.size);
+      expect([name, ...(await scan('part.bin', part, hashes))].join()).toContain('fail file part.bin whole file');
+      const pack = gzipSync(Buffer.concat([noise(501, 'x'), part, noise(501, 'y')]));
+      expect([name, ...(await scan('part.bin', pack, hashes))].join()).toContain('fail block-4k part.bin#gzip@0');
+    }
+  }, 60_000);
 });
 
 /** crc_table and crc_braid_table (N=5, W=4) of zlib, computed from the polynomial. */

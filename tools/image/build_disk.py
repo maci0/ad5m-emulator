@@ -115,14 +115,17 @@ class Staging:
                 del table[key]
 
     def install(self, data: bytes, rel: str, mode: int) -> None:
-        """Write a root-owned file. Like cp, keep the mode of a replaced file,
-        and add the execute bits of the new one.
+        """Write a root-owned file. Like cp, keep the mode of a replaced file
+        and add the execute bits of the new one. A file that did not exist
+        gets the updater's umask of 022.
         """
         path = self.target(rel)
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.is_file() and not path.is_symlink():
             old = self.meta.get(rel, (path.stat().st_mode & 0o7777, 0, 0))[0]
             mode = old | (mode & 0o111)
+        else:
+            mode &= ~0o022
         if path.exists() or path.is_symlink():
             path.unlink()  # never write through a hard link or symlink
         path.write_bytes(data)
@@ -460,6 +463,10 @@ def _apply_ota(ota_path: Path, st: Staging, p1_staging: Path, udisk: Staging) ->
                 copies = (
                     ("create-rsa.sh", st, "bin/create-rsa.sh"),
                     ("ffstartup.cfg", st, "opt/PROGRAM/ffstartup.cfg"),
+                    # run.sh of 5.1.9 and 5.2.0 copies this only if there is
+                    # an ffstartup-mipsle, so a stock update never does. The
+                    # factory copy has the same bytes and mode 0755.
+                    ("ffstartup-arm", st, "opt/PROGRAM/ffstartup-arm"),
                 )
                 nim_tar = comp_dir / "nim.tar"
                 if nim_tar.is_file():
@@ -572,14 +579,63 @@ def _copy_sparse(src_path: Path, dst_fd: int, dst_offset: int, size: int) -> Non
                     _pwrite_all(dst_fd, chunk, dst_offset + pos)
 
 
+# Sectors a boot area may write: the two environments, and what lies before p1
+# without the partition table and its copy.
+_GPT_SECTORS = -(-len(geo.build_primary_gpt()) // geo.SECTOR_SIZE)
+_BOOT_AREA_WINDOWS = (
+    (_GPT_SECTORS, geo.LBA_LOGICAL_OFFSET),
+    (geo.LBA_LOGICAL_OFFSET + _GPT_SECTORS, geo.PARTITION_BY_NAME["boot-resource"][0]),
+    *((start, start + size // geo.SECTOR_SIZE) for start, _, size, _ in (geo.PARTITION_BY_NAME[n] for n in ("env", "env-redund"))),
+)
+
+
+def load_boot_area(area: Path) -> list[tuple[int, bytes, str]]:
+    """Return (sector, data, name) of every entry in layout.json of tools/bootchain.
+
+    Raises ValueError if an entry has a wrong hash, overlaps another one, or
+    leaves the sectors a boot area may write.
+    """
+    layout = json.loads((area / "layout.json").read_text(encoding="utf-8"))
+    if not isinstance(layout, list) or not layout:
+        raise ValueError(f"{area}: layout.json is not a list of entries")
+    parts: list[tuple[int, bytes, str]] = []
+    for entry in layout:
+        name, file_name, sha256 = (entry[k] for k in ("name", "file", "sha256"))
+        sector, offset, size = (entry[k] for k in ("sector", "file_offset", "size"))
+        if any(type(v) is not int or v < 0 for v in (sector, offset, size)) or size == 0:
+            raise ValueError(f"Boot area {name}: bad sector, offset or size")
+        if Path(file_name).name != file_name:
+            raise ValueError(f"Boot area {name}: {file_name} is not a plain file name")
+        with (area / file_name).open("rb") as fh:
+            fh.seek(offset)
+            data = fh.read(size)
+        if len(data) != size or hashlib.sha256(data).hexdigest() != sha256:
+            raise ValueError(f"Boot area {name}: SHA-256 differs from layout.json")
+        end = sector + -(-size // geo.SECTOR_SIZE)
+        if not any(lo <= sector and end <= hi for lo, hi in _BOOT_AREA_WINDOWS):
+            raise ValueError(f"Boot area {name}: sectors {sector} to {end - 1} overlap a partition table or a partition other than p2 and p3")
+        parts.append((sector, data, str(name)))
+    parts.sort()
+    for (first, data, _), (second, _, _) in zip(parts, parts[1:]):
+        if first * geo.SECTOR_SIZE + len(data) > second * geo.SECTOR_SIZE:
+            raise ValueError(f"Boot area: two entries overlap at sector {second}")
+    return parts
+
+
 def build_disk(
     rootfs: Path,
     ota: Path,
     out_path: Path,
     expected_ota_sha256: str | None = None,
     generate_key: bool = False,
+    boot_area: Path | None = None,
 ) -> dict[str, object]:
-    """Assemble the complete sparse AD5M Pro eMMC image."""
+    """Assemble the complete sparse AD5M Pro eMMC image.
+
+    boot_area is an output directory of tools/bootchain/build.sh. Its
+    environments replace the generated ones.
+    """
+    boot_parts = load_boot_area(boot_area) if boot_area else []
     ota_digest = sha256_file(ota)
     if expected_ota_sha256 and ota_digest != expected_ota_sha256:
         raise ValueError(f"OTA SHA-256 mismatch: got {ota_digest}, expected {expected_ota_sha256}")
@@ -635,11 +691,15 @@ def build_disk(
             _pwrite_all(fd, primary_gpt, 0)
             _pwrite_all(fd, primary_gpt, geo.LBA_LOGICAL_OFFSET * geo.SECTOR_SIZE)
             _copy_sparse(p1_img, fd, geo.PARTITION_BY_NAME["boot-resource"][0] * geo.SECTOR_SIZE, p1_size)
-            _pwrite_all(fd, env_pri, geo.PARTITION_BY_NAME["env"][0] * geo.SECTOR_SIZE)
-            _pwrite_all(fd, env_red, geo.PARTITION_BY_NAME["env-redund"][0] * geo.SECTOR_SIZE)
+            for name, env in (("env", env_pri), ("env-redund", env_red)):
+                first, last, _, _ = geo.PARTITION_BY_NAME[name]
+                if not any(first <= sector <= last for sector, _, _ in boot_parts):
+                    _pwrite_all(fd, env, first * geo.SECTOR_SIZE)
             _copy_sparse(p6_img, fd, geo.PARTITION_BY_NAME["rootfs"][0] * geo.SECTOR_SIZE, p6_size)
             _copy_sparse(p7_img, fd, geo.PARTITION_BY_NAME["UDISK"][0] * geo.SECTOR_SIZE, p7_size)
             _pwrite_all(fd, backup_gpt, geo.LBA_BACKUP_GPT_ENTRIES * geo.SECTOR_SIZE)
+            for sector, data, _ in boot_parts:
+                _pwrite_all(fd, data, sector * geo.SECTOR_SIZE)
         finally:
             os.close(fd)
         tmp_out.replace(out_path)
@@ -672,6 +732,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Put a random RSA key pair in /opt (local use; not reproducible, and a private key fails the leak scan)",
     )
+    parser.add_argument(
+        "--boot-area",
+        type=Path,
+        default=None,
+        help="Output directory of tools/bootchain/build.sh: also write its boot0, TOC1 and environments",
+    )
     args = parser.parse_args(argv)
 
     result = build_disk(
@@ -680,6 +746,7 @@ def main(argv: list[str] | None = None) -> int:
         out_path=args.out,
         expected_ota_sha256=args.ota_sha256 or geo.KNOWN_OTA_SHA256[args.ota_version],
         generate_key=args.generate_key,
+        boot_area=args.boot_area,
     )
     print(json.dumps(result, indent=2))
     return 0

@@ -120,7 +120,7 @@ struct T113SocState {
     DeviceState *uart[T113_NUM_UARTS];
     Chardev *uart_chr[T113_NUM_UARTS]; /* set by the board before realize */
     bool secure;                /* GIC with security states, likewise */
-    uint32_t uart_untapped;     /* UARTs not reported to the twin, likewise */
+    uint32_t uart_cabled;       /* UARTs on a serial cable, likewise */
     DeviceState *twi[T113_NUM_TWIS]; /* NULL when not built */
     DeviceState *smhc[T113_NUM_SMHCS];
 };

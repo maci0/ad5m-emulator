@@ -4,7 +4,8 @@
 set -eu
 raw=$1
 out=src/scene/model
-bunx @gltf-transform/cli@4.5.1 dedup "$raw/printer-raw.glb" "$raw/a.glb" >/dev/null
+# The page assigns surfaces by material name, so equal materials stay separate.
+bunx @gltf-transform/cli@4.5.1 dedup --materials false "$raw/printer-raw.glb" "$raw/a.glb" >/dev/null
 bunx @gltf-transform/cli@4.5.1 weld "$raw/a.glb" "$raw/b.glb" >/dev/null
 bunx @gltf-transform/cli@4.5.1 meshopt "$raw/b.glb" "$out/printer.glb" --level high >/dev/null
 # Grayscale PNG, because the leak scanner looks into PNG but not into WebP. A

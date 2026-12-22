@@ -88,6 +88,14 @@ export class Timeline {
     this.pending = [];
   }
 
+  /** The records from here on do not continue the earlier ones. */
+  reset(): void {
+    this.pending = [];
+    this.track.clear();
+    this.lastEnd = 0;
+    this.onReset?.();
+  }
+
   /** Call once per animation frame with the wall time since the last call. */
   tick(dtWall: number): void {
     const s = this.twin.snapshot();

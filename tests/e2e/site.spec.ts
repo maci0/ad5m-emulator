@@ -117,8 +117,44 @@ test('the main page prints a simulated part and says so', async ({ page }) => {
   expect(Number(await view.getAttribute('data-beads'))).toBeGreaterThan(100);
 });
 
-test.fixme('a touch on the printer screen reaches the backend', async () => {
-  // Waits for feat/scene (screen picking in main.ts) and feat/display (GT911).
+test('the way to a live machine says that there is none yet', async ({ page }) => {
+  await openIsolated(page, './');
+  await expect(page.getByText('Simulated run, no firmware.')).toBeVisible({ timeout: 25_000 });
+  const open = page.getByRole('button', { name: 'Live machine' });
+  await open.click({ timeout: 15_000 });
+  await expect(page.locator('#start .sp-view').getByText('The live machine is not available yet.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#start')).toBeHidden();
+  await expect(open).toBeFocused();
+});
+
+test('mouse and keyboard touch the display in panel pixels', async ({ page }) => {
+  // Software rendering is slow; the view is small and there at once.
+  await page.setViewportSize({ width: 480, height: 640 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openIsolated(page, './');
+  const view = page.locator('#view');
+  await expect(view).toHaveAttribute('data-x', /\d/, { timeout: 25_000 });
+  await page.getByRole('button', { name: 'Screen', exact: true }).click();
+  await expect(page.locator('#hint')).toBeVisible();
+  const pad = page.locator('.touchpad');
+  await expect(pad).toBeVisible();
+  await page.waitForTimeout(500);
+  const box = (await pad.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(view).toHaveAttribute('data-touch', /,down$/);
+  const [x, y] = (await view.getAttribute('data-touch'))!.split(',').map(Number);
+  expect(Math.abs(x! - 400)).toBeLessThan(12);
+  expect(Math.abs(y! - 240)).toBeLessThan(12);
+  await page.mouse.up();
+  await expect(view).toHaveAttribute('data-touch', `${x},${y},up`);
+  await pad.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.down('Enter');
+  await expect(view).toHaveAttribute('data-touch', `${x! + 16},${y},down`);
+  await page.keyboard.up('Enter');
+  await expect(view).toHaveAttribute('data-touch', `${x! + 16},${y},up`);
 });
 
 test.fixme('the machine boots in the browser (G7)', async () => {

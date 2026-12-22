@@ -1,0 +1,38 @@
+// The base packs of the public site, for the `firmware` option of the source
+// picker. published-packs.json pins them; tools/verify/packs.ts puts the files
+// into the site.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import list from "./published-packs.json";
+import type { FirmwareRef } from "./source-state";
+
+export interface PinnedFile {
+  size: number;
+  sha256: string;
+}
+
+export interface PublishedPack {
+  version: string;
+  recipe: PinnedFile;
+  pack: PinnedFile;
+}
+
+export interface PublishedPacks {
+  /** Tag of the release that holds the files. */
+  release: string | null;
+  packs: PublishedPack[];
+  /** Files with the source code of the packs, in the same release. */
+  sources: (PinnedFile & { name: string })[];
+}
+
+/**
+ * Directory of a pack, relative to the page. It changes with the recipe, so a
+ * cached recipe never meets a newer pack.
+ */
+export function packDir(pack: PublishedPack): string {
+  return `firmware/${pack.version}-${pack.recipe.sha256.slice(0, 12)}/`;
+}
+
+export function publishedFirmware(from: PublishedPacks = list): FirmwareRef[] {
+  return from.packs.map((pack) => ({ version: pack.version, recipeUrl: `${packDir(pack)}recipe.json` }));
+}

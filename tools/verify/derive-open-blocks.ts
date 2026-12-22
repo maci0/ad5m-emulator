@@ -1,12 +1,16 @@
 #!/usr/bin/env bun
 // Writes open-blocks.tsv: 4 KiB blocks of upstream open-source releases that
-// vendor files contain as well. The bytes come from the release archive alone.
-// Only then are they looked up in the vendor list, so that the file holds the
-// few blocks that matter. A hash reported by a scan is never an input.
+// vendor files contain as well. The bytes come from a pinned release archive,
+// or from a library that tools/rootfs builds from one. Only then are they
+// looked up in the vendor list, so that the file holds the few blocks that
+// matter. A hash reported by a scan is never an input.
 //
 // Usage: bun tools/verify/derive-open-blocks.ts [--check]
-// Archives are cached in $AD5M_UPSTREAM_DIR, by default
-// ~/.cache/ad5m-emulator/upstream. Needs tar, clang and llvm-objcopy.
+//   AD5M_UPSTREAM_DIR  cache of archives and built libraries
+//                      (default ~/.cache/ad5m-emulator/upstream)
+//   AD5M_ROOTFS_TAR    rootfs.tar of tools/rootfs, read when a built library
+//                      is not in the cache yet
+// Needs tar, clang and llvm-objcopy.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { execFileSync } from 'node:child_process';
@@ -14,11 +18,36 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { encodeOpenList, HashIndex, type OpenEntry } from './hash-list.ts';
+import { BLOCK_SIZE, encodeOpenList, HashIndex, type OpenEntry } from './hash-list.ts';
 
 interface Component extends Omit<OpenEntry, 'block'> {
-  /** Returns bytes made from the unpacked archive. */
+  /** Library that tools/rootfs/build.sh makes from the archive. */
+  built?: { path: string; sha256: string };
+  /** Returns bytes made from the unpacked archive or, if set, from `built`. */
   derive(source: string, work: string): Uint8Array[];
+}
+
+/** One section of an ELF file. */
+function section(name: string, elf: string, work: string): Uint8Array {
+  const out = join(work, 'section.bin');
+  execFileSync('llvm-objcopy', ['-O', 'binary', `--only-section=${name}`, elf, out], { timeout: 60_000 });
+  return readFileSync(out);
+}
+
+type Release = Pick<Component, 'component' | 'version' | 'licence' | 'source' | 'archiveSha256'>;
+
+/**
+ * Sections of libraries built by tools/rootfs/build.sh. The release matches
+ * its sources.tsv, the hashes its rootfs-manifest.tsv. Compiling a table file
+ * alone gives another order of the tables, hence the whole library.
+ */
+function builtTables(release: Release, files: Record<string, string>, sections = ['.rodata']): Component[] {
+  return Object.entries(files).map(([path, sha256]) => ({
+    ...release,
+    built: { path, sha256 },
+    derivation: `${sections.join(' and ')} of /${path} as built by tools/rootfs/build.sh, SHA-256 ${sha256}`,
+    derive: (file, work) => sections.map((name) => section(name, file, work)),
+  }));
 }
 
 export const COMPONENTS: Component[] = [
@@ -33,17 +62,123 @@ export const COMPONENTS: Component[] = [
       const object = join(work, 'crc32.o');
       const flags = ['--target=armv7a-linux-gnueabi', '-O2', '-ffreestanding', '-DZ_SOLO', '-DZ_U4=unsigned'];
       execFileSync('clang', [...flags, '-c', join(source, 'zlib-1.3.1/crc32.c'), '-o', object], { timeout: 60_000 });
-      const tables = join(work, 'crc32.rodata');
-      execFileSync('llvm-objcopy', ['-O', 'binary', '--only-section=.rodata', object, tables], { timeout: 60_000 });
-      return [readFileSync(tables)];
+      return [section('.rodata', object, work)];
     },
   },
+  {
+    component: 'klipper',
+    version: '0.11.0',
+    licence: 'GPL-3.0-or-later',
+    source: 'https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz',
+    archiveSha256: 'ac3b216cd541c6acfb5a8f86ff3607269394e105f44a100f7ab4f00f4618b8f3',
+    derivation: 'klippy/extras/tmc.py as released, padded with zeros as in a filesystem',
+    derive: (source) => [
+      Buffer.concat([
+        readFileSync(join(source, 'klipper-e02b725602067a2cd098a62be9a4bb10fc74a9bd/klippy/extras/tmc.py')),
+        Buffer.alloc(BLOCK_SIZE),
+      ]),
+    ],
+  },
+  {
+    // The C library of the root filesystem is this binary, not a build of ours.
+    component: 'glibc',
+    version: '2.21 (Linaro GCC 5.3-2016.05)',
+    licence: 'LGPL-2.1-or-later',
+    source: 'https://github.com/YuzukiHD/sunxi-bsp-toolchains/releases/download/1.0.0/gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi.tar.xz',
+    archiveSha256: '77cccd433d680251c8b9bfa01890cb6921548513a39fac35c1f4b9f0a47e5aa4',
+    derivation: '.rodata of libc-2.21.so and libm-2.21.so in the toolchain',
+    derive: (source, work) =>
+      ['libc', 'libm'].map((name) =>
+        section('.rodata', join(source, `gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/arm-linux-gnueabi/libc/lib/${name}-2.21.so`), work),
+      ),
+  },
+  ...builtTables(
+    {
+      component: 'openssl', version: '1.0.2d', licence: 'OpenSSL',
+      source: 'https://www.openssl.org/source/old/1.0.2/openssl-1.0.2d.tar.gz',
+      archiveSha256: '671c36487785628a703374c652ad2cebea45fa920ae5681515df25d9f2c9a8c8',
+    },
+    { 'opt/openssl-1.0.2d/lib/libcrypto.so.1.0.0': '38b6b7245efdde7ef3448abe0424ee98b5ae2cf166b845d103156a80f72ed982' },
+    // whirlpool_block() is the same code with the same public compiler.
+    ['.rodata', '.text'],
+  ),
+  ...builtTables(
+    {
+      component: 'openssl', version: '1.1.1w', licence: 'OpenSSL',
+      source: 'https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz',
+      archiveSha256: 'cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8',
+    },
+    {
+      'usr/lib/libcrypto.so.1.1': 'ebbf2afbf50daf9ae2dd143b0809a9cb1006c68be1c98b6ca5f7c1978f6a76bf',
+      'usr/lib/libssl.so.1.1': '4bbb735afd3c8d15f6c4bda0cbafcdea1b9b804e0e4d84e8ef3018051deb3d23',
+    },
+  ),
+  ...builtTables(
+    {
+      component: 'openssl', version: '3.6.5', licence: 'Apache-2.0',
+      source: 'https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz',
+      archiveSha256: 'a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98',
+    },
+    {
+      'usr/lib/libcrypto.so.3': '915835525544b4a9fb300ab15e870d62acb92ec7d0a78a8c8ade2250338bf91e',
+      'usr/lib/libssl.so.3': 'e51a895d243e326be65ae2152a6b2a1d14db3ebf28ab020d2ead9e9912517230',
+    },
+  ),
+  ...builtTables(
+    {
+      component: 'ffmpeg', version: '4.0.2', licence: 'GPL-2.0-or-later',
+      source: 'https://ffmpeg.org/releases/ffmpeg-4.0.2.tar.xz',
+      archiveSha256: 'a95c0cc9eb990e94031d2183f2e6e444cc61c99f6f182d1575c433d62afb2f97',
+    },
+    {
+      'opt/ffmpeg-4.0.2/lib/libavcodec.so.58.18.100': '85f2a3fb1f0f6d36aa741cecd4e4787d2f43cf2483705b073b1f54a71e85f4bc',
+      'opt/ffmpeg-4.0.2/lib/libavformat.so.58.12.100': '2f55b5457c132b9c9e6d058d735794da6ef5a097c43e7547b9bfb69749e91696',
+      'opt/ffmpeg-4.0.2/lib/libavutil.so.56.14.100': '359e3cbb3a70fce39f4b8ceb50ee85686e3bb5a9fd7ae6d76eee032cfae5b0fe',
+    },
+    ['.rodata', '.data'],
+  ),
+  ...builtTables(
+    {
+      component: 'x264', version: '20170101-2245-stable', licence: 'GPL-2.0-or-later',
+      source: 'https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2',
+      archiveSha256: '5eee8f922cc0b6fe81fd317515551e0371ddd9f1a24bc1afde55e33745e5e046',
+    },
+    { 'opt/x264/lib/libx264.so.148': 'b1bf7e9a7d998cf296da003415db80439273f7e90041d696e503bee880a39e55' },
+  ),
+  ...builtTables(
+    {
+      component: 'qt', version: '4.8.6', licence: 'LGPL-2.1-only',
+      source: 'https://download.qt.io/archive/qt/4.8/4.8.6/qt-everywhere-opensource-src-4.8.6.tar.gz',
+      archiveSha256: '8b14dd91b52862e09b8e6a963507b74bc2580787d171feda197badfa7034032c',
+    },
+    { 'opt/qt-4.8.6/lib/libQtCore.so.4.8.6': 'f2051302a3e9ce822b3f4f8396f32aa5a097b983a232c85092e87ecc498eb728' },
+  ),
 ];
 
 function cachePath(c: Component): string {
   const dir = process.env.AD5M_UPSTREAM_DIR ?? join(homedir(), '.cache/ad5m-emulator/upstream');
   mkdirSync(dir, { recursive: true });
-  return join(dir, basename(new URL(c.source).pathname));
+  return join(dir, c.built ? `${c.built.sha256.slice(0, 16)}-${basename(c.built.path)}` : basename(new URL(c.source).pathname));
+}
+
+function sha256(data: Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+/** Path of a checked copy of a library that tools/rootfs built. */
+function builtFile(c: Component, built: NonNullable<Component['built']>): string {
+  const path = cachePath(c);
+  if (!existsSync(path)) {
+    const tar = process.env.AD5M_ROOTFS_TAR;
+    if (!tar) throw new Error(`${path} is missing: set AD5M_ROOTFS_TAR to the rootfs.tar of tools/rootfs`);
+    const data = execFileSync('tar', ['-xOf', tar, built.path], { timeout: 60_000, maxBuffer: 1 << 28 });
+    writeFileSync(`${path}.part`, data);
+    if (sha256(data) !== built.sha256) throw new Error(`${tar}: ${built.path} has SHA-256 ${sha256(data)}, expected ${built.sha256}`);
+    renameSync(`${path}.part`, path);
+  }
+  const sha = sha256(readFileSync(path));
+  if (sha !== built.sha256) throw new Error(`${path}: SHA-256 is ${sha}, expected ${built.sha256}`);
+  return path;
 }
 
 /** True if deriving needs no network. */
@@ -59,7 +194,7 @@ async function archive(c: Component): Promise<string> {
     writeFileSync(`${path}.part`, new Uint8Array(await response.arrayBuffer()));
     renameSync(`${path}.part`, path);
   }
-  const sha = createHash('sha256').update(readFileSync(path)).digest('hex');
+  const sha = sha256(readFileSync(path));
   if (sha !== c.archiveSha256) throw new Error(`${path}: SHA-256 is ${sha}, expected ${c.archiveSha256}`);
   return path;
 }
@@ -69,9 +204,11 @@ export async function deriveOpenList(vendor: HashIndex): Promise<string> {
   for (const c of COMPONENTS) {
     const work = mkdtempSync(join(tmpdir(), 'ad5m-derive-'));
     try {
-      execFileSync('tar', ['-xf', await archive(c), '-C', work], { timeout: 60_000 });
-      const { derive, ...evidence } = c;
-      for (const bytes of derive(work, work)) {
+      let input = work;
+      if (c.built) input = builtFile(c, c.built);
+      else execFileSync('tar', ['-xf', await archive(c), '-C', work], { timeout: 60_000 });
+      const { derive, built: _, ...evidence } = c;
+      for (const bytes of derive(input, work)) {
         vendor.scan(bytes, ({ sha }) => {
           if (!entries.has(sha)) entries.set(sha, { block: sha, ...evidence });
         });

@@ -404,6 +404,7 @@ struct T113UartState {
     CharFrontend chr;
     qemu_irq irq;
     uint8_t port;
+    bool line_rate;
 
     Fifo8 tx;
     Fifo8 rx;
@@ -515,9 +516,18 @@ static void uart_rx_push(T113UartState *u, const uint8_t *buf, int size)
     uart_rx_changed(u);
 }
 
+/*
+ * Bytes sent at a time. The controller boards at the end of a cable look at
+ * the gaps between bytes, other backends do not.
+ */
+static unsigned uart_tx_chunk(T113UartState *u)
+{
+    return MIN(fifo8_num_used(&u->tx), u->line_rate ? 1 : UART_TX_CHUNK);
+}
+
 static void uart_tx_arm(T113UartState *u)
 {
-    unsigned n = MIN(fifo8_num_used(&u->tx), UART_TX_CHUNK);
+    unsigned n = uart_tx_chunk(u);
 
     if (n && !timer_pending(&u->tx_timer)) {
         timer_mod(&u->tx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
@@ -529,8 +539,7 @@ static void uart_tx_tick(void *opaque)
 {
     T113UartState *u = opaque;
     uint8_t buf[UART_TX_CHUNK];
-    unsigned n = fifo8_peek_buf(&u->tx, buf,
-                                MIN(fifo8_num_used(&u->tx), sizeof(buf)));
+    unsigned n = fifo8_peek_buf(&u->tx, buf, uart_tx_chunk(u));
     int sent = n, i;
 
     if (u->regs[UART_MCR / 4] & MCR_LOOP) {
@@ -632,8 +641,19 @@ static void uart_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_chr_fe_accept_input(&u->chr);
         }
         if (value & 0x4) {
+            /*
+             * The byte on the line has left the FIFO for the shift register
+             * and still goes out. IAPCommand depends on it: it writes one
+             * byte and calls tcflush(), and sw_uart_flush_buffer() in
+             * sunxi-uart.c resets the FIFO.
+             */
+            bool sending = timer_pending(&u->tx_timer);
+            uint8_t byte = sending ? fifo8_pop(&u->tx) : 0;
+
             fifo8_reset(&u->tx);
-            timer_del(&u->tx_timer);
+            if (sending) {
+                fifo8_push(&u->tx, byte);
+            }
             u->thre_pending = true;
         }
         break;
@@ -661,9 +681,18 @@ static const MemoryRegionOps uart_ops = {
     .impl = { .min_access_size = 4, .max_access_size = 4 },
 };
 
+/*
+ * A peer that sends at line rate does not wait: what comes in while nobody
+ * reads the port is lost, as on the wires. firmwareExe depends on it: it takes
+ * whatever follows its 'A' for the answer of the eboard bootloader, so banners
+ * kept from before it opened the port would hide the answer. Other backends
+ * have no pace of their own and are held back until there is room.
+ */
 static int uart_can_receive(void *opaque)
 {
-    return fifo8_num_free(&T113_UART(opaque)->rx);
+    T113UartState *u = opaque;
+
+    return u->line_rate ? UART_FIFO : fifo8_num_free(&u->rx);
 }
 
 static void uart_receive(void *opaque, const uint8_t *buf, int size)
@@ -754,6 +783,7 @@ static const VMStateDescription vmstate_uart = {
 static const Property uart_properties[] = {
     DEFINE_PROP_CHR("chardev", T113UartState, chr),
     DEFINE_PROP_UINT8("port", T113UartState, port, 0),
+    DEFINE_PROP_BOOL("line-rate", T113UartState, line_rate, false),
 };
 
 static void uart_class_init(ObjectClass *oc, const void *data)

@@ -310,3 +310,76 @@ export class LiveTube {
     this.pos.needsUpdate = this.nor.needsUpdate = true;
   }
 }
+
+/**
+ * Flat cable between the slot in the rear wall and the rear edge of the bed.
+ * It hangs as a U: down from the slot, a half turn, up to the bed. The length
+ * is a guess that keeps the turn between the slot and the floor over the whole
+ * Z travel. Photographs show the upper part only.
+ */
+export class RibbonCable {
+  readonly mesh: THREE.Mesh;
+  private static readonly ROWS = 30;
+  private static readonly WIRES = 14;
+  private static readonly LEN = 168;
+  private readonly pos: THREE.BufferAttribute;
+  private readonly nor: THREE.BufferAttribute;
+  private last = NaN;
+  /** x is the centre of the cable, the rest are heights and depths in three.js axes. */
+  constructor(mat: THREE.Material, private readonly x: number, private readonly wallY: number, private readonly wallZ: number, private readonly bedZ: number) {
+    const cols = RibbonCable.WIRES * 4 + 1;
+    const n = RibbonCable.ROWS * cols;
+    const g = new THREE.BufferGeometry();
+    this.pos = new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    this.nor = new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', this.pos);
+    g.setAttribute('normal', this.nor);
+    g.setAttribute('aoUv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    const idx: number[] = [];
+    for (let i = 0; i < RibbonCable.ROWS - 1; i++)
+      for (let k = 0; k < cols - 1; k++) {
+        const a = i * cols + k;
+        idx.push(a, a + cols, a + 1, a + 1, a + cols, a + cols + 1);
+      }
+    g.setIndex(idx);
+    this.mesh = new THREE.Mesh(g, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+  }
+
+  update(bedY: number): void {
+    if (Math.abs(bedY - this.last) < 0.05) return;
+    this.last = bedY;
+    const { ROWS, WIRES, LEN } = RibbonCable;
+    const r = (this.bedZ - this.wallZ) / 2;
+    const down = Math.max(0, (LEN - Math.PI * r + this.wallY - bedY) / 2);
+    const up = Math.max(0, LEN - Math.PI * r - down);
+    const cols = WIRES * 4 + 1;
+    for (let i = 0; i < ROWS; i++) {
+      // Rows: three on each straight, the rest on the turn.
+      const f = i < 3 ? (i / 3) * down : i > ROWS - 4 ? down + Math.PI * r + ((i - ROWS + 4) / 3) * up : down + ((i - 3) / (ROWS - 7)) * Math.PI * r;
+      let y: number;
+      let z: number;
+      let a: number;
+      if (f <= down) [y, z, a] = [this.wallY - f, this.wallZ, 0];
+      else if (f >= down + Math.PI * r) [y, z, a] = [this.wallY - down + (f - down - Math.PI * r), this.bedZ, Math.PI];
+      else {
+        a = (f - down) / r;
+        [y, z] = [this.wallY - down - r * Math.sin(a), this.wallZ + r * (1 - Math.cos(a))];
+      }
+      // Outward normal of the front side turns with the cable.
+      const ny = -Math.sin(a);
+      const nz = Math.cos(a);
+      for (let k = 0; k < cols; k++) {
+        const w = ((k % 4) / 4) * Math.PI * 2;
+        const h = 0.45 * (1 - Math.cos(w));
+        const s = 0.75 * Math.sin(w);
+        const o = i * cols + k;
+        const l = Math.hypot(1, s);
+        this.pos.setXYZ(o, this.x + (k / (cols - 1) - 0.5) * 34, y + ny * h, z + nz * h);
+        this.nor.setXYZ(o, -s / l, ny / l, nz / l);
+      }
+    }
+    this.pos.needsUpdate = this.nor.needsUpdate = true;
+  }
+}

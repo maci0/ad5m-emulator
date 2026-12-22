@@ -43,7 +43,8 @@ export interface ScanFinding {
 const SECRET_PATTERNS: { name: string; re: RegExp }[] = [
   { name: 'private-key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/ },
   { name: 'wpa-psk', re: /psk\s*=\s*"[^"]{8,}"/ },
-  { name: 'wifi-ssid', re: /ssid\s*=\s*"[^"]{2,}"/ },
+  // "%s" alone is the format string of wpa_supplicant, not a name.
+  { name: 'wifi-ssid', re: /ssid\s*=\s*"(?!%s")[^"]{2,}"/ },
 ];
 
 /** Files no decoder here can read, accepted by hash: SHA-256 -> origin. */
@@ -83,12 +84,13 @@ export function parseApproved(text: string): Approved {
   );
 }
 
-/** Files below dir, in an order that does not depend on the file system. */
-function walkFiles(dir: string): string[] {
+/** Files below dir, sorted by name. Links are followed; one without a target goes to `dangling`. */
+function walkFiles(dir: string, dangling: string[] = []): string[] {
   return readdirSync(dir).sort().flatMap((entry) => {
     const full = join(dir, entry);
-    const st = statSync(full);
-    return st.isDirectory() ? walkFiles(full) : st.isFile() ? [full] : [];
+    const st = statSync(full, { throwIfNoEntry: false });
+    if (!st) dangling.push(full);
+    return st?.isDirectory() ? walkFiles(full, dangling) : st?.isFile() ? [full] : [];
   });
 }
 
@@ -348,7 +350,9 @@ export async function scanDirectory(
     }
   };
 
-  const files = walkFiles(dir);
+  const dangling: string[] = [];
+  const files = walkFiles(dir, dangling);
+  for (const path of dangling) findings.push({ path, kind: 'unchecked', severity: 'fail', detail: 'link without a target' });
   for (const path of files) await scanBuffer(path, readFileSync(path), 0, true);
   findings.push(...checkRecordings(files, chunks));
   return findings;

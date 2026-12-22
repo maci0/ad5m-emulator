@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "image"))
 
 import build_disk  # noqa: E402
+import component_list  # noqa: E402
 import geometry as geo  # noqa: E402
 import make_recipe  # noqa: E402
 import verify_recipe  # noqa: E402
@@ -68,6 +69,28 @@ def write_rootfs(path: Path, skip: tuple[str, ...] = (), extra: dict[str, bytes]
         tf.addfile(link)
 
 
+def write_area(path: Path, entries: list[tuple[str, int, bytes]], **change: object) -> Path:
+    """A boot area as tools/bootchain writes it; change overrides fields of the first entry."""
+    path.mkdir()
+    layout, blob = [], b""
+    for name, sector, data in entries:
+        layout.append(
+            {
+                "name": name,
+                "file": "boot-area.bin",
+                "file_offset": len(blob),
+                "sector": sector,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
+        blob += data
+    layout[0].update(change)
+    (path / "boot-area.bin").write_bytes(blob)
+    (path / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+    return path
+
+
 def debugfs(disk: Path, command: str) -> str:
     res = subprocess.run(
         ["debugfs", "-R", command, f"{disk}?offset={ROOTFS_OFFSET}"], capture_output=True, text=True, timeout=60, check=True
@@ -101,6 +124,25 @@ class TestGeometry(unittest.TestCase):
         calc_crc = zlib.crc32(env[5 : geo.ENV_REDUND_SLOT_SIZE]) & 0xFFFFFFFF
         self.assertEqual(stored_crc, calc_crc)
         self.assertEqual(env[4], 1)
+
+
+class TestComponentList(unittest.TestCase):
+    def test_duties(self) -> None:
+        source = component_list.SOURCE
+        for spdx, needed in (
+            ("GPL-3.0-or-later WITH GCC-exception-3.1", True),
+            ("LGPL-2.1-only", True),
+            ("GPL-2.0-or-later AND MPL-2.0", True),
+            ("BSD-3-Clause", False),
+            ("Zlib", False),
+        ):
+            self.assertEqual(source in component_list.duties("x", spdx, []), needed, spdx)
+        self.assertNotIn("library stays", " ".join(component_list.duties("x", "GPL-2.0-only", [])))
+        self.assertIn("FreeType", " ".join(component_list.duties("qt", "LGPL-2.1-only", ["FreeType (FTL)"])))
+        with self.assertRaisesRegex(ValueError, "no rule"):
+            component_list.duties("x", "Proprietary", [])
+        with self.assertRaisesRegex(ValueError, "no rule"):
+            component_list.duties("x", "MIT", ["thing (Unknown)"])
 
 
 class TestBuildAndRecipe(unittest.TestCase):
@@ -202,6 +244,33 @@ class TestBuildAndRecipe(unittest.TestCase):
             self.assertEqual(list(out.iterdir()), [])
             self.assertTrue(make_recipe.make_recipe(disk, ota, out, allow_local=True)["local_only"])
 
+    def test_boot_area_refuses_bad_entries(self) -> None:
+        ok = pattern(1000, 20)
+        env = geo.PARTITION_BY_NAME["env"][0]
+        sector = geo.SECTOR_SIZE
+        with tempfile.TemporaryDirectory() as tmp:
+            good = [("boot0", 4, ok), ("toc1", 40958, ok), ("env", env, bytes(2048 * sector)), ("env-redund", env + 2048, ok)]
+            self.assertEqual(len(build_disk.load_boot_area(write_area(Path(tmp) / "good", good))), 4)
+            cases: list[tuple[str, list[tuple[str, int, bytes]], dict[str, object], str]] = [
+                ("hash", [("a", 16, ok)], {"sha256": "0" * 64}, "SHA-256"),
+                ("short", [("a", 16, ok)], {"size": 1001}, "SHA-256"),
+                ("gpt", [("a", 3, ok)], {}, "partition table"),
+                ("into-copy", [("a", 40959, ok)], {}, "partition table"),
+                ("in-copy", [("a", 40963, ok)], {}, "partition table"),
+                ("over-copy", [("a", 40900, bytes(100 * sector))], {}, "partition table"),
+                ("p1", [("a", 73727, ok)], {}, "partition"),
+                ("before-p2", [("a", env - 1, ok)], {}, "partition"),
+                ("p2-p3", [("a", env + 2047, ok)], {}, "partition"),
+                ("p4", [("a", env + 4095, ok)], {}, "partition"),
+                ("backup", [("a", geo.LBA_BACKUP_GPT_ENTRIES, ok)], {}, "partition"),
+                ("twice", [("a", 16, ok), ("b", 17, ok)], {}, "overlap at sector 17"),
+                ("negative", [("a", 16, ok)], {"file_offset": -1}, "bad sector"),
+                ("path", [("a", 16, ok)], {"file": "../boot-area.bin"}, "plain file name"),
+            ]
+            for name, entries, change, message in cases:
+                with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                    build_disk.load_boot_area(write_area(Path(tmp) / name, entries, **change))
+
     def test_missing_mount_point_stops_the_build(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ota = Path(tmp) / "ota.tgz"
@@ -233,7 +302,7 @@ class TestFinishedImage(unittest.TestCase):
                 {
                     "software-9.9.9.tar.xz": tar_bytes(cls.vendor),
                     "kernel-1.0.0.tar.xz": tar_bytes({"uImage": pattern(10000, 6)}),
-                    "library-1.0.0.tar.xz": tar_bytes({"nim.tar": nim}),
+                    "library-1.0.0.tar.xz": tar_bytes({"nim.tar": nim, "ffstartup-arm": pattern(6001, 7)}),
                 }
             )
         )
@@ -243,8 +312,17 @@ class TestFinishedImage(unittest.TestCase):
         cls.manifest.write_text(MANIFEST, encoding="utf-8")
         cls.disk = root / "disk.img"
         cls.again = root / "elsewhere" / "other-name.img"
-        with ThreadPoolExecutor(2) as pool:
-            list(pool.map(lambda d: build_disk.build_disk(cls.rootfs, cls.ota, d), (cls.disk, cls.again)))
+        cls.area_parts = [
+            ("boot0", 16, pattern(6000, 10)),
+            ("record", 24504, pattern(124, 11)),
+            ("toc1", 32800, pattern(9000, 12)),
+            ("env", geo.PARTITION_BY_NAME["env"][0], pattern(700, 13)),
+        ]
+        cls.area = write_area(root / "area", cls.area_parts)
+        cls.with_area = root / "area.img"
+        with ThreadPoolExecutor(3) as pool:
+            jobs = ((cls.disk, None), (cls.again, None), (cls.with_area, cls.area))
+            list(pool.map(lambda j: build_disk.build_disk(cls.rootfs, cls.ota, j[0], boot_area=j[1]), jobs))
         cls.out = root / "recipe"
         cls.summary = make_recipe.make_recipe(cls.disk, cls.ota, cls.out, manifests=(cls.manifest,))
 
@@ -261,6 +339,59 @@ class TestFinishedImage(unittest.TestCase):
         self.assertEqual(inode(self.disk, "/bin/su-link"), ("regular", 0o4755, 0, 0))
         self.assertEqual(inode(self.disk, "/bin/owned"), ("regular", 0o644, 123, 45))
         self.assertEqual(inode(self.disk, "/opt/PROGRAM/software/9.9.9/firmwareExe"), ("regular", 0o775, 0, 0))
+
+    def test_startup_program_is_installed(self) -> None:
+        # The library package holds it without an execute bit in the OTA.
+        self.assertEqual(inode(self.disk, "/opt/PROGRAM/ffstartup-arm"), ("regular", 0o755, 0, 0))
+
+    def test_boot_area_is_the_only_difference(self) -> None:
+        def head(path: Path) -> bytearray:
+            with path.open("rb") as fh:
+                return bytearray(fh.read(ROOTFS_OFFSET))
+
+        want = head(self.disk)
+        env = geo.PARTITION_BY_NAME["env"]
+        want[env[0] * 512 : (env[1] + 1) * 512] = bytes(env[2])  # no rest of the generated one
+        for _, sector, data in self.area_parts:
+            want[sector * 512 : sector * 512 + len(data)] = data
+        self.assertTrue(head(self.with_area) == want)
+        self.assertEqual(want[:1920], geo.build_primary_gpt())
+        self.assertEqual(want[40960 * 512 : 40960 * 512 + 1920], geo.build_primary_gpt())
+        sizes = [self.disk.stat().st_size - ROOTFS_OFFSET] * 2
+        digests = []
+        for path, size in zip((self.disk, self.with_area), sizes):
+            h = hashlib.sha256()
+            with path.open("rb") as fh:
+                for start, end in build_disk.fsmap.data_ranges(fh, ROOTFS_OFFSET, ROOTFS_OFFSET + size):
+                    h.update(f"{start}-{end}".encode())
+                    h.update(build_disk.fsmap.pread(fh, start, end - start))
+            digests.append(h.digest())
+        self.assertEqual(digests[0], digests[1])
+
+    def test_boot_area_needs_a_manifest_row_per_entry(self) -> None:
+        rows = [
+            f"boot-area/{name}\tloader\t1\tGPL-2.0-or-later\thttps://example.org/\t{hashlib.sha256(data).hexdigest()}\n"
+            for name, _, data in self.area_parts
+        ]
+        head = MANIFEST.replace("source\n", "source\tsha256\n")
+        globbed = "boot-area/*\tloader\t1\tGPL-2.0-or-later\thttps://example.org/\t\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, out = Path(tmp) / "m.tsv", Path(tmp) / "o"
+
+            def make(text: str, area: Path | None) -> dict[str, object]:
+                manifest.write_text(head + text, encoding="utf-8")
+                return make_recipe.make_recipe(self.with_area, self.ota, out, manifests=(manifest,), boot_area=area)
+
+            for text, area in (("", None), ("", self.area), (globbed, self.area), ("".join(rows), None), ("".join(rows[1:]), self.area)):
+                with self.assertRaisesRegex(make_recipe.NotPublishable, "outside partitions"):
+                    make(text, area)
+                self.assertEqual(list(out.iterdir()), [])
+            self.assertFalse(make("".join(rows), self.area)["local_only"])
+            raw = gzip.decompress((out / "base.pack").read_bytes())
+            for _, _, data in self.area_parts:
+                self.assertIn(data, raw)
+            _, bad, _ = verify_recipe.verify(self.with_area, out, self.ota, jobs=2)
+            self.assertEqual(bad, {"zero": 0, "base": 0, "ota": 0})
 
     def test_vendor_files_come_from_the_ota_to_the_last_sector(self) -> None:
         _, extents = verify_recipe.load_recipe(self.out)
