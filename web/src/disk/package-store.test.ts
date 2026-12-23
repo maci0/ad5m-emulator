@@ -23,7 +23,7 @@ test('a browser that refuses the cache gives no store instead of an error', asyn
 test('a browser that refuses private files refuses to save, and has no saved machine', async () => {
   for (const storage of [undefined, { getDirectory: refuse }]) {
     replace('navigator', { storage });
-    await expect(storeState('k', new Uint8Array(4))).rejects.toBeInstanceOf(StorageRefused);
+    await expect(storeState('k', new Uint8Array(4), { startTime: 0, disk: null, history: [] })).rejects.toBeInstanceOf(StorageRefused);
     expect(await loadState('k')).toBeNull();
   }
 });

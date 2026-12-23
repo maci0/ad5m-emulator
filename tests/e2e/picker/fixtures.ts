@@ -21,7 +21,7 @@ export const baseRaw = Buffer.from('open source base '.repeat(100)).subarray(0, 
 export const basePack = gzipSync(baseRaw);
 
 /** Disk: sectors 0-1 from the base pack, 2-9 from byte 1,048,000 of the package, 10-19 zeros. */
-export function recipe(version: Version, sources: { vendor: string; archive: string }, localOnly: boolean): object {
+export function recipe(version: Version, sources: { vendor: string; archive: string; local?: string | undefined }, localOnly: boolean): object {
   const data = pack(version);
   const chunks: string[] = [];
   for (let at = 0; at < data.length; at += CHUNK) chunks.push(sha(data.subarray(at, at + CHUNK)));
@@ -29,7 +29,7 @@ export function recipe(version: Version, sources: { vendor: string; archive: str
     version: 2, sector_size: 512, disk_size: 20 * 512, local_only: localOnly,
     ota: {
       size: data.length, sha256: sha(data), chunk_bytes: CHUNK, chunks,
-      sources: [
+      sources: sources.local ? [{ id: 'local', label: 'This computer', url: sources.local, kind: 'local' }] : [
         { id: 'flashforge', label: 'FlashForge download server', url: sources.vendor, kind: 'vendor' },
         { id: 'archive', label: 'Firmware archive on GitHub', url: sources.archive, kind: 'archive' },
       ],

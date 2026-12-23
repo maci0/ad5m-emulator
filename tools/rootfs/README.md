@@ -19,8 +19,9 @@ Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Resul
 - `sources.tsv`: every archive with version, licence, SHA-256 and URL.
 - `build.sh`: commit of Buildroot, which downloads the archives of its packages itself.
 - `stage-opt.sh`: builds `/opt` except Python and Klipper. `stage-python.sh` builds those.
+- `stage-base.sh`: builds the C library and bash.
 - `buildroot_defconfig`, `busybox.fragment`: configuration of the system part.
-- `patches/`: changes to Klipper and BusyBox, with reasons.
+- `patches/`: changes to Klipper, BusyBox and Qt, with reasons.
 - `overlay/`: our own configuration files.
 - `manifest.tsv`: path globs with component, version, licence and source. The build fails on a file without a row and on a row without a file.
 - `components.json`: archive hashes, bundled code, licence texts and patches per component. GPL and LGPL components need their source offered; this is the list to link or host.
@@ -31,7 +32,11 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 
 ## Decisions
 
-- Two compilers: Buildroot packages use Linaro GCC 5.3.1 (glibc 2.21), `/opt` uses 4.9.4. The shipped `libgcc_s` and `libstdc++` are those of 4.9.4, because its source is a public tag and that of the 5.3.1 release is offline. The C library is Linaro's binary. Its commit `a68cafa1` is named in `gcc-linaro-5.3.1-2016.05-linux-manifest.txt` inside the toolchain archive and is public.
+- Two compilers: Buildroot packages, the C library and bash use Linaro GCC 5.3.1, `/opt` uses 4.9.4. The shipped `libgcc_s` and `libstdc++` are those of 4.9.4, because its source is a public tag and that of the 5.3.1 release is offline.
+- The C library is glibc 2.25 like the factory's, built by `stage-base.sh` from commit `a0408ec5`, the end of the stable branch. The toolchain's 2.21 is only used to build: programs made for it run on 2.25, and Forge-X needs 2.25. The factory has the binary of Linaro's GCC 7.3-2018.05 toolchain; both export the same symbols. The 2.25 release itself resolves `system` and `longjmp` in libpthread with IFUNC, which can run before relocation; the branch has the fix.
+- `/bin/bash` is for add-ons, `/bin/sh` stays BusyBox (the factory has bash for both). It has its own readline and termcap built in: Buildroot's package would also link `wpa_cli` with readline, which is GPL-3.0-or-later.
+- `/usr/bin/python3`, `/usr/bin/python` and `/usr/lib/python3.7/site-packages` are for add-ons too. Forge-X copies modules there.
+- `opt/klipper/start.sh` starts klippy in the background and returns. firmwareExe calls it with `&` and does not care, the boot script of Forge-X waits for it.
 - `/opt/qt-4.8.6/lib/fonts/code2000.ttf` is a link to WenQuanYi Micro Hei. The factory file of that name is Microsoft YaHei. Arabic has no glyphs in WenQuanYi. The font maps ℃ and ℉ to empty glyphs, so `compose.py` builds both from its degree sign and letters; the shipped file differs from upstream in these two.
 - No `printer.cfg`, `printer.base.cfg` or `cacert.pem`: firmwareExe restores them from its own resources when they are missing.
 - `opt/config/Adventurer5M.json` is ours. It marks the first-run guide as done (`general.guide`), selects English and switches the camera off (`cameraInfo.cameraStatus`). firmwareExe adds its defaults for all other keys. Without the file it opens the guide and shows "Open camera error.", since its default for the camera is on. The file has exactly the bytes that `_patch_printer_config()` in `tools/image/build_disk.py` writes; otherwise `make_recipe.py` refuses it as unknown. A change of the neutral values there needs the same change here.
@@ -48,6 +53,7 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 
   The products use the unrounded factors. The model also has a small skew that this leaves out: at most 9 pixels in x and 14 in y. firmwareExe has no calibration of its own, neither 5.1.9 nor 5.2.0, and tslib without the file uses raw values.
 - `opt/tslib-1.12/etc/ts.conf` enables `pthres`. tslib reports a release at 0,0, and without this filter no button of the UI reacts.
+- Qt has one change, `patches/qt/0001-premultiplied-screen.patch`: a screen with 8 alpha bits has a premultiplied format, so Qt paints in place instead of converting every line twice. In the browser a print needs 7 to 10 % fewer cycles (docs/wasm.md). The pixels are the same. RGB32 saves 1 to 3 % more but leaves the fourth byte undefined, and the display engine reads it. Qt's NEON code saves another 1 to 3 %, but its blending rounds differently, so it stays off, as in the factory build.
 - Qt is built without a mouse cursor (`-no-feature-CURSOR`) and with the generic depth, like the factory build: the exported symbols of QtCore, QtGui and QtNetwork are the same.
 - No `/etc/hostapd.conf`: firmwareExe writes and reads `/etc/rtl_hostapd_2G.conf` only.
 - `/dev/console` and `/dev/null` are in the tar, because the kernel does not mount devtmpfs itself.

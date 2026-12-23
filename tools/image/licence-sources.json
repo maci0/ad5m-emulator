@@ -1,6 +1,7 @@
 {
   "pack": {
     "ad5m-emulator": { "copyright": ["Copyright 2026 Marcel W. Wysocki"] },
+    "bash": { "copyright_from": ["version.c", "lib/readline/readline.c", "lib/termcap/termcap.c"] },
     "boost": { "copyright_from": ["boost/system/error_code.hpp", "libs/random/src/random_device.cpp", "libs/date_time/src/gregorian/greg_month.cpp"] },
     "buildroot": { "copyright_from": ["Makefile"] },
     "busybox": { "copyright_from": ["init/init.c", "shell/ash.c", "libbb/appletlib.c"] },
@@ -222,6 +223,13 @@
       "note": "Latin subset in WOFF2, regular and bold.",
       "source": { "url": "https://github.com/polarsys/b612" },
       "texts": [{ "name": "OFL-B612.txt", "path": "web/src/styles/fonts/OFL-B612.txt" }]
+    },
+    "IBM Plex Sans Condensed and IBM Plex Mono": {
+      "version": "3.0.0 and 2.5.0",
+      "spdx": "OFL-1.1",
+      "note": "The Latin 1 files of IBM in WOFF2, regular and semibold, unchanged.",
+      "source": { "url": "https://github.com/IBM/plex" },
+      "texts": [{ "name": "OFL-Plex.txt", "path": "web/src/styles/fonts/OFL-Plex.txt" }]
     },
     "vite": {
       "version": "8.4.5",

@@ -2,7 +2,7 @@
 // headers, as on GitHub Pages.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /** Collect console errors, page errors, failed requests and requests outside the base path. */
 function watch(page: Page, base: string): string[] {
@@ -59,10 +59,19 @@ for (const path of ['./', './panels.html', './licences.html']) {
   });
 }
 
+for (const path of ['./panels.html', './licences.html']) {
+  test(`${path} fits a phone of 320 px`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await openIsolated(page, path);
+    if (path === './panels.html') await expect(page.getByRole('region', { name: 'MMIO Trace' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+}
+
 test('synthetic backend advances the clock', async ({ page }) => {
   await openIsolated(page, './panels.html');
   const vitals = page.getByRole('region', { name: 'Emulator vitals and boot timeline' });
-  const seconds = async () => Number(/Virtual time: ([\d.]+) s/.exec(await vitals.innerText())?.[1] ?? NaN);
+  const seconds = async () => Number(/Virtual time\s+([\d.]+) s/.exec(await vitals.innerText())?.[1] ?? NaN);
   await expect.poll(seconds).toBeGreaterThan(0);
   const before = await seconds();
   await expect.poll(seconds).toBeGreaterThan(before + 1);
@@ -94,22 +103,53 @@ test('the memory map counts accesses', async ({ page }) => {
   await expect(map.getByRole('img', { name: /Recent traffic in DRAM/ })).toBeHidden();
 });
 
+test('the memory map stands still when its rates become known', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  // Opened, the map has no rates until it has seen two reports.
+  const seen = await page.getByRole('tab', { name: 'Memory map' }).evaluate(async (tab: HTMLElement) => {
+    await document.fonts.ready;
+    tab.click();
+    const heights = { counting: new Set<number>(), known: new Set<number>() };
+    for (const end = performance.now() + 5000; performance.now() < end && !heights.known.size; ) {
+      await new Promise(requestAnimationFrame);
+      const map = document.querySelector('.memmap');
+      const text = map?.querySelector('.mm-emmc')?.textContent ?? '';
+      if (map && /Register accesses/.test(text)) heights[/counting/.test(text) ? 'counting' : 'known'].add(map.scrollHeight);
+    }
+    return { counting: [...heights.counting], known: [...heights.known] };
+  });
+  expect(seen.counting).toHaveLength(1);
+  expect(seen.known).toEqual(seen.counting);
+});
+
 test('a fault toggle reaches the backend', async ({ page }) => {
   await openIsolated(page, './panels.html');
-  await page.getByLabel(/Axis blocked/).check();
-  await expect(page.getByRole('region', { name: 'Motion step rates and CoreXY position' })).toContainText('[STALL]');
+  await page.getByLabel(/axis: blocked/).check();
+  await expect(page.getByRole('region', { name: 'Motion step rates and CoreXY position' })).toContainText('stalled');
 });
 
 test('input toggles show the backend state', async ({ page }) => {
   await openIsolated(page, './panels.html');
   for (const on of [/Filament present/, /Door closed/, /Lid closed/]) await expect(page.getByLabel(on)).toBeChecked();
-  for (const off of [/USB stick/, /Nozzle clog/]) await expect(page.getByLabel(off)).not.toBeChecked();
+  for (const off of [/USB stick/, /Nozzle: clogged/]) await expect(page.getByLabel(off)).not.toBeChecked();
 });
 
 test('the main page prints a simulated part and says so', async ({ page }) => {
   test.setTimeout(SCENE_TIMEOUT);
   await openIsolated(page, './');
-  await expect(page.getByText('The official printer firmware is not running in this version yet.')).toBeVisible();
+  // One line says it, and the whole sentence opens from there.
+  const tag = page.getByRole('button', { name: 'Simulated run, no firmware' });
+  await expect(tag).toBeVisible({ timeout: 25_000 });
+  const whole = page.getByText('The official printer firmware is not running in this version yet.');
+  await expect(whole).toBeHidden();
+  await tag.focus();
+  await page.keyboard.press('Enter');
+  await expect(whole).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(whole).toBeHidden();
   await expect(page.getByText('Not affiliated with or endorsed by FlashForge.')).toBeVisible();
   const view = page.locator('#view');
   await expect(view).toHaveAttribute('data-x', /\d/, { timeout: 25_000 });
@@ -118,9 +158,41 @@ test('the main page prints a simulated part and says so', async ({ page }) => {
   expect(Number(await view.getAttribute('data-beads'))).toBeGreaterThan(100);
 });
 
+test('the note about the project is in view whatever is open', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await openIsolated(page, './');
+  await expect(page.getByRole('button', { name: 'Simulated run, no firmware' })).toBeVisible({ timeout: 25_000 });
+  const note = page.locator('#note');
+  for (const size of [{ width: 1280, height: 720 }, { width: 390, height: 780 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(size);
+    for (const name of ['Controls', 'Instruments', 'Live machine']) {
+      const open = page.getByRole('button', { name, exact: true });
+      await open.click();
+      await expect(open).toHaveAttribute('aria-expanded', 'true');
+      await expect(note).toContainText('Not affiliated with or endorsed by FlashForge.');
+      // A trial click fails when something lies over the middle of the element.
+      await note.click({ trial: true, timeout: 5000 });
+      await note.getByRole('link').click({ trial: true, timeout: 5000 });
+      await open.click();
+      await expect(open).toHaveAttribute('aria-expanded', 'false');
+    }
+  }
+  // Beside the sentence of a slow browser too, also at 200 percent zoom.
+  await page.locator('#plain').evaluate((e) => { (e as HTMLElement).hidden = false; });
+  for (const size of [{ width: 1280, height: 720 }, { width: 390, height: 780 }, { width: 844, height: 390 }, { width: 640, height: 360 }]) {
+    await page.setViewportSize(size);
+    const [box, plain, link, view] = await Promise.all([note, page.locator('#plain'), note.getByRole('link'), page.getByRole('button', { name: 'Exploded', exact: true })].map((l) => l.boundingBox()));
+    for (const part of [plain!, link!]) {
+      expect(part.y).toBeGreaterThanOrEqual(box!.y - 1);
+      expect(part.y + part.height).toBeLessThanOrEqual(box!.y + box!.height + 1);
+    }
+    expect(box!.x >= view!.x + view!.width || box!.y >= view!.y + view!.height || view!.y >= box!.y + box!.height).toBe(true);
+  }
+});
+
 test('the way to a live machine says that there is none yet', async ({ page }) => {
   await openIsolated(page, './');
-  await expect(page.getByText('Simulated run, no firmware.')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByRole('button', { name: 'Simulated run, no firmware' })).toBeVisible({ timeout: 25_000 });
   const open = page.getByRole('button', { name: 'Live machine' });
   await open.click({ timeout: 15_000 });
   await expect(page.locator('#start').getByText('The live machine is not available yet. Until it is, this page shows a simulated run.')).toBeVisible();
@@ -159,19 +231,217 @@ test('a fault set in the instruments is named beside the picture', async ({ page
   await expect(notes).toBeHidden();
   await page.getByRole('button', { name: 'Instruments' }).click();
   await page.getByRole('tab', { name: 'Faults' }).click();
-  await page.getByLabel(/Bed detach/).check();
+  await page.getByLabel(/Print: loose/).check();
   await page.getByLabel(/Filament present/).uncheck();
   await expect(notes.getByText('Print loose on the plate.')).toBeVisible();
   await expect(notes.getByText('No filament at the sensor. The simulated run prints on regardless.')).toBeVisible();
-  await page.getByLabel(/Hotend therm loose/).check();
-  await page.getByLabel(/Bed therm loose/).check();
-  await expect(notes.getByText(/^Hot end sensor hangs in the air/)).toBeVisible();
+  await page.getByLabel(/Nozzle sensor: hangs loose/).check();
+  await page.getByLabel(/Bed sensor: hangs loose/).check();
+  await expect(notes.getByText(/^Nozzle sensor hangs in the air/)).toBeVisible();
   await expect(notes.getByText(/^Bed sensor hangs in the air/)).toBeVisible();
-  await page.getByLabel(/Hotend therm loose/).uncheck();
-  await page.getByLabel(/Bed therm loose/).uncheck();
-  await page.getByLabel(/Bed detach/).uncheck();
+  await page.getByLabel(/Nozzle sensor: hangs loose/).uncheck();
+  await page.getByLabel(/Bed sensor: hangs loose/).uncheck();
+  await page.getByLabel(/Print: loose/).uncheck();
   await expect(notes.getByRole('listitem')).toHaveCount(1);
   expect(problems).toEqual([]);
+});
+
+test('no note is half behind the start panel', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Instruments' }).click();
+  await page.getByRole('tab', { name: 'Faults' }).click();
+  await page.getByLabel(/Bed sensor: hangs loose/).check();
+  await page.locator('#dock').getByRole('button', { name: 'Close' }).click();
+  const notes = page.locator('.alerts');
+  const open = page.getByRole('button', { name: 'Live machine' });
+  for (const [width, height, beside] of [[1280, 720, true], [1024, 768, false], [768, 1024, false], [844, 390, false]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(notes).toBeVisible();
+    await open.click();
+    if (beside) {
+      const [note, panel] = [(await notes.boundingBox())!, (await page.locator('#start').boundingBox())!];
+      expect(note.x + note.width, `${width}x${height}`).toBeLessThanOrEqual(panel.x);
+      await expect(notes).toBeVisible();
+    } else await expect(notes).toBeHidden();
+    await open.click();
+  }
+});
+
+test('the scale of the thermal view and the alerts stand apart', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await page.getByRole('button', { name: 'Thermal view' }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await page.getByRole('button', { name: 'Instruments' }).click();
+  await page.getByRole('tab', { name: 'Faults' }).click();
+  await page.getByLabel(/Print: loose/).check();
+  const box = async (name: string) => (await page.locator(name).boundingBox())!;
+  for (const size of [{ width: 1280, height: 720 }, { width: 1024, height: 768 }, { width: 820, height: 1180 }]) {
+    await page.setViewportSize(size);
+    await expect(page.locator('#legend')).toBeVisible();
+    await expect(page.locator('.alerts')).toBeVisible();
+    const [scale, notes, view] = [await box('#legend'), await box('.alerts'), await box('#view')];
+    expect(notes.y).toBeGreaterThan(scale.y + scale.height);
+    expect(scale.x + scale.width).toBeLessThan(view.x + view.width);
+  }
+});
+
+test('the open controls of a phone leave the display of the printer free', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 844, height: 390 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  // Where the display is with the printer beside and above the controls.
+  for (const [width, height, x, y] of [[844, 390, 335, 87], [390, 844, 303, 176]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(500);
+    await page.mouse.click(x, y, { delay: 60 });
+    await expect(page.locator('#view')).toHaveAttribute('data-touch', /,up$/);
+    await page.locator('#view').evaluate((e) => e.removeAttribute('data-touch'));
+  }
+  // In a close-up view the display moves to the middle of the free part.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.getByRole('button', { name: 'Screen', exact: true }).click();
+  await page.waitForTimeout(500);
+  await page.mouse.click(140, 200, { delay: 60 });
+  await expect(page.locator('#view')).toHaveAttribute('data-touch', /,up$/);
+  // Its lower right corner without the controls, where the hint has been.
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await page.waitForTimeout(500);
+  await page.locator('#view').evaluate((e) => e.removeAttribute('data-touch'));
+  await page.mouse.click(585, 296, { delay: 60 });
+  await expect(page.locator('#view')).toHaveAttribute('data-touch', /^7\d\d,4\d\d,up$/);
+  const hint = (await page.locator('.hint').boundingBox())!;
+  expect(hint.y + hint.height).toBeLessThan(90);
+});
+
+test('on a phone the start panel and the controls do not lie over each other', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  // As high as it is on a page with a machine.
+  await page.addStyleTag({ content: '#start { min-height: 200px; }' });
+  const [start, controls] = [page.locator('#start'), page.locator('#extra')];
+  await page.getByRole('button', { name: 'Live machine' }).click();
+  await expect(start).toBeVisible();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await expect(controls).toBeVisible();
+  await expect(start).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Live machine' })).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('button', { name: 'Live machine' }).click();
+  await expect(start).toBeVisible();
+  await expect(controls).toBeHidden();
+});
+
+test('in the Screen view neither alerts nor the open controls nor the hint lie over the display', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Instruments' }).click();
+  await page.getByRole('tab', { name: 'Faults' }).click();
+  for (const n of [/Nozzle heater: stuck/, /Nozzle sensor: hangs/, /Print: loose/, /X and Y axis/]) await page.getByLabel(n).check();
+  await page.getByRole('button', { name: 'Instruments' }).click();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await page.getByRole('button', { name: 'Screen', exact: true }).click();
+  await page.waitForTimeout(500);
+  const box = async (name: string) => (await page.locator(name).boundingBox())!;
+  const [view, notes, controls] = [await box('#view'), await box('.alerts'), await box('#extra')];
+  // Two touches tell where the 800 by 480 dots of the display are on the page.
+  const touch = async (x: number, y: number) => {
+    await page.locator('#view').evaluate((e) => e.removeAttribute('data-touch'));
+    await page.mouse.click(x, y, { delay: 60 });
+    await expect(page.locator('#view')).toHaveAttribute('data-touch', /,up$/);
+    const [dx, dy] = (await page.locator('#view').getAttribute('data-touch'))!.split(',').map(Number);
+    return { x: dx!, y: dy! };
+  };
+  const display = async (x: number, y: number) => {
+    const [a, b] = [await touch(x, y), await touch(x + 60, y - 60)];
+    const [sx, sy] = [60 / (b.x - a.x), 60 / (a.y - b.y)];
+    return { left: x - a.x * sx, right: x + (800 - a.x) * sx, top: y - a.y * sy, bottom: y + (480 - a.y) * sy };
+  };
+  const wide = await display((view.x + controls.x) / 2, view.y + view.height * 0.6);
+  expect(wide.right).toBeLessThan(controls.x);
+  expect(wide.left > notes.x + notes.width || wide.top > notes.y + notes.height).toBe(true);
+
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.waitForTimeout(500);
+  const [small, hint] = [await box('#view'), await box('.hint')];
+  // The glass has an edge of a few px in this view.
+  expect((await display(small.x + small.width * 0.6, small.y + small.height * 0.6)).bottom + 6).toBeLessThan(hint.y);
+});
+
+test('the picture takes in an open lid and goes back when it shuts', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  const distance = async () => Number((await page.locator('#view').getAttribute('data-camera'))?.split(',')[2]);
+  await expect.poll(distance).toBeGreaterThan(0);
+  const shut = await distance();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  const lid = page.getByRole('button', { name: 'Lid open', exact: true });
+  await lid.click();
+  // The lid stands about two thirds of the printer's height above it.
+  await expect.poll(distance, { timeout: 10_000 }).toBeGreaterThan(shut * 1.4);
+  await lid.click();
+  await expect.poll(async () => Math.abs((await distance()) - shut), { timeout: 10_000 }).toBeLessThan(2);
+});
+
+test('taken apart by the slider, the printer stays in the picture and its names stand in line', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  const [printer, exploded] = ['Printer', 'Exploded'].map((name) => page.getByRole('button', { name, exact: true })) as [Locator, Locator];
+  const camera = () => page.locator('#view').getAttribute('data-camera');
+  await expect.poll(camera).toMatch(/^-24\.0,9\.0,/);
+  const near = await camera();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  const slider = page.getByRole('slider', { name: 'Take apart' });
+  await slider.fill('1');
+  await expect(exploded).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(camera).not.toBe(near);
+  const far = await camera();
+  await slider.fill('0');
+  await expect(printer).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(camera).toBe(near);
+
+  // So near that most parts are outside, and have no name.
+  await page.locator('#view canvas').focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press('+');
+  await slider.fill('1');
+  await expect(page.locator('.callout:visible').first()).toBeVisible();
+  await slider.fill('0');
+  await exploded.click();
+  await expect.poll(camera).toBe(far);
+  await expect(page.getByText('Filament spool', { exact: true })).toBeVisible();
+  const ends = await page.locator('.callout:visible').evaluateAll((all) =>
+    all.map((e) => e.getBoundingClientRect()).filter((r) => r.right < 640).map((r) => Math.round(r.right)));
+  expect(ends.length).toBeGreaterThan(8);
+  expect(Math.max(...ends) - Math.min(...ends)).toBeLessThan(2);
+});
+
+test('the controls of the memory map take two rows on a small phone', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  await page.getByRole('tab', { name: 'Memory map' }).click();
+  await expect(page.getByRole('button', { name: 'Zoom in' })).toBeVisible();
+  const rows = await page.locator('.mm-bar :is(button, select)').evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().top)));
+  expect(new Set(rows).size).toBe(2);
 });
 
 test('an earlier layer can be looked at, and sound starts and stops', async ({ page, baseURL }) => {
@@ -188,10 +458,10 @@ test('an earlier layer can be looked at, and sound starts and stops', async ({ p
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(async () => Number(await layer.getAttribute('max'))).toBeGreaterThan(3);
   await layer.fill('2');
-  await expect(page.getByText('Looking back at layer 3.')).toBeVisible();
+  await expect(page.getByText('Showing layer 3.')).toBeVisible();
   await expect(layer).toHaveAttribute('aria-valuetext', /^layer 3 of/);
   await layer.press('End');
-  await expect(page.getByText('Looking back at layer')).toBeHidden();
+  await expect(page.getByText('Showing layer')).toBeHidden();
   const sound = page.getByRole('button', { name: 'Sound' });
   await expect(sound).toHaveAttribute('aria-pressed', 'false');
   await sound.click();
@@ -205,7 +475,7 @@ test('an earlier layer can be looked at, and sound starts and stops', async ({ p
 test('without a graphics card a click is handled within a second', async ({ page }) => {
   await openIsolated(page, './');
   await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
-  await expect(page.getByText('The picture is simplified')).toBeVisible();
+  await expect(page.getByText('Simplified picture: this browser draws slowly.')).toBeVisible();
   await page.evaluate(() => {
     const waits: number[] = [];
     Object.assign(window, { waits });
@@ -227,7 +497,14 @@ test('mouse and keyboard touch the display in panel pixels', async ({ page }) =>
   const view = page.locator('#view');
   await expect(view).toHaveAttribute('data-x', /\d/, { timeout: 25_000 });
   await page.getByRole('button', { name: 'Screen', exact: true }).click();
-  await expect(page.locator('#hint')).toBeVisible();
+  const hint = page.locator('#hint');
+  await expect(hint).toBeVisible();
+  // The open start panel would cover half of it.
+  const start = page.getByRole('button', { name: 'Live machine' });
+  await start.click();
+  await expect(hint).toBeHidden();
+  await start.click();
+  await expect(hint).toBeVisible();
   const pad = page.locator('.touchpad');
   await expect(pad).toBeVisible();
   await page.waitForTimeout(500);

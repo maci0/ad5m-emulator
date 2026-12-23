@@ -127,6 +127,13 @@ test("download: FlashForge refuses, the archive delivers, the disk reads", async
   expect(await opened.read(100, 1000)).toEqual(Uint8Array.from({ length: 1000 }, (_, i) => (i + 100 < 1024 ? pack[512 + 100 + i]! : 0)));
 });
 
+test("a disk that is not on offer is downloaded by its reference", async () => {
+  const { picker, disks } = await setup();
+  await picker.download({ version: "5.1.0", recipeUrl: "https://site.test/earlier/recipe.json" }, false);
+  expect(picker.state()).toMatchObject({ phase: "ready", version: "5.1.0" });
+  expect(disks[0]).toMatchObject({ packUrl: "https://site.test/earlier/base.pack" });
+});
+
 test("FlashForge is used when it answers, and a silent server costs little time", async () => {
   const direct = await setup({ vendor: ranges(pack) });
   await direct.picker.download("5.2.0", false);

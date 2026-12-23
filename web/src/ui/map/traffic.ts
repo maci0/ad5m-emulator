@@ -18,15 +18,19 @@ export class CountRates {
   private lastT = 0;
   private calledT = 0;
   private primed = false;
+  private stale = false;
 
   constructor(private readonly regions: number) {
     this.reads = new Float64Array(regions);
     this.writes = new Float64Array(regions);
   }
 
-  /** `counts` are running totals (reads, writes per region); `t` is machine time in seconds. */
-  update(counts: Uint32Array | null, t: number): void {
-    if (!counts) return;
+  /**
+   * `counts` are running totals (reads, writes per region); `t` is machine time
+   * in seconds. True when `known` or a rate may have changed.
+   */
+  update(counts: Uint32Array | null, t: number): boolean {
+    if (!counts) return false;
     const n = this.regions * 2;
     const last = this.last;
     const step = t - this.calledT;
@@ -37,29 +41,29 @@ export class CountRates {
       this.writes.fill(0);
       this.last = counts.slice(0, n);
       this.lastT = t;
-      this.known = this.primed = false;
-      return;
+      this.known = this.primed = this.stale = false;
+      return true;
     }
     let changed = false;
     for (let i = 0; i < n && !changed; i++) changed = counts[i] !== last[i];
     const dt = t - this.lastT;
     if (!changed) {
-      if (dt > STALE_S) {
-        this.reads.fill(0);
-        this.writes.fill(0);
-        this.known = true;
-      }
-      return;
+      if (dt <= STALE_S || this.stale) return false;
+      this.reads.fill(0);
+      this.writes.fill(0);
+      this.known = this.stale = true;
+      return true;
     }
+    this.stale = false;
     // A recording reports once per second, so the first look lies somewhere between two reports.
     if (!this.primed) {
       this.primed = true;
       last.set(counts.subarray(0, n));
       this.lastT = t;
-      return;
+      return false;
     }
     // A live backend counts all the time; average over a tenth of a second.
-    if (dt < 0.1) return;
+    if (dt < 0.1) return false;
     for (let i = 0; i < this.regions; i++) {
       // The counters are 32 bits wide and wrap.
       this.reads[i] = ((counts[i * 2]! - last[i * 2]!) >>> 0) / dt;
@@ -68,6 +72,7 @@ export class CountRates {
     this.known = true;
     last.set(counts.subarray(0, n));
     this.lastT = t;
+    return true;
   }
 }
 

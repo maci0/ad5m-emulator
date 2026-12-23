@@ -1,6 +1,6 @@
 # Patches
 
-One directory per package name; Buildroot applies `busybox/`, `stage-python.sh` applies `klipper/`. The header of each patch has the reason.
+One directory per package name; Buildroot applies `busybox/`, `stage-python.sh` applies `klipper/`, `stage-opt.sh` applies `qt/`. The header of each patch has the reason.
 
 ## Findings for ad5m-decomp
 

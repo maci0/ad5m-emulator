@@ -1,0 +1,224 @@
+Subject: tcg/wasm64: one function for two TBs that jump to each other
+
+A TB that jumps to itself, or two TBs that jump to each other, become one Wasm
+function with a loop. The jump inside it is a Wasm branch, not a tail call
+through the function table. It is taken only while the jump slot of the TB
+holds the expected neighbour, so unlinking and invalidation work as before.
+Each TB keeps its own check of icount and exit requests: the instruction counts
+do not change.
+
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -1881,6 +1881,10 @@
+     /* indirect jump method. */
+     tcg_out_op_p(s, INDEX_op_goto_tb, (void *)get_jmp_target_addr(s, which));
+     set_jmp_reset_offset(s, which);
++    ((struct WasmTBHeader *)s->code_buf)->jmp[which].slot =
++        (void *)get_jmp_target_addr(s, which);
++    ((struct WasmTBHeader *)s->code_buf)->jmp[which].pos = sub_buf_len();
++    ((struct WasmTBHeader *)s->code_buf)->jmp[which].depth = labels_placed;
+     tcg_wasm_out_goto_tb(s, which, (intptr_t)s->code_ptr);
+ }
+ 
+@@ -2207,11 +2211,7 @@
+  */
+ static int tcg_out_tb_end(TCGContext *s)
+ {
+-    static const uint8_t locals[] = {
+-        2,         /* groups */
+-        14, 0x7e,  /* i64: TCG_REG_R0..R13 */
+-        2, 0x7f,   /* i32: temporaries */
+-    };
++    static const uint8_t locals[] = WASM_TB_LOCALS;
+     struct WasmTBHeader *h = (struct WasmTBHeader *)s->code_buf;
+     int code_size = sub_buf_len();
+     uint8_t *p = (uint8_t *)s->code_ptr;
+@@ -2234,6 +2234,10 @@
+         *p++ = BLOCK_NORET;
+     }
+     code = p;
++    for (int i = 0; i < ARRAY_SIZE(h->jmp); i++) {
++        h->jmp[i].pos += code - (uint8_t *)h->wasm_ptr;
++        h->jmp[i].depth = labels_placed - h->jmp[i].depth;
++    }
+     linked_buf_write(&sub_buf, p);
+     p += code_size;
+     *p++ = OPC_UNREACHABLE;
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -965,6 +965,123 @@
+     return thunks[type];
+ }
+ 
++/*
++ * Loops of TBs linked by goto_tb. The bodies go into one function, entered at
++ * the first TB, and a jump inside is a Wasm branch. It is taken only if the
++ * jump slot of the TB holds the expected neighbour. Unlinking and invalidating
++ * reset the slot, so a stale TB is not entered. Every TB keeps its own check
++ * of icount and exit requests.
++ */
++#define MAX_LOOP 2
++
++static struct WasmTBHeader *linked_tb(const struct WasmTBHeader *h, int n)
++{
++    struct WasmTBHeader *next;
++
++    if (!h->jmp[n].slot) {
++        return NULL;
++    }
++    next = *(struct WasmTBHeader **)h->jmp[n].slot;
++    /* An unlinked slot points behind the goto_tb in the TB itself. */
++    if (next != h && (void *)next > (void *)h && (void *)next < h->wasm_ptr) {
++        return NULL;
++    }
++    return next->wasm_ptr ? next : NULL;
++}
++
++static bool links_to(const struct WasmTBHeader *h,
++                     const struct WasmTBHeader *next)
++{
++    return linked_tb(h, 0) == next || linked_tb(h, 1) == next;
++}
++
++/* Find a loop from @h back to @h. Returns the number of TBs, 0 if none. */
++static int find_loop(struct WasmTBHeader *h, struct WasmTBHeader **tb)
++{
++    tb[0] = h;
++    if (links_to(h, h)) {
++        return 1;
++    }
++    for (int i = 0; i < ARRAY_SIZE(h->jmp); i++) {
++        tb[1] = linked_tb(h, i);
++        if (tb[1] && links_to(tb[1], h)) {
++            return 2;
++        }
++    }
++    return 0;
++}
++
++/*
++ * Append the code of @tb[i] with a branch at each exit that stays in the loop.
++ * See put_loop() for the blocks around it.
++ */
++static void put_loop_tb(WasmBuf *b, struct WasmTBHeader **tb, int n, int i)
++{
++    static const uint8_t locals[] = WASM_TB_LOCALS;
++    const struct WasmTBHeader *h = tb[i];
++    const uint8_t *body = h->wasm_ptr;
++    uint32_t pos = sizeof(locals);
++
++    for (;;) {
++        int next = -1;
++
++        for (int k = 0; k < ARRAY_SIZE(h->jmp); k++) {
++            if (h->jmp[k].slot && h->jmp[k].pos >= pos &&
++                (next < 0 || h->jmp[k].pos < h->jmp[next].pos)) {
++                next = k;
++            }
++        }
++        if (next < 0) {
++            break;
++        }
++        buf_put(b, body + pos, h->jmp[next].pos - pos);
++        pos = h->jmp[next].pos;
++        for (int k = 0; k < n; k++) {
++            if (linked_tb(h, next) != tb[k]) {
++                continue;
++            }
++            buf_u8(b, 0x41);                              /* i32.const */
++            buf_sleb(b, (int32_t)(uintptr_t)h->jmp[next].slot);
++            buf_put(b, (uint8_t[]) { 0x28, 0, 0, 0x41 }, 4); /* i32.load */
++            buf_sleb(b, (int32_t)(uintptr_t)tb[k]);
++            buf_put(b, (uint8_t[]) { 0x46, 0x0d }, 2);    /* i32.eq, br_if */
++            buf_leb(b, h->jmp[next].depth +
++                    (i == 0 && k == 1 ? 0 : n - 1 - k));
++        }
++        /* Copy up to the next exit from here. */
++        buf_put(b, body + pos, 1);
++        pos++;
++    }
++    /* without the end of the function */
++    buf_put(b, body + pos, h->wasm_size - 1 - pos);
++}
++
++/*
++ * One TB:  loop { tb0 }
++ * Two TBs: loop { block { tb0 } loop { tb1 } }
++ */
++static void put_loop(WasmBuf *code, struct WasmTBHeader **tb, int n)
++{
++    static const uint8_t locals[] = WASM_TB_LOCALS;
++    static WasmBuf b;
++
++    b.len = 0;
++    buf_put(&b, locals, sizeof(locals));
++    buf_put(&b, (uint8_t[]) { 0x03, 0x40 }, 2);           /* loop */
++    if (n == 2) {
++        buf_put(&b, (uint8_t[]) { 0x02, 0x40 }, 2);       /* block */
++    }
++    put_loop_tb(&b, tb, n, 0);
++    if (n == 2) {
++        buf_put(&b, (uint8_t[]) { 0x0b, 0x03, 0x40 }, 3); /* end, loop */
++        put_loop_tb(&b, tb, n, 1);
++        buf_u8(&b, 0x0b);
++    }
++    buf_put(&b, (uint8_t[]) { 0x0b, 0x00, 0x0b }, 3);     /* end, unreachable */
++    buf_leb(code, b.len);
++    buf_put(code, b.data, b.len);
++}
++
+ static struct WasmTBHeader *queue[COMPILE_BATCH];
+ static int queue_len;
+ 
+@@ -975,8 +1092,15 @@
+ 
+     code.len = 0;
+     for (int i = 0; i < queue_len; i++) {
+-        buf_leb(&code, queue[i]->wasm_size);
+-        buf_put(&code, queue[i]->wasm_ptr, queue[i]->wasm_size);
++        struct WasmTBHeader *tb[MAX_LOOP];
++        int n = find_loop(queue[i], tb);
++
++        if (n) {
++            put_loop(&code, tb, n);
++        } else {
++            buf_leb(&code, queue[i]->wasm_size);
++            buf_put(&code, queue[i]->wasm_ptr, queue[i]->wasm_size);
++        }
+     }
+     instantiate(WASM_TYPE_TB, base, queue_len, &code);
+     for (int i = 0; i < queue_len; i++) {
+--- a/tcg/wasm64.h
++++ b/tcg/wasm64.h
+@@ -24,6 +24,13 @@
+ 
+ extern struct WasmContext tcg_wasm_ctx;
+ 
++/* Local variables of a TB, after its parameters */
++#define WASM_TB_LOCALS {                                    \
++        2,         /* groups */                             \
++        14, 0x7e,  /* i64: TCG_REG_R0..R13 */               \
++        2, 0x7f,   /* i32: temporaries, indices 16 and 17 */ \
++    }
++
+ /* Function type of a TB: (env, stack) -> exit code */
+ #define WASM_TYPE_TB 0
+ 
+@@ -61,6 +68,17 @@
+ 
+     /* Function table index once compiled, else 0 */
+     uint32_t func;
++
++    /*
++     * The goto_tb exits, for joining TBs that form a loop. @pos is the offset
++     * of the exit in the function body, @depth the number of blocks open
++     * there. No exit if @slot is NULL.
++     */
++    struct {
++        void *slot;     /* holds the header of the next TB if linked */
++        uint32_t pos;
++        uint32_t depth;
++    } jmp[2];
+ };
+ 
+ #endif

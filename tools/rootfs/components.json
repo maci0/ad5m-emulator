@@ -8,6 +8,16 @@
     "path": "tools/rootfs/overlay"
    }
   },
+  "bash": {
+   "version": "5.2.37",
+   "spdx": "GPL-3.0-or-later",
+   "source": {
+    "url": "https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz",
+    "sha256": "9599b22ecd1d5787ad7d3b7bf0c59f312b3396d1e281175dd1f8a4014da621ff",
+    "file": "bash-5.2.37.tar.gz"
+   },
+   "licence_texts": "(COPYING|LICENSE|license)(\\.txt|\\.rst)?"
+  },
   "boost": {
    "version": "1.58.0",
    "spdx": "BSL-1.0",
@@ -122,12 +132,12 @@
    "licence_texts": "COPYING(3|\\.RUNTIME)"
   },
   "glibc": {
-   "version": "2.21-a68cafa1",
+   "version": "2.25-a0408ec5",
    "spdx": "LGPL-2.1-or-later AND GPL-2.0-or-later",
    "source": {
-    "url": "https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz",
-    "sha256": "1a682256497f4e0eaca1a30d46414594569616ce31e1399adf2ad0d89edd2263",
-    "file": "glibc-a68cafa11c50.tar.gz"
+    "url": "https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz",
+    "sha256": "c8d491a68591b5a7ad548d56068eda407ec00b77bcdb70355addf182a1b006b1",
+    "file": "glibc-a0408ec51ea8.tar.gz"
    },
    "licence_texts": "(COPYING|COPYING\\.LIB|LICENSES)"
   },
@@ -465,6 +475,12 @@
    "applies_to": "socketio",
    "path": "tools/rootfs/stage-opt.sh",
    "change": "namespace sio renamed to ssio and emit to io_emit",
+   "url": "https://github.com/maci0/ad5m-emulator"
+  },
+  {
+   "applies_to": "qt",
+   "path": "tools/rootfs/patches/qt/0001-premultiplied-screen.patch",
+   "change": "a screen with 8 alpha bits has a premultiplied format",
    "url": "https://github.com/maci0/ad5m-emulator"
   },
   {

@@ -43,6 +43,7 @@ Decisions:
 |---|---|
 | `version`, `sector_size`, `disk_size` | 2, 512, bytes |
 | `local_only` | true if `base.pack` holds files without publishing evidence; never deploy it |
+| `add_ons` | true if the root file system can take add-ons such as Forge-X; missing means false. Optional, so the version stays 2 |
 | `ota.size`, `ota.sha256`, `ota.chunk_bytes`, `ota.chunks` | the package and the SHA-256 of each 1 MiB chunk |
 | `ota.sources` | ordered `{id, label, url, kind}`, kind `vendor` or `archive` |
 | `base.chunk_bytes`, `base.pack_size`, `base.chunks` | raw chunk size and, per gzip member, `{id, off, comp_len, raw_len, raw_sha256, comp_sha256}` |
@@ -111,7 +112,7 @@ Depth: **F** functional, **L** registers latch with the status bits drivers poll
 |---|---|---|---|
 | BROM | `0x00000000` | F (native) | eGON loader for the full boot chain; skipped by direct kernel boot |
 | SRAM A1, C, DSP RAM | `0x00020000`, `0x00028000`, `0x00400000` | F | RAM |
-| VE (Cedar) | `0x01c0e000` | S | version register `0x1667` |
+| VE (Cedar) | `0x01c0e000` | F (JPEG encoder) | packed RGB or NV12 through the IOMMU to a baseline JPEG; time and rounding are assumptions. No decoder, H.264 or scaler |
 | DSP cfg, MSGBOX | `0x01700000`, `0x03003000` | L | HiFi4 is not executed; mailbox never replies |
 | PIO | `0x02000000` | F | 0x30 bank stride, EINT, pin lines to GT911 and power |
 | PWM | `0x02000c00` | F | ch 7 backlight, ch 3 and 6 to buzzer candidates |

@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "image"))
 
+import add_ons
 import build_disk
 import component_list
 import geometry as geo
@@ -29,6 +30,9 @@ FSTAB = "/dev/root / ext2 rw 0 1\nproc /proc proc defaults 0 0\ntmpfs /dev/shm t
 MANIFEST = (
     "path\tcomponent\tversion\tlicence\tsource\n"
     "bin/*\tbusybox\t1.36\tGPL-2.0-only\thttps://busybox.net/\n"
+    "lib/*\tglibc\t2.25\tLGPL-2.1-or-later\thttps://www.gnu.org/software/libc/\n"
+    "usr/bin/*\tpython\t3.7\tPSF-2.0\thttps://www.python.org/\n"
+    "opt/klipper/start.sh\town\t\tGPL-2.0-or-later\thttps://github.com/maci0/ad5m-emulator\n"
     "etc/fstab\tbuildroot\t2024\tGPL-2.0-or-later\thttps://buildroot.org/\n"
 )
 ROOTFS_OFFSET = geo.PARTITION_BY_NAME["rootfs"][0] * geo.SECTOR_SIZE
@@ -50,7 +54,7 @@ def tar_bytes(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def write_rootfs(path: Path, skip: tuple[str, ...] = (), extra: dict[str, bytes] | None = None) -> None:
+def write_rootfs(path: Path, skip: tuple[str, ...] = (), extra: dict[str, bytes] | None = None, links: dict[str, str] | None = None) -> None:
     """A minimal rootfs tar without /proc, /sys, /dev and /tmp, as in the dump."""
     with tarfile.open(path, "w:") as tf:
         for name in ("bin", "etc", "etc/sub", "data", "mnt", "run", "root"):
@@ -68,6 +72,10 @@ def write_rootfs(path: Path, skip: tuple[str, ...] = (), extra: dict[str, bytes]
         link = tarfile.TarInfo("./bin/su-link")
         link.type, link.linkname = tarfile.LNKTYPE, "./bin/su"
         tf.addfile(link)
+        for name, target in (links or {}).items():
+            link = tarfile.TarInfo(f"./{name}")
+            link.type, link.linkname = tarfile.SYMTYPE, target
+            tf.addfile(link)
 
 
 def write_area(path: Path, entries: list[tuple[str, int, bytes]], **change: object) -> Path:
@@ -147,6 +155,24 @@ class TestComponentList(unittest.TestCase):
             component_list.duties("x", "MIT", ["thing (Unknown)"])
 
 
+class TestAddOns(unittest.TestCase):
+    def test_start_script_that_returns(self) -> None:
+        for script, want in (
+            ("#!/bin/sh\ncd /opt\npython klippy.py \\\n  -l log &\n# end\n", True),
+            ("#!/bin/sh\npython klippy.py\n", False),
+            ("#!/bin/sh\nexec python klippy.py &\n", False),
+            ("#!/bin/sh\n", False),
+        ):
+            self.assertEqual(add_ons._returns(script), want, script)
+
+    def test_links_are_followed_and_end(self) -> None:
+        links = {"usr/bin/a": "../lib/b", "usr/lib/b": "/bin/c", "x": "x", "y": "none"}
+        fs = add_ons.fsmap.FsMap(links=links)
+        files = {"bin/c": add_ons.fsmap.FileMap(["bin/c"], 0)}
+        found = {path: add_ons._exists(fs, files, path) for path in ("bin/c", "usr/bin/a", "x", "y", "z")}
+        self.assertEqual(found, {"bin/c": True, "usr/bin/a": True, "x": False, "y": False, "z": False})
+
+
 class TestLicenceData(unittest.TestCase):
     def test_copyright_lines(self) -> None:
         text = """/*
@@ -164,6 +190,9 @@ class TestLicenceData(unittest.TestCase):
         )
         # In a named source file the foundation can be the holder.
         self.assertIn("Copyright (C) 1989, 1991 Free Software Foundation, Inc.", licence_data.notices(text, None))
+        # A quote ends a notice, but not before the reserved name of a font.
+        plex = 'Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"'
+        self.assertEqual(licence_data.notices(f'{plex}\nputs("Copyright 2001 Someone" x)'), [plex, "Copyright 2001 Someone"])
 
     def test_text_is_cut_and_never_empty(self) -> None:
         text = "code\nfirst line\nsecond\nlast line\ncode\n"
@@ -358,9 +387,26 @@ class TestFinishedImage(unittest.TestCase):
         ]
         cls.area = write_area(root / "area", cls.area_parts)
         cls.with_area = root / "area.img"
-        with ThreadPoolExecutor(3) as pool:
-            jobs = ((cls.disk, None), (cls.again, None), (cls.with_area, cls.area))
-            list(pool.map(lambda j: build_disk.build_disk(cls.rootfs, cls.ota, j[0], boot_area=j[1]), jobs))
+        newer = root / "newer.tar"
+        write_rootfs(
+            newer,
+            extra={
+                "bin/bash": b"bash",
+                "lib/libc-2.25.so": b"libc",
+                "usr/bin/python3.7": b"python",
+                "opt/klipper/start.sh": b"#!/bin/sh\npython klippy.py &\n",
+            },
+            links={"usr/bin/python3": "python3.7"},
+        )
+        cls.newer = root / "newer.img"
+        with ThreadPoolExecutor(4) as pool:
+            jobs = (
+                (cls.rootfs, cls.disk, None),
+                (cls.rootfs, cls.again, None),
+                (cls.rootfs, cls.with_area, cls.area),
+                (newer, cls.newer, None),
+            )
+            list(pool.map(lambda j: build_disk.build_disk(j[0], cls.ota, j[1], boot_area=j[2]), jobs))
         cls.out = root / "recipe"
         cls.summary = make_recipe.make_recipe(cls.disk, cls.ota, cls.out, manifests=(cls.manifest,))
 
@@ -498,6 +544,24 @@ class TestFinishedImage(unittest.TestCase):
                     fh.write(bytes([byte ^ 0xFF]))
             _, bad, _ = verify_recipe.verify(changed, self.out, self.ota, jobs=2)
         self.assertEqual(bad, {"zero": 1, "base": 1, "ota": 1})
+
+    def test_add_ons_is_a_fact_of_the_disk(self) -> None:
+        old = ["glibc 2.25", "/bin/bash", "/usr/bin/python3", "/opt/klipper/start.sh that returns"]
+        self.assertEqual(self.summary["add_ons_need"], old)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "recipe"
+            summary = make_recipe.make_recipe(self.newer, self.ota, out, manifests=(self.manifest,))
+            self.assertEqual(summary["add_ons_need"], [])
+            for disk, made, want in ((self.disk, self.out, None), (self.newer, out, True)):
+                recipe = json.loads((made / "recipe.json").read_text(encoding="utf-8"))
+                self.assertEqual((recipe["version"], recipe.get("add_ons")), (2, want))
+                _, bad, _ = verify_recipe.verify(disk, made, self.ota, jobs=2)
+                self.assertEqual(sum(bad.values()), 0)
+                wrong = Path(tmp) / f"wrong-{want}"
+                shutil.copytree(made, wrong)
+                (wrong / "recipe.json").write_text(json.dumps({**recipe, "add_ons": not want}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "add_ons differs"):
+                    verify_recipe.verify(disk, wrong, self.ota, jobs=2)
 
     def test_second_build_is_identical(self) -> None:
         with ThreadPoolExecutor(2) as pool:

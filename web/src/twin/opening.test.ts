@@ -131,8 +131,8 @@ describe('playing the recording', () => {
     expect(view.state()).toMatchObject({ source: 'loading', label: 'Loading the recording', playing: false, recording: null });
     await started;
     const s = view.state();
-    expect(s).toMatchObject({ source: 'recording', label: 'Recording of a native run', playing: true, interactive: false, problem: null });
-    expect(s.recording!.chapters).toEqual([{ label: 'Kernel', ns: 50n * MS }, { label: 'UI', ns: 200n * MS }]);
+    expect(s).toMatchObject({ source: 'recording', label: 'Recording', playing: true, interactive: false, problem: null });
+    expect(s.recording!.chapters).toEqual([{ label: 'Boot', ns: 50n * MS }, { label: 'Menu', ns: 200n * MS }]);
     expect(s.recording!.endNs).toBe(250n * MS);
     expect(view.framebuffer()![0]).toBe(9);
   });
@@ -195,6 +195,48 @@ describe('falling back to the simulated run', () => {
       expect(ms(view)).toBe(9000);
     });
   }
+
+  test('a console has the text up to the present place, whatever was skipped', async () => {
+    const asked: string[] = [];
+    const says = (i: number) => encodeRecord(TRACE_TAG.CONSOLE, new TextEncoder().encode(`${i}\n`));
+    const four = [0, 1, 2, 3].map((i) => ({ ...manifest.chunks[0]!, file: `t${i}`, startNs: `${i * 100}000000`, endNs: `${i * 100 + 50}000000`, depositionsBefore: 0 }));
+    const { view } = open((path) => {
+      asked.push(path);
+      const n = Number(/t(\d)$/.exec(path)?.[1] ?? -1);
+      if (n < 0) return path.endsWith('manifest.json') ? Response.json({ ...manifest, chunks: four, deposition: null, chapters: [] }) : new Response('', { status: 404 });
+      const [state] = moment(n * 100), [end] = moment(n * 100 + 50);
+      return new Response(Bun.gzipSync(Buffer.concat([state!, ...(n === 1 ? [] : [says(n)]), end!])));
+    });
+    const started = view.start();
+    view.pause();
+    await started;
+    const loads = (i: number) => asked.filter((p) => p.endsWith(`t${i}`)).length;
+    await view.seek(350n * MS);
+    // Nobody reads it, so nothing is loaded for it. The start had loaded 0 and 1.
+    expect([loads(0), loads(1), loads(2), loads(3)]).toEqual([1, 1, 0, 1]);
+    /** What a terminal shows: everything since it was last cleared. */
+    const terminal = () => {
+      let text = '';
+      const off = view.onConsole((b) => (text += new TextDecoder().decode(b)));
+      return { off, text: () => text.split('\x1bc').at(-1) };
+    };
+    const first = terminal();
+    await until('the skipped text', () => first.text() === '0\n2\n3\n');
+    await view.seek(0n);
+    expect(first.text()).not.toContain('3');
+    await view.seek(250n * MS);
+    await until('the text up to there', () => first.text() === '0\n2\n');
+    first.off();
+    const second = terminal();
+    expect(second.text()).toBe('0\n2\n');
+    second.off();
+    // Opened only after more chunks were played, it has each text once.
+    await view.seek(200n * MS);
+    await view.play();
+    await until('the last chunk', () => ms(view) >= 300);
+    const late = terminal();
+    await until('the text of all', () => late.text() === '0\n2\n3\n');
+  });
 
   test('a chunk that fails while playing or seeking', async () => {
     for (const how of ['play', 'seek']) {
@@ -310,6 +352,30 @@ describe('handing over to a live machine', () => {
     live.put(110, -100);
     expect(view.snapshot()!.vtimeNs).toBe(after.vtimeNs + 10n * MS);
     expect(view.machineTimeNs()).toBe(110n * MS);
+  });
+
+  test('the speed of the machine is measured over two seconds, for every place that shows it', async () => {
+    const { view, live, clock } = await playing();
+    expect(view.liveRate()).toBeNull();
+    live.st = { phase: 'running' };
+    live.put(1000, 0);
+    view.attachLive(live);
+    view.snapshot();
+    expect(view.liveRate()).toBeNull();
+    clock.ms += 1999;
+    live.put(1900, 0);
+    expect(view.liveRate()).toBeNull();
+    clock.ms += 1;
+    live.put(2000, 0);
+    expect(view.liveRate()).toEqual({ x: 0.5, atNs: 2000n * MS });
+    clock.ms += 500;
+    live.put(2001, 0);
+    expect(view.liveRate()).toEqual({ x: 0.5, atNs: 2000n * MS });
+    clock.ms += 1500;
+    live.put(5000, 0);
+    expect(view.liveRate()).toEqual({ x: 1.5, atNs: 5000n * MS });
+    live.set({ phase: 'error', message: 'no memory' });
+    expect(view.liveRate()).toBeNull();
   });
 
   test('a machine that fails first leaves the recording playing', async () => {

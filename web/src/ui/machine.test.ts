@@ -14,8 +14,13 @@ function fake() {
   let snapshot: TwinSnapshot | null = null;
   let started = () => {};
   let print = (_: Uint8Array) => {};
+  const heard = new Set<(s: BackendStatus) => void>();
   const machine = {
     status: () => status,
+    onStatus: (fn: (s: BackendStatus) => void) => {
+      heard.add(fn);
+      return () => heard.delete(fn);
+    },
     snapshot: () => snapshot,
     start: () => new Promise<void>((done) => {
       status = { phase: 'loading', label: 'Loading QEMU', done: 1_400_000, total: 5_700_000 };
@@ -32,12 +37,14 @@ function fake() {
     machine, restored: false, plastic: null,
     read: async () => {
       calls.push('read');
-      return new Uint8Array(1);
+      return { data: new Uint8Array(1), moment: null };
     },
     keep: async () => {
       calls.push('keep');
       return 61;
     },
+    disk: { id: 'd', stores: true, shared: false, startedOnce: null, bytes: 0, full: false, onChange: null },
+    run: { startTime: 0, history: () => [], digest: () => Promise.reject(new Error('unused')), repeated: null },
   };
   return {
     machine, made, calls,
@@ -47,11 +54,13 @@ function fake() {
     print: (n: number, value: number) => print(new Uint8Array(n).fill(value)),
     run: (bootStage: number) => {
       status = { phase: 'running' };
+      for (const fn of heard) fn(status);
       snapshot = { bootStage, vtimeNs: 1_500_000_000n, timeRatio: 0.25 } as TwinSnapshot;
       started();
     },
     fail: (message: string) => {
       status = { phase: 'error', message };
+      for (const fn of heard) fn(status);
     },
   };
 }
@@ -60,13 +69,15 @@ function page(make: (disk: PickedDisk, restore: boolean) => Promise<Made>) {
   const attached: TwinBackend[] = [];
   const reports: string[] = [];
   const time = { ms: 0 };
-  const m = new BrowserMachine({ attachLive: (b) => void attached.push(b), report: (w) => void reports.push(w) }, { make, build: async () => 'b1' }, () => time.ms);
+  /** What the header tells about the shown machine. */
+  const told: { rate: { x: number; atNs: bigint } | null } = { rate: null };
+  const m = new BrowserMachine({ attachLive: (b) => void attached.push(b), report: (w) => void reports.push(w), liveRate: () => told.rate }, { make, build: async () => 'b1' }, () => time.ms);
   /** Half a second later the machine is looked at once. */
   const look = () => {
     time.ms += 500;
     jest.advanceTimersByTime(500);
   };
-  return { m, attached, reports, look };
+  return { m, attached, reports, told, look };
 }
 
 const settle = async () => {
@@ -79,7 +90,7 @@ afterEach(() => void jest.useRealTimers());
 
 test('the page shows the machine at its first picture and follows it until Klipper has the boards', async () => {
   const f = fake();
-  const { m, attached, look } = page(async () => f.made);
+  const { m, attached, told, look } = page(async () => f.made);
   void m.start(DISK);
   await settle();
   look();
@@ -99,13 +110,40 @@ test('the page shows the machine at its first picture and follows it until Klipp
   expect(reached(m)).toEqual([1.5, 2, 2, null]);
   expect(attached).toEqual([f.machine]);
   expect(m.shown).toBe(true);
-  expect(m.progress()!.done).toBe(false);
+  expect(m.progress()).toMatchObject({ own: { time: 1.5, speed: 0.25 }, done: false });
+  // The numbers of the header, not newer ones beside them.
+  told.rate = { x: 0.5, atNs: 1_200_000_000n };
+  expect(m.progress()!.own).toEqual({ time: 1.2, speed: 0.5 });
   f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
   look();
   look();
   expect(reached(m)).toEqual([1.5, 2, 2, 2.5]);
   expect(m.progress()!.done).toBe(true);
   expect(attached).toHaveLength(1);
+});
+
+test('a stick can go in as soon as the machine runs, once', async () => {
+  const f = fake();
+  const { m, attached } = page(async () => f.made);
+  const ran: unknown[] = [];
+  m.onRun = (port) => ran.push(port);
+  void m.start(DISK);
+  await settle();
+  expect(ran).toEqual([]);
+  f.run(Ad5mBootStage.AD5M_STAGE_BROM);
+  f.run(Ad5mBootStage.AD5M_STAGE_BOOT0);
+  expect(ran).toEqual([f.machine]);
+  expect(attached).toEqual([]);
+});
+
+test('Forge-X is for an own image, and for a recipe that says so', async () => {
+  const recipe = (more: object) => ({ kind: 'recipe', recipe: { version: 2, ...more } }) as unknown as PickedDisk;
+  for (const [disk, want] of [[DISK, true], [recipe({}), false], [recipe({ add_ons: false }), false], [recipe({ add_ons: true }), true]] as const) {
+    const { m } = page(async () => fake().made);
+    void m.start(disk);
+    await settle();
+    expect(m.addOns).toBe(want);
+  }
 });
 
 test('a visitor can watch the start before there is a picture', async () => {
@@ -146,6 +184,29 @@ test('a machine that fails is given up with its reason', async () => {
   expect(m.progress()).toBeNull();
   expect(m.failure).toBe('QEMU ended: exit code 1');
   expect(attached).toHaveLength(0);
+});
+
+test('a shown machine that stops stays, and nothing of it goes on counting', async () => {
+  const f = fake();
+  const { m, reports, look } = page(async () => f.made);
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
+  look();
+  m.show();
+  expect(m.progress()).toMatchObject({ waited: 0.5, ended: null });
+  let told = 0;
+  m.onChange = () => void told++;
+  f.fail('exit code 1');
+  // Together with the page, not half a second later.
+  expect(told).toBe(1);
+  look();
+  look();
+  expect(told).toBe(1);
+  expect(m.progress()).toMatchObject({ waited: 0.5, ended: 'exit code 1', shown: true, done: false });
+  // The page tells the end itself, over the last picture.
+  expect(reports).toEqual([]);
+  expect(f.calls).toEqual([]);
 });
 
 test('an unreadable disk is reported', async () => {

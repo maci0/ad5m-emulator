@@ -57,7 +57,7 @@ void main(){
 
 const DOWN = /* glsl */ `
 precision highp float; varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uPx; uniform float uFirst;
-vec3 T(vec2 o){ vec3 c=min(texture2D(tMap,vUv+o*uPx).rgb,vec3(60.)); if(uFirst>.5){ float l=dot(c,vec3(.2126,.7152,.0722)); c*=smoothstep(.75,2.2,l)/(1.+l*.12); } return c; }
+vec3 T(vec2 o){ vec3 c=min(texture2D(tMap,vUv+o*uPx).rgb,vec3(60.)); if(uFirst>.5){ float l=dot(c,vec3(.2126,.7152,.0722)); c*=smoothstep(1.5,3.,l)/(1.+l*.12); } return c; }
 void main(){
   vec3 c=T(vec2(0.))*.25+(T(vec2(-1.,-1.))+T(vec2(1.,-1.))+T(vec2(-1.,1.))+T(vec2(1.,1.)))*.125
    +(T(vec2(-2.,0.))+T(vec2(2.,0.))+T(vec2(0.,-2.))+T(vec2(0.,2.)))*.0625;
@@ -100,10 +100,16 @@ vec3 tone(vec3 x){
 void main(){
   vec4 hdr=texture2D(tMap,vUv); vec3 c=hdr.rgb;
   if(uThermal>.5){
-    float d=texture2D(tDepth,vUv).r; float t=c.r*300.; if(d>=.99999) t=uRange.x+.5;
+    float d=texture2D(tDepth,vUv).r; float t=c.r*300.;
     float v=(t-uRange.x)/(uRange.y-uRange.x); v=pow(clamp(v,0.,1.),.62);
     float n=(ign(gl_FragCoord.xy+fract(uTime)*91.)-.5)*.012;
-    gl_FragColor=vec4(iron(v+n),1.); gl_FragColor.rgb=pow(gl_FragColor.rgb,vec3(1./1.06)); return;
+    vec3 h=pow(iron(v+n),vec3(1./1.06));
+    // Lines where the depth bends or jumps: parts of one temperature have no other edge.
+    // Not at the far end of the table, 7 m behind the parts.
+    float z=viewZ(d), e=0., near=z;
+    for(int i=0;i<2;i++){ vec2 o=(i==0?vec2(1.,0.):vec2(0.,1.))*uPx; float a=viewZ(texture2D(tDepth,vUv+o).r), b=viewZ(texture2D(tDepth,vUv-o).r); near=min(near,min(a,b)); e=max(e,abs(a+b-2.*z)); }
+    float l=smoothstep(.0012,.006,e/z)*(1.-smoothstep(6000.,6900.,near))*.42;
+    gl_FragColor=vec4(mix(h,dot(h,vec3(.3,.6,.1))<.42?h*1.5+vec3(.3,.24,.34):h*.35,l),1.); return;
   }
   if(uDof>.5){ vec4 b=texture2D(tDof,vUv); c=mix(c,b.rgb,smoothstep(.02,.35,b.a)); }
   if(uAo>0.){ float ao=texture2D(tAo,vUv).r; float l=dot(c,vec3(.2126,.7152,.0722)); c*=mix(1.,ao,uAo*smoothstep(4.,.6,l)); }

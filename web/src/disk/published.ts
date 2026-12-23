@@ -6,6 +6,9 @@
 import list from "./published-packs.json";
 import type { FirmwareRef } from "./source-state";
 
+/** The page that everyone can open. It has the released machines and packs that links name. */
+export const PUBLIC_PAGE = "https://maci0.github.io/ad5m-emulator/";
+
 export interface PinnedFile {
   size: number;
   sha256: string;
@@ -25,7 +28,7 @@ export interface PublishedQemu {
   bootloader: PinnedFile;
 }
 
-export interface PublishedPacks {
+export interface PublishedRelease {
   /** Tag of the release that holds the files. */
   release: string | null;
   /** Commit of the public repository with the source of what we built. */
@@ -36,12 +39,35 @@ export interface PublishedPacks {
   qemu?: PublishedQemu;
 }
 
+/** Directory of a pack that a link names, which can be one of an earlier release. */
+export const packDirOf = (version: string, recipe: string): string => `firmware/${version}-${recipe}/`;
+
+/** What a visitor loads for the emulator, in bytes; not known of one that is not published. */
+export function machineBytes({ qemu }: PublishedRelease = list): number | undefined {
+  return qemu && qemu.wasm.size + qemu.js.size + qemu.bootloader.size;
+}
+
+/** The current release, which the picker offers, and those kept for old links. */
+export interface PublishedPacks extends PublishedRelease {
+  /** The site serves their directories too, so a link to a saved state still works. */
+  earlier?: PublishedRelease[];
+}
+
 /**
  * Directory of a pack, relative to the page. It changes with the recipe, so a
  * cached recipe never meets a newer pack.
  */
 export function packDir(pack: PublishedPack): string {
-  return `firmware/${pack.version}-${pack.recipe.sha256.slice(0, 12)}/`;
+  return packDirOf(pack.version, recipeName(pack));
+}
+
+/** 12 hex digits that name the recipe of a published disk in a link. */
+export const recipeName = (pack: PublishedPack): string => pack.recipe.sha256.slice(0, 12);
+
+/** The disk that this page offers for `version`, by its name in a link. */
+export function offeredRecipe(version: string, from: PublishedPacks = list): string | null {
+  const pack = from.packs.find((p) => p.version === version);
+  return pack ? recipeName(pack) : null;
 }
 
 export function publishedFirmware(from: PublishedPacks = list): FirmwareRef[] {

@@ -1,27 +1,63 @@
 // Dedicated worker that feeds the ad5m-chunk block driver.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { type DiskChanges, type Moment, SECTOR, StorageFull } from '../disk/changes';
+import { type BootFiles, readBootFiles } from './boot-files';
 import { BridgeWord } from './bridge';
-import { type DiskRead, serveDisk } from './disk-ring';
+import { type DiskRead, type DiskWrite, serveDisk } from './disk-ring';
 import { type DiskSource, openDisk } from './disk-source';
+import { openChanges } from './disk-store';
 
+export interface StoreStart {
+  /** Name of the disk in disk-store.ts. The page holds its lock. */
+  id: string;
+  /** Size of the card. */
+  size: number;
+  /** Drop what was written after this moment, which must be stored. */
+  returnTo?: Moment;
+  /** The moment of the saved machine that is kept, if it is stored. The space of others is freed. */
+  kept: Moment | null;
+}
 export interface DiskWorkerStart {
+  type: 'start';
   memory: ArrayBufferLike;
   bridge: number;
   slot: 'emmc' | 'usb';
   source: DiskSource;
+  /** Where writes go. Without it QEMU keeps them in its memory. */
+  store?: StoreStart;
 }
-/** Sent to end the service. Answered with `stopped` after the last read. */
-export const DISK_STOP = 'stop';
+export type DiskWorkerRequest =
+  | DiskWorkerStart
+  /** Read what a machine starts with from the changed disk. Answered with `boot`. Without a disk, it is that of the running machine. */
+  | { type: 'boot'; disk?: { source: DiskSource; store: StoreStart } }
+  /** Ends the service. Answered with `stopped` after the last request. */
+  | { type: 'stop' }
+  /** Try the write again that found no room. */
+  | { type: 'retry' }
+  /** Keep the present state of the disk. Answered with `pinned`. The machine must be paused. */
+  | { type: 'pin' }
+  | { type: 'release'; kept: Moment | null };
 export type DiskWorkerMessage =
+  | { type: 'boot'; files: BootFiles | null; error?: string }
   | { type: 'read'; bytes: number }
-  /** One read failed; the guest sees an I/O error. */
+  /** Writes are taken from now on. */
+  | { type: 'stored'; bytes: number }
+  /** A write found no room. The machine stands still until `retry` succeeds, which `stored` tells. */
+  | { type: 'full' }
+  | { type: 'pinned'; moment: Moment | null; error?: string }
+  /** One request failed; the guest sees an I/O error. */
   | { type: 'error'; message: string }
   /** The source cannot be opened. Nothing will be answered. */
   | { type: 'failed'; message: string }
   | { type: 'stopped' };
 
 const post = (m: DiskWorkerMessage) => { self.postMessage(m); };
+
+/** After the last write, until the host is told to write its cache to the medium. */
+const FLUSH_MS = 1000;
+/** Between two reports of the size. */
+const REPORT_MS = 1000;
 
 /** The card is larger than its image, because its size is a power of two. */
 async function readPadded(
@@ -39,10 +75,106 @@ async function readPadded(
 
 const stop = new AbortController();
 let served: Promise<void> = Promise.resolve();
+let changes: DiskChanges | null = null;
+let retry: () => void = () => {};
 
-async function serve({ memory, bridge, slot, source }: DiskWorkerStart): Promise<void> {
+function writer(store: DiskChanges): DiskWrite {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let told = -REPORT_MS;
+  let waiting = false;
+  const later = () => {
+    timer = null;
+    // `stored` would say that there is room again.
+    if (waiting) return;
+    // A failure here shows again in the next write.
+    try { store.flush(); } catch { /* no room */ }
+    told = performance.now();
+    post({ type: 'stored', bytes: store.stored });
+  };
+  return async (offset, data) => {
+    for (let full = false; ;) {
+      try {
+        if (data instanceof Uint8Array) store.write(offset, data);
+        else store.erase(offset, data.erased);
+        store.commit();
+        if (full || performance.now() - told > REPORT_MS) {
+          told = performance.now();
+          post({ type: 'stored', bytes: store.stored });
+        }
+        break;
+      } catch (e) {
+        if (!(e instanceof StorageFull)) throw e;
+        full = true;
+        waiting = true;
+        const again = new Promise<void>((r) => { retry = r; });
+        post({ type: 'full' });
+        await again;
+        waiting = false;
+      }
+    }
+    timer ??= setTimeout(later, FLUSH_MS);
+  };
+}
+
+async function open(store: StoreStart): ReturnType<typeof openChanges> {
+  const opened = await openChanges(store.id, store.size);
+  try {
+    if (store.returnTo) opened.changes.returnTo(store.returnTo);
+    opened.changes.release(store.kept && opened.changes.has(store.kept) ? store.kept : null);
+  } catch (e) {
+    opened.close();
+    throw e;
+  }
+  return opened;
+}
+
+/** Serves the running machine. */
+let current: DiskRead | null = null;
+
+/** The reader of files asks for any length. */
+const bootOf = (read: DiskRead) => readBootFiles({
+  read: async (offset, length) => {
+    const from = offset - offset % SECTOR;
+    const to = Math.ceil((offset + length) / SECTOR) * SECTOR;
+    return (await read(from, to - from)).slice(offset - from, offset - from + length);
+  },
+});
+
+async function boot(other?: { source: DiskSource; store: StoreStart }): Promise<void> {
+  let close = () => {};
+  try {
+    let read = current;
+    if (other) {
+      const disk = await openDisk(other.source);
+      const opened = await open(other.store);
+      close = opened.close;
+      read = (offset, length) => opened.changes.read(offset, length, (o, n) => readPadded(disk, o, n));
+    }
+    if (!read) throw new Error('No disk is open');
+    post({ type: 'boot', files: await bootOf(read) });
+  } catch (e) {
+    post({ type: 'boot', files: null, error: e instanceof Error ? e.message : String(e) });
+  } finally {
+    close();
+  }
+}
+
+async function serve({ memory, bridge, slot, source, store }: DiskWorkerStart): Promise<void> {
+  let close = () => {};
   try {
     const disk = await openDisk(source);
+    const base: DiskRead = (offset, length) => readPadded(disk, offset, length);
+    let read = base;
+    let write: DiskWrite | undefined;
+    if (store) {
+      const opened = await open(store);
+      close = opened.close;
+      const mine = changes = opened.changes;
+      read = (offset, length) => mine.read(offset, length, base);
+      write = writer(mine);
+      current = read;
+      post({ type: 'stored', bytes: mine.stored });
+    }
     const words = new Int32Array(memory, bridge);
     const word = slot === 'usb' ? BridgeWord.usbAddr : BridgeWord.diskAddr;
     // QEMU sets it when it opens the drive.
@@ -50,19 +182,43 @@ async function serve({ memory, bridge, slot, source }: DiskWorkerStart): Promise
       if (stop.signal.aborted) return;
       await new Promise((r) => setTimeout(r, 2));
     }
-    await serveDisk(memory, Atomics.load(words, word) >>> 0, (offset, length) =>
-      readPadded(disk, offset, length), (e) => post({ type: 'error', message: e.message }), stop.signal);
+    await serveDisk(memory, Atomics.load(words, word) >>> 0, read,
+      (e) => post({ type: 'error', message: e.message }), stop.signal, write);
+    changes?.flush();
   } catch (e) {
     post({ type: 'failed', message: e instanceof Error ? e.message : String(e) });
+  } finally {
+    changes = current = null;
+    close();
   }
 }
 
-self.onmessage = async (ev: MessageEvent<DiskWorkerStart | typeof DISK_STOP>) => {
-  if (ev.data !== DISK_STOP) {
-    served = serve(ev.data);
-    return;
+self.onmessage = async (ev: MessageEvent<DiskWorkerRequest>) => {
+  const m = ev.data;
+  switch (m.type) {
+    case 'start':
+      served = serve(m);
+      break;
+    case 'boot':
+      await boot(m.disk);
+      break;
+    case 'stop':
+      stop.abort();
+      await served;
+      post({ type: 'stopped' });
+      break;
+    case 'retry':
+      retry();
+      break;
+    case 'pin':
+      try {
+        post({ type: 'pinned', moment: changes?.pin() ?? null });
+      } catch (e) {
+        post({ type: 'pinned', moment: null, error: e instanceof Error ? e.message : String(e) });
+      }
+      break;
+    case 'release':
+      try { changes?.release(m.kept); } catch { /* it is freed at the next start */ }
+      break;
   }
-  stop.abort();
-  await served;
-  post({ type: 'stopped' });
 };

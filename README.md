@@ -35,7 +35,22 @@ Open the address that the last command prints. The first start downloads about 1
 
 All ways take the open-source part of the disk from a [release](https://github.com/maci0/ad5m-emulator/releases) of this repository, which also has the source code of these parts.
 
+The native machine keeps what it writes to its disk until `--reset`, takes files, folders or an image as USB stick (`--usb`), and with `--net` this computer reaches the network services of the printer. See [what the printer keeps](docs/running.md#what-the-printer-keeps).
+
+## On the page
+
+These work on the public page and in ways 2 and 3:
+
+- **USB stick:** files, a folder or an image go into the printer's USB port, for example an update package or [Forge-X](docs/running.md#forge-x).
+- **The disk is kept** in your browser, so an installed update or Forge-X is there at the next visit. "Reset to factory state" deletes the changes.
+- **"Save this machine"** keeps the running printer with its memory, to go on from there later.
+- **"Copy link to this state"** makes a link that brings another computer to exactly the same state by repeating the run since power on. It holds everything typed or touched on the printer, for example a Wi-Fi password. The run has to start from the factory state: there is no link after a USB stick, for a disk that an earlier run has written to, or for an image of your own.
+
+## Heaters
+
 Tests of the heater faults showed that the stock settings let a heater run for minutes after its sensor has failed. [docs/safer-heater-settings.md](docs/safer-heater-settings.md) lists changed settings for a real printer, measured in the emulator.
+
+## Software and licence
 
 The repository contains no FlashForge software. The emulator reads the official OTA package that you supply, or that `ad5m-emulator`, `tools/local.ts` or the page fetches from FlashForge or the public archive.
 

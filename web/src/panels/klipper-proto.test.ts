@@ -53,6 +53,41 @@ describe('KlipperStreamDecoder', () => {
     expect(okAck!.seq).toBe(4);
   });
 
+  test('keeps the two directions of a port apart', () => {
+    const dec = new KlipperStreamDecoder();
+    const sent = buildKlipperFrame(3, new Uint8Array([5]));
+    const got = buildKlipperFrame(4, new Uint8Array([]));
+    const out = [];
+    for (let i = 0; i < Math.max(sent.length, got.length); i++) {
+      if (i < sent.length) out.push(dec.push(1, 0, sent[i]!));
+      if (i < got.length) out.push(dec.push(1, 1, got[i]!));
+    }
+    const frames = out.filter((f) => f !== null);
+    expect(frames.map((f) => [f.dir, f.name, f.crcOk])).toEqual([[1, 'ack', true], [0, 'get_clock', true]]);
+  });
+
+  test('a sync byte inside a frame does not end it', () => {
+    const dec = new KlipperStreamDecoder();
+    const inside = buildKlipperFrame(1, new Uint8Array([14, 3, KLIPPER_SYNC])); // update_digital_out
+    const frames = [];
+    for (const b of [KLIPPER_SYNC, ...inside, ...inside]) {
+      const f = dec.push(5, 0, b);
+      if (f) frames.push([f.name, f.crcOk]);
+    }
+    expect(frames).toEqual([['update_digital_out', true], ['update_digital_out', true]]);
+  });
+
+  test('only signed types give negative numbers', () => {
+    const dec = new KlipperStreamDecoder();
+    const read = (payload: number[]) => {
+      let f = null;
+      for (const b of buildKlipperFrame(1, new Uint8Array(payload))) f = dec.push(1, 1, b);
+      return f!.params;
+    };
+    expect(read([81, 0x7f])).toEqual({ clock: 0xffffffff });
+    expect(read([85, 3, 0x7f])).toEqual({ oid: 3, pos: -1 });
+  });
+
   test('reports unknown message IDs without guessing', () => {
     const dec = new KlipperStreamDecoder();
     const unknown = buildKlipperFrame(1, new Uint8Array([0x2d])); // id 45 not in subset
@@ -86,4 +121,10 @@ describe('KlipperStreamDecoder', () => {
     expect(v2).toBe(-1);
     expect(o2).toBe(1);
   });
+});
+
+test('text of the boot loader before the first frame is a line, and the frame after it is read', () => {
+  const dec = new KlipperStreamDecoder();
+  const out = [...new TextEncoder().encode('Ready.\r\n'), ...buildKlipperFrame(4, new Uint8Array([5]))].map((b) => dec.push(1, 1, b)).filter((f) => f !== null);
+  expect(out.map((f) => [f.text, f.name, f.crcOk])).toEqual([['Ready.', '', true], [undefined, 'get_clock', true]]);
 });

@@ -48,6 +48,8 @@ DIRS: dict[str, int] = {
     "lib/modules": 0o755,
     "opt/PROGRAM": 0o755,
     "opt/config": 0o755,
+    # Add-ons put Python modules here.
+    "usr/lib/python3.7/site-packages": 0o755,
 }
 VAR_LINKS = {
     "cache": "../tmp",
@@ -420,6 +422,12 @@ def main() -> int:
     print(
         f"compose: {len(nodes)} device nodes of the Buildroot tar replaced by {len(NODES)}"
     )
+    # Our C library replaces that of the toolchain.
+    base = work / "base-build/rootfs"
+    for old in [*(tree / "lib").glob("*-2.21.so"), *(tree / r for r in walk(base))]:
+        if old.is_symlink() or old.is_file():
+            old.unlink()
+    merge(base, tree)
     merge(work / "opt-build/rootfs", tree)
     merge(work / "py-build/rootfs", tree)
 
@@ -478,6 +486,9 @@ def main() -> int:
     # LD_LIBRARY_PATH.
     libpython = "opt/Python-3.7.11/lib/libpython3.7m.so.1.0"
     (tree / "usr/lib/libpython3.7m.so.1.0").symlink_to(f"../../{libpython}")
+    # As in the factory system. Add-ons call python3 and put modules here.
+    (tree / "usr/bin/python3").symlink_to("/opt/Python-3.7.11/bin/python3.7")
+    (tree / "usr/bin/python").symlink_to("python3")
 
     # Buildroot writes `git describe` here, which depends on the clone depth.
     release = tree / "usr/lib/os-release"

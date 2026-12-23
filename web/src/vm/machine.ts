@@ -1,9 +1,12 @@
 // Loads the QEMU module and starts one machine.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { BootFiles } from './boot-files';
 import { STATE_FILE, VmBridge } from './bridge';
 import type { DiskSource } from './disk-source';
-import type { DISK_STOP, DiskWorkerMessage, DiskWorkerStart } from './disk-worker';
+import type { DiskWorkerMessage, DiskWorkerRequest, StoreStart } from './disk-worker';
+import type { Moment } from '../disk/changes';
+import { emulatorFile } from './state-store';
 
 export interface VmOptions {
   /** URL of qemu-system-arm.js; the .wasm is next to it. */
@@ -12,8 +15,12 @@ export interface VmOptions {
   /** Written to the module's in-memory file system before QEMU starts. */
   files?: readonly { path: string; data: Uint8Array }[];
   disk?: DiskSource;
+  /** Where the writes to `disk` go. Without it they end with the machine, unless it is saved. */
+  store?: StoreStart;
   /** Result of Vm.saveState() from a machine with the same arguments. */
   resumeFrom?: Uint8Array;
+  /** Called before QEMU starts. */
+  prepare?: (bridge: VmBridge) => void;
   /** Ends the download of the module. */
   signal?: AbortSignal;
   onProgress?: (label: string, done: number, total: number) => void;
@@ -21,6 +28,16 @@ export interface VmOptions {
   onLog?: (line: string) => void;
   onExit?: (reason: string) => void;
   onDiskRead?: (bytes: number) => void;
+  /** The browser holds this many bytes of changes. Also tells that a full storage has room again. */
+  onDiskStored?: (bytes: number) => void;
+  /** No room for a write. The machine stands still until retryDisk() succeeds. */
+  onDiskFull?: () => void;
+}
+
+export interface SavedState {
+  data: Uint8Array;
+  /** The state of the stored disk that belongs to it, or null if `data` holds the written disk. */
+  moment: Moment | null;
 }
 
 interface QemuModule {
@@ -36,6 +53,13 @@ interface QemuModule {
 }
 type InstantiateDone = (instance: WebAssembly.Instance, module: WebAssembly.Module) => void;
 type Factory = (init: Record<string, unknown>) => Promise<QemuModule>;
+
+/** Why a thread of the emulator died, or null if `line` does not tell that. The words before the reason are those of Emscripten's worker.onerror. */
+export function threadError(line: string): string | null {
+  if (!line.startsWith('worker sent an error!')) return null;
+  const why = line.replace(/^\S+ sent an error! *(?:\S+:\S+: )?(?:Uncaught )?/, '');
+  return `one of its threads failed${why === '' || why === 'undefined' ? '' : ` (${why})`}`;
+}
 
 /** What the module needs from the browser, or null if all of it is there. */
 export function missingFeature(): string | null {
@@ -55,8 +79,8 @@ export function missingFeature(): string | null {
 async function compile(
   url: string, onProgress: (done: number, total: number) => void, signal?: AbortSignal,
 ): Promise<WebAssembly.Module> {
-  const res = await fetch(url, signal ? { signal } : {});
-  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} loading ${url}`);
+  const res = await emulatorFile(url, signal);
+  if (!res.body) throw new Error(`No content in ${url}`);
   // With a content encoding the length is that of the compressed body.
   const total = res.headers.has('Content-Encoding') ? 0 : Number(res.headers.get('Content-Length') ?? 0);
   let done = 0;
@@ -83,23 +107,68 @@ async function stopDisk(disk: Worker): Promise<void> {
       if (ev.data.type === 'stopped') done();
     });
     disk.addEventListener('error', done);
-    disk.postMessage('stop' satisfies typeof DISK_STOP);
+    tell(disk, { type: 'stop' });
   });
   disk.terminate();
 }
 
-type DiskListeners = Pick<VmOptions, 'onDiskRead' | 'onLog' | 'onExit'>;
+const tell = (disk: Worker, m: DiskWorkerRequest) => { disk.postMessage(m); };
 
-function startDisk(bridge: VmBridge, slot: 'emmc' | 'usb', source: DiskSource, on: DiskListeners): Worker {
+type DiskListeners = Pick<VmOptions, 'onDiskRead' | 'onDiskStored' | 'onDiskFull' | 'onLog' | 'onExit'>;
+
+function startDisk(bridge: VmBridge, slot: 'emmc' | 'usb', source: DiskSource, on: DiskListeners, store?: StoreStart): Worker {
   const worker = new Worker(new URL('./disk-worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = (ev: MessageEvent<DiskWorkerMessage>) => {
     if (ev.data.type === 'read') on.onDiskRead?.(ev.data.bytes);
+    else if (ev.data.type === 'stored') on.onDiskStored?.(ev.data.bytes);
+    else if (ev.data.type === 'full') on.onDiskFull?.();
     else if (ev.data.type === 'error') on.onLog?.(`disk: ${ev.data.message}`);
     else if (ev.data.type === 'failed') on.onExit?.(`the disk cannot be opened: ${ev.data.message}`);
   };
   worker.onerror = (ev) => on.onExit?.(`the disk worker failed: ${ev.message}`);
-  worker.postMessage({ memory: bridge.memory, bridge: bridge.address, slot, source } satisfies DiskWorkerStart);
+  tell(worker, { type: 'start', memory: bridge.memory, bridge: bridge.address, slot, source, ...(store && { store }) });
   return worker;
+}
+
+/** What a machine with this stored disk starts with: its own kernel and firmware, which an update may have replaced. */
+export async function readStoredBoot(source: DiskSource, store: StoreStart): Promise<BootFiles> {
+  const worker = new Worker(new URL('./disk-worker.ts', import.meta.url), { type: 'module' });
+  try {
+    return await askBoot(worker, { type: 'boot', disk: { source, store } });
+  } finally {
+    worker.terminate();
+  }
+}
+
+async function askBoot(worker: Worker, request: DiskWorkerRequest): Promise<BootFiles> {
+  const { files, error } = await ask(worker, request, 'boot', ANSWER_MS);
+  if (!files) throw new Error(error ?? 'The disk of the printer cannot be read');
+  return files;
+}
+
+/** Reading the boot files can wait for a download. */
+const ANSWER_MS = 60_000;
+
+function ask<T extends DiskWorkerMessage['type']>(
+  worker: Worker, request: DiskWorkerRequest, answer: T, limitMs: number,
+): Promise<Extract<DiskWorkerMessage, { type: T }>> {
+  return new Promise((resolve, reject) => {
+    const settle = (end: () => void) => {
+      clearTimeout(timer);
+      worker.removeEventListener('message', hear);
+      worker.removeEventListener('error', broken);
+      end();
+    };
+    const hear = (ev: MessageEvent<DiskWorkerMessage>) => {
+      const m = ev.data;
+      if (m.type === answer) settle(() => resolve(m as Extract<DiskWorkerMessage, { type: T }>));
+    };
+    const broken = (ev: ErrorEvent) => settle(() => reject(new Error(`the disk worker failed: ${ev.message}`)));
+    const timer = setTimeout(() => settle(() => reject(new Error('The disk did not answer'))), limitMs);
+    worker.addEventListener('message', hear);
+    worker.addEventListener('error', broken);
+    tell(worker, request);
+  });
 }
 
 export class Vm {
@@ -137,10 +206,16 @@ export class Vm {
           return {};
         },
         print: (line: string) => o.onLog?.(line),
-        printErr: (line: string) => o.onLog?.(line),
+        printErr: (line: string) => {
+          o.onLog?.(line);
+          // Emscripten's words for an exception in a thread, such as a TB the
+          // browser has no memory to compile. The machine stands still then.
+          const why = threadError(line);
+          if (why !== null) o.onExit?.(why);
+        },
         onAbort: (what: unknown) => {
           reject(new Error(`QEMU aborted: ${String(what)}`));
-          o.onExit?.(`aborted: ${String(what)}`);
+          o.onExit?.(`it aborted (${String(what)})`);
         },
         onExit: (code: number) => o.onExit?.(`exit code ${code}`),
         preRun: [(m: QemuModule) => {
@@ -152,8 +227,10 @@ export class Vm {
           // Before main(): opening the machine can already read the disk.
           const memory = m.wasmMemory.buffer;
           bridge = new VmBridge(memory, m._wasm_bridge());
+          o.prepare?.(bridge);
           if (o.disk) {
-            disk = startDisk(bridge, 'emmc', o.disk, o);
+            if (o.store) bridge.setDiskStores();
+            disk = startDisk(bridge, 'emmc', o.disk, o, o.store);
           }
         }],
       }).then(resolve, reject);
@@ -196,11 +273,31 @@ export class Vm {
     if (usb) await stopDisk(usb);
   }
 
+  /** After onDiskFull. */
+  retryDisk(): void { if (this.disk) tell(this.disk, { type: 'retry' }); }
+
+  /** The moment of the saved machine that is kept from now on, or null. */
+  releaseDisk(kept: Moment | null): void { if (this.disk) tell(this.disk, { type: 'release', kept }); }
+
+  /** What a machine would start with from the stored disk as it is now. */
+  readBoot(): Promise<BootFiles> {
+    if (!this.disk) return Promise.reject(new Error('The machine has no disk'));
+    return askBoot(this.disk, { type: 'boot' });
+  }
+
+  /** Settles with the present state of the stored disk, which is kept then, or with null if nothing is stored. */
+  private async pinDisk(limitMs: number): Promise<Moment | null> {
+    if (!this.disk) return null;
+    const { moment, error } = await ask(this.disk, { type: 'pin' }, 'pinned', limitMs);
+    if (error !== undefined) throw new Error(error);
+    return moment;
+  }
+
   /**
-   * Pause and return the whole machine: RAM, devices and written disk chunks.
+   * Pause and return the whole machine: RAM and devices, and what was written to the disk unless that is stored.
    * It stays paused; resume it with bridge.resume().
    */
-  async saveState(limitMs = 60_000): Promise<Uint8Array> {
+  async saveState(limitMs = 60_000): Promise<SavedState> {
     const { bridge, module } = this;
     if (bridge.usbOpen) throw new Error('Unplug the USB stick before saving the machine');
     const end = performance.now() + limitMs;
@@ -213,7 +310,7 @@ export class Vm {
     if (bridge.saveProgress !== 'done') throw new Error('QEMU could not save the machine');
     const data = module.FS.readFile(STATE_FILE);
     module.FS.unlink(STATE_FILE);
-    return data;
+    return { data, moment: await this.pinDisk(limitMs) };
   }
 
   /** Settles when nothing reads the disk source any more. */

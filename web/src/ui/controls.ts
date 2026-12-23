@@ -4,6 +4,9 @@
 
 import { BEAD_VIEWS, type BeadView } from '../scene/beads';
 
+/** With one full stop at its end. */
+export const sentence = (text: string): string => text.replace(/\.?$/, '.');
+
 /** Minutes and seconds. */
 export function clock(s: number): string {
   const t = Math.max(0, Math.floor(s));
@@ -22,7 +25,9 @@ export function button(label: string, onClick: (b: HTMLButtonElement) => void, p
 export function select(label: string, options: readonly (readonly [string, string])[], value: string, onChange: (v: string) => void): HTMLLabelElement {
   const l = document.createElement('label');
   l.className = 'tool';
-  l.append(label);
+  const name = document.createElement('span');
+  name.textContent = label;
+  l.append(name);
   const s = document.createElement('select');
   for (const [v, t] of options) s.add(new Option(t, v, v === value, v === value));
   s.addEventListener('change', () => onChange(s.value));
@@ -68,11 +73,6 @@ export function showLegend(host: HTMLElement, view: BeadView, range: readonly [n
   const [name, unit] = thermal ? ['Surface temperature', '°C'] : VIEW_TEXT[view];
   const bar = document.createElement('i');
   bar.style.background = thermal ? HEAT : RAMP;
-  const ends = document.createElement('div');
-  for (const v of range) {
-    const s = document.createElement('span');
-    s.textContent = `${v} ${unit}`;
-    ends.append(s);
-  }
-  host.replaceChildren(name, bar, ends);
+  const ends = range.map((v) => Object.assign(document.createElement('small'), { textContent: `${v} ${unit}` }));
+  host.replaceChildren(Object.assign(document.createElement('span'), { textContent: name }), ends[0]!, bar, ends[1]!);
 }

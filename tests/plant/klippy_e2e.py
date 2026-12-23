@@ -562,15 +562,59 @@ def probe(r: Rig) -> None:
     assert r.query("webhooks")["state"] == "ready"
 
 
+def power(r: Rig) -> None:
+    """The mains switch while filament is pushed, heaters and fans on."""
+    from twin import ENUMS
+    door, clog = ENUMS["AD5M_IN_DOOR_CLOSED"], ENUMS["AD5M_FAULT_NOZZLE_CLOG"]
+    r.gcode("SET_FAN_SPEED FAN=fanM106 SPEED=1\nM104 S220\nM140 S50\n"
+            "SET_FAN_SPEED FAN=chamber_fan SPEED=1\n"
+            "SET_LED LED=chamber_led WHITE=1", 120)
+    r.wait("nozzle at 200", lambda: r.twin.state()["temp_hotend"] > 200, 150)
+    r.twin.command("INPUT", door, 0)
+    r.twin.command("FAULT", clog, 1)
+    # An axis would have to be homed, which a busy host makes fail.
+    r.gcode("M83\nG1 E30 F180")
+    r.sleep(1.5)
+    a = r.twin.state()
+    assert a["motor_enabled"] and a["power_w"] > 20 and a["fan_part"] > 0.9, a
+    assert a["led_chamber"] > 0.9 and a["fan_chamber"] > 0.9, a
+    assert max(map(abs, a["motor_step_hz"])) > 100, a["motor_step_hz"]
+    assert a["features"] & ENUMS["AD5M_FEATURE_RESTART"]
+    r.twin.command("RESET")
+    r.wait("the reset", lambda: r.twin.state()["motor_enabled"] == 0, 0.5)
+    b = r.twin.state()
+    r.sleep(2)
+    c = r.twin.state()
+    # Duties are low-passed over 100 ms.
+    for k in ("fan_part", "fan_chamber", "led_chamber", "duty_hotend",
+              "duty_bed", "motor_enabled"):
+        assert c[k] < 1e-3, f"{k}: {a[k]}, {b[k]}, {c[k]}"
+    assert max(map(abs, c["motor_step_hz"])) == 0, c["motor_step_hz"]
+    pushed = b["filament_mm"] - a["filament_mm"]
+    assert 0 <= pushed < 2, pushed
+    for k in ("pos_x", "pos_y", "pos_z", "filament_mm", "motor_steps",
+              "inputs", "faults"):
+        assert b[k] == c[k], f"{k}: {b[k]} became {c[k]}"
+    for k in ("pos_x", "pos_y", "pos_z", "inputs", "faults"):
+        assert a[k] == b[k], f"{k}: {a[k]} became {b[k]}"
+    assert not c["inputs"] & door and c["faults"] == clog
+    assert c["dep_head"] >= a["dep_head"] and c["vtime_ns"] > a["vtime_ns"]
+    assert a["temp_hotend"] - 15 < c["temp_hotend"] < b["temp_hotend"] + 3
+    assert abs(c["temp_bed"] - a["temp_bed"]) < 3
+    print(f"  cut at {a['power_w']:.0f} W: nozzle {a['temp_hotend']:.1f}, "
+          f"2 s later {c['temp_hotend']:.1f}; filament "
+          f"{pushed:.2f} mm further")
+
+
 SCENARIOS: dict[str, Callable[[Rig], None]] = {
     "probe": probe, "home": home, "hotend": hotend, "bed": bed,
     "print": print_part, "faults": faults, "open": open_sensor,
-    "adxl": adxl, "sensors": sensors}
+    "adxl": adxl, "sensors": sensors, "power": power}
 
 
 # Both MCUs share the instruction budget: 125 MIPS at shift 3, 62 at shift 4.
 # Less runs faster; Klipper shuts down when an MCU cannot keep up.
-ICOUNT = {"print": "shift=4", "hotend": "shift=5", "bed": "shift=5",
+ICOUNT = {"print": "shift=4", "power": "shift=5", "hotend": "shift=5", "bed": "shift=5",
           "sensors": "shift=4", "faults": "shift=4", "adxl": "shift=4"}
 
 SCENARIOS |= safety.CASES

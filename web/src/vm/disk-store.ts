@@ -1,0 +1,148 @@
+// What the visitor's printers wrote to their disks, in the origin private file
+// system: one directory per base disk, named by its hash, with the two files
+// of disk/changes.ts and a note of the firmware. Belongs to the base disk, not
+// to a build of the emulator. A Web Lock keeps a disk to one tab.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { VERSION } from './boot-files';
+import { DiskChanges, MARK_BYTES, type Moment, type SyncFile } from '../disk/changes';
+
+const DIRECTORY = 'ad5m-disks';
+const DATA = 'data';
+const INDEX = 'index';
+const NOTE = 'note.json';
+/** The browser frees the files of a page that ended a moment later. */
+const REOPEN_MS = 5000;
+
+interface SyncHandle extends SyncFile { close(): void }
+type SyncCapable = FileSystemFileHandle & { createSyncAccessHandle(): Promise<SyncHandle> };
+
+export interface StoredDisk {
+  /** Hash of the base disk. */
+  id: string;
+  /** Firmware, or null for the visitor's own image. */
+  version: string | null;
+  /** Version of Forge-X that was on it at its last start. */
+  forgeX: string | null;
+  /** Wall time of the last write, ms. */
+  used: number;
+  bytes: number;
+  /** Length of the index. */
+  length: number;
+}
+
+/** The disk was written to after this moment. For a text: a single block can look like the mark that a save leaves. */
+export const writtenAfter = (disk: StoredDisk, m: Moment): boolean => disk.length > m.at + MARK_BYTES;
+
+const root = async (create: boolean) =>
+  (await navigator.storage.getDirectory()).getDirectoryHandle(DIRECTORY, { create });
+
+/** Whether this window has such a store. Its content can still end with the window. */
+export async function canStoreDisks(): Promise<boolean> {
+  try {
+    // Without a lock two tabs could write to one disk.
+    if (!('locks' in navigator)) return false;
+    await root(true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** For a dedicated worker. `close` frees the disk for others. */
+export async function openChanges(id: string, size: number): Promise<{ changes: DiskChanges; close: () => void }> {
+  const dir = await (await root(true)).getDirectoryHandle(id, { create: true });
+  const handles: SyncHandle[] = [];
+  const close = () => { for (const h of handles.splice(0)) h.close(); };
+  try {
+    for (const name of [DATA, INDEX]) handles.push(await openSync(await dir.getFileHandle(name, { create: true })));
+    const [data, index] = handles;
+    if (!data || !index) throw new Error('The stored changes of this disk cannot be opened');
+    return { changes: new DiskChanges(data, index, size), close };
+  } catch (e) {
+    close();
+    throw e;
+  }
+}
+
+async function openSync(file: FileSystemFileHandle): Promise<SyncHandle> {
+  for (const end = performance.now() + REOPEN_MS; ;) {
+    try {
+      return await (file as SyncCapable).createSyncAccessHandle();
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === 'NoModificationAllowedError') || performance.now() > end) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Called when a machine starts on this disk. */
+export async function noteDisk(id: string, version: string | null, forgeX: string | null): Promise<void> {
+  const dir = await (await root(true)).getDirectoryHandle(id, { create: true });
+  const out = await (await dir.getFileHandle(NOTE, { create: true })).createWritable();
+  await out.write(JSON.stringify({ version, forgeX }));
+  await out.close();
+}
+
+/** Disks with changes. Empty where nothing is stored. */
+export async function storedDisks(): Promise<StoredDisk[]> {
+  const found: StoredDisk[] = [];
+  try {
+    const all = await root(false);
+    for await (const id of all.keys()) {
+      const disk = await look(await all.getDirectoryHandle(id), id).catch(() => null);
+      if (disk) found.push(disk);
+    }
+  } catch {
+    // None yet, or refused.
+  }
+  return found.sort((a, b) => b.used - a.used);
+}
+
+async function look(dir: FileSystemDirectoryHandle, id: string): Promise<StoredDisk | null> {
+  const data = await (await dir.getFileHandle(DATA)).getFile();
+  const index = await (await dir.getFileHandle(INDEX)).getFile();
+  if (data.size === 0) return null;
+  let version: string | null = null;
+  let forgeX: string | null = null;
+  try {
+    const note = JSON.parse(await (await (await dir.getFileHandle(NOTE)).getFile()).text()) as { version?: unknown; forgeX?: unknown } | null;
+    if (typeof note?.version === 'string') version = note.version;
+    if (typeof note?.forgeX === 'string' && VERSION.test(note.forgeX)) forgeX = note.forgeX;
+  } catch {
+    // The page ended before it was written.
+  }
+  return { id, version, forgeX, used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
+}
+
+/** Back to the factory state. No machine may run on it: hold its lock. */
+export async function resetDisk(id: string): Promise<void> {
+  const all = await root(true);
+  for (const end = performance.now() + REOPEN_MS; ;) {
+    try {
+      return await all.removeEntry(id, { recursive: true });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'NotFoundError') return;
+      if (performance.now() > end) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Another tab has it. */
+export class DiskInUse extends Error {
+  constructor() { super('This printer already runs in another tab of this browser. Close it there first, or go on in that tab.'); }
+}
+
+/** Keep the disk for this page. Settles with the way to give it back, rejects with DiskInUse. */
+export function lockDisk(id: string): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    void navigator.locks.request(`ad5m-disk-${id}`, { ifAvailable: true }, (lock) => {
+      if (!lock) {
+        reject(new DiskInUse());
+        return undefined;
+      }
+      return new Promise<void>((free) => { resolve(free); });
+    }).catch(reject);
+  });
+}

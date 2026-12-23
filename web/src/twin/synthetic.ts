@@ -52,7 +52,7 @@ export const SYNTHETIC_MMIO_REGIONS: readonly MmioRegion[] = [
   { name: 'SRAM_C', base: 0x00028000, size: 0x00020000, core: 0, stub: false },
   { name: 'DSP_RAM', base: 0x00400000, size: 0x00040000, core: 0, stub: false },
   { name: 'DSP_CFG', base: 0x01700000, size: 0x00001000, core: 0, stub: false },
-  { name: 'VE', base: 0x01c0e000, size: 0x00002000, core: 0, stub: true },
+  { name: 'VE', base: 0x01c0e000, size: 0x00002000, core: 0, stub: false },
   { name: 'PIO', base: 0x02000000, size: 0x00000c00, core: 0, stub: false },
   { name: 'PWM', base: 0x02000c00, size: 0x00000400, core: 0, stub: false },
   { name: 'CCU', base: 0x02001000, size: 0x00001000, core: 0, stub: false },

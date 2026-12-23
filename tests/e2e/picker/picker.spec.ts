@@ -32,7 +32,7 @@ function file(name: string, data: Buffer): string {
   writeFileSync(path, data);
   return path;
 }
-const lost = 'What the machine writes is lost when the page closes, unless you save the machine.';
+const lost = 'What the machine writes to its disk is kept in this browser.';
 const stopped = (page: Page) => page.getByRole('button', { name: 'Stop and choose another source' });
 
 async function giveImage(page: Page, name: string, data: Buffer): Promise<void> {
@@ -51,6 +51,46 @@ test('official firmware: FlashForge refuses, the archive delivers, no error show
   expect(preflights).toEqual([]);
   const bytes = await read(page, 0, 20 * SECTOR);
   expect(Buffer.from(bytes)).toEqual(Buffer.concat([baseRaw, pack('5.2.0').subarray(1_048_000, 1_048_000 + 8 * SECTOR), Buffer.alloc(10 * SECTOR)]));
+});
+
+test('the line above the button tells what a start loads beside the package', async ({ page }) => {
+  const line = page.locator('.sp-quiet').first();
+  await open(page);
+  await expect(line).toHaveText("The page fetches FlashForge's update package and checks it. Up to 6 MB more come from this site: open software and the emulator.");
+  await keep(page).check();
+  await start(page).click();
+  await ready(page);
+  await open(page);
+  await expect(page.getByRole('button', { name: 'Start with firmware 5.2.0' })).toBeVisible();
+  await expect(line).toHaveText('The page checks the stored update package. Up to 6 MB more come from this site: open software and the emulator.');
+  await page.getByLabel('Version').selectOption('5.1.9');
+  await expect(line).toHaveText(/^The page fetches FlashForge's update package and checks it\./);
+  // The page of tools/local.ts.
+  await open(page, 'own');
+  await expect(line).toHaveText(/^FlashForge's update package, .* all come from this computer, not from the internet\.$/);
+});
+
+test('says that the firmware is ready only until the power is on', async ({ page }) => {
+  const power = (now: 'starting' | 'on') => page.evaluate((n) => (window as unknown as Hooked).hooks.power(n), now);
+  const line = page.locator('.source-picker .sp-view p').first();
+  await open(page);
+  await start(page).click();
+  await ready(page);
+  await stopped(page).focus();
+  await power('starting');
+  await expect(line).toHaveText('Firmware 5.2.0 is starting.');
+  await expect(page.getByText(lost)).toBeVisible();
+  await power('on');
+  await expect(line).toHaveText('Firmware 5.2.0 runs.');
+  await expect(page.getByRole('status')).toHaveText('Firmware 5.2.0 runs.');
+  await expect(page.getByText('is ready')).toHaveCount(0);
+  await expect(stopped(page)).toBeFocused();
+  await stopped(page).click();
+  // The next one is off again.
+  await giveImage(page, 'mine.img', small());
+  await expect(line).toHaveText('The image of your printer is ready.');
+  await power('on');
+  await expect(line).toHaveText('The firmware of your image runs.');
 });
 
 test('official firmware: another version, straight from FlashForge if it allows that', async ({ page }) => {
@@ -126,6 +166,8 @@ test('only the chosen way shows its controls', async ({ page }) => {
   for (const [i, way] of ['Official firmware', 'Official firmware from a file', 'Image of your own printer'].entries()) {
     await choose(page, way);
     for (const [k, control] of own.entries()) await expect(control).toBeVisible({ visible: k === i });
+    await expect(page.locator('.go:visible')).toHaveCount(1);
+    await expect(own[i]!).toHaveClass('go');
   }
 });
 
@@ -136,10 +178,34 @@ test('own raw image: read in place, given back on change', async ({ page }) => {
   await giveImage(page, 'mine.img', small());
   await expect(page.getByText('The image of your printer is ready.', { exact: true }).first()).toBeVisible();
   expect(Buffer.from(await read(page, 2128 * SECTOR + 3, 13)).toString()).toBe('rootfs-marker');
-  await expect(page.getByText(/^It stays in this browser and is not uploaded\./)).toContainText(lost);
+  await expect(page.getByText(/^Your image stays in this browser and is not uploaded\./)).toContainText(lost);
   await stopped(page).click();
   await expect(page.getByLabel('eMMC image')).toBeFocused();
   expect(await page.evaluate(() => (window as unknown as Hooked).hooks.released)).toBe(1);
+});
+
+test('a machine that stopped by itself: the reason, and the way on takes the focus', async ({ page }) => {
+  const end = (again: string | null) => page.evaluate((a) => (window as unknown as Hooked).hooks.end('It stopped: exit code 1.', a), again);
+  await open(page);
+  await giveImage(page, 'mine.img', small());
+  await stopped(page).focus();
+  await end(null);
+  await expect(page.getByRole('heading', { name: 'The machine has stopped' })).toBeVisible();
+  await expect(page.getByText('It stopped: exit code 1.').first()).toBeVisible();
+  await expect(page.getByText('is ready')).toHaveCount(0);
+  const choice = page.getByRole('button', { name: 'Choose the source again' });
+  await expect(choice).toBeFocused();
+  await choice.click();
+  await expect(page.getByRole('heading', { name: 'Start the live machine' })).toBeVisible();
+
+  // The next machine has not stopped.
+  await giveImage(page, 'mine.img', small());
+  await expect(stopped(page)).toBeVisible();
+  await end('Start it again');
+  await expect(page.getByRole('button', { name: 'Choose another source' })).toBeVisible();
+  await expect(page.locator('.go:visible')).toHaveText(['Start it again']);
+  await page.getByRole('button', { name: 'Start it again' }).click();
+  await expect(page).toHaveTitle('Start it again');
 });
 
 test('own .gz image: shows the space first, unpacks, and the copy goes away', async ({ page }) => {
@@ -149,8 +215,10 @@ test('own .gz image: shows the space first, unpacks, and the copy goes away', as
   await giveImage(page, 'mine.img.gz', gzipSync(small()));
   await expect(page.getByText(/Unpacking it takes 11 MB of this browser's storage\. .+ are free\./).first()).toBeVisible();
   expect([await handed(page), await stored(page)]).toEqual([0, 0]);
+  await expect(page.locator('.go:visible')).toHaveText(['Unpack 11 MB and start']);
   await page.getByRole('button', { name: 'Unpack 11 MB and start' }).click();
   await expect(stopped(page)).toBeVisible();
+  await expect(page.locator('.go:visible')).toHaveCount(0);
   expect(await stored(page)).toBe(1);
   expect(Buffer.from(await read(page, SMALL[7]! * SECTOR - 3, 3)).toString()).toBe('end');
   expect(outside.filter((u) => u.startsWith('http') && !u.endsWith('.woff2'))).toEqual([]);
@@ -316,6 +384,20 @@ test('eviction, a full quota and a window without storage end in a normal downlo
   await expect(keep(closed)).toBeHidden();
   await start(closed).click();
   await ready(closed);
+});
+
+test('a refusal is brought into view in a low window', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 180 });
+  await open(page);
+  await choose(page, 'Image of your own printer');
+  const input = page.getByLabel('eMMC image');
+  // Twice: the second file is refused with the same words.
+  for (const name of ['one.img', 'two.img']) {
+    await input.evaluate((e) => { e.scrollIntoView({ block: 'start' }); });
+    await expect(page.getByRole('heading', { name: 'Start the live machine' })).not.toBeInViewport();
+    await input.setInputFiles(file(name, Buffer.from('no image')));
+    await expect(page.getByRole('alert')).toBeInViewport({ ratio: 0.98 });
+  }
 });
 
 test('360 px: nothing is cut off, controls are at least 24 px high', async ({ page }) => {

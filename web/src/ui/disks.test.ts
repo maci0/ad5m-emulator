@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { expect, test } from 'bun:test';
+import { writtenAfter } from '../vm/disk-store';
+import { noteText, readNote } from '../vm/state-store';
+import { diskText, doneText, megabytes, resetText } from './disks';
+
+const DISK = { id: 'd', version: '5.1.9', forgeX: '1.4.2', used: new Date(2026, 11, 23, 10, 2).getTime(), bytes: 994e6, length: 1000 };
+
+test('the reset names firmware, date and size, and the saved machine if it goes too', () => {
+  for (const text of [diskText(DISK), resetText(DISK, true, false)]) {
+    expect(text).toContain('firmware 5.1.9');
+    expect(text).toContain('23\u00a0December 2026 at 10:02');
+    expect(text).toContain('994\u00a0MB');
+  }
+  expect(resetText(DISK, true, false)).toContain('saved machine');
+  expect(resetText(DISK, false, false)).not.toContain('saved machine');
+  expect(resetText({ ...DISK, version: null }, false, false)).toContain('your own image');
+});
+
+test('for the running printer the question has no second size', () => {
+  const text = resetText(DISK, true, true);
+  expect(text).toContain('firmware 5.1.9 has written to its disk since it was new?');
+  expect(text).toContain('saved machine');
+  expect(text).not.toContain('MB');
+});
+
+test('an own image is never said to be in its factory state', () => {
+  const own = { ...DISK, version: null };
+  expect(resetText(own, false, true)).toContain('written to its disk since its first start here?');
+  expect(doneText(own)).toBe('The printer with your own image is back to that image.');
+  expect(doneText(DISK)).toBe('The printer with firmware 5.1.9 is as it came from the factory.');
+});
+
+test('a disk with a few files is not called a megabyte', () => {
+  expect(megabytes(120e3)).toBe('less than 1\u00a0MB');
+  expect(megabytes(1.4e6)).toBe('1\u00a0MB');
+});
+
+test('an installed Forge-X is named only when it was found', () => {
+  expect(diskText(DISK)).toContain('Forge-X 1.4.2 was on it at its last start');
+  expect(diskText({ ...DISK, forgeX: null })).not.toContain('Forge-X');
+});
+
+test('a disk that was written to after a save is told from one that was not', () => {
+  // Freeing the older moments adds a mark.
+  expect(writtenAfter(DISK, { at: 1000, sum: 0 })).toBe(false);
+  expect(writtenAfter(DISK, { at: 984, sum: 0 })).toBe(false);
+  expect(writtenAfter(DISK, { at: 976, sum: 0 })).toBe(true);
+});
+
+test('the note of a saved machine is taken only when it is whole', () => {
+  const inputs = [{ at: 5_000_000n, op: 1, words: [1, 2, 3, 0, 0] }];
+  const note = { startTime: 5, disk: { id: 'd', moment: { at: 40, sum: 7 } }, history: inputs };
+  expect(readNote(noteText(note))).toEqual(note);
+  expect(readNote('{"startTime":5,"disk":null,"history":"stick"}')).toEqual({ startTime: 5, disk: null, history: 'stick' });
+  for (const text of ['', '{', 'null', '7', '{}', '{"startTime":5}', '{"startTime":"5","disk":null}', '{"startTime":5,"disk":{"id":"d"}}', '{"startTime":5,"disk":{"id":"d","moment":{"at":"1","sum":1}}}']) {
+    expect(readNote(text)).toBeNull();
+  }
+});

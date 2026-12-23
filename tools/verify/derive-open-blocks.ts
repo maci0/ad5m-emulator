@@ -83,7 +83,7 @@ export const COMPONENTS: Component[] = [
     ],
   },
   {
-    // The C library of the root filesystem is this binary, not a build of ours.
+    // The C library of release machine-1 is this binary. glibc 2.25 has the same tables.
     component: 'glibc',
     version: '2.21 (Linaro GCC 5.3-2016.05)',
     licence: 'LGPL-2.1-or-later',
@@ -95,6 +95,15 @@ export const COMPONENTS: Component[] = [
         section('.rodata', join(source, `gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/arm-linux-gnueabi/libc/lib/${name}-2.21.so`), work),
       ),
   },
+  ...builtTables(
+    {
+      component: 'glibc', version: '2.25-a0408ec5', licence: 'LGPL-2.1-or-later',
+      source: 'https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz',
+      archiveSha256: 'c8d491a68591b5a7ad548d56068eda407ec00b77bcdb70355addf182a1b006b1',
+    },
+    // Tables of tan() and exp2(): utan.tbl, utan.h and t_exp2.h in sysdeps/ieee754/dbl-64.
+    { 'lib/libm-2.25.so': '220c01e99137e2935b577361425b66d7a69b1209bda0d78130df7cf78d1a4095' },
+  ),
   ...builtTables(
     {
       component: 'openssl', version: '1.0.2d', licence: 'OpenSSL',

@@ -1,0 +1,66 @@
+// What the printer does with a USB stick, from the names on it. The rules are
+// those of /opt/auto_run.sh in the official firmware: only while the system
+// starts, only in the root of the stick, the newest Adventurer5MPro-*.tgz
+// first, else flashforge_init.sh.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+export interface StickContent {
+  /** The printer installs or runs something at its next start. */
+  atStart: boolean;
+  /** It is a package, which is finished only by a restart after the install. */
+  update: boolean;
+  /** For the visitor: what will happen, or why nothing will. */
+  text: string;
+}
+
+const PACKAGE = /^Adventurer5MPro-.*\.tgz$/;
+const SCRIPT = 'flashforge_init.sh';
+const PRINT = /.\.(gx|gcode|3mf)$/i;
+/** Parts of an unpacked update package. */
+const PART = /^((control|kernel|library|software)-.*\.tar\.xz|forge-x-init)$/;
+
+export interface StickRules {
+  /** Whether the base system of this machine has what Forge-X needs. */
+  forgeX: boolean;
+  /** Whether the stock software of this disk has run once. Null: not known. */
+  startedOnce: boolean | null;
+}
+
+/** `paths` as on the stick, newest file first where the order matters. */
+export function stickContent(paths: readonly string[], rules: StickRules): StickContent {
+  const root = paths.filter((p) => !p.includes('/'));
+  const pack = root.find((n) => PACKAGE.test(n));
+  if (pack) {
+    if (/forge-?x/i.test(pack) && !rules.forgeX) return no(`${pack}: this version of the base system cannot install Forge-X yet.`);
+    const more = root.filter((n) => PACKAGE.test(n)).length > 1 ? ' It is the newest package on the stick; the others are not used.' : '';
+    // Forge-X changes the printer.cfg that the stock software writes at its first start.
+    const first = /forge-?x/i.test(pack) && rules.startedOnce !== true
+      ? ` Before that, the printer must have started once without the stick${rules.startedOnce === null ? '' : ': pull it, restart, and wait for the home screen'}.` : '';
+    // Its boot guard starts the stock software once after a start that was cut short.
+    const after = /forge-?x/i.test(pack) ? ' After the install, let the first start of Forge-X finish before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.' : '';
+    return { atStart: true, update: true, text: `The printer installs ${pack} when it starts.${more}${first}${after}` };
+  }
+  if (root.includes(SCRIPT)) return { atStart: true, update: false, text: `The printer runs ${SCRIPT} when it starts.` };
+  const wrong = root.map(whyNot).find((t) => t !== null);
+  if (wrong) return no(wrong);
+  if (root.some((n) => PART.test(n))) {
+    return no(`This is an unpacked update without its ${SCRIPT}, so the printer does not install it. Use the package as it is, Adventurer5MPro-*.tgz.`);
+  }
+  const inside = paths.find((p) => p.includes('/') && (PACKAGE.test(base(p)) || base(p) === SCRIPT));
+  if (inside) return no(`${inside} lies in a folder. The printer only looks at the top of the stick. Choose the folder that holds it.`);
+  if (root.some((n) => PRINT.test(n))) return no('Start the print on the display.');
+  return no('Nothing on it starts by itself.');
+}
+
+const no = (text: string): StickContent => ({ atStart: false, update: false, text });
+const base = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+
+/** For a file that looks like an update but is not taken as one. */
+function whyNot(name: string): string | null {
+  if (/\.(tgz|tar\.gz)\.(zip|gz|7z)$/i.test(name) || /^adventurer5m.*\.zip$/i.test(name)) {
+    return `${name} is packed once more. Unpack it, then use the .tgz file in it.`;
+  }
+  if (!/\.(tgz|tar\.gz)$/i.test(name)) return null;
+  if (/^adventurer5m-/i.test(name)) return `${name} is for the Adventurer 5M. This is the Pro: it only takes packages named Adventurer5MPro-*.tgz.`;
+  return `The printer does not take ${name}: the name of a package starts with Adventurer5MPro- and ends with .tgz.`;
+}

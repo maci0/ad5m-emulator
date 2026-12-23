@@ -44,6 +44,11 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0115 | `ad5m-chunk`, a block device served by a JavaScript worker |
 | 0117 | A DACR write keeps the TLB; the A7 cores keep 4K pages beside the controllers |
 | 0118 | An exception return of a controller and a halt in its idle loop leave the block without `longjmp` |
+| 0119 | Two blocks that jump to each other, or one that jumps to itself, are one function with a loop |
+| 0120 | `catchup=on` can be repeated; the SHA-256 of the machine; restart, see below |
+| 0121 | `ad5m-chunk` sends writes to the worker of the page, which stores them |
+| 0130 | An erase of the eMMC is one request that writes zeros and frees the space, so `fstrim` does not fill the disk file |
+| 0131 | The eMMC announces `EN_REL_WR`, so a reliable write is one command. Linux sent the commit block of a journal sector by sector, and a restart in between tore it |
 
 ## Browser requirements
 
@@ -65,8 +70,8 @@ Playwright's WebKit is not Safari: another system, other limits for memory and
 storage. Safari was not tested, nor was a phone or a tablet.
 
 - Isolation comes from the service worker in Firefox and WebKit too.
-- Private windows of Firefox and WebKit refuse OPFS, so a machine cannot be saved
-  there; the page says so and the machine goes on. It starts as elsewhere, with
+- Private windows of Firefox and WebKit refuse OPFS, so neither a machine nor
+  the changes of its disk are kept there; the page says so and the machine goes on. It starts as elsewhere, with
   or without the Cache API: tried from power on with firmware 5.1.9 in WebKit,
   in Firefox's private mode, and in Firefox with both stores refused.
 - A browser set to block all storage gets no service worker, hence no isolation
@@ -93,7 +98,7 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
 
     const backend = new WasmBackend({
       moduleUrl, fastBoot: true, chamberPicture,
-      ...await ad5mMachine({ disk, eboardBoot }),
+      ...await ad5mMachine({ disk, eboardBoot, startTime: new Date() }),
     });
     await backend.start();
 
@@ -107,10 +112,46 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
   called when the guest reads the chamber camera and needs the next picture.
 - `plugUsb(blob)` and `unplugUsb()` need an image from
   `web/src/disk/usb-stick.ts`.
-- `saveState()` returns the compressed machine with all changes to the disk.
-  `web/src/vm/state-store.ts` keeps it in OPFS, and `resumeFrom` starts from it.
-  It belongs to one build and one disk. It is refused while a stick is plugged.
+- `saveState()` returns the machine and the moment of its stored disk, see below.
+  `web/src/vm/state-store.ts` keeps it in OPFS, compressed, and `resumeFrom`
+  starts from it. It belongs to one build and one state of one disk. It is
+  refused while a stick is plugged.
+- `storedMachine()` in `web/src/vm/stored-machine.ts` puts all of this together
+  for a disk that lasts.
 - `dispose()` settles when the disk is no longer read.
+
+## The disk
+
+What the printer writes is stored in OPFS while it runs, one set of changes per
+base disk. A base disk is known by the SHA-256 of its recipe. An own image is
+known by its partition table and the first 4 KiB of each partition, where ext4
+counts its uses. The changes do not depend on the QEMU build.
+
+- `ad5m-chunk` sends each write to the disk worker. The write command of the
+  card ends when the worker has stored it, because the guest never flushes its
+  card. No written data stays in WASM memory. Without OPFS it does, up to
+  512 MiB, and ends with the machine.
+- `web/src/disk/changes.ts` holds two files: slots of 2 KiB, and an index that
+  only grows. Data is written before the index names it, and each checksum
+  covers the ones before. A page that ends at any moment therefore leaves the
+  disk as it was after some write, with nothing missing before it.
+- That holds when the page, the tab or the browser ends. When the computer loses
+  its power, the order is up to the browser and the file system of the host: the
+  worker flushes both files a second after a write, and the time since then is
+  not protected.
+- Erased ranges (`fstrim`) are noted, not stored, and read as zeros.
+- Saving a machine pins the state of the disk. Slots of a pinned state are not
+  written again. "Continue" drops everything after the pin; a normal start uses
+  the newest state and leaves the pin alone. A saved machine whose pin is gone
+  is refused.
+- A Web Lock lets one tab use a disk. Without room the worker does not answer,
+  the machine stands still, and the page offers to try again.
+- After a reset the page reads kernel and controller firmware from the changed
+  disk. If they are the same, the machine goes on from its reset; if an update
+  replaced them, a new one starts in its place.
+
+"Reset to factory state" deletes the directory of the disk and the saved machine
+that needs it. The base itself is never written.
 
 ## Clock
 
@@ -125,6 +166,61 @@ command for the light, see [running.md](running.md). `shift=3` also gets klippy
 ready but takes longer.
 
 A saved machine belongs to its `shift`.
+
+A run can be repeated: with the same disk, `-seed`, `-rtc base=` and the same
+inputs at the same virtual times, memory, registers and devices are the same,
+whatever the host does. Inputs are taken on a tick of 5 ms and their times are
+noted, see `web/src/twin/command-ring.ts`. Live pictures for the camera are not
+noted, so a page that sends them cannot be repeated.
+
+A saved machine that is loaded goes on like one that was not saved. Its inputs
+since power on are kept with it.
+
+What the host decides, and why it does not change the run:
+
+| Event | Effect |
+|---|---|
+| Buffer of translated code full (256 MiB) | It is emptied, and the CPU goes on with the rest of its slice |
+| Buffer emptied for a loaded machine | Before the first instruction |
+| Place of that buffer in the heap | Differs between equal runs. Blocks hold pointers of variable length, so the buffer is full a few blocks earlier or later. Forced offsets of 1, 3 and 6 MiB: same state |
+| Size of the TLB, set by real time | Lookups that miss are repeated. Never and always at the end of the time window: same state |
+| Division into blocks | At most 40 instructions per block: same state |
+| Another thread stops the machine or queues work | Taken between two slices. A probe counted no work queued on a running CPU |
+| Kick timer, RCU | On virtual time; no effect with `catchup=on` |
+| Block found to do I/O in the middle | Translated again; the CPU goes on in the same slice |
+| Atomic access that needs all CPUs stopped | Decided by the guest's instruction, none seen from power on to a print |
+| Function table grows, functions are compiled in batches | Inside the running thread, no exit. Both forms of a block count instructions alike |
+| Compile fails, table cannot grow | An exception ends the thread. The machine stands still and the page reports it |
+| Memory grows | It does not: 2 GiB from the start |
+
+## Link to a state
+
+"Copy link to this state" puts into the fragment of the address: the directory
+of the QEMU build, the recipe and the firmware version of the disk, the clock at power on, all inputs
+with their times, the virtual time of the state, its SHA-256 and the colour of
+the filament (`web/src/twin/share-link.ts`). It holds no memory. The page that
+opens it starts the printer from the factory state, sends the same inputs at the
+same virtual times, and compares the SHA-256. It says whether the states are the
+same, and never leaves the visitor's own printers changed. Up to a minute after
+power on without a touch, a link has about 115 characters.
+
+There is no link, and the page says why, for an own image, a disk that an
+earlier run has written to, after a USB stick was plugged in, and after a
+restart with another kernel or controller firmware. Any other restart is an
+input like the rest. Nor is there one after more than a day of virtual time or
+more than 100,000 inputs.
+
+A link names one QEMU build and one disk. The page loads both from their
+directories, also those of an earlier release, and says so if the site no longer
+has them. Its first byte is a format number. It also stands for what page and
+QEMU share: the twin region, the bridge, the disk ring, the arguments and the
+files. The page checks it before it loads a machine. `share-link.test.ts` fails
+when one of these changes: keep the earlier way for earlier builds, or raise the
+number, and earlier links are refused.
+
+On a page at 127.0.0.1 the link leads to the public page, if that has the
+machine and the disk. Else the page says that the link works only on this
+computer.
 
 `n32g455-tim.burst-us=200` is set for the controllers. It bundles their 100 kHz
 ticks.
@@ -152,8 +248,43 @@ and the sentence for a browser that lacks a feature. It needs a page built with
 `printer.ts` asks klippy for its state on the console, so it needs an image
 whose root account has no password.
 
+    STATE=FILE bun wasm/test/repeat.ts record DISK OUT.json 5,6,9,14
+    STATE=FILE bun wasm/test/repeat.ts replay DISK OUT.json   # goes on from FILE
+    node wasm/test/share-page.mjs chromium URL PLAYWRIGHT_CORE
+
+`share-page.mjs` makes a link on the built page and opens it in a second browser
+with empty storage. It downloads the firmware package from the public archive.
+
 `EXTRA=camera` compares three pictures of the chamber camera in the guest with
 those the page made.
+
+The stored disk is checked by ending the page while the guest writes. `disk.ts`
+goes back to a saved machine each time, with `FRESH=1` it lets the guest repair
+its own disk, and `RESTART=N` also restarts the printer N times before each end,
+while it writes. `install.ts` installs a package from a stick. `disk-page.mjs`
+walks through the built page. They need `e2fsprogs` and `sfdisk`.
+
+A whole print, started by touch, so the disk may have a root password. It
+passes if the screen says "Printing completed", Klipper's log on the kept disk
+has the end of the print and no shutdown, and `compare-motion.ts` accepts the
+path. It takes half an hour or more on a busy computer.
+
+    LIMIT=4500 bun wasm/test/print.ts DISK .scratch/print
+
+    bun wasm/test/disk.ts DISK 10
+    FRESH=1 LIMIT=300 bun wasm/test/disk.ts DISK 7
+    FRESH=1 RESTART=20 LIMIT=1700 bun wasm/test/disk.ts DISK 2
+    bun wasm/test/install.ts DISK PACKAGE.tgz
+    node wasm/test/disk-page.mjs chromium URL DISK PATH_OF_PLAYWRIGHT_CORE
+
+Two runs with the same inputs are compared by a digest of the machine:
+
+    bun wasm/test/repeat.ts record DISK RUN.json print
+    BROWSER=firefox bun wasm/test/repeat.ts replay DISK RUN.json
+    TB=8 bun wasm/test/repeat.ts replay DISK RUN.json
+
+`TB=8` limits the buffer of translated code to 8 MiB, so it is emptied about 30
+times per virtual second. A CPU goes on with its slice after that.
 
 The cost of one virtual second is compared from a saved machine:
 
@@ -249,6 +380,102 @@ Start with idle time skipped, two runs each, seconds of wall time:
 Patch 0118 and fewer clock reads, measured the same way one main merge earlier,
 when bursts reached the mainboard only: home screen 1.11 and 1.10 without, 0.96
 and 0.78 with; printing 2.86 without (one run), 2.45 and 2.07 with.
+
+### Loops of one and two blocks (0119)
+
+While printing, 78 % of the block entries and 73 % of the guest instructions are
+in loops of two blocks, 3 % and 9 % in loops of one. Loops of three to six
+blocks have 1.5 % of the entries and are not joined. With 0119 the jump back is a
+branch in one Wasm function. Each block still checks the instruction budget and
+exit requests, and the branch is taken only while the jump slot of the block
+points to its neighbour.
+
+One saved print, `shift=0`, 12 virtual seconds, both builds side by side, four
+rounds at load 32 to 42, main of `5770e6e`. Per virtual second, mean and range:
+
+| Build | Host instructions | Cycles | Host CPU s |
+|---|---|---|---|
+| Without | 16.7 G | 15.6 G, 14.3 to 18.4 | 3.11, 2.87 to 3.63 |
+| With 0119 | 14.5 G | 14.5 G, 13.2 to 17.4 | 2.87, 2.65 to 3.44 |
+
+It was faster in each round, by 5 to 11 % of the cycles. Guest registers in Wasm
+locals over the back edge gave nothing more (14.8 G instructions, 14.5 G cycles)
+and were dropped.
+
+The machine does the same with and without it: `repeat.ts`, recorded without
+0119 from power on to 40 s into a print and replayed with it, 10 of 10 digests
+equal.
+
+A block that was compiled alone keeps its function. When it later belongs to a
+loop, its code is copied into the function of the other block. Each block is
+compiled once, so there is at most one function per block with at most two
+bodies. In 15 minutes of wall time in a print, 1689 of 123,930 functions were
+loops and the module code grew by 1 %. A flush reuses the table entries as
+before.
+
+### The print page and its pixel format
+
+While printing, the UI stores the whole 800x480 picture about 52 times per
+virtual second, 20 of 22 M pixels, and fills 34 M pixels. Only the fan icon, a tile
+of 116x66 pixels, changes that often: about 26 times a second, with two full
+passes each time. Order and rate suggest that it is the trigger; it was not
+stopped to prove it. The home screen has 4 full passes per second.
+
+Each pixel was expensive because of the format. The kernel reports 8 bits of
+alpha for `/dev/fb0` (`fb0_format = 0` in the stock device tree), so Qt's
+`QLinuxFbScreen::setPixelFormat()` takes `Format_ARGB32`, straight alpha. Qt
+then converts each line to premultiplied alpha, blends, and converts it back
+pixel by pixel in `destStoreARGB32`. For `Format_RGB32` and
+`Format_ARGB32_Premultiplied` there is no such pass.
+
+Four builds of our `libQtGui`, which differ in that format and in Qt's NEON code.
+Build of `3457b9b` with 0119, `shift=0`, the four side by side, five rounds per
+window at load 8 to 20, 20 virtual seconds each. Per virtual second while printing,
+median and range:
+
+| Library | Host instructions | Cycles | Host CPU s | Virtual s per wall s |
+|---|---|---|---|---|
+| ARGB32, as Qt chooses | 14.4 G | 10.1 G, 9.6 to 12.4 | 1.90, 1.79 to 2.32 | 0.52 |
+| RGB32 | 10.8 G | 8.8 G, 8.4 to 11.1 | 1.64, 1.57 to 2.10 | 0.60 |
+| ARGB32_Premultiplied | 11.1 G | 9.0 G, 8.5 to 11.4 | 1.67, 1.58 to 2.14 | 0.59 |
+| RGB32 and NEON | 10.0 G | 8.6 G, 8.3 to 10.9 | 1.61, 1.54 to 2.05 | 0.62 |
+
+Cycles inside the same round, median and range. The second window is 35 s
+later:
+
+| Compared | First window | Second window |
+|---|---|---|
+| RGB32 to ARGB32 | 0.895, 0.845 to 0.901 | 0.912, 0.887 to 0.938 |
+| Premultiplied to ARGB32 | 0.898, 0.851 to 0.920 | 0.931, 0.907 to 0.968 |
+| RGB32 to premultiplied | 0.987, 0.979 to 0.997 | 0.974, 0.944 to 0.990 |
+| RGB32 with NEON to RGB32 | 0.979, 0.976 to 0.980 | 0.991, 0.969 to 1.010 |
+
+In the first window the machine with ARGB32 extrudes 43 mm, the others 41 mm,
+so a part of that difference may be the print. In the second all extrude 32 mm.
+Each library has one saved machine. The home screen gains about 1 %.
+
+The two A7 cores execute 444 M instructions per virtual second with ARGB32 and
+207 M with RGB32 (2.2 s of the print, one run each). Host time falls much less;
+why was not examined.
+
+`ARGB32_Premultiplied` was chosen. The rule was set before the measurement:
+the faster of the two formats if it leads by more than the spread, else the
+premultiplied one. RGB32 took fewer cycles in all 18 rounds (these ten and eight
+earlier ones at load 28 to 39), but only by a median of 1 to 3 %, no more than the
+range of the ratio, and a difference between the saved machines cannot be
+excluded. The premultiplied format defines the fourth byte, which the display
+driver uses; with RGB32 it was 255 wherever it was read, but nothing guarantees
+that. Against ARGB32 the chosen format takes 7 to 10 % fewer cycles.
+
+The picture stays the same: of 76 pictures taken during a print with each
+format, every field occurs pixel for pixel with the original library, except values that one did
+not show in that time. The stock driver gives the layer per-pixel alpha
+(`alpha_mode = 0`), so the fourth byte counts on the real panel; it is 255 in all
+pixels of `/dev/fb0` at each point read.
+
+NEON is not used: it brings 1 to 2 %, and Qt's NEON blend rounds differently.
+Its helpers take less than 0.1 % of the samples; most NEON operations become 64-bit
+operations inside the blocks.
 
 ### Tried and dropped: two 16-bit loads of the instruction counter
 

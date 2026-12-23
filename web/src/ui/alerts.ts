@@ -4,25 +4,30 @@
 import { GLOW_FROM } from '../scene/dims';
 import type { TwinSnapshot } from '../twin/backend';
 import { Ad5mFault, Ad5mInput } from '../twin/layout.gen';
+import { button } from './controls';
+import { drawn } from './icon';
 
 /** The simulated run has no material flow, so it cannot stop for a lack of it. */
 const PRINTS_ON = ' The simulated run prints on regardless.';
 
 const FAULTS: readonly (readonly [bit: number, text: (s: TwinSnapshot, simulated: boolean) => string])[] = [
-  [Ad5mFault.AD5M_FAULT_HEATER_HOTEND_STUCK_ON, (s) => `Hot end heater stuck on, ${s.temp.hotend.toFixed(0)} °C.`],
-  [Ad5mFault.AD5M_FAULT_HEATER_HOTEND_DEAD, (s) => `Hot end heater dead, ${s.temp.hotend.toFixed(0)} °C.`],
+  [Ad5mFault.AD5M_FAULT_HEATER_HOTEND_STUCK_ON, (s) => `Nozzle heater stuck on, ${s.temp.hotend.toFixed(0)} °C.`],
+  [Ad5mFault.AD5M_FAULT_HEATER_HOTEND_DEAD, (s) => `Nozzle heater dead, ${s.temp.hotend.toFixed(0)} °C.`],
   [Ad5mFault.AD5M_FAULT_HEATER_BED_DEAD, (s) => `Bed heater dead, ${s.temp.bed.toFixed(0)} °C.`],
-  [Ad5mFault.AD5M_FAULT_THERM_HOTEND_OPEN, () => 'Hot end sensor broken: the board reads it as cold.'],
-  [Ad5mFault.AD5M_FAULT_THERM_HOTEND_SHORT, () => 'Hot end sensor shorted: the board reads it as too hot.'],
+  [Ad5mFault.AD5M_FAULT_THERM_HOTEND_OPEN, () => 'Nozzle sensor broken: the board reads it as cold.'],
+  [Ad5mFault.AD5M_FAULT_THERM_HOTEND_SHORT, () => 'Nozzle sensor shorted: the board reads it as too hot.'],
   [Ad5mFault.AD5M_FAULT_THERM_BED_OPEN, () => 'Bed sensor broken: the board reads it as cold.'],
-  [Ad5mFault.AD5M_FAULT_THERM_HOTEND_LOOSE, (s) => `Hot end sensor hangs in the air: the board reads the air, the hot end is at ${s.temp.hotend.toFixed(0)} °C.`],
+  [Ad5mFault.AD5M_FAULT_THERM_HOTEND_LOOSE, (s) => `Nozzle sensor hangs in the air: the board reads the air, the nozzle is at ${s.temp.hotend.toFixed(0)} °C.`],
   [Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE, (s) => `Bed sensor hangs in the air: the board reads the air, the bed is at ${s.temp.bed.toFixed(0)} °C.`],
   [Ad5mFault.AD5M_FAULT_NOZZLE_CLOG, (_, simulated) => `Nozzle clogged.${simulated ? PRINTS_ON : ''}`],
   [Ad5mFault.AD5M_FAULT_BED_DETACH, () => 'Print loose on the plate. How it slides and where strands fall is drawn, not computed.'],
   [Ad5mFault.AD5M_FAULT_AXIS_BLOCKED, (s) => (s.motorStalled & 3 ? 'Axis blocked: the motors lose steps.' : 'Axis blocked.')],
-  [Ad5mFault.AD5M_FAULT_FAN_HEATBREAK_DEAD, () => 'Hot end fan stopped.'],
+  [Ad5mFault.AD5M_FAULT_FAN_HEATBREAK_DEAD, () => 'Heat sink fan stopped.'],
   [Ad5mFault.AD5M_FAULT_EBOARD_UART_CUT, () => 'Cable to the toolhead board cut.'],
 ];
+
+/** A number and its unit stay on one line. */
+const joined = (text: string) => text.replaceAll(' °C', '\u00a0°C');
 
 export function alertsOf(s: TwinSnapshot, simulated: boolean): string[] {
   const out = FAULTS.filter(([bit]) => (s.faults & bit) !== 0).map(([, text]) => text(s, simulated));
@@ -31,8 +36,16 @@ export function alertsOf(s: TwinSnapshot, simulated: boolean): string[] {
   return out;
 }
 
+/** A line above the faults, with a button when the visitor can close it. */
+export interface Note {
+  text: string;
+  /** Marked like a fault of the printer. */
+  fault?: boolean;
+  close?: () => void;
+}
+
 export class Alerts {
-  private readonly list = document.createElement('ul');
+  readonly list = document.createElement('ul');
   private shown = '';
 
   constructor(host: HTMLElement) {
@@ -42,16 +55,17 @@ export class Alerts {
     host.append(this.list);
   }
 
-  /** `note` comes first when there is one. */
-  update(s: TwinSnapshot, simulated: boolean, note: string | null): void {
-    const now = [...(note === null ? [] : [note]), ...alertsOf(s, simulated)];
-    const key = now.join('\n');
+  update(s: TwinSnapshot, simulated: boolean, notes: readonly Note[]): void {
+    const now: Note[] = [...notes, ...alertsOf(s, simulated).map((text) => ({ text, fault: true }))];
+    const key = now.map((n) => n.text).join('\n');
     if (key === this.shown) return;
     this.shown = key;
     this.list.hidden = now.length === 0;
-    now.forEach((t, i) => {
+    now.forEach(({ text, fault, close }, i) => {
       const li = this.list.children[i] ?? this.list.appendChild(document.createElement('li'));
-      if (li.textContent !== t) li.textContent = t;
+      li.toggleAttribute('data-fault', fault === true);
+      // The text says which note it is, so its button is the same too.
+      if (li.textContent !== joined(text)) li.replaceChildren(joined(text), ...(close ? [drawn(button('', close), 'close', 'Close this note')] : []));
     });
     while (this.list.children.length > now.length) this.list.lastElementChild!.remove();
   }

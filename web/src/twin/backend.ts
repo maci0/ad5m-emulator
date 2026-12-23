@@ -71,7 +71,9 @@ export type TwinCommand =
   | { op: 'input'; bit: number; active: boolean }
   | { op: 'ambient'; celsius: number }
   | { op: 'bedTilt'; xMm: number; yMm: number }
-  | { op: 'mmioTrace'; coreMask: number };
+  | { op: 'mmioTrace'; coreMask: number }
+  /** The mains switch, off and on. The disk, the plastic and all positions stay. */
+  | { op: 'reset' };
 
 export interface TwinBackend {
   readonly kind: BackendKind;

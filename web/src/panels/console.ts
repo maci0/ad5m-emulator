@@ -4,27 +4,20 @@
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import type { TwinBackend } from '../twin/backend';
+import { make, section } from './dom';
 import type { Panel } from './panel';
+
+/** Room that the terminal keeps for its scroll bar, px. */
+const SCROLLBAR = 14;
 
 export const consolePanel: Panel = {
   id: 'console',
   title: 'Console (UART3)',
   mount(host: HTMLElement, twin: TwinBackend): () => void {
-    const root = document.createElement('section');
-    root.setAttribute('role', 'region');
-    root.setAttribute('aria-label', 'Serial Console UART3');
-    root.style.cssText =
-      'display:flex;flex-direction:column;gap:6px;background:var(--surface);color:var(--text);' +
-      'border:1px solid var(--line);border-radius:var(--radius);padding:10px;';
-
-    const title = document.createElement('strong');
-    title.style.cssText = 'font-family:var(--font-ui);font-size:13px;';
-    title.textContent = 'Console (ttyS3 / UART3)';
-
-    const termHost = document.createElement('div');
-    termHost.style.cssText = 'height:180px;background:var(--bg);border:1px solid var(--line);border-radius:3px;overflow:hidden;';
-    root.append(title, termHost);
-    host.appendChild(root);
+    const root = section('Serial Console UART3', 'Console (ttyS3, UART3)');
+    const termHost = make('div', 'inst-term');
+    root.append(termHost);
+    host.append(root);
 
     const cs = getComputedStyle(document.documentElement);
     const term = new Terminal({
@@ -38,7 +31,21 @@ export const consolePanel: Panel = {
         cursor: cs.getPropertyValue('--accent').trim() || '#ff7a1a',
       },
     });
-    term.open(termHost);
+    // As many letters and lines as the place holds. A serial line does not carry
+    // the size, so the shell goes on taking 80 columns for its own command line.
+    const fit = () => {
+      const screen = termHost.querySelector<HTMLElement>('.xterm-screen');
+      const [w, h] = [(screen?.offsetWidth ?? 0) / term.cols, (screen?.offsetHeight ?? 0) / term.rows];
+      if (w > 0 && h > 0) term.resize(Math.max(30, Math.floor((termHost.clientWidth - SCROLLBAR - 7) / w)), Math.max(10, Math.floor((termHost.clientHeight - 10) / h)));
+    };
+    const size = new ResizeObserver(fit);
+    let gone = false;
+    // The terminal measures its letters once, when it opens.
+    void document.fonts.load(`${term.options.fontSize}px ${term.options.fontFamily}`).catch(() => []).then(() => {
+      if (gone) return;
+      term.open(termHost);
+      size.observe(termHost);
+    });
 
     const enc = new TextEncoder();
     const dataDisp = term.onData((data) => {
@@ -50,6 +57,8 @@ export const consolePanel: Panel = {
     });
 
     return () => {
+      gone = true;
+      size.disconnect();
       unsub();
       dataDisp.dispose();
       term.dispose();

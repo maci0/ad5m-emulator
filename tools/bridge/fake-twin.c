@@ -39,6 +39,7 @@ int main(int argc, char **argv)
     const char *path = NULL;
     int hz = 60;
     double duration_s = 0.0;
+    uint32_t features = AD5M_FEATURE_RESTART;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--twin") == 0 && i + 1 < argc) {
@@ -47,10 +48,12 @@ int main(int argc, char **argv)
             hz = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--duration-s") == 0 && i + 1 < argc) {
             duration_s = atof(argv[++i]);
+        } else if (strcmp(argv[i], "--features") == 0 && i + 1 < argc) {
+            features = (uint32_t)atoi(argv[++i]);
         }
     }
     if (!path) {
-        fprintf(stderr, "usage: fake-twin --twin PATH [--hz 60] [--duration-s 0]\n");
+        fprintf(stderr, "usage: fake-twin --twin PATH [--hz 60] [--duration-s 0] [--features 1]\n");
         return 2;
     }
     if (hz < 1) {
@@ -284,6 +287,7 @@ int main(int argc, char **argv)
         st->uart_head = uart_head;
         st->mmio_head = mmio_head;
         st->cmd_tail = cmd_tail;
+        st->features = features;
         __atomic_store_n(&st->seq, seq + 1u, __ATOMIC_RELEASE);
 
         tick++;

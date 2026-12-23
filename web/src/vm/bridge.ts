@@ -9,11 +9,14 @@ export const BridgeWord = {
   magic: 0, pollSeq: 1, ctl: 2, running: 3, turbo: 4,
   inHead: 5, inTail: 6, inAddr: 7, inSize: 8,
   outHead: 9, outAddr: 10, outSize: 11, twinAddr: 12, diskAddr: 13,
-  save: 20, usbAddr: 21, camera: 24, cameraAddr: 25, cameraLen: 26,
+  save: 20, usbAddr: 21, camera: 24, cameraAddr: 25, cameraLen: 26, cameraLive: 27,
+  digest: 32, digestLog: 33, diskStores: 50, resets: 51,
 } as const;
 /** Indices in 64-bit units. */
-const Bridge64 = { vtimeNs: 7, rtimeNs: 8, icount: 9, usbSize: 11 } as const;
-export const BRIDGE_SIZE = 112;
+const Bridge64 = { vtimeNs: 7, rtimeNs: 8, icount: 9, usbSize: 11, stopAtNs: 14, stoppedNs: 15 } as const;
+const DIGEST_TEXT = 136;
+export const BRIDGE_SIZE = 208;
+const Digest = { none: 0, wanted: 1, done: 2 } as const;
 
 const Ctl = { pause: 1, resume: 2, quit: 3, save: 4 } as const;
 const Camera = { wanted: 1, ready: 2 } as const;
@@ -58,6 +61,10 @@ export class VmBridge {
   get running(): boolean { return this.word(BridgeWord.running) !== 0; }
   get twinAddress(): number { return this.word(BridgeWord.twinAddr); }
   get diskAddress(): number { return this.word(BridgeWord.diskAddr); }
+  /** How often the machine was reset since QEMU began. It pauses after each. */
+  get resets(): number { return this.word(BridgeWord.resets); }
+  /** Before QEMU starts: the disk worker takes writes. */
+  setDiskStores(): void { Atomics.store(this.words, BridgeWord.diskStores, 1); }
   /** While QEMU has the image of the USB stick open. */
   get usbOpen(): boolean { return this.word(BridgeWord.usbAddr) !== 0; }
   /** Size of the image that the next plug-in opens, 0 for none. */
@@ -97,6 +104,30 @@ export class VmBridge {
     Atomics.store(this.words, BridgeWord.cameraLen, jpeg.length);
     Atomics.store(this.words, BridgeWord.camera, Camera.ready);
     this.wake();
+  }
+
+  /** On: the camera asks for pictures of the page. Such a run cannot be repeated. */
+  setLivePictures(on: boolean): void { Atomics.store(this.words, BridgeWord.cameraLive, on ? 1 : 0); }
+
+  /**
+   * Pause at the first tick (5 ms of virtual time) from `ns` on, before the
+   * next instruction. With `digest`, the state at that tick gets one.
+   */
+  stopAt(ns: bigint, digest: boolean): void {
+    Atomics.store(this.words, BridgeWord.digest, digest ? Digest.wanted : Digest.none);
+    Atomics.store(this.clocks, Bridge64.stopAtNs, ns);
+  }
+  /** Send the digest of each part of the machine to onLog as well. */
+  logParts(): void { Atomics.store(this.words, BridgeWord.digestLog, 1); }
+  /** While the machine has not reached the time of stopAt(). */
+  get stopPending(): boolean { return this.clock(Bridge64.stopAtNs) !== 0n; }
+  /** Where the last stopAt() stopped, and the SHA-256 of that state in hex. */
+  get stopped(): { ns: bigint; digest: string | null } {
+    let digest: string | null = null;
+    if (this.word(BridgeWord.digest) === Digest.done) {
+      digest = String.fromCharCode(...new Uint8Array(this.memory, this.address + DIGEST_TEXT, 64));
+    }
+    return { ns: this.clock(Bridge64.stoppedNs), digest };
   }
 
   /** Console output since the last call, or null. */

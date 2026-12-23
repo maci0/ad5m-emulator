@@ -5,11 +5,25 @@
 
 import * as THREE from 'three';
 import { APART } from '../scene/explode';
+import { type Covered, hasNames, inBands, LOW, VIEWS } from '../scene/framing';
+import OUTLINE from '../scene/model/outline.json';
+import PINS from '../scene/model/pins.json';
+import { GAP, inRows } from './rows';
 
-const GAP = 25;
+/** The points that make the outline of the machine taken apart. */
+const APART_POINTS = OUTLINE.apart.map((p) => new THREE.Vector3().fromArray(p));
+/** From the outline to the end of a name's line, px. */
+const CLEAR = 16;
 const STUB = 12;
-/** View width below which only the key parts are named, px. */
-const NARROW = 720;
+/** Kept free at the lower edge for the note there, px. */
+const FOOT = 40;
+
+/** Those that find a place, with the key parts first; `room` is their number. */
+export function placed<T extends { key: boolean }>(list: readonly T[], room: number): T[] {
+  const keys = list.filter((l) => l.key).slice(0, Math.max(0, room));
+  const rest = list.filter((l) => !l.key).slice(0, Math.max(0, room - keys.length));
+  return list.filter((l) => keys.includes(l) || rest.includes(l));
+}
 
 interface Label {
   part: THREE.Object3D;
@@ -23,24 +37,11 @@ interface Label {
   x: number;
   y: number;
   right: boolean;
+  /** In the row away from the parts, in a narrow view. */
+  outer: boolean;
 }
 
 const svg = <K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] => document.createElementNS('http://www.w3.org/2000/svg', tag);
-
-/** Bounding box of a part in its own axes, without moving anything. */
-function ownBox(part: THREE.Object3D): THREE.Box3 {
-  part.updateWorldMatrix(true, true);
-  const inv = part.matrixWorld.clone().invert();
-  const box = new THREE.Box3();
-  const one = new THREE.Box3();
-  part.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    const g = o.geometry as THREE.BufferGeometry;
-    if (!g.boundingBox) g.computeBoundingBox();
-    box.union(one.copy(g.boundingBox!).applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)));
-  });
-  return box;
-}
 
 export class Callouts {
   private readonly root = document.createElement('div');
@@ -58,10 +59,9 @@ export class Callouts {
     for (const [name, a] of Object.entries(APART)) {
       if (!a.label) continue;
       const part = find(name);
-      const box = ownBox(part);
-      const [fx, fy, fz] = a.at ?? [0.5, 0.5, 0.5];
-      // The table counts Y to the rear and Z up, three.js Z to the front.
-      const at = new THREE.Vector3(fx, fz, 1 - fy).multiply(box.getSize(this.v)).add(box.min);
+      const pin = (PINS as Record<string, number[]>)[name];
+      if (!pin) throw new Error(`pins.json has no "${name}"`);
+      const at = new THREE.Vector3().fromArray(pin);
       const text = document.createElement('span');
       text.className = 'callout';
       text.setAttribute('role', 'listitem');
@@ -71,30 +71,38 @@ export class Callouts {
       dot.setAttribute('r', '2.5');
       this.root.append(text);
       this.lines.append(line, dot);
-      this.labels.push({ part, at, key: a.key === true, text, line, dot, width: 0, x: 0, y: 0, right: false });
+      this.labels.push({ part, at, key: a.key === true, text, line, dot, width: 0, x: 0, y: 0, right: false, outer: false });
     }
-    host.append(this.root);
+    // Over the picture, under the notes.
+    host.querySelector('canvas')!.after(this.root);
   }
 
   /** Show the labels once the parts have mostly arrived. */
-  update(camera: THREE.PerspectiveCamera, explode: number): void {
-    const show = explode > 0.75;
+  update(camera: THREE.PerspectiveCamera, explode: number, covered: Covered): void {
+    const show = explode > 0.75 && hasNames(this.host.clientWidth, this.host.clientHeight, covered);
     if (this.root.hidden === show) {
       this.root.hidden = !show;
+      // A name without a place has no width.
+      if (show) for (const l of this.labels) l.text.hidden = false;
       if (show) for (const l of this.labels) l.width = l.text.offsetWidth;
     }
     if (!show) return;
     this.root.style.opacity = String(Math.min(1, (explode - 0.75) / 0.2));
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
-    const narrow = w < NARROW;
+    const low = h < LOW;
+    const narrow = inBands(w, h);
+    // Then only the key parts are named.
+    const few = narrow || low;
     const sides: [Label[], Label[]] = [[], []];
     const shown: Label[] = [];
     for (const l of this.labels) {
       const p = l.part.localToWorld(this.v.copy(l.at)).project(camera);
       l.x = ((p.x + 1) / 2) * w;
       l.y = ((1 - p.y) / 2) * h;
-      const on = p.z < 1 && l.x > 0 && l.x < w && l.y > 0 && l.y < h && (l.key || !narrow);
+      // A part behind the controls has no name: its line would end at nothing.
+      const behind = l.x > w - covered.beside && l.y > h - covered.below;
+      const on = p.z < 1 && l.x > 0 && l.x < w && l.y > 0 && l.y < h && !behind && (l.key || !few);
       l.text.hidden = !on;
       l.line.style.display = l.dot.style.display = on ? '' : 'none';
       if (!on) continue;
@@ -104,17 +112,28 @@ export class Callouts {
       sides[l.right ? 1 : 0].push(l);
     }
     if (narrow) {
-      this.bands(shown, w, h);
+      this.bands(shown, w, h, covered);
       return;
     }
-    sides.forEach((list, right) => {
+    // The columns stand beside everything that is drawn.
+    let [x0, x1] = [w, 0];
+    for (const q of APART_POINTS) {
+      const x = ((this.v.copy(q).project(camera).x + 1) / 2) * w;
+      [x0, x1] = [Math.min(x0, x), Math.max(x1, x)];
+    }
+    sides.forEach((all, right) => {
+      const top = !right && covered.above > 0 ? covered.above + GAP / 2 + 4 : GAP / 2;
+      const bottom = h - Math.max(FOOT, right ? covered.below + GAP / 2 + 4 : 0);
+      const list = placed(all, Math.floor((bottom - top) / GAP) + 1);
+      for (const l of all) if (!list.includes(l)) this.hide(l);
       if (!list.length) return;
       list.sort((a, b) => a.y - b.y);
       const reach = Math.max(...list.map((l) => l.width)) + 2 * STUB;
-      const edge = right ? Math.min(w - 8 - reach, Math.max(...list.map((l) => l.x)) + 28) : Math.max(8 + reach, Math.min(...list.map((l) => l.x)) - 28);
+      const edge = right ? Math.min(w - 8 - reach, x1 + CLEAR) : Math.max(8 + reach, x0 - CLEAR);
       const ys = list.map((l) => l.y);
+      ys[0] = Math.max(ys[0]!, top);
       for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i]!, ys[i - 1]! + GAP);
-      ys[ys.length - 1] = Math.min(ys.at(-1)!, h - GAP);
+      ys[ys.length - 1] = Math.min(ys.at(-1)!, bottom);
       for (let i = ys.length - 2; i >= 0; i--) ys[i] = Math.min(ys[i]!, ys[i + 1]! - GAP);
       // Neighbours whose leaders would cross change places.
       const crosses = (i: number): boolean => {
@@ -137,6 +156,10 @@ export class Callouts {
       list.forEach((l, i) => {
         const y = ys[i]!;
         const x = right ? edge + STUB : edge - STUB;
+        if (low && !right && x - l.width < VIEWS) {
+          this.hide(l);
+          return;
+        }
         l.text.style.transform = `translate(${(right ? x : x - l.width).toFixed(1)}px, ${(y - GAP / 2).toFixed(1)}px)`;
         l.line.setAttribute('points', `${x.toFixed(1)},${y.toFixed(1)} ${edge.toFixed(1)},${y.toFixed(1)} ${l.x.toFixed(1)},${l.y.toFixed(1)}`);
         l.dot.setAttribute('cx', l.x.toFixed(1));
@@ -145,36 +168,35 @@ export class Callouts {
     });
   }
 
+  private hide(l: Label): void {
+    l.text.hidden = true;
+    l.line.style.display = l.dot.style.display = 'none';
+  }
+
   /** Two staggered rows above the parts for the upper half, two below for the rest. */
-  private bands(shown: Label[], w: number, h: number): void {
+  private bands(shown: Label[], w: number, h: number, covered: Covered): void {
     shown.sort((a, b) => a.y - b.y);
     const half = Math.ceil(shown.length / 2);
     const upper = shown.slice(0, half);
     const lower = shown.slice(half);
     const row = GAP + 6;
-    const top = Math.max(8 + GAP / 2 + row, (shown[0]?.y ?? 0) - 44);
+    const top = Math.max(covered.above + 8 + GAP / 2 + row, (shown[0]?.y ?? 0) - 44);
     const bottom = Math.min(h - 8 - GAP / 2 - row, (shown.at(-1)?.y ?? h) + 56);
     for (const [list, first, step] of [[upper, top, -row], [lower, bottom, row]] as const) {
-      list.sort((a, b) => a.x - b.x);
-      for (const odd of [0, 1]) {
-        const line = list.filter((_, i) => i % 2 === odd);
-        const xs = line.map((l) => Math.max(8, Math.min(w - 8 - l.width, l.x - l.width / 2)));
-        for (let i = 1; i < xs.length; i++) xs[i] = Math.max(xs[i]!, xs[i - 1]! + line[i - 1]!.width + 6);
-        for (let i = xs.length - 1, end = w - 8; i >= 0; i--) {
-          xs[i] = Math.min(xs[i]!, end - line[i]!.width);
-          end = xs[i]! - 6;
+      const places = inRows(list, w, first, first + step);
+      list.forEach((l, i) => {
+        const { x, start } = places[i]!;
+        const y = l.outer ? first + step : first;
+        if (y + GAP / 2 > h - covered.below && x + l.width > w - covered.beside) {
+          this.hide(l);
+          return;
         }
-        const y = first + odd * step;
         const from = y + (step < 0 ? GAP / 2 : -GAP / 2);
-        line.forEach((l, i) => {
-          const x = xs[i]!;
-          const start = Math.max(x + 6, Math.min(x + l.width - 6, l.x));
-          l.text.style.transform = `translate(${x.toFixed(1)}px, ${(y - GAP / 2).toFixed(1)}px)`;
-          l.line.setAttribute('points', `${start.toFixed(1)},${from.toFixed(1)} ${l.x.toFixed(1)},${l.y.toFixed(1)}`);
-          l.dot.setAttribute('cx', l.x.toFixed(1));
-          l.dot.setAttribute('cy', l.y.toFixed(1));
-        });
-      }
+        l.text.style.transform = `translate(${x.toFixed(1)}px, ${(y - GAP / 2).toFixed(1)}px)`;
+        l.line.setAttribute('points', `${start.toFixed(1)},${from.toFixed(1)} ${l.x.toFixed(1)},${l.y.toFixed(1)}`);
+        l.dot.setAttribute('cx', l.x.toFixed(1));
+        l.dot.setAttribute('cy', l.y.toFixed(1));
+      });
     }
   }
 }

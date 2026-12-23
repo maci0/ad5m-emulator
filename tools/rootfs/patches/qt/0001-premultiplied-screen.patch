@@ -1,0 +1,32 @@
+Use a premultiplied format for a framebuffer with 8 alpha bits.
+
+An opaque window takes the format of the screen. Qt cannot blend in place in
+Format_ARGB32: it converts every line it paints to premultiplied values and
+back, which was about half of all instructions of the machine in a print.
+Format_ARGB32_Premultiplied needs neither. The pixels of an opaque window are
+the same in both formats, and the fourth byte stays 255, which the display
+engine reads.
+
+For ad5m-emulator only. Applies to Qt 4.8.6, LGPL-2.1-only.
+
+--- a/src/gui/embedded/qscreenlinuxfb_qws.cpp
++++ b/src/gui/embedded/qscreenlinuxfb_qws.cpp
+@@ -37,6 +37,9 @@
+ **
+ ** $QT_END_LICENSE$
+ **
++** Modified for ad5m-emulator on 2026-12-23: a screen with 8 alpha bits is
++** Format_ARGB32_Premultiplied instead of Format_ARGB32.
++**
+ ****************************************************************************/
+ 
+ #include "qscreenlinuxfb_qws.h"
+@@ -1302,7 +1305,7 @@
+         const fb_bitfield abgr8888[4] = {{0, 8, 0}, {8, 8, 0},
+                                          {16, 8, 0}, {24, 8, 0}};
+         if (memcmp(rgba, argb8888, 4 * sizeof(fb_bitfield)) == 0) {
+-            format = QImage::Format_ARGB32;
++            format = QImage::Format_ARGB32_Premultiplied;
+         } else if (memcmp(rgba, argb8888, 3 * sizeof(fb_bitfield)) == 0) {
+             format = QImage::Format_RGB32;
+         } else if (memcmp(rgba, abgr8888, 3 * sizeof(fb_bitfield)) == 0) {

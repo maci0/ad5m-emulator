@@ -54,13 +54,55 @@ The controllers' numbers include idle time that is charged without being
 executed, so they do not measure work.
 
 While printing, `firmwareExe` uses 41 to 43 % of both A7 cores (`top` in the
-guest at 450 virtual s) and Klipper 2 %. The hottest code is two loops of
-`libQtGui.so.4.8.6`: blending pixels by their alpha value (0x29891c) and filling
-with one colour (0x2bf898). The stock UI redraws the print page in software all
-the time. In the profile these two pages of code take 13 % of the thread, and
-the A7 cores execute about 400 M instructions per virtual second. A backend with
-slow generated code feels this first. Leaving the print page may help; not
-tried.
+guest at 450 virtual s) and Klipper 2 %. The two hottest loops are in
+`libQtGui.so.4.8.6`: `destStoreARGB32` (0x29891c), which stores pixels into a
+picture with straight alpha, and `qt_memfill32` (0x2bf898), which fills with one
+colour. In the profile these two pages of code take 13 % of the thread. A
+backend with slow generated code feels this first.
+
+The cost comes from a pixel format, see [the print page](wasm.md#the-print-page-and-its-pixel-format).
+
+## What is left in the browser build
+
+Print of `Cube-PLA-Test.gx` with patch 0119 and the premultiplied `libQtGui`,
+build of `3457b9b` with 0119, Chromium 159, `shift=0`. One session from a saved
+machine without interruption, 15 s of samples of the thread that runs all guest
+CPUs at each mark. The speed is that of a second session beside it, without
+profiling.
+
+| Wall time | Unoptimised blocks and their entry | Optimised blocks | Host CPU s per virtual s | Virtual s per wall s | Load |
+|---|---|---|---|---|---|
+| 0.5 min | 26 + 6 % | 23 % | 1.63 | 0.61 | 15 |
+| 3 min | 13 + 5 % | 41 % | 1.63 | 0.61 | 20 |
+| 6 min | 8 + 4 % | 49 % | 1.73 | 0.57 | 17 |
+
+So a visitor gets about 0.6 virtual seconds per second while printing, on this
+host. The share of unoptimised code falls by itself, but the speed did not rise
+with it. Whether the later layers cost more or the host slowed down was not
+separated. At 10 minutes the print was over; the machine then ran at 0.93.
+
+Chromium compiles each function quickly first and optimises it once it has used
+a budget of 13 million, counted roughly in bytes of executed code (V8 15.9,
+`wasm_tiering_budget`, `TierupCheck` in `liftoff-compiler.cc`). A run of a block
+charges its code size up to the exit and 60, so small blocks wait for thousands of
+runs. The budget belongs to the function, so the size of our modules does not
+enter into it. A module can ask for optimised code with compilation hints, but
+they are experimental and off by default. V8's main branch charges at least 2,500
+more per tail call, which will optimise small blocks earlier.
+
+Shares at 6 minutes. The gains are estimates, not measurements:
+
+| Share | What | What could be done | Estimated gain | Risk for repeatability |
+|---|---|---|---|---|
+| 49 % | Optimised blocks | Better code for the hot blocks; which ones was not examined | unknown | Low if the instruction counts stay |
+| 16 % | Finding the next block when it is not linked | Look into the jump cache inside the block; fewer flushes of it. A larger one would help only the 8 to 9 % of A7 lookups that find another address | 5 to 8 % | Low. A stale block would be a wrong result |
+| 12 % | Unoptimised blocks and their entry | Nothing, it falls by itself | | |
+| 4 % | TLB fills | Fewer flushes, a larger TLB | 1 to 2 % | Low |
+| 3 to 4 % | Locks, mostly around device accesses | Fewer lock operations per access | 2 to 3 % | Medium: other threads could act at other moments |
+| 3 % | Interrupt entry and exit of the controllers | Copy the exception frame in one access | 1 % | Low |
+
+Real time needs about 40 % less host time. The estimated items add up to about
+10 to 15 %, so no further round was started. Firefox was not profiled.
 
 ## Proposals
 

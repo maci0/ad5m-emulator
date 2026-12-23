@@ -40,7 +40,7 @@ async function check(files: readonly StickFile[]) {
   // -n changes nothing; any inconsistency gives a nonzero exit status.
   const fsck = run("fsck.fat", "-n", "-v", part);
   mkdirSync(out);
-  run("mcopy", "-n", "-m", "-i", `${path}@@1M`, "::*", out);
+  run("mcopy", "-s", "-n", "-m", "-i", `${path}@@1M`, "::*", out);
   return { ...stick, path, out, fsck };
 }
 
@@ -78,9 +78,25 @@ describe.skipIf(missing.length > 0)(`stick image${missing.length ? ` (needs ${mi
   });
 
   test("names that differ in case only stay apart", async () => {
-    const s = await check([file("a.gx", 5, 1), file("A.GX", 6, 2), file("sub/a.gx", 7, 3)]);
-    expect(s.names).toEqual(["a.gx", "A (2).GX", "a (3).gx"]);
+    const s = await check([file("a.gx", 5, 1), file("A.GX", 6, 2), file("a.gx", 7, 3), file("sub", 1), file("SUB/a.gx", 8, 4)]);
+    expect(s.names).toEqual(["a.gx", "A (2).GX", "a (3).gx", "sub", "SUB (2)/a.gx"]);
     expect(readFileSync(join(s.out, "a (3).gx")).length).toBe(7);
+    expect(readFileSync(join(s.out, "SUB (2)/a.gx")).length).toBe(8);
+  });
+
+  test("folders keep their place, their case and their files", async () => {
+    const files = [
+      file("flashforge_init.sh", 700), file("live/bin/run", 1500, 2), file("live/bin/a b.txt", 3, 3),
+      file("live/readme", 0), file("Live/BIN/other", 9, 4), file("deep/1/2/3/4.dat", 5000, 5),
+      ...Array.from({ length: 60 }, (_, i) => file(`many/file with a long name ${i}`, i, i)),
+    ];
+    const s = await check(files);
+    expect(s.names.slice(0, 6)).toEqual([
+      "flashforge_init.sh", "live/bin/run", "live/bin/a b.txt", "live/readme", "live/bin/other", "deep/1/2/3/4.dat"]);
+    for (const [i, f] of files.entries()) {
+      expect(readFileSync(join(s.out, s.names[i] ?? "")).equals(Buffer.from(await f.data.arrayBuffer()))).toBe(true);
+    }
+    expect(s.fsck).not.toContain("Dirty");
   });
 
   test("a large print moves to 4 KiB clusters", async () => {
@@ -91,9 +107,11 @@ describe.skipIf(missing.length > 0)(`stick image${missing.length ? ` (needs ${mi
 });
 
 describe("names", () => {
-  test("lose their path and what FAT forbids", () => {
-    expect(stickName("C:\\prints\\a:b?.GX")).toBe("a_b_.GX");
-    expect(stickName("dir/ box .gcode")).toBe("box .gcode");
+  test("lose what FAT forbids", () => {
+    expect(stickName("prints\\a:b?.GX")).toBe("prints_a_b_.GX");
+    expect(stickName(" box .gcode")).toBe("box .gcode");
+    expect(stickName("README")).toBe("README");
+    expect(stickName(".profile")).toBe(".profile");
     expect(stickName("a\ud800b.gx")).toBe("a_b.gx");
   });
   test("are cut to 255 bytes and keep their extension", () => {
@@ -106,8 +124,12 @@ describe("names", () => {
     const { names } = buildUsbStick([file(long, 1), file(long, 1), file(long, 1)]);
     expect(new Set(names).size).toBe(3);
   });
-  test.each(["a.stl", ".gx", "gcode", ""])("%p is refused", (name) => {
+  test("never leave the stick", () => {
+    expect(buildUsbStick([file("/../a/./../b.txt", 1)]).names).toEqual(["a/b.txt"]);
+  });
+  test.each(["", " ", "..."])("%p is refused", (name) => {
     expect(() => stickName(name)).toThrow(StickError);
+    expect(() => buildUsbStick([file(name, 1)])).toThrow(StickError);
   });
 });
 

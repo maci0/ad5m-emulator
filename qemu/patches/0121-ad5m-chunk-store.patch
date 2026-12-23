@@ -1,0 +1,507 @@
+Subject: ad5m-chunk: let the page store what the guest writes
+
+A write command ends when the worker of the page has stored it. Erased ranges
+are sent as such.
+
+diff --git a/block/ad5m-chunk.c b/block/ad5m-chunk.c
+index 3a71ceec69..6c444b8cd2 100644
+--- a/block/ad5m-chunk.c
++++ b/block/ad5m-chunk.c
+@@ -17,6 +17,11 @@
+  * chunks stay in memory and are never requested again; others are evicted
+  * once there are more than cache-size.
+  *
++ * If the page says that its worker stores writes (disk_stores), the emmc slot
++ * sends them there instead of keeping them: in order, collected while they
++ * follow each other, and waited for in bdrv_sync_flush. Then a saved machine
++ * holds no part of the disk and fits only the disk as it was at that moment.
++ *
+  * Requests are synchronous: the calling thread sleeps until the data is
+  * there. Under -icount the guest does not see that time pass.
+  */
+@@ -30,6 +35,7 @@
+ #include "qemu/units.h"
+ #include "block/block_int.h"
+ #include "migration/qemu-file-types.h"
++#include "migration/qemu-file.h"
+ #include "migration/register.h"
+ #include "system/wasm-bridge.h"
+ 
+@@ -37,11 +43,13 @@
+ #define CHUNK_GROUP  4
+ #define READ_AHEAD   12
+ #define DIRTY_LIMIT  (512 * MiB)
++#define WRITE_SIZE   MiB
++#define SAVED_ERASED 0x80000000u    /* flag of an index in a saved machine */
+ 
+ enum { CHUNK_ABSENT, CHUNK_PENDING, CHUNK_CLEAN, CHUNK_DIRTY };
+ 
+ typedef struct Chunk {
+-    uint8_t *data;
++    uint8_t *data;       /* NULL if absent, or dirty and all zeros */
+     uint8_t state;
+     uint8_t slot;        /* while pending */
+     uint8_t used;        /* since the clock hand passed */
+@@ -61,6 +69,9 @@ typedef struct ChunkState {
+     uint32_t n_clean, max_clean, n_dirty;
+     uint32_t hand;
+     uint32_t last_miss;
++    uint8_t *write;      /* NULL if writes stay here */
++    uint64_t write_offset;
++    uint32_t write_len;
+ } ChunkState;
+ 
+ #define RING_INIT { .magic = WASM_DISK_MAGIC, .n_slots = WASM_DISK_SLOTS }
+@@ -94,6 +105,81 @@ static void evict_one(ChunkState *s)
+     }
+ }
+ 
++static void ring_bell(struct WasmDiskRing *ring, struct WasmDiskSlot *slot)
++{
++    qatomic_store_release(&slot->state, WASM_DISK_REQUESTED);
++    qatomic_inc(&ring->doorbell);
++    __builtin_wasm_memory_atomic_notify((int *)&ring->doorbell, 1);
++}
++
++static uint32_t wait_slot(struct WasmDiskSlot *slot)
++{
++    uint32_t state;
++
++    while ((state = qatomic_load_acquire(&slot->state))
++           == WASM_DISK_REQUESTED) {
++        __builtin_wasm_memory_atomic_wait32((int *)&slot->state, state, -1);
++    }
++    qatomic_set(&slot->state, WASM_DISK_FREE);
++    return state;
++}
++
++/* Send the collected writes and wait until they are stored. */
++static int send_writes(ChunkState *s)
++{
++    struct WasmDiskSlot *slot = &s->slot->ring.slot[WASM_DISK_SLOTS];
++
++    if (!s->write_len) {
++        return 0;
++    }
++    slot->addr = (uintptr_t)s->write;
++    slot->len = s->write_len;
++    slot->offset = s->write_offset;
++    s->write_len = 0;
++    slot->erase = 0;
++    ring_bell(&s->slot->ring, slot);
++    if (wait_slot(slot) == WASM_DISK_ERROR) {
++        error_report("ad5m-chunk: cannot write at 0x%" PRIx64,
++                     s->write_offset);
++        return -EIO;
++    }
++    return 0;
++}
++
++static int send_erase(ChunkState *s, uint64_t offset, uint32_t len)
++{
++    struct WasmDiskSlot *slot = &s->slot->ring.slot[WASM_DISK_SLOTS];
++    int ret = send_writes(s);
++
++    if (ret < 0) {
++        return ret;
++    }
++    slot->len = len;
++    slot->offset = offset;
++    slot->erase = 1;
++    ring_bell(&s->slot->ring, slot);
++    return wait_slot(slot) == WASM_DISK_ERROR ? -EIO : 0;
++}
++
++static int collect_write(ChunkState *s, uint64_t offset, const void *buf,
++                         uint32_t n)
++{
++    if (s->write_len && (offset != s->write_offset + s->write_len ||
++                         s->write_len + n > WRITE_SIZE)) {
++        int ret = send_writes(s);
++
++        if (ret < 0) {
++            return ret;
++        }
++    }
++    if (!s->write_len) {
++        s->write_offset = offset;
++    }
++    memcpy(s->write + s->write_len, buf, n);
++    s->write_len += n;
++    return 0;
++}
++
+ /* Returns false if all slots are in use. */
+ static bool request_chunk(ChunkState *s, uint32_t i)
+ {
+@@ -112,9 +198,7 @@ static bool request_chunk(ChunkState *s, uint32_t i)
+         slot->addr = (uintptr_t)c->data;
+         slot->len = chunk_len(s, i);
+         slot->offset = (uint64_t)i * CHUNK_SIZE;
+-        qatomic_store_release(&slot->state, WASM_DISK_REQUESTED);
+-        qatomic_inc(&ring->doorbell);
+-        __builtin_wasm_memory_atomic_notify((int *)&ring->doorbell, 1);
++        ring_bell(ring, slot);
+         return true;
+     }
+     return false;
+@@ -124,15 +208,8 @@ static bool request_chunk(ChunkState *s, uint32_t i)
+ static int finish_chunk(ChunkState *s, uint32_t i)
+ {
+     Chunk *c = &s->chunks[i];
+-    struct WasmDiskSlot *slot = &s->slot->ring.slot[c->slot];
+-    uint32_t state;
+ 
+-    while ((state = qatomic_load_acquire(&slot->state))
+-           == WASM_DISK_REQUESTED) {
+-        __builtin_wasm_memory_atomic_wait32((int *)&slot->state, state, -1);
+-    }
+-    qatomic_set(&slot->state, WASM_DISK_FREE);
+-    if (state == WASM_DISK_ERROR) {
++    if (wait_slot(&s->slot->ring.slot[c->slot]) == WASM_DISK_ERROR) {
+         g_free(c->data);
+         c->data = NULL;
+         c->state = CHUNK_ABSENT;
+@@ -164,8 +241,13 @@ static void reap(ChunkState *s, uint32_t i)
+ static int load_chunk(ChunkState *s, uint32_t i)
+ {
+     Chunk *c = &s->chunks[i];
+-    int ret = 0;
++    int ret;
+ 
++    /* What is requested now must hold the writes before it. */
++    ret = send_writes(s);
++    if (ret < 0) {
++        return ret;
++    }
+     if (c->state == CHUNK_ABSENT) {
+         while (!request_chunk(s, i)) {
+             /* All slots hold read-ahead from elsewhere on the disk. */
+@@ -213,6 +295,25 @@ static int chunk_rw(BlockDriverState *bs, uint64_t offset, uint32_t bytes,
+         uint32_t n = MIN(bytes, CHUNK_SIZE - ofs);
+         Chunk *c = &s->chunks[i];
+ 
++        if (is_write && s->write) {
++            int ret;
++
++            /* The worker may have read it before this write. */
++            if (c->state == CHUNK_PENDING) {
++                ret = finish_chunk(s, i);
++                if (ret < 0) {
++                    return ret;
++                }
++            }
++            ret = collect_write(s, offset, buf, n);
++            if (ret < 0) {
++                return ret;
++            }
++            if (c->state == CHUNK_CLEAN) {
++                memcpy(c->data + ofs, buf, n);
++            }
++            goto next;
++        }
+         if (c->state == CHUNK_ABSENT || c->state == CHUNK_PENDING) {
+             if (is_write && c->state == CHUNK_ABSENT &&
+                 n == chunk_len(s, i)) {
+@@ -228,6 +329,17 @@ static int chunk_rw(BlockDriverState *bs, uint64_t offset, uint32_t bytes,
+             }
+         }
+         c->used = 1;
++        if (!c->data) {
++            if (!is_write) {
++                memset(buf, 0, n);
++                goto next;
++            }
++            if (s->n_dirty >= DIRTY_LIMIT / CHUNK_SIZE) {
++                return -ENOSPC;
++            }
++            c->data = g_malloc0(CHUNK_SIZE);
++            s->n_dirty++;
++        }
+         if (is_write) {
+             if (c->state == CHUNK_CLEAN) {
+                 if (s->n_dirty >= DIRTY_LIMIT / CHUNK_SIZE) {
+@@ -241,6 +353,7 @@ static int chunk_rw(BlockDriverState *bs, uint64_t offset, uint32_t bytes,
+         } else {
+             memcpy(buf, c->data + ofs, n);
+         }
++next:
+         offset += n;
+         buf += n;
+         bytes -= n;
+@@ -248,6 +361,14 @@ static int chunk_rw(BlockDriverState *bs, uint64_t offset, uint32_t bytes,
+     return 0;
+ }
+ 
++static int chunk_flush(BlockDriverState *bs)
++{
++    ChunkState *s = bs->opaque;
++
++    QEMU_LOCK_GUARD(&s->lock);
++    return send_writes(s);
++}
++
+ static int coroutine_fn chunk_co_rw(BlockDriverState *bs, int64_t offset,
+                                     QEMUIOVector *qiov, bool is_write)
+ {
+@@ -260,7 +381,7 @@ static int coroutine_fn chunk_co_rw(BlockDriverState *bs, int64_t offset,
+         }
+         offset += qiov->iov[i].iov_len;
+     }
+-    return 0;
++    return is_write ? chunk_flush(bs) : 0;
+ }
+ 
+ static int coroutine_fn chunk_co_preadv(BlockDriverState *bs, int64_t offset,
+@@ -277,6 +398,72 @@ static int coroutine_fn chunk_co_pwritev(BlockDriverState *bs, int64_t offset,
+     return chunk_co_rw(bs, offset, qiov, true);
+ }
+ 
++/* Needs no memory for whole chunks. */
++static int coroutine_fn chunk_co_pwrite_zeroes(BlockDriverState *bs,
++                                               int64_t offset, int64_t bytes,
++                                               BdrvRequestFlags flags)
++{
++    ChunkState *s = bs->opaque;
++    g_autofree void *zeros = g_malloc0(CHUNK_SIZE);
++    int64_t end = offset + bytes;
++
++    if (end > s->length) {
++        return -EIO;
++    }
++    if (s->write) {
++        QEMU_LOCK_GUARD(&s->lock);
++        for (int64_t o = offset, n; o < end; o += n) {
++            Chunk *c = &s->chunks[o / CHUNK_SIZE];
++
++            n = MIN(end - o, CHUNK_SIZE - o % CHUNK_SIZE);
++            if (c->state == CHUNK_PENDING) {
++                int ret = finish_chunk(s, o / CHUNK_SIZE);
++
++                if (ret < 0) {
++                    return ret;
++                }
++            }
++            if (c->state == CHUNK_CLEAN) {
++                memset(c->data + o % CHUNK_SIZE, 0, n);
++            }
++        }
++        for (int64_t o = offset, n; o < end; o += n) {
++            int ret;
++
++            n = MIN(end - o, GiB);
++            ret = send_erase(s, o, n);
++            if (ret < 0) {
++                return ret;
++            }
++        }
++        return 0;
++    }
++    for (int64_t o = offset, n; o < end; o += n) {
++        uint32_t i = o / CHUNK_SIZE;
++        Chunk *c = &s->chunks[i];
++
++        n = MIN(end - o, CHUNK_SIZE - o % CHUNK_SIZE);
++        if (n < chunk_len(s, i)) {
++            int ret = chunk_rw(bs, o, n, zeros, true);
++
++            if (ret < 0) {
++                return ret;
++            }
++            continue;
++        }
++        QEMU_LOCK_GUARD(&s->lock);
++        if (c->state == CHUNK_PENDING) {
++            finish_chunk(s, i);
++        }
++        s->n_clean -= c->state == CHUNK_CLEAN;
++        s->n_dirty -= c->state == CHUNK_DIRTY && c->data;
++        g_free(c->data);
++        c->data = NULL;
++        c->state = CHUNK_DIRTY;
++    }
++    return 0;
++}
++
+ static int64_t coroutine_fn chunk_co_getlength(BlockDriverState *bs)
+ {
+     ChunkState *s = bs->opaque;
+@@ -285,18 +472,24 @@ static int64_t coroutine_fn chunk_co_getlength(BlockDriverState *bs)
+ }
+ 
+ /*
+- * Written chunks are part of a saved machine: a list of (index, data), ended
+- * by UINT32_MAX.
++ * Written chunks that stayed here are part of a saved machine: a list of
++ * (index, data), or of index | SAVED_ERASED, ended by UINT32_MAX.
+  */
+ static void chunk_save(QEMUFile *f, void *opaque)
+ {
+     ChunkState *s = opaque;
+ 
+     QEMU_LOCK_GUARD(&s->lock);
++    /* The machine can stop between two blocks of one write command. */
++    if (send_writes(s) < 0) {
++        qemu_file_set_error(f, -EIO);
++    }
+     for (uint32_t i = 0; i < s->n_chunks; i++) {
+         if (s->chunks[i].state == CHUNK_DIRTY) {
+-            qemu_put_be32(f, i);
+-            qemu_put_buffer(f, s->chunks[i].data, CHUNK_SIZE);
++            qemu_put_be32(f, s->chunks[i].data ? i : i | SAVED_ERASED);
++            if (s->chunks[i].data) {
++                qemu_put_buffer(f, s->chunks[i].data, CHUNK_SIZE);
++            }
+         }
+     }
+     qemu_put_be32(f, UINT32_MAX);
+@@ -309,22 +502,30 @@ static int chunk_load(QEMUFile *f, void *opaque, int version_id)
+ 
+     QEMU_LOCK_GUARD(&s->lock);
+     while ((i = qemu_get_be32(f)) != UINT32_MAX) {
++        bool erased = i & SAVED_ERASED;
+         Chunk *c;
+ 
++        i &= ~SAVED_ERASED;
+         if (i >= s->n_chunks) {
+             return -EINVAL;
+         }
++        if (s->write) {
++            error_report("ad5m-chunk: the saved machine has written chunks");
++            return -EINVAL;
++        }
+         c = &s->chunks[i];
+         if (c->state == CHUNK_PENDING) {
+             finish_chunk(s, i);
+         }
+-        if (!c->data) {
+-            c->data = g_malloc(CHUNK_SIZE);
+-        }
+         s->n_clean -= c->state == CHUNK_CLEAN;
+-        s->n_dirty += c->state != CHUNK_DIRTY;
++        s->n_dirty -= c->state == CHUNK_DIRTY && c->data;
+         c->state = CHUNK_DIRTY;
+-        qemu_get_buffer(f, c->data, CHUNK_SIZE);
++        g_clear_pointer(&c->data, g_free);
++        if (!erased) {
++            c->data = g_malloc(CHUNK_SIZE);
++            s->n_dirty++;
++            qemu_get_buffer(f, c->data, CHUNK_SIZE);
++        }
+     }
+     return qemu_file_get_error(f);
+ }
+@@ -390,6 +591,10 @@ static int chunk_open(BlockDriverState *bs, QDict *options, int flags,
+     s->n_chunks = DIV_ROUND_UP(s->length, CHUNK_SIZE);
+     s->chunks = g_new0(Chunk, s->n_chunks);
+     s->last_miss = UINT32_MAX - 1;
++    bs->supported_zero_flags = BDRV_REQ_MAY_UNMAP;
++    if (s->slot == &emmc_slot && qatomic_read(&wasm_bridge_state.disk_stores)) {
++        s->write = g_malloc(WRITE_SIZE);
++    }
+     qemu_mutex_init(&s->lock);
+     if (s->slot == &emmc_slot) {
+         register_savevm_live("ad5m-chunk", 0, 1, &chunk_savevm, s);
+@@ -411,6 +616,8 @@ static void chunk_close(BlockDriverState *bs)
+         }
+         g_free(s->chunks[i].data);
+     }
++    send_writes(s);
++    g_free(s->write);
+     g_free(s->chunks);
+     qemu_mutex_destroy(&s->lock);
+     qatomic_set(s->slot->addr, 0);
+@@ -428,7 +635,9 @@ static BlockDriver bdrv_ad5m_chunk = {
+     .bdrv_co_getlength   = chunk_co_getlength,
+     .bdrv_co_preadv      = chunk_co_preadv,
+     .bdrv_co_pwritev     = chunk_co_pwritev,
++    .bdrv_co_pwrite_zeroes = chunk_co_pwrite_zeroes,
+     .bdrv_sync_rw        = chunk_rw,
++    .bdrv_sync_flush     = chunk_flush,
+     .strong_runtime_opts = chunk_strong_opts,
+ };
+ 
+diff --git a/block/block-backend.c b/block/block-backend.c
+index f7281aaef7..9d05354509 100644
+--- a/block/block-backend.c
++++ b/block/block-backend.c
+@@ -2912,3 +2912,13 @@ int blk_sync_rw(BlockBackend *blk, int64_t offset, int64_t bytes, void *buf,
+     }
+     return bs->drv->bdrv_sync_rw(bs, offset, bytes, buf, is_write);
+ }
++
++/* Returns 0 at once if the driver at the root has no bdrv_sync_flush. */
++int blk_sync_flush(BlockBackend *blk)
++{
++    BlockDriverState *bs = blk_bs(blk);
++
++    GLOBAL_STATE_CODE();
++    return bs && bs->drv && bs->drv->bdrv_sync_flush
++        ? bs->drv->bdrv_sync_flush(bs) : 0;
++}
+diff --git a/include/block/block_int-common.h b/include/block/block_int-common.h
+index 92becb4706..578f4f15f1 100644
+--- a/include/block/block_int-common.h
++++ b/include/block/block_int-common.h
+@@ -731,6 +731,8 @@ struct BlockDriver {
+      */
+     int (*bdrv_sync_rw)(BlockDriverState *bs, uint64_t offset, uint32_t bytes,
+                         void *buf, bool is_write);
++    /* Optional: return once the writes of bdrv_sync_rw are durable. */
++    int (*bdrv_sync_flush)(BlockDriverState *bs);
+ 
+     int64_t coroutine_fn GRAPH_RDLOCK_PTR (*bdrv_co_getlength)(
+         BlockDriverState *bs);
+diff --git a/include/system/block-backend-global-state.h b/include/system/block-backend-global-state.h
+index 89e59d32f0..b14f6773b5 100644
+--- a/include/system/block-backend-global-state.h
++++ b/include/system/block-backend-global-state.h
+@@ -124,5 +124,6 @@ int blk_make_empty(BlockBackend *blk, Error **errp);
+ bool blk_has_sync_rw(BlockBackend *blk);
+ int blk_sync_rw(BlockBackend *blk, int64_t offset, int64_t bytes, void *buf,
+                 bool is_write);
++int blk_sync_flush(BlockBackend *blk);
+ 
+ #endif /* BLOCK_BACKEND_GLOBAL_STATE_H */
+diff --git a/hw/sd/sd.c b/hw/sd/sd.c
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -1159,6 +1159,14 @@
+     }
+ }
+ 
++/* A card has no volatile cache: a write command that ended is durable. */
++static void sd_blk_flush(SDState *sd)
++{
++    if (sd->blk && blk_sync_flush(sd->blk) < 0) {
++        fprintf(stderr, "sd_blk_flush: write error on host side\n");
++    }
++}
++
+ static bool rpmb_calc_hmac(SDState *sd, const RPMBDataFrame *frame,
+                            unsigned int num_blocks, uint8_t *mac)
+ {
+@@ -1925,6 +1933,7 @@
+         return sd_r1b;
+     case sd_receivingdata_state:
+         sd->state = sd_programming_state;
++        sd_blk_flush(sd);
+         /* Bzzzzzzztt .... Operation complete.  */
+         sd->state = sd_transfer_state;
+         return sd_r1;
+@@ -2726,6 +2735,7 @@
+             /* TODO: Check CRC before committing */
+             sd->state = sd_programming_state;
+             sd_blk_write(sd, sd->data_start, sd->data_offset);
++            sd_blk_flush(sd);
+             sd->blk_written ++;
+             sd->csd[14] |= 0x40;
+             /* Bzzzzzzztt .... Operation complete.  */
+@@ -2774,6 +2784,7 @@
+             if (sd->multi_blk_cnt != 0) {
+                 if (--sd->multi_blk_cnt == 0) {
+                     /* Stop! */
++                    sd_blk_flush(sd);
+                     sd->state = sd_transfer_state;
+                     break;
+                 }

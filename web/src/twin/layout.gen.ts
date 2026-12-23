@@ -16,6 +16,11 @@ export const AD5M_DRAM_PAGES = 4096;
 export const AD5M_DRAM_PAGE_SIZE = 32768;
 export const AD5M_TWIN_PERIOD_NS = 5000000;
 
+export const Ad5mFeature = {
+  AD5M_FEATURE_RESTART: 1,
+} as const;
+export type Ad5mFeatureValue = (typeof Ad5mFeature)[keyof typeof Ad5mFeature];
+
 export const Ad5mBootStage = {
   AD5M_STAGE_OFF: 0,
   AD5M_STAGE_BROM: 1,
@@ -73,6 +78,7 @@ export const Ad5mCmdOp = {
   AD5M_CMD_AMBIENT: 4,
   AD5M_CMD_BED_TILT: 5,
   AD5M_CMD_MMIO_TRACE: 6,
+  AD5M_CMD_RESET: 7,
 } as const;
 export type Ad5mCmdOpValue = (typeof Ad5mCmdOp)[keyof typeof Ad5mCmdOp];
 
@@ -138,7 +144,7 @@ export const Ad5mTwinStateLayout = {
   mmio_head: 240,
   cmd_head: 244,
   cmd_tail: 248,
-  reserved0: 252,
+  features: 252,
 } as const;
 
 export const AD5M_MMIO_COUNT_SIZE = 8;
@@ -195,7 +201,7 @@ export const Ad5mMmioRecordLayout = {
 } as const;
 
 export const AD5M_CMD_RECORD_SIZE = 32;
-export const AD5M_CMD_RECORD_ALIGN = 4;
+export const AD5M_CMD_RECORD_ALIGN = 8;
 export const Ad5mCmdRecordLayout = {
   op: 0,
   arg0: 4,
@@ -203,6 +209,5 @@ export const Ad5mCmdRecordLayout = {
   arg2: 12,
   farg0: 16,
   farg1: 20,
-  pad0: 24,
-  pad1: 28,
+  at_ns: 24,
 } as const;

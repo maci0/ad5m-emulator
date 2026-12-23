@@ -5,11 +5,12 @@
 //
 // Usage: bun tools/bridge/live.ts IMAGE --mcus DIR [--area DIR | --flash-boot |
 //          --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE]
-//          [--icount OPTIONS] [--port N] [--site DIR]
+//          [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net]
+//          [--no-add-ons] [--port N] [--site DIR]
 //        bun tools/bridge/live.ts --attach TWIN [--console SOCKET] [--port N]
 //          [--site DIR]
 //
-//   IMAGE         raw eMMC image; changes to it are discarded
+//   IMAGE         raw eMMC image, never written to
 //   --mcus DIR    unpacked OTA control package (Mainboard-*.bin, Eboard-*.hex)
 //   --area DIR    boot area for the start from power on, from
 //                 tools/bootchain/own/build.sh (default: build/bootchain-own)
@@ -19,6 +20,15 @@
 //   --iap FILE    eboard bootloader (default: build/iap/eboard_iap_64k.bin)
 //   --icount OPT  QEMU's -icount (default: shift=0,sleep=on,align=on);
 //                 shift=1 for a slower host, see docs/running.md
+//   --keep DISK   raw disk used instead of IMAGE, with all changes kept for
+//                 the next start; made from IMAGE if it is missing
+//                 (default: changes are discarded)
+//   --usb PATH    USB stick in the port at power on: files or folders, or one
+//                 raw .img; what the printer writes to it is discarded
+//   --net         network of the printer, without a way out: this computer
+//                 reaches the pages, Moonraker and SSH of Forge-X
+//   --no-add-ons  the base system of IMAGE is too old for Forge-X, which the
+//                 page then says; tools/local.ts knows it from the recipe
 //   --attach TWIN show a machine that already runs, e.g. run-native.sh --twin
 //   --port N      port of the page (default: a free one)
 //   --site DIR    a built page (default: build it into build/live-site)
@@ -31,6 +41,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { type Machine, startMachine } from './machine.ts';
+import { announce, pickPorts } from './net.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const HEADERS = {
@@ -82,9 +93,9 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
   });
 }
 
-async function startBridge(twin: string, console: string | undefined, pagePort: number) {
+async function startBridge(twin: string, console: string | undefined, stick: string | undefined, pagePort: number) {
   const proc = Bun.spawn(['bun', join(import.meta.dir, 'bridge.ts'), '--twin', twin, '--port', '0',
-    '--origin', `http://127.0.0.1:${pagePort}`, '--origin', `http://localhost:${pagePort}`, ...(console ? ['--console', console] : [])],
+    '--origin', `http://127.0.0.1:${pagePort}`, '--origin', `http://localhost:${pagePort}`, ...(console ? ['--console', console] : []), ...(stick ? ['--stick', stick] : [])],
   { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' });
   let text = '';
   for await (const part of proc.stdout) {
@@ -96,7 +107,7 @@ async function startBridge(twin: string, console: string | undefined, pagePort: 
   throw new Error('The bridge did not start');
 }
 
-const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
+const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net] [--no-add-ons] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
 
 /** The command line without the program name. Returns the exit code. */
 export async function main(argv: string[]): Promise<number> {
@@ -113,6 +124,10 @@ export async function main(argv: string[]): Promise<number> {
       iap: { type: 'string', default: join(ROOT, 'build/iap/eboard_iap_64k.bin') },
       qemu: { type: 'string', default: join(ROOT, 'build/native/qemu-system-arm') },
       icount: { type: 'string', default: 'shift=0,sleep=on,align=on' },
+      keep: { type: 'string' },
+      usb: { type: 'string', multiple: true },
+      net: { type: 'boolean', default: false },
+      'no-add-ons': { type: 'boolean', default: false },
       attach: { type: 'string' },
       console: { type: 'string' },
       port: { type: 'string', default: '0' },
@@ -121,7 +136,7 @@ export async function main(argv: string[]): Promise<number> {
   });
   const port = Number(v.port);
   const starts = [v.area !== undefined, v['flash-boot'], v.direct || v.kernel !== undefined].filter(Boolean).length;
-  const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 : positionals.length !== 1 || !v.mcus || starts > 1;
+  const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 || v.keep !== undefined || v.usb !== undefined || v.net || v['no-add-ons'] : positionals.length !== 1 || !v.mcus || starts > 1;
   if (wrong || !Number.isInteger(port) || port < 0 || port > 65535) {
     console.error(USAGE);
     return 2;
@@ -138,17 +153,24 @@ export async function main(argv: string[]): Promise<number> {
   let machine: Machine | null = null;
   let page: ReturnType<typeof servePage> | null = null;
   let bridge: Awaited<ReturnType<typeof startBridge>> | null = null;
+  let ended = false;
   try {
+    const net = v.net ? await pickPorts() : undefined;
     if (v.attach === undefined) {
       machine = await startMachine({
-        image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, burstUs: 200,
+        image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, burstUs: 200, keep: v.keep, usb: v.usb, net,
         boot: v.direct || v.kernel ? { kernel: v.kernel, dtb: v.dtb } : v['flash-boot'] ? 'flash' : { area: v.area ?? join(ROOT, 'build/bootchain-own') },
       });
     }
     page = servePage(site, port);
-    bridge = await startBridge(machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, page.port!);
+    bridge = await startBridge(machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine?.usbImage, page.port!);
     await machine?.powerOn();
-    console.log(`Open http://127.0.0.1:${page.port}/#native=${bridge.address}\nCtrl-C ends the machine.`);
+    if (machine?.stick) console.log(`On the USB stick: ${machine.stick}`);
+    console.log(`Open http://127.0.0.1:${page.port}/#native=${bridge.address}${v['no-add-ons'] ? '&add-ons=no' : ''}\nCtrl-C ends the machine.`);
+    if (net) {
+      console.log('Network on. The addresses follow when the printer answers.');
+      void announce(net, (text) => console.log(text), () => ended);
+    }
     const end = await Promise.race([signalled, bridge.proc.exited.then(() => 'bridge' as const), ...(machine ? [machine.qemu.exited.then(() => 'qemu' as const)] : [])]);
     if (end === 'signal') return 0;
     if (end === 'bridge') throw new Error(`The bridge exited with ${bridge.proc.exitCode}`);
@@ -159,6 +181,7 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`QEMU ended (${signalCode ?? `exit code ${exitCode}`})${text ? `:\n${text}` : '.'}`);
     return exitCode === 0 ? 0 : 1;
   } finally {
+    ended = true;
     // The bridge first: it tells the page that this is the end.
     if (bridge) {
       bridge.proc.kill();

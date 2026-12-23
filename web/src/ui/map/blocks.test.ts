@@ -35,6 +35,7 @@ test('names and registers are found by address for either backend', () => {
   expect(blockName({ ...usart, name: 'n32g455-usart' })).toBe('USART1');
   expect(blockName({ ...usart, name: 'MB_USART1' })).toBe('USART1');
   expect(blockName({ name: 'smhc0', base: 0x04020000, size: 0x1000, core: 0, stub: false })).toBe('SMHC0');
+  for (const [name, text] of [['MB_TIM2_7', 'TIM2-7'], ['EB_GPIOA_G', 'GPIOA-G'], ['R_CCU', 'R CCU']] as const) expect(blockName({ ...usart, base: 0x40000001, name })).toBe(text);
   const r = registersIn(1, 0x40013800, 0x40013808);
   expect(r).toEqual([{ addr: 0x40013800, name: 'STS' }, { addr: 0x40013804, name: 'DAT' }]);
 });

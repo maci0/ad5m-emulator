@@ -1,14 +1,15 @@
 // local.ts with a small release and package from a local server that counts.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import type { PinnedFile } from '../web/src/disk/published.ts';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { servePage } from './bridge/live.ts';
-import { cacheDir, getDisk, getFiles, getMachine, openSource, siteFiles, type Source } from './local.ts';
+import { BROWSER_PORT, cacheDir, controllerWarning, keptDisk, describe as describeFile, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, reset, siteFiles, type Source } from './local.ts';
 
 const VERSION = '5.2.0';
 const SECTOR = 512;
@@ -205,9 +206,113 @@ test('the page gets its files from this computer only, isolated and by ranges', 
   }
 });
 
+describe('the port of the browser way', () => {
+  const told = (port: number) => needPort(port).then(() => '', (e: Error) => e.message);
+
+  test('a free one is taken, and 0 is any', async () => {
+    const { port } = server;
+    await server.stop(true);
+    expect(await told(port!)).toBe('');
+    expect(await told(0)).toBe('');
+  });
+
+  test('a taken one is refused with its number, the reason and the way out', async () => {
+    const text = await told(server.port!);
+    expect(text).toContain(`Port ${server.port} of 127.0.0.1 is taken by another program.`);
+    expect(text).toContain('--port N');
+    expect(text).toContain('The browser keeps your printers per port');
+    // A program that takes the connection and says nothing.
+    const mute = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+    try {
+      expect(await told(mute.port)).toContain('is taken by another program');
+    } finally {
+      mute.stop(true);
+    }
+  });
+
+  test('our own page is named, with its address', async () => {
+    const { files } = await start();
+    const site = join(dir, 'site');
+    mkdirSync(site);
+    writeFileSync(join(site, 'index.html'), 'page');
+    const page = servePage(site, 0, siteFiles(files, {}, source.list));
+    try {
+      const text = await told(page.port!);
+      expect(text).toContain(`The page already runs at http://127.0.0.1:${page.port}/.`);
+      expect(text).toContain('--port N');
+    } finally {
+      await page.stop(true);
+    }
+  });
+
+  test('is fixed without --port, and a taken one stops the start before any download', async () => {
+    const holder = createServer((s) => s.end());
+    const failed = await new Promise<NodeJS.ErrnoException | null>((done) => {
+      holder.once('error', done);
+      holder.listen(BROWSER_PORT, '127.0.0.1', () => done(null));
+    });
+    // If another program has the port already, that serves as well.
+    if (failed && failed.code !== 'EADDRINUSE') throw failed;
+    try {
+      const p = Bun.spawn(['bun', join(import.meta.dir, 'local.ts'), '--browser'], { stdout: 'pipe', stderr: 'pipe', timeout: 10_000 });
+      expect(await p.exited).toBe(1);
+      expect(await new Response(p.stderr).text()).toContain(String(BROWSER_PORT));
+      expect(await new Response(p.stdout).text()).toBe('');
+    } finally {
+      holder.close();
+    }
+  }, 15_000);
+});
+
 test('the executable keeps its files in the cache directory of the user', () => {
   expect(cacheDir('/x/cache', '/h')).toBe('/x/cache/ad5m-emulator/local');
   for (const none of [undefined, '', 'relative']) expect(cacheDir(none, '/h')).toBe('/h/.cache/ad5m-emulator/local');
+});
+
+test('the kept disk belongs to one version and one recipe, and only a reset deletes them, by name', async () => {
+  const { files } = await start();
+  const now = keptDisk(out, files.pack);
+  const older = keptDisk(out, { ...files.pack, recipe: { size: 1, sha256: 'f'.repeat(64) } });
+  const other = keptDisk(out, { ...files.pack, version: '5.1.9' });
+  expect(new Set([now, older, other]).size).toBe(3);
+  for (const f of [now, older, other]) writeFileSync(f, 'x'.repeat(5000));
+  await start();
+  expect(keptDisks(out, VERSION)).toEqual([now, older].sort());
+  const said: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation((text: string) => void said.push(text));
+  const text = describeFile(now);
+  try {
+    reset(out, VERSION);
+    reset(out, VERSION);
+  } finally {
+    log.mockRestore();
+  }
+  expect(text).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d, \d+ kB$/);
+  expect(said).toContain(`Deleting the kept disk of firmware ${VERSION} from ${text}: ${now}`);
+  expect(said.at(-1)).toBe(`Firmware ${VERSION} has no kept disk.`);
+  expect([now, older, other].map((f) => existsSync(f))).toEqual([false, false, true]);
+});
+
+test('warns when the kept disk brings other controller firmware, or none that can be read', async () => {
+  const loaded = { mainboard: bytes(100, 1), eboard: bytes(100, 2) };
+  const say = (kept: Partial<typeof loaded>) => controllerWarning(loaded, async () => ({ mainboard: bytes(100, 1), eboard: bytes(100, 2), ...kept }));
+  expect(await say({})).toBeNull();
+  expect(await say({ eboard: bytes(100, 3) })).toContain('other firmware for the eboard than');
+  expect(await say({ mainboard: bytes(99, 1), eboard: bytes(100, 3) })).toContain('other firmware for the mainboard and the eboard than');
+  expect(await controllerWarning(loaded, async () => { throw new Error('no ext4'); })).toContain('could not be read (no ext4)');
+});
+
+test('a second start with the same kept disk is refused, another version or directory is not', async () => {
+  const first = await hold(out, VERSION);
+  // From another process, as for the user. It ends without releasing.
+  const code = (at: string, version: string) => `const { hold } = await import(${JSON.stringify(resolve(import.meta.dir, 'local.ts'))}); try { await hold(${JSON.stringify(at)}, '${version}'); console.log('has it'); process.exit(0); } catch (e) { console.log(e.message); }`;
+  const second = (at = out, version = VERSION) => Bun.spawnSync(['bun', '-e', code(at, version)], { timeout: 10_000 }).stdout.toString();
+  expect(second()).toContain(`Firmware ${VERSION} runs already with the kept disk in ${out}. End that one first, or add --fresh`);
+  expect(second(out, '5.1.9')).toBe('has it\n');
+  expect(second(join(dir, 'other'))).toBe('has it\n');
+  first.release();
+  expect(second()).toBe('has it\n');
+  expect(second()).toBe('has it\n');
 });
 
 // EXECUTABLE=build/ad5m-emulator runs these on the file of scripts/build-local.sh.
@@ -215,7 +320,7 @@ const EXECUTABLE = process.env['EXECUTABLE'];
 
 describe.skipIf(!EXECUTABLE)('the executable', () => {
   const release = () => join(dir, 'release');
-  const exe = (...args: string[]) => Bun.spawn([resolve(EXECUTABLE!), '--ota', join(release(), 'ota.tgz'), '--release', release(), ...args], {
+  const exe = (...args: string[]) => Bun.spawn([resolve(EXECUTABLE!), '--ota', join(release(), 'ota.tgz'), '--release', release(), '--port', '0', ...args], {
     env: { HOME: dir }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 20_000,
   });
   const kept = () => join(dir, '.cache/ad5m-emulator/local');
@@ -269,10 +374,10 @@ describe.skipIf(!EXECUTABLE)('the executable', () => {
       expect(text).toMatch(words);
       expect(text).not.toMatch(/^\s+at |\$bunfs/m);
     };
-    await says(1, /Is port \d+ in use/, '--port', String(server.port));
+    await says(1, /Port \d+ of 127\.0\.0\.1 is taken by another program/, '--port', String(server.port));
     await says(2, /^Usage: ad5m-emulator/m, '--other');
     await says(1, /It has 5\.2\.0/, '1.0.0');
-    rmSync(kept(), { recursive: true });
+    expect(existsSync(kept())).toBe(false);
     damage(join(release(), `base-${VERSION}.pack`), 100);
     await says(1, /base-5\.2\.0\.pack.*SHA-256/);
     expect(readdirSync(kept())).toEqual([`recipe-${VERSION}.json`]);

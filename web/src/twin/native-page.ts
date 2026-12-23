@@ -6,8 +6,8 @@
 import { NativeTwinBackend } from './native-backend';
 import type { OpeningView } from './opening';
 
-/** Fragment that live.ts prints: #native=PORT:TOKEN */
-const FRAGMENT = /^#native=(\d{1,5}):([0-9a-f]{32})$/;
+/** Fragment that live.ts prints: #native=PORT:TOKEN, and at its end whether the disk cannot take Forge-X. */
+const FRAGMENT = /^#native=(\d{1,5}):([0-9a-f]{32})(&add-ons=no)?$/;
 const KEPT = 'ad5m-native';
 
 export interface PagePlace {
@@ -17,14 +17,15 @@ export interface PagePlace {
   storage: Pick<Storage, 'getItem' | 'setItem'>;
 }
 
-const isLoopback = (host: string) => host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
+/** The page runs on the visitor's own computer. */
+export const isLoopback = (host: string) => host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
 
 /**
  * The bridge that the address names, or why it is refused, or null. The token
  * leaves the address bar in every case. The host is fixed: an address can only
  * name a port of this computer.
  */
-export function nativeMachine({ location, history, storage }: PagePlace): { url: string } | { refused: string } | null {
+export function nativeMachine({ location, history, storage }: PagePlace): { url: string; addOns: boolean } | { refused: string } | null {
   const { hash } = location;
   const named = hash.startsWith('#native=');
   if (named) history.replaceState(null, '', location.pathname + location.search);
@@ -34,7 +35,7 @@ export function nativeMachine({ location, history, storage }: PagePlace): { url:
   const m = FRAGMENT.exec(named ? hash : storage.getItem(KEPT) ?? '');
   if (!m) return named ? { refused: 'The address of the machine is incomplete.' } : null;
   if (named) storage.setItem(KEPT, hash);
-  return { url: `ws://127.0.0.1:${m[1]}/?token=${m[2]}` };
+  return { url: `ws://127.0.0.1:${m[1]}/?token=${m[2]}`, addOns: m[3] === undefined };
 }
 
 /** The storage of the tab, or none where the browser refuses to hand it out. */
@@ -50,7 +51,7 @@ export function tabStorage(): PagePlace['storage'] {
 export function openSource(view: OpeningView, place: PagePlace = { location, history, storage: tabStorage() }): void {
   const machine = nativeMachine(place);
   if (machine && 'url' in machine) {
-    view.attachLive(new NativeTwinBackend(machine.url));
+    view.attachLive(new NativeTwinBackend(machine.url, machine.addOns));
     return;
   }
   if (machine) view.report(machine.refused);

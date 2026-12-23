@@ -1,0 +1,32 @@
+Subject: hw/sd: erase an eMMC range as zeros, in one request
+
+Erased blocks were written one by one with 0xff, but EXT_CSD reports
+ERASED_MEM_CONT 0. One fstrim of an 8 GB image wrote all its free space.
+
+diff --git a/hw/sd/sd.c b/hw/sd/sd.c
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -1380,6 +1380,23 @@
+     sd->erase_end = INVALID_ADDRESS;
+     sd->csd[14] |= 0x40;
+ 
++    if (sd_is_emmc(sd)) {
++        /*
++         * ERASED_MEM_CONT is 0: erased blocks read as zeros. One request for
++         * the range keeps the holes of a sparse image; fstrim erases all free
++         * space of a file system.
++         */
++        erase_end = MIN(erase_end + erase_len, sd->size);
++        if (erase_end > erase_start &&
++            (!sd->blk ||
++             blk_pwrite_zeroes(sd->blk, erase_start + sd_part_offset(sd),
++                               erase_end - erase_start,
++                               BDRV_REQ_MAY_UNMAP) < 0)) {
++            fprintf(stderr, "sd_erase: write error on host side\n");
++        }
++        return;
++    }
++
+     memset(sd->data, 0xff, erase_len);
+     for (erase_addr = erase_start; erase_addr <= erase_end;
+          erase_addr += erase_len) {

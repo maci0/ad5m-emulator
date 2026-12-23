@@ -1,128 +1,113 @@
-// Thermal panel: hotend, bed and chamber temperatures with heater duty bars.
+// Thermal panel: nozzle, bed and chamber temperatures with heater duty.
 // Readable for colour-blind users: uses line dash patterns and text labels.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { TwinBackend } from '../twin/backend';
+import { facts, machineTime, make, section } from './dom';
 import type { Panel } from './panel';
 import { isHostVisible } from './visibility';
 
-const HISTORY_LEN = 120;
+/** Machine time that the chart shows, and the least between two points of it, s. */
+const SPAN = 60;
+const GRAIN = 0.2;
+/** Without a report for this long, the curves start again, s: the visitor moved in the recording. */
+const GAP = 20;
+const STEP_MS = 200;
+/** Upper ends of the scale, °C, and the lines drawn in it. */
+const SCALES = [[60, 20], [120, 40], [240, 80], [330, 100]] as const;
+const [W, H] = [240, 100];
+
+const NS = 'http://www.w3.org/2000/svg';
+
+function line(stroke: string, dash: string): SVGPolylineElement {
+  const e = document.createElementNS(NS, 'polyline');
+  e.setAttribute('fill', 'none');
+  e.setAttribute('stroke', stroke);
+  e.setAttribute('stroke-width', '1.6');
+  e.setAttribute('vector-effect', 'non-scaling-stroke');
+  if (dash) e.setAttribute('stroke-dasharray', dash);
+  return e;
+}
+
+/** The smallest scale that holds the value with some room above it. */
+export const scaleFor = (top: number): readonly [number, number] => SCALES.find(([end]) => top <= end * 0.95) ?? SCALES.at(-1)!;
 
 export const thermalPanel: Panel = {
   id: 'thermal',
   title: 'Thermal',
   mount(host: HTMLElement, twin: TwinBackend): () => void {
-    const root = document.createElement('section');
-    root.setAttribute('role', 'region');
-    root.setAttribute('aria-label', 'Thermal temperatures and heater duty');
-    root.style.cssText =
-      'display:flex;flex-direction:column;gap:6px;background:var(--surface);color:var(--text);' +
-      'border:1px solid var(--line);border-radius:var(--radius);padding:10px;font-family:var(--font-mono);font-size:11px;';
+    const root = section('Thermal temperatures and heater duty', 'Thermal');
+    const kinds = [['Nozzle', 'var(--hot)', ''], ['Bed', 'var(--warn)', '6 3'], ['Chamber', 'var(--cold)', '2 3']] as const;
+    const named = kinds.map(([name, stroke, dash]) => {
+      const sample = document.createElementNS(NS, 'svg');
+      sample.classList.add('inst-sample');
+      sample.setAttribute('aria-hidden', 'true');
+      const l = line(stroke, dash);
+      l.setAttribute('points', '0,3 16,3');
+      sample.append(l);
+      return [sample, name];
+    });
+    const { root: numbers, values } = facts(...named, ['Power']);
 
-    const title = document.createElement('strong');
-    title.style.cssText = 'font-family:var(--font-ui);font-size:13px;';
-    title.textContent = 'Thermal';
-
-    const readouts = document.createElement('div');
-    readouts.style.cssText = 'display:grid;grid-template-columns:repeat(3,1fr);gap:6px;';
-    const mkStat = (lbl: string) => {
-      const box = document.createElement('div');
-      box.style.cssText = 'background:var(--surface-2);border:1px solid var(--line);border-radius:3px;padding:4px 6px;';
-      const k = document.createElement('div');
-      k.style.cssText = 'font-size:10px;color:var(--muted);';
-      k.textContent = lbl;
-      const v = document.createElement('div');
-      v.style.fontSize = '13px';
-      v.textContent = '--';
-      box.append(k, v);
-      readouts.appendChild(box);
-      return v;
-    };
-    const vHot = mkStat('Hotend (solid)');
-    const vBed = mkStat('Bed (dashed)');
-    const vChm = mkStat('Chamber (dotted)');
-
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 240 80');
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('preserveAspectRatio', 'none');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'Temperature history chart, 0 to 300 C');
-    svg.style.cssText = 'width:100%;height:88px;background:var(--surface-2);border:1px solid var(--line);border-radius:3px;';
+    const grid = document.createElementNS(NS, 'g');
+    grid.setAttribute('stroke', 'var(--line)');
+    const lines = kinds.map(([, stroke, dash]) => line(stroke, dash));
+    svg.append(grid, ...lines);
+    const chart = make('div', 'inst-chart', svg, make('div', 'inst-axis', ...[`${SPAN} s ago`, `${SPAN / 2} s`, 'now'].map((t) => make('div', '', t))));
+    root.append(numbers, chart);
+    host.append(root);
 
-    // Grid lines at 100, 200 and 300 C, on the scale of toPoints().
-    const chart = document.createElement('div');
-    chart.style.cssText = 'position:relative;';
-    chart.appendChild(svg);
-    for (const c of [100, 200, 300]) {
-      const y = 76 - (c / 300) * 72;
-      const grid = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      for (const [k, v] of Object.entries({ x1: 0, x2: 240, y1: y, y2: y })) grid.setAttribute(k, String(v));
-      grid.setAttribute('stroke', 'var(--line)');
-      grid.setAttribute('vector-effect', 'non-scaling-stroke');
-      svg.appendChild(grid);
-      const tag = document.createElement('span');
-      tag.textContent = `${c} C`;
-      tag.style.cssText = `position:absolute;right:4px;top:${(y / 80) * 100}%;font-size:9px;color:var(--muted);`;
-      chart.appendChild(tag);
-    }
-
-    const mkLine = (stroke: string, dash: string) => {
-      const pl = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-      pl.setAttribute('fill', 'none');
-      pl.setAttribute('stroke', stroke);
-      pl.setAttribute('stroke-width', '1.8');
-      pl.setAttribute('vector-effect', 'non-scaling-stroke');
-      if (dash) pl.setAttribute('stroke-dasharray', dash);
-      svg.appendChild(pl);
-      return pl;
+    /** Machine time and the three temperatures. */
+    const history: [t: number, ...temps: number[]][] = [];
+    let scale: readonly [number, number] | null = null;
+    const y = (t: number, end: number) => H - (Math.max(0, Math.min(end, t)) / end) * H;
+    const draw = () => {
+      const [end, step] = scaleFor(Math.max(...history.map((p) => Math.max(...p.slice(1)))));
+      if (scale?.[0] !== end) {
+        scale = [end, step];
+        svg.setAttribute('aria-label', `Temperatures of the last ${SPAN} s of the machine, 0 to ${end} °C`);
+        grid.replaceChildren();
+        for (const tag of chart.querySelectorAll('span')) tag.remove();
+        for (let c = step; c < end; c += step) {
+          const l = document.createElementNS(NS, 'line');
+          for (const [k, v] of Object.entries({ x1: 0, x2: W, y1: y(c, end), y2: y(c, end) })) l.setAttribute(k, String(v));
+          l.setAttribute('vector-effect', 'non-scaling-stroke');
+          grid.append(l);
+          const tag = make('span', '', `${c} °C`);
+          tag.style.top = `${(y(c, end) / H) * 100}%`;
+          chart.append(tag);
+        }
+      }
+      const now = history.at(-1)![0];
+      lines.forEach((l, i) => {
+        l.setAttribute('points', history.map((p) => `${(W + ((p[0] - now) / SPAN) * W).toFixed(1)},${y(p[i + 1]!, end).toFixed(1)}`).join(' '));
+      });
     };
-    const lHot = mkLine('var(--hot)', '');
-    const lBed = mkLine('var(--warn)', '6 3');
-    const lChm = mkLine('var(--cold)', '2 3');
 
-    const dutyRow = document.createElement('div');
-    dutyRow.style.cssText = 'font-size:10px;color:var(--muted);display:flex;justify-content:space-between;';
-
-    root.append(title, readouts, chart, dutyRow);
-    host.appendChild(root);
-
-    const hHot: number[] = [];
-    const hBed: number[] = [];
-    const hChm: number[] = [];
-
-    const toPoints = (arr: number[]) =>
-      arr
-        .map((t, i) => {
-          const x = (i / (HISTORY_LEN - 1)) * 240;
-          const y = 76 - (Math.max(0, Math.min(300, t)) / 300) * 72;
-          return `${x.toFixed(1)},${y.toFixed(1)}`;
-        })
-        .join(' ');
-
-    const timer = setInterval(() => {
+    const update = () => {
       if (!isHostVisible(host)) return;
       const snap = twin.snapshot();
       if (!snap) return;
-      vHot.textContent = `${snap.temp.hotend.toFixed(1)} C`;
-      vBed.textContent = `${snap.temp.bed.toFixed(1)} C`;
-      vChm.textContent = `${snap.temp.chamber.toFixed(1)} C`;
-      dutyRow.textContent =
-        `Hotend duty: ${(snap.duty.hotend * 100).toFixed(0)}% | ` +
-        `Bed duty: ${(snap.duty.bed * 100).toFixed(0)}% | ` +
-        `Power: ${snap.powerW.toFixed(0)} W`;
-
-      hHot.push(snap.temp.hotend);
-      hBed.push(snap.temp.bed);
-      hChm.push(snap.temp.chamber);
-      if (hHot.length > HISTORY_LEN) {
-        hHot.shift();
-        hBed.shift();
-        hChm.shift();
-      }
-      lHot.setAttribute('points', toPoints(hHot));
-      lBed.setAttribute('points', toPoints(hBed));
-      lChm.setAttribute('points', toPoints(hChm));
-    }, 200);
+      const now = [snap.temp.hotend, snap.temp.bed, snap.temp.chamber];
+      const duty = [snap.duty.hotend, snap.duty.bed];
+      now.forEach((t, i) => {
+        const d = duty[i];
+        values[i]!.replaceChildren(`${t.toFixed(1)} °C`, make('small', '', d === undefined ? '' : `heater ${(d * 100).toFixed(0)} %`));
+      });
+      const at = machineTime(twin) ?? 0;
+      const last = history.at(-1)?.[0] ?? -Infinity;
+      if (at < last || at - last > GAP) history.length = 0;
+      if (history.length === 0 || at - last >= GRAIN) history.push([at, ...now]);
+      while (history[0]![0] < at - SPAN - GRAIN) history.shift();
+      values[3]!.textContent = `${snap.powerW.toFixed(0)} W`;
+      draw();
+    };
+    update();
+    const timer = setInterval(update, STEP_MS);
 
     return () => {
       clearInterval(timer);

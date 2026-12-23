@@ -1,28 +1,3 @@
-@font-face {
-  font-family: "B612";
-  font-weight: 400;
-  font-display: swap;
-  src: url("./fonts/b612-latin-400-normal.woff2") format("woff2");
-}
-@font-face {
-  font-family: "B612";
-  font-weight: 700;
-  font-display: swap;
-  src: url("./fonts/b612-latin-700-normal.woff2") format("woff2");
-}
-@font-face {
-  font-family: "B612 Mono";
-  font-weight: 400;
-  font-display: swap;
-  src: url("./fonts/b612-mono-latin-400-normal.woff2") format("woff2");
-}
-@font-face {
-  font-family: "B612 Mono";
-  font-weight: 700;
-  font-display: swap;
-  src: url("./fonts/b612-mono-latin-700-normal.woff2") format("woff2");
-}
-
 *,
 *::before,
 *::after {
@@ -34,21 +9,45 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font: 400 14px / 1.45 var(--font-ui);
+  font: 400 var(--body) / 1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 h1,
 h2,
+h3,
 p {
   margin: 0;
+  font-size: inherit;
+}
+p {
+  text-wrap: pretty;
 }
 button,
 input,
 select {
   font: inherit;
   color: inherit;
+  font-variant-numeric: inherit;
+}
+strong,
+b,
+h1,
+h2,
+h3 {
+  font-weight: 600;
+}
+::selection {
+  background: var(--fill);
+  color: var(--on-fill);
+}
+* {
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
 }
 :focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 :where(#app, #app *)[hidden]:not(#none) {
@@ -63,7 +62,7 @@ select {
   white-space: nowrap;
 }
 
-/* Bars above and below, so text never sits on the picture. */
+/* Bars above and below, so controls never sit on the picture. */
 #app {
   display: grid;
   grid-template:
@@ -76,12 +75,15 @@ select {
   position: relative;
   grid-area: stage;
   overflow: hidden;
+  container: view / size;
 }
 #stage {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  /* The last picture stands undistorted until there is one of a new size. */
+  object-fit: cover;
   display: block;
   touch-action: none;
   cursor: grab;
@@ -90,15 +92,126 @@ select {
   cursor: grabbing;
 }
 #stage:focus-visible {
-  outline-offset: -4px;
+  outline-offset: -3px;
+}
+
+/* What is pressed: a plain button, a switch with a box as in the instruments, one of a set. */
+button,
+.tool select {
+  min-height: var(--tap);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tool select {
+  padding: 0 6px;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+@media (hover: hover) {
+  button:hover,
+  .tool select:hover {
+    border-color: var(--text);
+  }
+}
+button:active {
+  background: var(--surface-2);
+}
+/* The one button that leads on: of the link, else of the saved machine, else of the way that is chosen. */
+.go:not([hidden] *, .saved:not([hidden]):is([aria-busy="true"], :has(.go:not([hidden], [hidden] *))) ~ * .go) {
+  &:is(button),
+  &::file-selector-button {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--surface);
+    font-weight: 600;
+  }
+  &:is(button):active {
+    background: color-mix(in srgb, var(--accent) 80%, var(--text));
+  }
+  @media (hover: hover) {
+    &:is(button):hover,
+    &:hover::file-selector-button {
+      border-color: var(--text);
+    }
+  }
+}
+.square {
+  flex: none;
+  width: var(--tap);
+  padding: 0;
+}
+.icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon.solid {
+  fill: currentcolor;
+}
+:is(.tools, .switches, .usb, .stick) button[aria-pressed] {
+  gap: 7px;
+  padding: 0 8px;
+  border-color: transparent;
+}
+.switches button[aria-pressed] {
+  justify-content: start;
+}
+:is(.usb, .stick) button[aria-pressed] {
+  justify-self: start;
+  margin-left: -8px;
+}
+:is(.tools, .switches, .usb, .stick) button[aria-pressed]:hover {
+  border-color: transparent;
+}
+:is(.tools, .switches, .usb, .stick) button[aria-pressed]::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--muted);
+  border-radius: 2.5px;
+}
+/* They stand side by side, so the ring stays inside. */
+:is(.tools, .switches, .usb, .stick) button[aria-pressed]:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  :is(.tools, .switches, .usb, .stick) button[aria-pressed]:hover::before {
+    border-color: var(--text);
+  }
+}
+:is(.tools, .switches, .usb, .stick) button[aria-pressed="true"]::before {
+  border-color: var(--accent);
+  background: var(--tick) center / 9px no-repeat var(--accent);
+}
+button[aria-disabled="true"],
+button[aria-disabled="true"]:hover {
+  color: var(--muted);
+  border-color: transparent;
+  cursor: not-allowed;
 }
 
 .head {
   grid-area: head;
+  position: relative;
+  z-index: 4;
   display: flex;
   align-items: center;
-  gap: 8px 20px;
-  padding: 10px 16px;
+  gap: 6px 12px;
+  padding: 6px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -106,72 +219,145 @@ select {
   flex: none;
 }
 .head h1 {
-  font-size: 17px;
-  line-height: 1.3;
-  font-weight: 700;
+  font-size: var(--title);
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .head h1 span {
-  display: block;
+  margin-left: 4px;
   font-weight: 400;
-  font-size: 13px;
+  font-size: var(--small);
   color: var(--muted);
 }
-.label {
-  max-width: 52ch;
-  padding: 6px 10px;
-  background: var(--fill);
-  color: var(--on-fill);
-  font-size: 13px;
-  line-height: 1.35;
-  border-radius: var(--radius);
-}
-.label .problem {
-  display: block;
-}
-#dock-toggle {
-  margin-left: auto;
+#dock-toggle[aria-expanded="true"],
+.head > button[aria-expanded="true"] {
+  border-color: var(--text);
 }
 
-button,
-.tool {
-  min-height: var(--tap, 34px);
-  padding: 5px 12px;
+/* What drives the picture. Only what is live has the dot. */
+.source {
+  flex: none;
+  min-width: 0;
+}
+.tag {
+  --tag: var(--not-live);
+  --on-tag: #14201f;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  position: relative;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--on-tag) 25%, var(--tag));
+  border-radius: var(--radius);
+  background: var(--tag);
+  color: var(--on-tag);
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  button.tag:hover {
+    border-color: var(--on-tag);
+  }
+}
+button.tag:active {
+  background: var(--tag);
+}
+.tag[data-live] {
+  --tag: var(--live);
+  --on-tag: #fff;
+}
+.tag[data-live]::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--on-tag);
+}
+/* The finger gets more than the picture shows. */
+@media (pointer: coarse) {
+  .tag::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+}
+.tag strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag span:empty {
+  display: none;
+}
+.tag[data-problem]::before {
+  content: "!";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--on-tag);
+  color: var(--tag);
+  font-size: var(--small);
+  font-weight: 600;
+  line-height: 14px;
+}
+/* Below the bar, under its button. */
+.about {
+  position: absolute;
+  top: calc(100% + 8px);
+  width: max-content;
+  max-width: min(320px, 100vw - 24px);
+  padding: 8px 10px;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
-  cursor: pointer;
+  box-shadow: var(--shade);
 }
-button:hover {
-  border-color: var(--text);
+/* The mouse can cross to it. */
+.about::before {
+  content: "";
+  position: absolute;
+  inset: -19px 0 auto;
+  height: 19px;
 }
-button[aria-pressed="true"],
-button[aria-selected="true"] {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
+.about .problem {
+  margin-top: 6px;
+  color: var(--danger);
+}
+.boot {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .read {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px 18px;
-  margin: 0;
-  font-size: 13px;
+  gap: 2px 14px;
+  margin: 0 0 0 auto;
+  white-space: nowrap;
 }
 .read div {
   display: flex;
-  gap: 7px;
+  gap: 5px;
 }
 .read dt {
   color: var(--muted);
 }
+/* Wide enough for the longest value, so nothing moves when a number grows. */
 .read dd {
   margin: 0;
-  min-width: 7ch;
-  font-family: var(--font-mono);
-  white-space: nowrap;
+  min-width: 6.4ch;
+}
+.read div:first-child dd {
+  min-width: 9ch;
+}
+.read div:first-child dd[data-short] {
+  min-width: 3ch;
+}
+.read div:last-child dd {
+  min-width: 8.6ch;
 }
 
 .callouts {
@@ -179,72 +365,79 @@ button[aria-selected="true"] {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  font-size: 13px;
 }
-
 .callouts svg {
   position: absolute;
   width: 100%;
   height: 100%;
   fill: var(--text);
 }
-
 .callouts polyline {
   fill: none;
   stroke: var(--text);
   stroke-width: 1;
   opacity: 0.55;
 }
-
 .callouts line {
   stroke: var(--text);
   stroke-width: 1.5;
+}
+/* The thermal picture is dark in every room. */
+[data-thermal] > .callouts {
+  & polyline,
+  & line {
+    stroke: #fff;
+  }
+  & svg {
+    fill: #fff;
+  }
 }
 .part-note {
   position: absolute;
   top: 0;
   left: 0;
   display: grid;
-  max-width: 230px;
+  justify-items: start;
+  gap: 0;
+  max-width: 220px;
+  padding: 5px 9px;
   text-align: left;
+  white-space: normal;
   pointer-events: auto;
 }
 .part-note small {
-  font-size: 12px;
+  font-size: var(--small);
   color: var(--muted);
 }
-
 .callout {
   position: absolute;
   top: 0;
   left: 0;
-  padding: 1px 6px;
+  padding: 0 6px;
   background: var(--veil);
   border-radius: var(--radius);
-  line-height: 23px;
+  line-height: 20px;
   white-space: nowrap;
 }
 
 .legend {
   position: absolute;
-  right: 14px;
-  bottom: 14px;
-  width: 220px;
-  padding: 8px 10px;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 9px;
   background: var(--veil);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  font-size: 12px;
 }
 .legend i {
-  display: block;
-  height: 10px;
-  margin: 5px 0 3px;
+  width: 72px;
+  height: 8px;
 }
-.legend div {
-  display: flex;
-  justify-content: space-between;
-  font-family: var(--font-mono);
+.legend small {
+  font-size: var(--small);
 }
 
 .touchpad {
@@ -267,86 +460,143 @@ button[aria-selected="true"] {
 .touchpad:focus-visible i {
   visibility: visible;
 }
-.hint {
+
+/* Notes at the lower edge of the picture: what a touch does, whose page it is. */
+.hint,
+.note {
   position: absolute;
-  bottom: 12px;
-  left: 16px;
-  max-width: calc(100% - 32px);
-  padding: 5px 9px;
+  bottom: 8px;
+  max-width: calc(100% - 24px);
+  padding: 2px 7px;
   background: var(--veil);
   border-radius: var(--radius);
-  font-size: 13px;
+}
+.hint {
+  bottom: 34px;
+  left: 12px;
+}
+.note {
+  left: 12px;
+  font-size: var(--small);
+  color: var(--muted);
+}
+:is(.note, .stick) a {
+  color: inherit;
+}
+/* One line, also with what is said about the picture. */
+.note:has(#plain:not([hidden])) a span {
+  display: none;
+}
+@media (hover: hover) {
+  .note a:hover {
+    color: var(--text);
+  }
 }
 
 .alerts {
   position: absolute;
-  top: 12px;
-  left: 16px;
+  top: 10px;
+  left: 12px;
   display: grid;
-  gap: 6px;
+  gap: 4px;
   justify-items: start;
-  max-width: min(420px, calc(100% - 32px));
+  max-width: min(456px, calc(100% - 24px));
   margin: 0;
   padding: 0;
-  font-size: 13px;
   list-style: none;
   pointer-events: none;
 }
+.legend:not([hidden]) ~ .alerts {
+  top: 42px;
+}
+/* Beside the printer, which is 0.94 times as wide as high and goes to the right as far as it can. */
+@container view (min-aspect-ratio: 6 / 5) and (min-height: 420px) {
+  :not([data-apart]) > .alerts {
+    max-width: clamp(240px, 96cqw - 90cqh - 6px, 344px);
+  }
+}
+/* The start panel covers part of them. Hidden this way they keep their room, so the printer stands still. */
+.start:not([hidden]) ~ .alerts {
+  visibility: hidden;
+}
+@container view (max-width: 710px) or (max-height: 420px) {
+  .legend:has(~ .start:not([hidden])) {
+    visibility: hidden;
+  }
+}
+@media (min-width: 1101px) {
+  @container view (min-aspect-ratio: 6 / 5) and (min-height: 420px) {
+    :not([data-apart]) > .start:not([hidden]) ~ .alerts {
+      visibility: visible;
+    }
+  }
+}
 .alerts li {
-  padding: 5px 9px;
+  display: flex;
+  gap: 7px;
+  padding: 3px 8px;
   background: var(--veil);
-  border-left: 3px solid var(--write);
   border-radius: var(--radius);
+  text-wrap: pretty;
+}
+.alerts li::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 0.42em;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.alerts li[data-fault]::before {
+  background: var(--write);
 }
 
-.foot {
-  grid-area: foot;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 22px;
-  padding: 10px 16px;
-  background: var(--surface);
-  border-top: 1px solid var(--line);
+.alerts button {
+  align-self: start;
+  /* As high as one line; a finger reaches beyond the note. */
+  margin: calc((1lh - var(--tap)) / 2) -8px calc((1lh - var(--tap)) / 2) 0;
+  border-color: transparent;
+  background: none;
+  pointer-events: auto;
 }
-.transport {
-  flex-basis: 100%;
-}
-.transport input {
-  flex: 1 1 220px;
-  min-width: 0;
-  accent-color: var(--text);
-}
-.transport output {
-  min-width: 13ch;
-  font-family: var(--font-mono);
-  font-size: 13px;
-}
-.boot {
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
+
 .boot-steps,
 .saved {
   display: grid;
   justify-items: start;
-  gap: 8px;
-  width: 100%;
-  padding-top: 12px;
+  gap: 6px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
 }
-.saved:first-child {
+/* The first part of the panel needs no line above it, the next one does. */
+.start > :is(.saved, .boot-steps):not(.shut ~ :not([hidden]) ~ *) {
   padding-top: 0;
-  padding-bottom: 12px;
   border-top: 0;
-  border-bottom: 1px solid var(--line);
+}
+/* The changed printers, one below the other. */
+.disks {
+  display: grid;
+  gap: 10px;
+}
+.disks > div {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+/* An empty report or list takes no gap either. */
+.saved > :where(p:empty, .disks:empty) {
+  position: absolute;
+}
+/* Words of one label, not a picture and a word. */
+button:has(> .rest) {
+  gap: 0.28em;
 }
 .saved .buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 .saved label {
   display: grid;
@@ -354,42 +604,439 @@ button[aria-selected="true"] {
 }
 .saved input {
   max-width: 100%;
-  font-size: 13px;
 }
-.saved input::file-selector-button {
-  min-height: var(--tap, 34px);
-  margin: 0 10px 0 0;
-  padding: 5px 12px;
+/* The link that was made. */
+.saved input[readonly] {
+  justify-self: stretch;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   font: inherit;
 }
-:is(.boot-steps, .saved) :is(h3, p) {
-  margin: 0;
+.saved input::file-selector-button {
+  min-height: var(--tap);
+  margin: 0 8px 0 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
 }
-:is(.boot-steps, .saved) h3 {
-  font-size: 14px;
+
+.foot {
+  grid-area: foot;
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.row {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.tools {
+  margin-left: auto;
+}
+/* One control for the views. */
+.shots {
+  flex: none;
+  gap: 0;
+}
+.shots button {
+  margin-left: -1px;
+  border-radius: 0;
+}
+.shots button:first-child {
+  margin-left: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.shots button:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+.shots button:is(:hover, :focus-visible) {
+  z-index: 1;
+}
+.shots button[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+.transport {
+  flex: 1;
+  gap: 8px;
+}
+.transport output {
+  flex: none;
+  min-width: 11.4ch;
+}
+/* The chapters are the parts of the bar. */
+.timebar {
+  position: relative;
+  flex: 1;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  height: var(--tap);
+  border-radius: var(--radius);
+  touch-action: none;
+  cursor: pointer;
+  user-select: none;
+}
+.timebar input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.timebar:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.part-time {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 26px;
+}
+.part-time::before,
+.part-time > i:not(.head-mark) {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: var(--line);
+}
+.part-time > i:not(.head-mark) {
+  background: var(--text);
+  transform-origin: 0 0;
+}
+.chapter {
+  height: 100%;
+  min-width: 26px;
+  min-height: 0;
+  max-width: 100%;
+  justify-content: start;
+  padding: 0 6px 5px 3px;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--small);
+}
+.chapter[aria-current] {
+  color: var(--text);
+}
+/* The ring lies over the bar. */
+.chapter:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+@media (hover: hover) {
+  .chapter:hover {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+.head-mark {
+  position: absolute;
+  bottom: -2px;
+  width: 4px;
+  height: 11px;
+  margin-left: -2px;
+  border-radius: 1px;
+  background: var(--text);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  pointer-events: none;
+}
+
+/* Beside the printer or on a narrow picture the note says only what it has to. */
+@container view (max-width: 760px) or (max-height: 420px) {
+  .note .long {
+    display: none;
+  }
+}
+@container view (max-width: 350px) {
+  .note a span {
+    display: none;
+  }
+}
+@media (max-height: 480px) {
+  /* Here the note has 12 px free on either side. */
+  @container view (max-width: 372px) {
+    .note a span {
+      display: none;
+    }
+  }
+}
+
+/* Pictures instead of words are for the phone. */
+.pic {
+  display: none;
+}
+.words {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Rare controls, over the picture they change. */
+.extra {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  display: grid;
+  gap: 4px;
+  width: 272px;
+  min-width: 0;
+  margin: 0;
+  max-height: calc(100dvh - 120px);
+  padding: 10px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shade);
+}
+.tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.extra .tool {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr) auto;
+  min-height: var(--tap);
+}
+.extra .tool > select {
+  grid-column: 2 / -1;
+}
+.extra .tool > input:last-child {
+  grid-column: 2 / -1;
+}
+.tool input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--text);
+}
+.tool output {
+  min-width: 5.6ch;
+  text-align: right;
+}
+.tool option {
+  background: var(--surface);
+  color: var(--text);
+}
+.switches {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin: 2px -8px 0;
+}
+/* The stick: under the other switches, and in the start panel before the power comes on. */
+.usb,
+.stick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.usb {
+  margin-top: 4px;
+  padding-top: 6px;
+}
+.usb:not(:has(button:not([hidden]))) {
+  display: none;
+}
+.stick {
+  grid-template-columns: auto auto 1fr;
+}
+/* One more row under the ways to start, as far from the last as they are from each other. */
+.start .source-picker:has(.sp-ways) + .stick {
+  margin-top: -10px;
+}
+:is(.usb, .stick) > :is(legend, p, .why) {
+  grid-column: 1 / -1;
+}
+/* Floated, it stands inside the border and not on it. */
+.stick > legend {
+  float: left;
+  padding: 0;
+  font-weight: 600;
+}
+.stick > p {
+  margin: 0;
+  font-size: var(--small);
+  color: var(--muted);
+}
+.why {
+  font-size: var(--small);
+  color: var(--muted);
+  /* No end of a file name alone on the last line. */
+  text-wrap: pretty;
+}
+.why:empty {
+  display: none;
+}
+/* What is done to the whole printer: in one row, or as wide as the panel where that does not fit. */
+.whole {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.whole > * {
+  flex: 1 1 auto;
+  padding-inline: 6px;
+}
+.whole:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.more .icon {
+  transition: rotate 0.16s ease-out;
+  rotate: 180deg;
+}
+.more[aria-expanded="true"] {
+  border-color: var(--text);
+}
+.more[aria-expanded="true"] .icon {
+  rotate: 0deg;
+}
+
+.start {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  left: var(--at, 12px);
+  display: grid;
+  gap: 10px;
+  width: min(400px, calc(100% - 24px));
+  /* Ends above the note about the project, which always shows. */
+  max-height: calc(100% - 44px);
+  padding: 4px 12px 12px;
+  overflow-y: auto;
+  scroll-padding-top: calc(var(--tap) + 4px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shade);
+}
+/* In the corner, beside the first line; it takes no row and stays in view. */
+.shut {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  justify-self: end;
+  margin: -4px -6px calc(4px - var(--tap)) 0;
+  border-color: transparent;
+}
+.start > p,
+.saved h3,
+.boot-steps h3 {
+  padding-right: calc(var(--tap) + 2px);
+}
+/* Behind the close button once the panel has scrolled. It takes no row either. */
+.start > .named {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  visibility: hidden;
+  height: calc(var(--tap) + 1px);
+  margin: -4px -12px calc(3px - var(--tap));
+  padding-left: 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  /* Up to the edge: a browser may keep it below the panel's padding. */
+  box-shadow: 0 -8px var(--surface);
+  font-size: var(--title);
+  font-weight: 600;
+  line-height: var(--tap);
+}
+.start[data-scrolled] > .named {
+  visibility: visible;
+}
+.start > :is(.named, .shut) {
+  grid-area: 1 / 1;
+}
+/* These are ways to start too, beside "Start the live machine". A start that goes on is the title. */
+.start :is(.saved, .boot-steps):has(~ .source-picker:not([data-runs])) h3 {
+  font-size: var(--title);
+  line-height: 1.3;
+}
+/* The text below the first heading begins under the button. */
+.start > :is(.saved, .boot-steps):not(.shut ~ :not([hidden]) ~ *) h3 {
+  min-height: calc(var(--tap) - 14px);
+}
+.start .source-picker {
+  --beside: calc(var(--tap) + 2px);
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  border: 0;
+}
+.start :is(.saved, .boot-steps):not([hidden]) ~ .source-picker {
+  --beside: 0px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+/* Of a machine that runs: one part among others. */
+.start .source-picker[data-runs] {
+  & h2 {
+    font-size: var(--body);
+    line-height: inherit;
+  }
+  & .sp-view {
+    gap: 6px;
+    margin-top: 4px;
+  }
+}
+/* Below a start that goes on: what it runs, without a second title. */
+.start .boot-steps:not([hidden]) ~ .source-picker[data-phase="ready"] {
+  & h2 {
+    display: none;
+  }
+  & .sp-view {
+    margin-top: 0;
+  }
 }
 .boot-steps ol {
   justify-self: stretch;
   display: grid;
-  gap: 4px;
+  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .boot-steps li {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   color: var(--muted);
 }
 .boot-steps li::before {
   content: "";
-  width: 8px;
-  height: 8px;
-  margin-top: 0.4em;
+  width: 7px;
+  height: 7px;
+  margin-top: 0.42em;
   border: 1px solid var(--muted);
   border-radius: 50%;
 }
@@ -400,112 +1047,96 @@ button[aria-selected="true"] {
   background: var(--text);
   border-color: var(--text);
 }
-.start {
-  position: absolute;
-  z-index: 2;
-  top: 12px;
-  left: 16px;
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-  width: min(560px, calc(100% - 32px));
-  max-height: calc(100% - 24px);
-  padding: 12px;
-  overflow-y: auto;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-.start .source-picker {
-  width: 100%;
-  padding: 0;
-  border: 0;
-}
-button[aria-disabled="true"] {
-  color: var(--muted);
-  border-style: dashed;
-  cursor: not-allowed;
-}
-.why {
-  font-size: 12px;
-  color: var(--muted);
-}
-.row {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: default;
-}
-.tool select {
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.tool option {
-  background: var(--surface);
-  color: var(--text);
-}
-.tool input[type="range"] {
-  width: 92px;
-  accent-color: var(--text);
-}
-.tool output {
-  min-width: 78px;
-  font-variant-numeric: tabular-nums;
-}
-.note a {
-  color: inherit;
-}
-.note {
-  flex: 1 1 320px;
-  font-size: 12px;
-  color: var(--muted);
-}
 
 .wait {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 240px;
+  width: 220px;
   transform: translate(-50%, -50%);
   text-align: center;
-  font-size: 13px;
+}
+.wait progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--text);
 }
 .ended {
   position: absolute;
   z-index: 2;
   left: 50%;
   top: 40%;
-  max-width: min(420px, calc(100% - 32px));
-  padding: 14px 18px;
+  width: max-content;
+  max-width: min(360px, calc(100% - 24px));
+  padding: 10px 14px;
   transform: translate(-50%, -50%);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  box-shadow: var(--shade);
   text-align: center;
+  text-wrap: balance;
+}
+.ended > p {
+  margin-bottom: 8px;
+}
+/* The start panel tells the end of the machine itself. */
+.stopped:has(~ .start:not([hidden])) {
+  display: none;
+}
+/* The start panel has what the notice asks for, so both stay in view: one below the other, or side by side. */
+@media (min-height: 481px) {
+  .ended:not(.stopped):has(~ .start:not([hidden])) {
+    top: auto;
+    bottom: 36px;
+    transform: translate(-50%);
+  }
+  .ended:not(.stopped, [hidden]) ~ .start {
+    max-height: calc(100% - 210px);
+  }
+}
+@container view (min-width: 1240px) and (min-height: 420px) {
+  .ended:not(.stopped):has(~ .start:not([hidden])) {
+    top: 8px;
+    right: 12px;
+    bottom: auto;
+    left: auto;
+    transform: none;
+  }
+  .ended:not(.stopped, [hidden]) ~ .start {
+    max-height: calc(100% - 44px);
+  }
+}
+/* No room for both. */
+@media (max-height: 480px) {
+  .ended:not(.stopped):has(~ .start:not([hidden])) {
+    visibility: hidden;
+  }
 }
 #view:has(.ended:not([hidden])) canvas {
   filter: grayscale(1) opacity(0.4);
 }
-.wait progress {
-  width: 100%;
-  height: 6px;
-  accent-color: var(--text);
+/* It takes the place of the button that asked. */
+.question {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--text);
+  border-radius: var(--radius);
+}
+.question > p {
+  flex-basis: 100%;
+}
+/* Deletes for good. */
+.question > button:first-of-type {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 #dock {
   grid-area: dock;
-  width: min(460px, 46vw);
+  width: clamp(386px, 46vw, 420px);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -513,181 +1144,481 @@ button[aria-disabled="true"] {
   background: var(--surface);
 }
 #dock[data-wide] {
-  width: min(860px, 60vw);
+  width: clamp(386px, 58vw, 820px);
 }
 .dock-head {
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 0 8px;
+  padding: 0 6px 0 4px;
   border-bottom: 1px solid var(--line);
 }
 .dock-head p {
   flex-basis: 100%;
-  font-size: 12px;
+  padding: 4px 8px 7px;
+  font-size: var(--small);
   color: var(--muted);
 }
+.dock-head .square {
+  border-color: transparent;
+}
+@media (hover: hover) {
+  .dock-head .square:hover {
+    border-color: var(--line);
+  }
+}
 .tabs {
+  /* Closer in a narrow dock, so that the last name is whole. The first one stays in line with the panels. */
+  --pad: clamp(4px, calc(10cqi - 32px), 8px);
+  margin-left: calc(8px - var(--pad));
   display: flex;
   flex: 1 1 0;
-  gap: 4px;
   min-width: 0;
   overflow-x: auto;
+  scrollbar-width: none;
 }
-.tabs button {
+.tab {
+  position: relative;
   flex: none;
+  min-height: max(var(--tap), 34px);
+  padding: 0 var(--pad);
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+@media (hover: hover) {
+  .tab:hover {
+    color: var(--text);
+  }
+}
+.tab[aria-selected="true"] {
+  color: var(--text);
+}
+.tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto var(--pad) 0;
+  height: 2px;
+  background: var(--text);
+}
+.tab:focus-visible {
+  outline-offset: -3px;
 }
 .panels {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 14px;
+  padding: 12px;
   display: grid;
   gap: 14px;
   align-content: start;
 }
+.panels[data-fill] {
+  grid-auto-rows: minmax(calc(var(--tap) + 140px), 1fr);
+  align-content: stretch;
+}
+.panels:focus-visible {
+  outline-offset: -3px;
+}
 .panels > div {
   min-width: 0;
 }
-
-/* Rare controls wait behind one button. */
-.tools:not([data-open]) > :not(.more, .keep, .keep-wide) {
-  display: none;
+.panels > div + div {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.panels[data-fill] > div {
+  min-height: 0;
 }
 
-@media (max-width: 1180px) {
-  .read {
-    order: 4;
+/* The time bar needs a row of its own. */
+@media (max-width: 1240px) {
+  .foot {
+    flex-wrap: wrap;
+  }
+  .transport {
     flex-basis: 100%;
   }
+}
+@media (max-width: 1100px) {
+  .head h1 span {
+    display: none;
+  }
+  .head:has(.boot:not([hidden])) #dock-toggle {
+    margin-left: auto;
+  }
+}
+/* No room beside what the start says. A tablet held upright has a row for the numbers. */
+@media (min-width: 861px) and (max-width: 1100px), (max-width: 600px), (max-height: 480px) {
+  .head:has(.boot:not([hidden])) .read {
+    display: none;
+  }
+}
+
+/* A phone or a tablet held upright: the numbers go below. */
+@media (max-width: 860px) and (min-height: 481px) {
   .head {
     flex-wrap: wrap;
   }
+  .read {
+    order: 1;
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  #dock-toggle {
+    margin-left: auto;
+  }
 }
 
-@media (max-width: 760px) {
+/* Every phone: pictures for the switches, the short note. */
+@media (max-width: 600px), (max-height: 480px) {
+  .tools {
+    gap: 6px;
+  }
+  .tools button,
+  .tools button[aria-pressed] {
+    width: var(--tap);
+    padding: 0;
+    border-color: var(--line);
+  }
+  .tools button .words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .tools button[aria-pressed]::before {
+    display: none;
+  }
+  .tools .pic {
+    display: block;
+    width: 18px;
+    height: 18px;
+    stroke-width: 1.05;
+  }
+  .tools button[aria-pressed="true"] .pic:nth-of-type(2),
+  .tools button[aria-pressed="false"] .pic:nth-of-type(1) {
+    display: none;
+  }
+  .rest {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .extra {
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 12px;
+    width: 366px;
+  }
+  .extra .tool:has(select) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .extra > :not(.tool:has(select)) {
+    grid-column: 1 / -1;
+  }
+  .switches {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  #app:has(#dock:not([hidden])) :is(.shots, .legend) {
+    display: none;
+  }
+  #app:has(#dock:not([hidden])) .alerts {
+    top: 10px;
+  }
+}
+
+@media (max-width: 600px), (max-height: 480px) {
+  /* The rest of a note is read with the sheet closed. */
+  #app:has(:is(#dock, #extra):not([hidden])) .alerts li {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #app:has(:is(#dock, #extra):not([hidden])) .alerts li::before {
+    margin: 0 7px 1px 0;
+  }
+  #app:has(:is(#dock, #extra):not([hidden])) .alerts button {
+    display: none;
+  }
+  /* The display takes its place, or the start panel covers half of it. */
+  #app:has(:is(#dock, #extra, #start):not([hidden])) .hint {
+    display: none;
+  }
+}
+
+/* A phone held sideways: one row of controls, the views beside the printer. */
+@media (max-height: 480px) {
+  .head,
+  .foot {
+    flex-wrap: nowrap;
+    padding-block: 2px;
+  }
+  .transport {
+    flex-basis: 0;
+  }
+  .shots {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 12px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .shots button {
+    min-height: min(var(--tap), (100dvh - 110px) / 6);
+    margin: -1px 0 0;
+  }
+  .shots button:first-child {
+    margin: 0;
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+  .shots button:last-child {
+    border-radius: 0 0 var(--radius) var(--radius);
+  }
+  /* Above the note about the project, which always shows. */
+  .extra {
+    bottom: calc(100% + 32px);
+    max-height: calc(100dvh - 132px);
+  }
+  .alerts {
+    left: 104px;
+    max-width: calc(100% - 116px);
+  }
+  .legend {
+    left: 104px;
+  }
+  #app:has(#dock:not([hidden])) .alerts {
+    left: 12px;
+    max-width: calc(100% - 24px);
+  }
+  #app:has(#extra:not([hidden])) .alerts {
+    max-width: calc(100% - 490px);
+  }
+  /* The layer says it already. */
+  .read:has(div:first-child:not([hidden])) div:last-child {
+    display: none;
+  }
+  .note,
+  .hint {
+    right: 12px;
+    left: auto;
+  }
+  /* Above the display, which nearly reaches the note. The scale and the alerts are there too. */
+  .hint {
+    top: 8px;
+    bottom: auto;
+  }
+  #app:has(#legend:not([hidden]), .alerts > li) .hint {
+    display: none;
+  }
+  /* Beside the views. */
+  #app:not(:has(#dock:not([hidden]))) .note {
+    max-width: calc(100% - 128px);
+  }
+}
+@media (max-height: 480px) and (max-width: 800px) {
+  /* The unit has to do, or the scale reaches the parts of the exploded view. */
+  .legend span {
+    display: none;
+  }
+  #dock-toggle {
+    margin-left: auto;
+  }
+  .read,
+  .total {
+    display: none;
+  }
+  .boot span {
+    display: none;
+  }
+  .boot::first-letter {
+    text-transform: uppercase;
+  }
+  .transport output {
+    min-width: 0;
+  }
+  .timebar {
+    gap: 1px;
+  }
+  .chapter {
+    padding-inline: 2px;
+  }
+}
+
+@media (max-width: 600px) and (min-height: 481px) {
   #app {
-    --tap: 40px;
+    --note: 20px;
     grid-template: "head" auto "stage" minmax(0, 1fr) "dock" auto "foot" auto / minmax(0, 1fr);
   }
   #dock,
   #dock[data-wide] {
     width: auto;
-    height: 54dvh;
+    height: 56dvh;
     border-left: 0;
     border-top: 1px solid var(--line);
   }
+  /* Name over source, beside them the two buttons; the numbers below. */
   .head {
-    gap: 6px 12px;
-    padding: 8px 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0 6px;
+    padding: 6px 12px 4px;
   }
   .head h1 {
-    flex: 1 1 0;
-    min-width: 0;
-    font-size: 15px;
+    grid-area: 1 / 1;
+    align-self: start;
+    line-height: 17px;
   }
-  .head button {
-    flex: 0 1 auto;
-    padding: 5px 8px;
+  .source {
+    grid-area: 1 / 1;
+    align-self: end;
+  }
+  .tag {
+    gap: 5px;
+    min-height: 20px;
+    padding: 0 5px;
+    font-size: var(--small);
+  }
+  .tag::after {
+    content: "";
+    position: absolute;
+    inset: -20px 0 0;
+  }
+  .about {
+    width: calc(100vw - 24px);
+    max-width: none;
+  }
+  .head > button {
+    grid-row: 1;
+    grid-column: 2;
+    margin: 0;
+    padding: 0 8px;
+  }
+  #dock-toggle {
+    grid-column: 3;
   }
   .boot {
-    order: 3;
-    flex-basis: 100%;
-    font-size: 12px;
-  }
-  .transport input {
-    flex-basis: 90px;
-  }
-  .label {
-    order: 3;
-    flex-basis: 100%;
-    max-width: none;
-    padding: 5px 8px;
-    font-size: 12px;
+    grid-column: 1 / -1;
+    margin-top: 4px;
   }
   .read {
+    grid-column: 1 / -1;
     justify-content: space-between;
     gap: 0 8px;
-    font-size: 12px;
-  }
-  .read div {
-    flex-direction: column;
-    gap: 0;
+    margin: 4px 0 0;
   }
   .read dd {
     min-width: 0;
   }
+  /* Time bar; what plays and how; views. */
   .foot {
-    gap: 6px;
+    gap: 4px 6px;
+    padding: 4px 12px 6px;
+  }
+  .transport {
+    display: contents;
+  }
+  .timebar {
+    order: -1;
+    flex: 1 0 100%;
+  }
+  .chapter {
+    min-width: 24px;
+    padding-inline: 2px 4px;
+  }
+  .shots {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .shots button {
+    flex: 1 1 auto;
+    padding: 0 4px;
+  }
+  /* The note about the project always shows: here as the last line of the sheet. */
+  .extra {
+    right: 0;
+    left: 0;
+    /* 100% ends below the border of the bar. */
+    bottom: calc(100% + var(--note) + 1px);
+    width: auto;
+    /* Leaves the height that the printer needs above it. */
+    max-height: clamp(190px, 100dvh - 358px, 46dvh);
     padding: 8px 12px;
-  }
-  .row {
-    width: 100%;
-  }
-  .shots,
-  .chapters {
-    flex-wrap: nowrap;
-    width: calc(100% + 24px);
-    margin: 0 -12px;
-    padding: 3px 12px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .transport output {
-    min-width: 0;
-  }
-  .shots button,
-  .chapters button {
-    flex: none;
-  }
-  .tools:not([data-open]) > .keep-wide:not(.keep) {
-    display: none;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
   }
   .note {
-    flex-basis: 100%;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-width: none;
+    height: var(--note);
+    border-radius: 0;
+    text-align: center;
   }
-  .tool {
-    padding-inline: 9px;
+  #app:has(#extra:not([hidden])) .note {
+    background: var(--surface);
+    border-top: 1px solid var(--line);
   }
-  .tool input[type="range"] {
-    width: 58px;
+  .hint {
+    bottom: calc(var(--note) + 6px);
   }
-  .tool output {
-    min-width: 62px;
+  /* What is said about the picture has a line of its own. */
+  #app:has(#plain:not([hidden])) {
+    --note: 36px;
   }
-  .tool select {
-    max-width: 104px;
-  }
-  /* What the controls change must stay in view. */
-  .foot:has(.tools[data-open]) :is(.shots, .chapters) {
-    display: none;
-  }
-  .tools[data-open] {
-    max-height: 42dvh;
-    overflow-y: auto;
-  }
-  .legend {
-    width: 180px;
-  }
-  .note {
-    font-size: 11px;
+  #plain:not([hidden]) {
+    display: block;
   }
   /* The instrument sheet needs the height. */
-  #app:has(#dock:not([hidden])) :is(.read, .shots, .tools) {
+  #app:has(#dock:not([hidden])) :is(.read, .tools, .legend) {
     display: none;
   }
-  /* The rest of a note is read with the sheet closed. */
-  #app:has(#dock:not([hidden])) .alerts {
-    gap: 3px;
-    font-size: 11px;
+}
+/* 320 px, or 1280 px at 400 percent zoom: source and numbers keep all their words. */
+@media (max-width: 345px) and (min-height: 481px) {
+  .head {
+    column-gap: 4px;
   }
-  #app:has(#dock:not([hidden])) .alerts li {
-    max-width: 100%;
-    padding: 2px 7px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  /* Below alerts the display takes its place. */
+  #app:has(.alerts > li) .hint {
+    display: none;
+  }
+  .head > button {
+    padding: 0 4px;
+    font-size: var(--small);
+  }
+  .tag {
+    gap: 4px;
+    padding: 0 3px;
+  }
+  .tag[data-problem] {
+    gap: 3px;
+    &::before {
+      width: 12px;
+      height: 12px;
+      line-height: 12px;
+    }
+  }
+  .tag span span {
+    display: none;
+  }
+  .read {
+    gap: 0 5px;
+    font-size: var(--small);
+  }
+  .read div {
+    gap: 3px;
   }
 }

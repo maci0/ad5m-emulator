@@ -586,10 +586,26 @@ def step_runs(args: argparse.Namespace) -> bool:
         (["/opt/openssl-1.0.2d/bin/openssl", "version"], "OpenSSL 1.0.2d"),
         (["/opt/Python-3.7.11/bin/python3.7", "-c", "import ssl,zlib,ctypes,json,numpy,greenlet,cffi,jinja2,serial;print('py',numpy.fft.rfft(numpy.ones(4))[0].real)"], "py 4.0"),
     ]  # fmt: skip
-    for argv, want in runs:
-        done = target(
-            laid, argv, {"LD_LIBRARY_PATH": PY_PATH} if "python" in argv[0] else env
-        )
+    # What Forge-X needs of the system, without the library path of firmwareExe.
+    addon: list[tuple[list[str], str]] = [
+        (["/bin/bash", "-c", "a=(1 2 3); [[ x25 =~ ([0-9]+) ]] && printf 'bash %s %s %s' ${#a[@]} ${BASH_REMATCH[1]} ${BASH_VERSION}"], "bash 3 25 5.2.37"),
+        (["/usr/bin/python3", "-c", "import json,os,sys;print(sys.prefix,os.confstr('CS_GNU_LIBC_VERSION'))"], "^/opt/Python-3.7.11 glibc 2.25$"),
+        (["/usr/bin/python", "-c", "import sys;print(sys.version_info[:2])"], r"\(3, 7\)"),
+    ]  # fmt: skip
+    # Their boot script waits for this one.
+    start = (laid / "opt/klipper/start.sh").read_text().rstrip()
+    returns = start.endswith("&") and not re.search(r"^\s*exec\b", start, re.MULTILINE)
+    good &= returns
+    print(f"  {'ok  ' if returns else 'FAIL'} opt/klipper/start.sh returns")
+    if not (laid / "usr/lib/python3.7/site-packages").is_dir():
+        good = False
+        print("  FAIL /usr/lib/python3.7/site-packages is missing")
+    for argv, want in [*runs, *addon]:
+        if (argv, want) in addon:
+            path = {}
+        else:
+            path = {"LD_LIBRARY_PATH": PY_PATH} if "python" in argv[0] else env
+        done = target(laid, argv, path)
         text = done.stdout + done.stderr
         ok = re.search(want, text) is not None and "error while loading" not in text
         good &= ok

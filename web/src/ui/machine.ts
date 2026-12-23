@@ -5,17 +5,21 @@
 
 import type { PickedDisk } from '../disk/recipe-disk';
 import { fetchBytes } from '../fetch-bytes';
+import { STAGES } from '../panels/stages';
 import type { TimedRecords } from '../scene/timeline';
 import type { TwinBackend } from '../twin/backend';
+import type { Input } from '../twin/command-ring';
+import type { SharedMachine } from '../twin/share-link';
+import type { Obstacle, StateDigest } from '../twin/wasm-backend';
 import { Ad5mBootStage as Stage } from '../twin/layout.gen';
 import type { DiskRead } from '../vm/disk-ring';
-import { loadState, stateKey, storeState } from '../vm/state-store';
+import type { SavedState } from '../vm/machine';
+import { stateKey } from '../vm/state-store';
 import { loadPlastic, storePlastic } from './plastic-store';
 import type { OpeningView } from '../twin/opening';
 import type { UsbPort } from './stick';
 
 /** By Ad5mBootStage. */
-export const STAGES = ['Off', 'Boot ROM', 'Boot0', 'U-Boot', 'Kernel', 'System', 'Screen', 'Klipper'] as const;
 const POLL_MS = 500;
 const LOG_BYTES = 1 << 20;
 
@@ -24,12 +28,31 @@ const STEPS: readonly (readonly [stage: number, name: string])[] = [
   [Stage.AD5M_STAGE_KERNEL, 'The kernel runs'],
   [Stage.AD5M_STAGE_USERSPACE, 'The system starts its programs'],
   [Stage.AD5M_STAGE_UI, 'The printer\'s program draws on the display'],
-  [Stage.AD5M_STAGE_KLIPPER, 'Klipper has set up both controller boards and is ready a few seconds later'],
+  [Stage.AD5M_STAGE_KLIPPER, 'Klipper has set up both boards, ready seconds later'],
 ];
 
 export interface Machine extends Omit<TwinBackend, 'dispose'>, UsbPort {
   /** Settles when the disk is no longer read. */
   dispose(): Promise<void>;
+  /** After DiskUse.full. */
+  retryDisk(): void;
+}
+
+/** The disk of a running machine. */
+export interface DiskUse {
+  /** Hash of its base. */
+  id: string;
+  /** What the printer writes is kept in this browser. */
+  stores: boolean;
+  /** Instead, the window could, but the machine of a link leaves the visitor's printers alone. */
+  shared: boolean;
+  /** The stock software has run on it before; null: not known. */
+  startedOnce: boolean | null;
+  /** Bytes of it. */
+  bytes: number;
+  /** The browser has no room for a write, and the machine stands still. */
+  full: boolean;
+  onChange: (() => void) | null;
 }
 
 /** A machine for one disk. */
@@ -40,14 +63,44 @@ export interface Made {
   /** The print on its bed when it was saved. */
   plastic: TimedRecords | null;
   /** Its present state. The machine is paused after it and may be after a failure. */
-  read: () => Promise<Uint8Array>;
+  read: () => Promise<SavedState>;
   /** Stores that state for a later visit in place of an earlier one and returns the size. */
-  keep: (state: Uint8Array) => Promise<number>;
+  keep: (state: SavedState) => Promise<number>;
+  disk: DiskUse;
+  run: Run;
+}
+
+/** What makes the run of a machine repeatable. */
+export interface Run {
+  /** The printer's clock at power on, ms. */
+  startTime: number;
+  /** See WasmBackend.history() and digest(). */
+  history(): readonly Input[] | Obstacle;
+  digest(): Promise<StateDigest>;
+  /** Settles when a repeated run has reached its end, where the machine is paused. null: none is repeated. */
+  repeated: Promise<StateDigest> | null;
+}
+
+/** The run of a link, and where this site has its machine. */
+export interface SharedRun extends SharedMachine {
+  /** Directory of the emulator. */
+  dir: string;
+  /** Both the emulator and the disk are those that the page offers. */
+  current: boolean;
+}
+
+/** The run of a link that is being repeated. */
+export interface Repeat {
+  /** Virtual time in s. */
+  at: number;
+  until: number;
+  /** null until it is over. */
+  same: boolean | null;
 }
 
 export interface Maker {
-  /** With `restore`, from the saved state if that belongs to this disk. */
-  make(disk: PickedDisk, restore: boolean): Promise<Made>;
+  /** With `shared`, repeats that run. With `restore`, from the saved state if that belongs to this disk. `version` is null for an own image. */
+  make(disk: PickedDisk, restore: boolean, version: string | null, shared: SharedRun | null): Promise<Made>;
   /** Names the build of the emulator; a saved state only fits its own. */
   build(): Promise<string>;
 }
@@ -63,6 +116,10 @@ interface Attempt {
   doing: string;
   shown: boolean;
   timer: ReturnType<typeof setInterval> | null;
+  shared: SharedRun | null;
+  same: boolean | null;
+  /** When and why it stopped by itself after it was shown. */
+  ended: { at: number; why: string } | null;
 }
 
 /** A start, as far as it has got. Times are in seconds. */
@@ -77,13 +134,19 @@ export interface Progress {
   done: boolean;
   /** Whether it goes on from the saved state; null if that was not asked for. */
   restored: boolean | null;
+  /** Why the shown machine stopped by itself, or null. Nothing here changes after that. */
+  ended: string | null;
 }
 
 export class BrowserMachine {
   /** The start got further, ended or failed. */
   onChange: (() => void) | null = null;
+  /** A machine has begun to run, before its system starts. */
+  onRun: ((port: UsbPort) => void) | null = null;
   /** The disk is an image of the visitor, whose firmware may be any. */
   own = false;
+  /** Whether the disk can take Forge-X: an own image, or a recipe that says so. */
+  addOns = false;
   /** Why the last start failed, or null. */
   failure: string | null = null;
   /** A machine was shown on this page. OpeningView cannot leave it: another one needs a new page. */
@@ -91,7 +154,7 @@ export class BrowserMachine {
   private attempt: Attempt | null = null;
 
   constructor(
-    private readonly view: Pick<OpeningView, 'attachLive' | 'report'>,
+    private readonly view: Pick<OpeningView, 'attachLive' | 'report' | 'liveRate'>,
     private readonly maker: Maker,
     private readonly now: () => number = () => performance.now(),
   ) {}
@@ -100,14 +163,17 @@ export class BrowserMachine {
     const a = this.attempt;
     if (!a) return null;
     const s = a.machine?.snapshot() ?? null;
+    // Once shown, the header tells its clock and speed too: the same measurement for both.
+    const told = (a.shown && this.view.liveRate()) || (s && { atNs: s.vtimeNs, x: s.timeRatio });
     return {
       doing: a.doing,
-      waited: (this.now() - a.since) / 1000,
+      waited: ((a.ended?.at ?? this.now()) - a.since) / 1000,
       steps: STEPS.map(([, name], i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
-      own: s && { time: Number(s.vtimeNs / 1_000_000n) / 1000, speed: s.timeRatio },
+      own: told && { time: Number(told.atNs / 1_000_000n) / 1000, speed: told.x },
       shown: a.shown,
       done: finished(a),
       restored: a.wanted && a.made ? a.made.restored : null,
+      ended: a.ended?.why ?? null,
     };
   }
 
@@ -153,24 +219,57 @@ export class BrowserMachine {
   }
 
   /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. */
-  async start(disk: PickedDisk, restore = false): Promise<void> {
+  async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null): Promise<void> {
     await this.stop();
-    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], doing: 'Reading the disk', shown: false, timer: null };
+    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], doing: 'Reading the disk', shown: false, timer: null, shared, same: null, ended: null };
     this.attempt = mine;
     this.failure = null;
     this.own = disk.kind === 'blob';
+    this.addOns = disk.kind === 'blob' || disk.recipe.add_ons === true;
     this.onChange?.();
     try {
-      const made = await this.maker.make(disk, restore);
+      const made = await this.maker.make(disk, restore, version, shared);
       const { machine } = made;
       if (this.attempt !== mine) return void (await machine.dispose());
       mine.made = made;
       mine.machine = machine;
+      made.disk.onChange = () => this.onChange?.();
       mine.timer = setInterval(() => this.poll(mine), POLL_MS);
+      const heard = machine.onStatus((s) => {
+        if (s.phase !== 'running') return;
+        heard();
+        if (this.attempt === mine) this.onRun?.(machine);
+      });
+      // The page says at once that it stopped, so nothing may go on counting.
+      machine.onStatus((s) => {
+        if (s.phase === 'error' && mine.shown) this.poll(mine);
+      });
+      void made.run.repeated?.then((d) => this.arrived(mine, d), (e: unknown) => this.fail(mine, `The run of the link stopped early: ${String(e)}`));
       await machine.start();
     } catch (err) {
       this.fail(mine, err instanceof Error ? err.message : String(err));
     }
+  }
+
+  private arrived(mine: Attempt, d: StateDigest): void {
+    if (this.attempt !== mine || !mine.shared) return;
+    mine.same = d.digest === mine.shared.digest;
+    this.show();
+    mine.machine?.resume();
+    this.onChange?.();
+  }
+
+  /** The run of a link, while and after it is repeated. */
+  repeat(): Repeat | null {
+    const a = this.attempt;
+    if (!a?.shared || (a.ended && a.same === null)) return null;
+    const seconds = (ns: bigint) => Number(ns / 1_000_000n) / 1000;
+    return { at: seconds(a.machine?.snapshot()?.vtimeNs ?? 0n), until: seconds(a.shared.until), same: a.same };
+  }
+
+  /** What makes the present machine repeatable. */
+  get run(): Run | null {
+    return this.attempt?.made?.run ?? null;
   }
 
   /** Show the machine now, before it has a picture. */
@@ -180,6 +279,21 @@ export class BrowserMachine {
     a.shown = this.spent = true;
     this.view.attachLive(a.machine);
     this.onChange?.();
+  }
+
+  /** It came with a link from an earlier release, so a later visit could not go on with it. */
+  get earlier(): boolean {
+    return this.attempt?.shared?.current === false;
+  }
+
+  /** The disk of the machine, once it is made. */
+  get disk(): Readonly<DiskUse> | null {
+    return this.attempt?.made?.disk ?? null;
+  }
+
+  /** The visitor made room in the browser. */
+  retryDisk(): void {
+    this.attempt?.machine?.retryDisk();
   }
 
   /** Settles when nothing reads the disk any more. */
@@ -199,16 +313,24 @@ export class BrowserMachine {
     if (st.phase === 'error') {
       if (!mine.shown) return this.fail(mine, st.message);
       if (mine.timer !== null) clearInterval(mine.timer);
+      mine.ended ??= { at: this.now(), why: st.message };
+      this.onChange?.();
       return;
     }
-    const stage = machine.snapshot()?.bootStage ?? 0;
+    const stage = st.phase === 'loading' ? 0 : machine.snapshot()?.bootStage ?? 0;
+    // The printer restarted: its start is followed from the beginning.
+    if (mine.seen.length > 0 && stage < STEPS[mine.seen.length - 1]![0]) Object.assign(mine, { seen: [], since: this.now(), wanted: false });
+    if (finished(mine)) {
+      // The run of a link can go on for long after that.
+      if (mine.shared && mine.same === null) this.onChange?.();
+      return;
+    }
     // A stage can pass between two looks.
     for (let i = mine.seen.length; i < STEPS.length && STEPS[i]![0] <= stage; i++) mine.seen.push(this.now());
     if (st.phase === 'loading') {
       mine.doing = `${st.label}${amount(st.done, st.total)}`;
     } else mine.doing = STAGES[stage] ?? String(stage);
     if (stage >= Stage.AD5M_STAGE_UI) this.show();
-    if (finished(mine) && mine.timer !== null) clearInterval(mine.timer);
     this.onChange?.();
   }
 
@@ -268,31 +390,52 @@ async function diskName(disk: PickedDisk, read: DiskRead): Promise<string> {
 }
 
 /**
- * `dir` is the directory with the QEMU module and the boot program of the head
+ * `own` is the directory with the QEMU module and the boot program of the head
  * board. `chamberPicture` makes what the printer's camera sees, `plastic` is
  * the print on the bed.
  */
-export function machineMaker(dir: string, chamberPicture: () => Promise<Uint8Array>, plastic: () => TimedRecords | null): Maker {
-  const moduleUrl = `${dir}qemu-system-arm.js`;
+export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Array>, plastic: () => TimedRecords | null): Maker {
+  const moduleIn = (dir: string) => `${dir}qemu-system-arm.js`;
   return {
-    build: () => stateKey(moduleUrl, []),
-    async make(disk, restore) {
+    build: () => stateKey(moduleIn(own), []),
+    async make(disk, restore, version, shared) {
+      const dir = shared?.dir ?? own;
       // Only visitors who start a machine load its code.
-      const [{ WasmBackend }, { ad5mMachine }, { openDisk }, eboardBoot] = await Promise.all([
-        import('../twin/wasm-backend'), import('../vm/ad5m'), import('../vm/disk-source'), fetchBytes(`${dir}eboard_iap_64k.bin`),
+      const [{ WasmBackend }, { storedMachine }, { openDisk }, eboardBoot] = await Promise.all([
+        import('../twin/wasm-backend'), import('../vm/stored-machine'), import('../vm/disk-source'), fetchBytes(`${dir}eboard_iap_64k.bin`),
       ]);
-      const parts = await ad5mMachine({ disk, eboardBoot: new Uint8Array(eboardBoot) });
-      const key = await stateKey(moduleUrl, [...parts.args, await diskName(disk, (await openDisk(disk)).read)]);
-      const saved = restore ? await loadState(key) : null;
-      const options = { moduleUrl, fastBoot: true, chamberPicture, ...parts, ...(saved && { resumeFrom: saved }) };
-      const machine = new WasmBackend(options);
+      const id = await diskName(disk, (await openDisk(disk)).read);
+      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), disk, id, version, eboardBoot: new Uint8Array(eboardBoot), restore,
+        ...(shared && { repeat: { startTime: shared.startTime, replay: { inputs: shared.inputs, until: shared.until } } }) });
+      const use: DiskUse = { id, stores: lasting.stores, shared: shared !== null, startedOnce: lasting.startedOnce, bytes: 0, full: false, onChange: null };
+      const machine = new WasmBackend({
+        fastBoot: true, chamberPicture, ...lasting.options,
+        onDiskStored: (bytes) => {
+          use.bytes = bytes;
+          use.full = false;
+          use.onChange?.();
+        },
+        onDiskFull: () => {
+          use.full = true;
+          use.onChange?.();
+        },
+      });
+      const end = machine.dispose.bind(machine);
+      machine.dispose = async () => {
+        await end();
+        lasting.free();
+      };
       fromPowerOn(machine);
       return {
         machine,
-        restored: saved !== null,
-        plastic: saved && await loadPlastic(),
+        restored: lasting.restored,
+        plastic: lasting.restored ? await loadPlastic() : null,
         read: () => machine.saveState(),
-        keep: async (state) => await storeState(key, state) + await storePlastic(plastic()),
+        keep: async (state) => await lasting.keep(state, machine.history(), (kept) => machine.releaseDisk(kept)) + await storePlastic(plastic()),
+        disk: use,
+        run: {
+          startTime: lasting.startTime, history: () => machine.history(), digest: () => machine.digest(), repeated: shared && machine.replayed(),
+        },
       };
     },
   };
@@ -303,5 +446,5 @@ export function unfit(missing: string): string {
   const what = `The live machine cannot run in this browser. It lacks ${missing}, which the emulator needs.`;
   return missing.startsWith('cross-origin')
     ? `${what} Reload the page once. If this text comes back, use a normal window instead of a private one or one inside another app.`
-    : `${what} An up-to-date Chrome, Edge or Firefox has it.`;
+    : `${what} A current Chrome, Edge or Firefox has it.`;
 }

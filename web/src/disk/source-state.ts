@@ -54,12 +54,16 @@ export interface PickerOptions {
   machineAvailable: boolean;
   /** Empty until a publishable base pack exists. */
   firmware: readonly FirmwareRef[];
+  /** Size of the emulator, which a start loads beside the disk. Without it the page names no number for both. */
+  machineBytes?: number | undefined;
   /** Accept recipes marked local_only. Never set it in a public build. */
   allowLocalOnly?: boolean;
   /** The source is complete and checked: start the machine. */
   onDisk: (disk: PickedDisk) => void;
   /** Stop the machine. The disk is deleted when the returned promise settles. */
   onRelease?: () => void | Promise<void>;
+  /** Whether what this machine writes to its disk outlasts the page. It does without an answer. */
+  keeps?: () => boolean;
 }
 
 /** Replaced in tests. */
@@ -87,8 +91,11 @@ export interface Picker {
   subscribe(listener: (state: PickerState) => void): () => void;
   /** Reads the recipes. Also the "try again" action. */
   load(): Promise<void>;
-  /** Uses stored chunks. `keep` stores the others and drops other versions. */
-  download(version: string, keep: boolean): Promise<void>;
+  /**
+   * Uses stored chunks. `keep` stores the others and drops other versions.
+   * A reference is for a disk that is not among those on offer.
+   */
+  download(which: string | FirmwareRef, keep: boolean): Promise<void>;
   openPackage(file: Blob): Promise<void>;
   openImage(file: Blob): Promise<void>;
   /** Unpacks the .gz whose needs are on show. */
@@ -262,10 +269,11 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
       set({ phase: "choose", error: null });
     },
 
-    download: (version, keep) =>
+    download: (which, keep) =>
       attempt(async (signal, show) => {
-        const chosen = firmware.find((f) => f.version === version);
-        if (!chosen) throw new Error(`No recipe for ${version}`);
+        const chosen = typeof which === "string" ? firmware.find((f) => f.version === which) : await loadOne(which);
+        if (!chosen) throw new Error(`No recipe for ${typeof which === "string" ? which : which.recipeUrl}`);
+        const { version } = chosen;
         const { ota } = chosen.recipe;
         const parts: Uint8Array<ArrayBuffer>[] = [];
         let done = 0;

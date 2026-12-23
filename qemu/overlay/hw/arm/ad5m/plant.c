@@ -755,6 +755,26 @@ static double clamp_arg(float v, double lo, double hi, double fallback)
     return isfinite(v) ? MIN(MAX(v, lo), hi) : fallback;
 }
 
+/*
+ * What the mains switch adds to the reset of the machine: the motor drivers
+ * and the accelerometer lose their registers.
+ */
+static void plant_power_cut(Ad5mPlant *s)
+{
+    PlantCore *c = &s->c;
+
+    for (int i = 0; i < NUM_MOTORS; i++) {
+        uint8_t ifcnt = c->tmc[i].ifcnt;
+
+        tmc2209_init(&c->tmc[i], c->tmc[i].addr);
+        plant_tmc_settings(s, i);
+        plant_tmc_after(s, i, ifcnt);
+    }
+    adxl345_init(&c->adxl);
+    c->motion.keep_ticking = false;
+    plant_drive(s, IN_ADXL_MISO, true);
+}
+
 static void plant_command(Notifier *n, void *data)
 {
     const uint32_t switches = AD5M_IN_FILAMENT | AD5M_IN_DOOR_CLOSED |
@@ -790,6 +810,9 @@ static void plant_command(Notifier *n, void *data)
         c->motion.tilt_x = clamp_arg(cmd->farg0, -3, 3, c->motion.tilt_x);
         c->motion.tilt_y = clamp_arg(cmd->farg1, -3, 3, c->motion.tilt_y);
         plant_motion_update_load(&c->motion);
+        break;
+    case AD5M_CMD_RESET:
+        plant_power_cut(s);
         break;
     default:
         break;
@@ -894,6 +917,7 @@ static int plant_post_load(void *opaque, int version_id)
 /*
  * There is no reset handler: a printer does not move or cool down because its
  * controllers restart. Pins fall back to their idle level through pin-oe.
+ * AD5M_CMD_RESET cuts the power too, see plant_power_cut().
  */
 static const VMStateDescription vmstate_plant = {
     .name = TYPE_AD5M_PLANT,

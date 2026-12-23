@@ -3,7 +3,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 
+/** An input as JSON: time in ns, op, words. */
+export type WireInput = [string, number, ...number[]];
+export interface WireReplay { inputs: WireInput[]; until: string; checks: string[] }
+
 export interface TestConfig {
+  /** Milliseconds since 1970 for the printer's clock, or null for now. */
+  startTime: number | null;
+  replay: WireReplay | null;
+  /** Log the digest of each part of the machine. */
+  parts: boolean;
   moduleUrl: string;
   args: string[];
   /** Paths in the module's file system. */
@@ -13,6 +22,10 @@ export interface TestConfig {
   turbo: boolean;
   /** Boot the printer from the disk alone, with these options. `args` are added. */
   printer: { icount: string } | null;
+  /** Keep the changes of the disk in the browser under this name. */
+  stored: string | null;
+  /** Keep the raw deposition records for the command `deposits`. */
+  deposits: boolean;
   /** Start from the state at /state. */
   resume: boolean;
 }
@@ -23,27 +36,47 @@ export interface Report {
   phase: string;
   diskBytes: number;
   events: { deposition: number; uart: number; mmio: number };
+  /** Deposition records that the page was too late for. */
+  dropped: number;
   clocks: { vtimeS: number; rtimeS: number; instructions: number } | null;
   snapshot: { stage: number; vtime: number; ratio: number; fbSeq: number; hotend: number; inputs: number; light: number; filament: number; z: number } | null;
   regions: number;
   /** Compressed size of the state saved by this page, -1 if that failed. */
   stored: number;
   resumed: boolean;
+  /** Bytes the browser holds of the changed disk, and whether it has no room for more. */
+  diskStored: number;
+  full: boolean;
   /** Milliseconds from console input to its echo, one per `ping`. */
   echoes: number[];
   /** Longest time between two values of virtual time since the last report, ms. */
   stillMs: number;
   stopped: boolean;
+  /** "TIME SHA-256" per digest command or check of a replay. */
+  digests: string[];
+  digestMs: number;
+  inputs: WireInput[];
   /** Outcome of the last plug or unplug, empty before it. */
   usb: string;
 }
 export type Command =
+  | { do: 'digest' }
+  /** Power off and on. */
+  | { do: 'restart' }
+  /** After `full`. */
+  | { do: 'retry' }
+  /** End the page after so many ms, send its stored disk to onExport and resume the saved machine, or start anew. */
+  | { do: 'export'; after: number; fresh: boolean }
+  /** Send the deposition records to onExport. */
+  | { do: 'deposits' }
   | { do: 'pause' } | { do: 'resume' } | { do: 'shot' } | { do: 'save'; keep?: boolean } | { do: 'reload'; broken?: boolean }
   /** Send an empty line and time the answer. */
   | { do: 'ping' }
   | { do: 'stop' }
   /** A USB stick with one file, `name`, of `size` bytes: byte i is i * 31 >> 8. */
   | { do: 'plug'; name: string; size: number }
+  /** One with the file of RunOptions.stick. */
+  | { do: 'plug'; name: string }
   | { do: 'unplug' }
   | { do: 'turbo'; on: boolean }
   | { do: 'type'; text: string } | { do: 'touch'; x: number; y: number; down: boolean };
@@ -55,8 +88,15 @@ export interface RunOptions {
   files: Record<string, string>;
   disk?: string;
   turbo?: boolean;
+  startTime?: number;
+  replay?: WireReplay;
   /** See TestConfig. The only file is the eboard bootloader, if any. */
   printer?: { icount: string };
+  stored?: string;
+  deposits?: boolean;
+  /** Host path of a file for the USB stick. */
+  stick?: string;
+  onExport?: (name: string, data: Uint8Array) => void;
   limitMs: number;
   /** Called for each report. Return 'stop' to end, or a command to send. */
   onReport: (r: Report) => Command | 'stop' | undefined;
@@ -100,7 +140,8 @@ export async function runVm(o: RunOptions): Promise<boolean> {
   const config: TestConfig = {
     moduleUrl: `/${o.build}/qemu-system-arm.js`, args: o.args,
     files: Object.keys(o.files), disk: disk?.size ?? 0, turbo: o.turbo ?? false,
-    printer: o.printer ?? null, resume: o.state !== undefined,
+    startTime: o.startTime ?? null, parts: Boolean(process.env.PARTS), replay: o.replay ?? null,
+    printer: o.printer ?? null, resume: o.state !== undefined, stored: o.stored ?? null, deposits: o.deposits ?? false,
   };
   const server = Bun.serve({
     port: 0,
@@ -121,6 +162,11 @@ export async function runVm(o: RunOptions): Promise<boolean> {
       if (pathname === '/state') {
         if (req.method === 'GET') return new Response(o.state ? Bun.file(o.state) : '');
         o.onState?.(new Uint8Array(await req.arrayBuffer()));
+        return new Response('');
+      }
+      if (pathname === '/stick' && o.stick) return new Response(Bun.file(o.stick));
+      if (pathname.startsWith('/export/')) {
+        o.onExport?.(pathname.slice(8), new Uint8Array(await req.arrayBuffer()));
         return new Response('');
       }
       if (pathname === '/picture') {

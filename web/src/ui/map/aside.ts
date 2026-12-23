@@ -121,19 +121,19 @@ export class Emmc {
     const go = h('button', 'mm-go', 'Controller SMHC0');
     go.type = 'button';
     go.addEventListener('click', onSelect);
-    this.root = h('section', 'mm-emmc', h('h4', '', `eMMC, ${((SECTORS * 512) / 2 ** 30).toFixed(1)} GiB`), strip(SECTORS), svg, strip(ZOOM_END), list, this.rate, go);
+    this.root = h('section', 'mm-emmc', h('h4', '', `eMMC, ${((SECTORS * 512) / 2 ** 30).toFixed(1)} GiB`), strip(SECTORS), svg, strip(ZOOM_END), list, this.rate, h('p', 'mm-note', 'The machine does not report which sectors it moves.'), go);
   }
 
   /** `rate` is null while it is not known. */
   update(rate: { read: number; write: number } | null): void {
-    const now = rate ? `${fmtRate(rate.read)} reads and ${fmtRate(rate.write)} writes per second` : 'counting';
-    this.rate.textContent = `Register accesses of the controller: ${now}. The machine does not report which sectors it moves.`;
+    // Short enough for one line at every width, so nothing below moves with the numbers.
+    this.rate.textContent = `Register accesses per second: ${rate ? `${fmtRate(rate.read)} read, ${fmtRate(rate.write)} written` : 'counting'}.`;
   }
 }
 
 const STEPS: readonly { name: string; base: number; what: string }[] = [
   { name: 'DRAM', base: 0x40000000, what: 'layers of the picture' },
-  { name: 'IOMMU', base: 0x02010000, what: 'display address to DRAM page' },
+  { name: 'IOMMU', base: 0x02010000, what: 'finds the DRAM page' },
   { name: 'Display engine', base: 0x05000000, what: 'joins the layers' },
   { name: 'TCON', base: 0x05461000, what: 'timing, 800x480' },
 ];
@@ -155,7 +155,7 @@ export class PicturePath {
       b.addEventListener('click', () => onSelect({ core: 0, base: s.base }));
       list.append(h('li', '', b));
     }
-    list.append(h('li', 'mm-step mm-end', h('b', '', 'Display'), h('span', 'mm-say', this.frames, ' new pictures/s')));
+    list.append(h('li', '', h('div', 'mm-step mm-end', h('b', '', 'Display'), h('span', 'mm-say', this.frames, ' new pictures/s'))));
     this.root = h(
       'section',
       'mm-wide',

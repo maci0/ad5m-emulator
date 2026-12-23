@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { nativeMachine, type PagePlace, tabStorage } from './native-page';
 
 const TOKEN = '0123456789abcdef0123456789abcdef';
-const URL_OK = { url: `ws://127.0.0.1:4321/?token=${TOKEN}` };
+const URL_OK = { url: `ws://127.0.0.1:4321/?token=${TOKEN}`, addOns: true };
 
 /** A tab at `href`; like a browser, replaceState changes the location. */
 function tab(href: string, kept: string[] = []) {
@@ -28,6 +28,12 @@ describe('nativeMachine', () => {
     }
   });
 
+  test('the address says if the disk cannot take Forge-X, also after a reload', () => {
+    const t = tab(`http://127.0.0.1/#native=4321:${TOKEN}&add-ons=no`);
+    for (let i = 0; i < 2; i++) expect(nativeMachine(t.place)).toEqual({ ...URL_OK, addOns: false });
+    expect(t.href()).toBe('http://127.0.0.1/');
+  });
+
   test('a page from elsewhere is refused, keeps no token and uses no kept one', () => {
     for (const host of ['maci0.github.io', '127.0.0.1.example.org', 'localhost.example.org', '192.168.1.5', '127.0.0.2']) {
       const t = tab(`https://${host}/ad5m-emulator/#native=4321:${TOKEN}`);
@@ -45,7 +51,7 @@ describe('nativeMachine', () => {
   });
 
   test('a malformed address is refused, not used', () => {
-    for (const bad of ['', '4321', `4321:${TOKEN}0`, `evil.example:4321:${TOKEN}`, `123456:${TOKEN}`, '4321:zz']) {
+    for (const bad of ['', '4321', `4321:${TOKEN}0`, `evil.example:4321:${TOKEN}`, `123456:${TOKEN}`, '4321:zz', `4321:${TOKEN}&add-ons=yes`]) {
       expect(nativeMachine(tab(`http://127.0.0.1/#native=${bad}`).place)).toHaveProperty('refused');
     }
   });

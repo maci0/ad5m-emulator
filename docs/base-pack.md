@@ -5,9 +5,10 @@ on 2026-12-23, from the public commit `11c7017`. The owner agreed on the same da
 to base packs, the browser build of QEMU and their source archives, but not to the
 original boot loaders and the uncut `uboot-src.zip`. The executable for Linux goes
 with them, with links to the source of Bun and its libraries instead of copies.
-The table is from the final root file system of 2026-12-23 (`rootfs.tar` `913919c0`, merged
-in `7f93fae`) and the boot area of `tools/bootchain/own` (`6772dca9`). Regenerate
-it with `tools/image/component_list.py` when that changes.
+The table of components and "The C library" describe the packs of the second
+release: root file system `rootfs.tar` `730065a8`, built from `b8f16aa`, and the
+boot area of `tools/bootchain/own` (`6772dca9`). Regenerate the table with
+`tools/image/component_list.py` when that changes.
 
 ## Release, step by step
 
@@ -42,13 +43,23 @@ to choose, output directories have to be new. The commands are for bash.
        uv run tools/image/licence_data.py --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --collect SRC --check
 
    If `--check` finds a difference, run it without `--check` and commit the result.
-5. Publish the snapshot of the repository on the public `main`, with the old list,
-   so that the machine of the site stays as it is. Update a clone of the public repository:
-   `git -C CLONE fetch origin`, `COMMIT=$(git -C CLONE rev-parse origin/main)`.
+5. Commit the snapshot of the repository in a clone of the public one, with the old
+   list, and push it as a tag only. `main` follows in step 10: a site built in
+   between would have the new page with the machine of the previous release, and
+   a link made there could name a build that leaves the site. CI does not run for
+   a tag, so go through the steps of `.github/workflows/ci.yml` in a fresh clone first.
+
+       COMMIT=$(git -C CLONE rev-parse HEAD)
+       git -C CLONE push origin $COMMIT:refs/tags/TAG
+       git -C CLONE fetch origin refs/tags/TAG:refs/remotes/origin/tags/TAG
+
 6. Collect and check the release. This uploads nothing:
 
        bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
 
+   From the third release on, add `--previous web/src/disk/published-packs.json`
+   with the list that is live. Its release goes into `earlier`, see "Earlier
+   releases". The second release does without: `machine-1` made no links.
 7. Make the executable in a clean clone of the public commit, with the list from
    step 6. `stage` does not compare `web/` and `tools/local.ts` with the public
    commit, so a build from another tree could lack source. Needs Bun 1.5.0:
@@ -67,7 +78,7 @@ to choose, output directories have to be new. The commands are for bash.
 8. Upload as a draft, look at it, then publish it. The workflow cannot read a
    draft:
 
-       gh release create TAG OUT/* --repo maci0/ad5m-emulator --target $COMMIT --draft --title TAG --notes-file NOTES
+       gh release create TAG OUT/* --repo maci0/ad5m-emulator --verify-tag --draft --title TAG --notes-file NOTES
        gh release view TAG --repo maci0/ad5m-emulator --json assets --jq '.assets[] | "\(.size) \(.name)"'
        gh release edit TAG --repo maci0/ad5m-emulator --draft=false
 
@@ -80,8 +91,9 @@ to choose, output directories have to be new. The commands are for bash.
        bun tools/verify/site-files.ts write dist
        bun tools/verify/scan-artifact.ts dist
 
-10. Commit `web/src/disk/published-packs.json`, and nothing but texts with it, to
-    the public `main`. The Pages workflow does the rest.
+10. Commit `web/src/disk/published-packs.json`, and nothing but texts with it, on
+    top of `COMMIT`, and push both to the public `main`. The Pages workflow does
+    the rest.
 11. Check the live page:
 
         bun tools/verify/site-files.ts fetch https://maci0.github.io/ad5m-emulator/ LIVE
@@ -93,7 +105,8 @@ to choose, output directories have to be new. The commands are for bash.
     browser until Klipper is ready, once per version, and look at the points in
     "Only on the public site".
 
-To take it back, revert the commit of step 10.
+To take it back, revert both commits on `main`. The list alone would leave the new
+page with the machine of the previous release.
 
 ### What the workflow does with the list
 
@@ -101,13 +114,35 @@ To take it back, revert the commit of step 10.
    site. `HASH` depends on the `.js`, the `.wasm` and the bootloader, so a cached
    file never meets one of another build.
 2. After the build, `packs.ts fetch dist` downloads packs and QEMU build. It
-   compares size and SHA-256 with the list, refuses `local_only` recipes, and
+   compares size and SHA-256 with the list, does the same for every release in
+   `earlier`, refuses `local_only` recipes, and
    stops if the release lacks a source file. A pack needs the U-Boot archive of
    the licence page with the same SHA-256, QEMU every archive of its group, and
    both our own source. It also stops if the site has another `qemu*.wasm` or was
    built without the address of step 1. Files are written after all are checked.
 3. The file list is written and compared, and the scanner runs over the whole
    site.
+
+### Earlier releases
+
+A link to a saved state only works with the QEMU build, bootloader and base pack
+it was made with. `earlier` in `published-packs.json` lists the releases that the
+site keeps for such links, newest first, each with the fields of the top level.
+The top level is the current release, and the only one in the source picker, on
+the licence page and in the executable.
+
+**A release named in `earlier` must not be deleted**, nor any of its files: every
+build of the site downloads it again and stops if a file is missing or differs.
+The rows of its bootloader in `tools/verify/reviewed-files.tsv` stay too.
+
+Releases with the same file share its directory, which is fetched once. The
+source archives of an earlier release have to be in that release, but are not
+compared with the licence page, which names the current ones.
+
+`fetch` stops before any download if the site would have more than 900 MB. Pages
+allows 1 GB. A new pack pair and QEMU build take about 94 MB, so one urgent
+release still fits by raising `MAX_SITE` in `packs.ts`. The lasting remedy is to
+take the oldest entry out of `earlier`; its links then stop working.
 
 `publishedFirmware()` in `web/src/disk/published.ts` gives the source picker its
 `firmware` option.
@@ -160,9 +195,10 @@ one of the public repository, since nobody else can find a local one. A public
 commit is a snapshot, so `stage` compares contents: `qemu/`, `scripts/`, `wasm/`,
 `tools/bootchain/`, `tools/rootfs/` and `firmware/` must have the same files there
 and in the local commit that the binaries were built from (`--built`). It also
-stops if the commit is not on the public `main`, or if a build script takes files
-from another repository of ours: the release would lack them. `--public` names a
-clone; `stage` does not fetch, so update it first.
+stops if the commit is neither on the public `main` nor the public tag of the
+release, or if a build script takes files from another repository of ours: the
+release would lack them. `--public` names a clone; `stage` does not fetch, so
+update it first.
 
 `stage` cannot see whether `--built` really is the commit that `rootfs.tar`, boot
 area and QEMU came from.
@@ -177,6 +213,23 @@ area and QEMU came from.
 | `recipe.json` with gzip | 28,471 | 28,452 |
 
 `verify_recipe.py` finds no wrong sector in either, and the scanner passes both.
+
+These are the packs of `machine-1`. Those for the second release, from
+`rootfs.tar` `730065a8` (built from `b8f16aa`) and the same boot area, have
+`add_ons: true` in the recipe:
+
+| | 5.2.0 | 5.1.9 |
+|---|---:|---:|
+| Raw base data | 120,460,288 | 120,460,288 |
+| `base.pack` | 44,693,535 | 44,693,492 |
+| `recipe.json` | 77,276 | 77,276 |
+| `recipe.json` with gzip | 28,618 | 28,581 |
+| SHA-256 of `base.pack` | `7e710914a159` | `f3e47b34a711` |
+| SHA-256 of `recipe.json` | `a1c63b1568eb` | `3785b0d2f312` |
+
+Both pass the same two checks, and a second build gives the same bytes. Their
+source archives are those of `machine-1` with glibc 2.25 in place of 2.21, plus
+bash 5.2.37 and our patch for Qt.
 
 Measured with the previous state of the pack in Chromium 161 and Firefox 162,
 with local files and a local server, three runs each, host load about 30:
@@ -239,7 +292,7 @@ A reading of the licences, not legal advice.
 - **Credits** to FreeType, the Independent JPEG Group, OpenSSL, Eric Young and
   the University of California: on the same page.
 - **Source of the pack:** the archives and patches of the components marked
-  "complete source", in the same release: 17 archives, 448,782,898 bytes. Qt
+  "complete source", in the same release: 18 archives, 462,454,076 bytes. Qt
   alone is 242 MB.
 - **Build scripts of the pack:** `tools/rootfs` of this repository, Buildroot,
   whose commit `tools/rootfs/build.sh` names.
@@ -300,24 +353,16 @@ configuration has the processor, the C library type and the serial port.
 
 ### The C library
 
-The pack has the binary from Linaro's toolchain `gcc-linaro-5.3.1-2016.05`. Its
-source is the listed commit `a68cafa1`:
+`tools/rootfs/stage-base.sh` builds glibc 2.25 from the listed archive, commit
+`a0408ec5`, the end of the stable branch. The programs are linked against the
+toolchain's 2.21, whose shared libraries are not in the pack.
 
-- The toolchain archive contains `gcc-linaro-5.3.1-2016.05-linux-manifest.txt`,
-  Linaro's own record. It says `glibc_revision=a68cafa11c500d8a49a3014c43c5152859d037ae`,
-  branch `linaro/2.21/master`, and gives the configure options.
-- The source archive we offer carries the same commit id.
-- `libc` and `libm` in the pack equal the toolchain's in every section that is
-  loaded. Only symbols, debug data and the compiler comment are stripped.
-
-What cannot be shown is that Linaro's record is true: nobody rebuilt the binary
-from the commit. Building the library ourselves would close that, but it is not
-needed to name the source.
+The packs of `machine-1` have the 2.21 of `gcc-linaro-5.3.1-2016.05` as a binary.
+Its source, commit `a68cafa1` by Linaro's own record, stays in that release.
 
 ### Open before anything is published
 
-Nothing. The public commit `11c7017` has the same sources as the binaries of
-`machine-1`.
+Nothing.
 
 The copyright holder of this repository is Marcel W. Wysocki, by the owner's
 answer of 2026-12-23.
@@ -337,7 +382,7 @@ answer of 2026-12-23.
 | klipper | 0.11.0 | GPL-3.0-or-later | 3,231,744 | [klipper-e02b72560206.tar.gz](https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz) | 20,034,555 | licence text with copyright notices; complete source with patches and build scripts |
 | openssl-1.0.2d | 1.0.2d | OpenSSL | 2,162,688 | [openssl-1.0.2d.tar.gz](https://www.openssl.org/source/old/1.0.2/openssl-1.0.2d.tar.gz) | 5,295,447 | licence text with copyright notices; acknowledgement in advertising that names its features |
 | wpa_supplicant | 2.12 | BSD-3-Clause | 1,994,752 | [wpa_supplicant-2.12.tar.gz](http://w1.fi/releases/wpa_supplicant-2.12.tar.gz) | 4,247,413 | licence text with copyright notices |
-| glibc | 2.21-a68cafa1 | LGPL-2.1-or-later AND GPL-2.0-or-later | 1,843,200 | [glibc-a68cafa11c50.tar.gz](https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz) | 25,650,457 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
+| glibc | 2.25-a0408ec5 | LGPL-2.1-or-later AND GPL-2.0-or-later | 1,884,160 | [glibc-a0408ec51ea8.tar.gz](https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz) | 28,193,321 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
 | openssl-1.1.1w | 1.1.1w | OpenSSL | 1,835,008 | [openssl-1.1.1w.tar.gz](https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz) | 9,893,384 | licence text with copyright notices; acknowledgement in advertising that names its features |
 | e2fsprogs | 1.47.4 | GPL-2.0-only AND MIT-advertising | 1,241,088 | [e2fsprogs-1.47.4.tar.xz](https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz) | 7,337,236 | licence text with copyright notices; complete source with patches and build scripts; acknowledgement in advertising that names its features |
 | pycparser | 2.21 | BSD-3-Clause | 1,130,496 | [pycparser-2.21.tar.gz](https://files.pythonhosted.org/packages/5e/0b/95d387f5f4433cb0f53ff7ad859bd2c6051051cebbb564f139a999ab46de/pycparser-2.21.tar.gz) | 170,877 | licence text with copyright notices |
@@ -347,6 +392,7 @@ answer of 2026-12-23.
 | libnl | 3.12.0 | LGPL-2.1-or-later | 872,448 | [libnl-3.12.0.tar.gz](https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz) | 1,191,546 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
 | gcc-runtime | 4.9-2017.01 | GPL-3.0-or-later WITH GCC-exception-3.1 | 815,104 | [gcc-linaro-4.9-2017.01-0b32d70b.tar.gz](https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz) | 105,886,705 | licence text with copyright notices; complete source with patches and build scripts |
 | cffi | 1.15.1 | MIT | 806,912 | [cffi-1.15.1.tar.gz](https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz) | 508,501 | licence text with copyright notices |
+| bash | 5.2.37 | GPL-3.0-or-later | 778,240 | [bash-5.2.37.tar.gz](https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz) | 11,128,314 | licence text with copyright notices; complete source with patches and build scripts |
 | u-boot | 2018.05-fc662c13f3fd | GPL-2.0-only; contains files under GPL-2.0-or-later, LGPL code of uClibc and XySSL (LGPL-2.1-or-later, LGPL-2.1-only), include/bcd.h (LGPL-2.0-or-later), zlib (Zlib), xyzModem and CRC-16 of eCos (eCos-2.0), IP checksum of FreeBSD, headers of Android, OP-TEE and libfdt (BSD-2-Clause), include/elf.h (BSD-3-Clause), include/bzlib.h (bzip2-1.0.6), include/miiphy.h (GPL-2.0-only OR IBM-pibs), SLRE (Beerware), LZMA decoder and malloc interface (public domain) | 745,472 | u-boot-2018.05-fc662c13f3fd-cut.tar.bz2, made from [uboot-src.zip](https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576) | 14,250,701 | licence text with copyright notices; complete source with patches and build scripts |
 | socketio | 1.6.1 | MIT; contains websocketpp (BSD-3-Clause), rapidjson (MIT), Boost.Asio (BSL-1.0) | 704,512 | [socket.io-client-cpp-1.6.1.tar.gz](https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz) | 72,627 | licence text with copyright notices |
 | pyserial | 3.5 | BSD-3-Clause | 684,032 | [pyserial-3.5.tar.gz](https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz) | 159,125 | licence text with copyright notices |
@@ -369,7 +415,7 @@ answer of 2026-12-23.
 | websocketpp | ac5d7ea5af97 | BSD-3-Clause | 8,192 | [websocketpp-ac5d7ea5af97.tar.gz](https://github.com/zaphoyd/websocketpp/archive/ac5d7ea5af9734de965688b54a7860259887b537.tar.gz) | 643,415 | licence text with copyright notices |
 | rapidjson | a36110e11874 | MIT | 4,096 | [rapidjson-a36110e11874.tar.gz](https://github.com/Tencent/rapidjson/archive/a36110e11874bcf35af854940e0ce910c19a8b49.tar.gz) | 583,149 | licence text with copyright notices |
 | zlib | 1.3.1 | Zlib | 4,096 | [zlib-1.3.1.tar.gz](https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz) | 1,512,791 | nothing |
-| ext4 and FAT32 structures | | generated | 7,229,952 | this repository | | nothing |
+| ext4 and FAT32 structures | | generated | 7,246,336 | this repository | | nothing |
 | partition tables, environment, identity files | | generated | 25,088 | this repository | | nothing |
 
-Source archives to offer: 17 files, 448,782,898 bytes; not downloaded or without SHA-256: none.
+Source archives to offer: 18 files, 462,454,076 bytes; not downloaded or without SHA-256: none.

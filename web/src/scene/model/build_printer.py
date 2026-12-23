@@ -355,12 +355,16 @@ W = S["x"]
 F, R, B, T = S["front"], S["rear"], S["bottom"], S["top"]
 STRIP = S["stripZ"]
 TILT = S["tilt"]
+COVER_Z, SKIRT_Z = 410, 34
 
 
-def shell_solid(name, inset, mat):
+def shell_solid(name, inset, mat, ledge=True):
+    """The enclosure as one solid. The header starts on a ledge above the door;
+    the pillars beside it lean back without one."""
     i = inset
     top_y = F + 4 + (T - STRIP) * math.tan(TILT)
-    pts = [(F + i, B + i), (F + i, STRIP), (F + 4 + i, STRIP + 0.01),
+    lean = (F + 4 + i, STRIP + 0.01) if ledge else (F + 4 + i + (COVER_Z - STRIP) * math.tan(TILT), COVER_Z)
+    pts = [(F + i, B + i), (F + i, STRIP), lean,
            (top_y + i, T - i), (R - i, T - i), (R - i, B + i)]
     pts = round_poly(pts, [10 - i * 0.5, 0, 0, 24 - i, 26 - i, 10 - i * 0.5], 7)
     o = prism(name, pts, 2 * (W - i), mat, "YZ", -(W - i))
@@ -375,16 +379,24 @@ def shell_solid(name, inset, mat):
     return o
 
 
-outer = shell_solid("outer", 0, "shell")
-inner = shell_solid("inner", 3, "liner")
-boolean(outer, [inner])
+FP, RP = 172, 160
 
-# Openings: door bay, lid, chamber lamp slot.
-boolean(outer, [
-    box("c", (0, F - 10, (22 + STRIP) / 2), (2 * 174.5, 60, STRIP - 22), "liner", 9, 5),
-])
-# The lid recess and the opening below it, measured in two photographs.
-boolean(outer, [prism("c", rrect(318, 289, 5, 4, 0, -17.5), 60, "liner", "XY", T - 40)])
+
+def cut_openings(o, mat):
+    """Door bay and lid recess. The bay is square at the top and ends behind the
+    trim, so that no part of the shell stands in front of it."""
+    w, top = FP + 0.9, STRIP + 1.5
+    boolean(o, [prism("c", round_poly([(-w, 22), (w, 22), (w, top), (-w, top)], [9, 9, 0, 0], 6), 60, mat,
+                      "XZ", F - 40)])
+    # Measured in two photographs, as is the opening below it.
+    boolean(o, [prism("c", rrect(318, 289, 5, 4, 0, -17.5), 60, mat, "XY", T - 40)])
+
+
+outer = shell_solid("outer", 0, "shell")
+pillars = shell_solid("pillars", 0, "shell", ledge=False)
+for o in (outer, pillars):
+    boolean(o, [shell_solid("inner", 3, "liner", ledge=o == outer)])
+    cut_openings(o, "liner")
 
 
 def dull_joint(o):
@@ -399,7 +411,7 @@ def dull_joint(o):
 
 def piece(name, lo, hi, outline=None):
     """Part of the shell between two heights, inside a box or a plan outline."""
-    o = dup(outer, name, ROOT)
+    o = dup(pillars if outline else outer, name, ROOT)
     if outline:
         k = prism("k", outline, hi[2] - lo[2], "shell", "XY", lo[2])
     else:
@@ -411,9 +423,10 @@ def piece(name, lo, hi, outline=None):
     return o
 
 
-G = 0.3
-COVER_Z, SKIRT_Z = 410, 34
-FP, RP = 172, 160
+# Half a joint. Wider ones and deeper lips let the room show at the outline.
+G = 0.15
+
+
 def wing(sx_, g):
     """Plan outline of a side panel: seams on the front and the rear face."""
     return [(sx_ * x, y) for x, y in ((300, -300), (FP + g, -300), (FP + g, 0), (RP + g, 0), (RP + g, 300), (300, 300))]
@@ -430,10 +443,9 @@ shell_parts = [
 ]
 
 # Lips behind the joints, as on the moulded parts: no light passes a seam.
-lip = shell_solid("lip", 1.5, "black")
+lip = shell_solid("lip", 0.5, "black")
 boolean(lip, [shell_solid("li", 3.25, "black")])
-boolean(lip, [box("c", (0, F - 10, (22 + STRIP) / 2), (2 * 174.5, 60, STRIP - 22), "black", 9, 5)])
-boolean(lip, [prism("c", rrect(318, 289, 5, 4, 0, -17.5), 60, "black", "XY", T - 40)])
+cut_openings(lip, "black")
 
 
 def add_lip(target, lo, hi):
@@ -444,6 +456,7 @@ def add_lip(target, lo, hi):
 
 
 kill(outer)
+kill(pillars)
 COVER, PLEFT, PRIGHT, PREAR, PFRONT, SKIRT = shell_parts
 add_lip(COVER, (-300, -300, COVER_Z - 6), (300, 300, COVER_Z + 6))
 add_lip(SKIRT, (-300, -300, SKIRT_Z - 6), (300, 300, SKIRT_Z + 6))
@@ -520,17 +533,24 @@ def head(z):
 
 # The header face is split between cover and front panel by the seam plane;
 # a proud fascia hides that line the way the real moulded front does.
-fas = prism("fascia", round_poly([(-FP + 1, 3), (FP - 1, 3), (FP - 1, 84), (-FP + 1, 84)],
+# It reaches over the trim: a gap there would be a black line along it.
+fas = prism("fascia", round_poly([(-FP + 1, 2.2), (FP - 1, 2.2), (FP - 1, 84), (-FP + 1, 84)],
                                  [1, 1, 15, 15], 8), 3.2, "shell", "XZ", -2.6, 0.9, 3, 40, parent=HEAD)
 sx, sz = D["screen"]["x"], head(401.5)
 # The screen lies at the bottom of a broad slope that is part of the front.
-frame = loft("c", [(rrect(97.6, 59.4, 1.6, 6), -6), (rrect(97.6, 59.4, 1.6, 6), 0.9),
-                   (rrect(103.6, 65.6, 4.4, 6), 2.7), (rrect(103.6, 65.6, 4.4, 6), 6)], "shell")
+# Its rim is rounded here: a bevel along the corners would break them up.
+frame = loft("c", [(rrect(97.6 + 2 * o, 59.4 + 2 * o, 1.6 + o, 12), h) for o, h in
+                   ((0, -6), (0, 0.9), (2.6, 2.3), (2.9, 2.44), (3.2, 2.54), (3.6, 2.61), (3.6, 6))], "shell")
 frame.data.transform(Matrix.Translation((sx, 0, sz)) @ Matrix.Rotation(math.radians(90), 4, "X"))
-boolean(fas, [frame,
-              cyl("c", (151.5, 0, head(415)), 9.6, 20, "black", "Y", 48),
+boolean(fas, [cyl("c", (151.5, 0, head(415)), 9.6, 20, "black", "Y", 48),
               box("c", (149, 0, head(383)), (15.6, 20, 8.4), "black", 1, 2)])
 soften(fas, 0.45, 3, 30)
+boolean(fas, [frame])
+# The upper edge is less than a pixel high from the front and faces the light.
+fas.data.materials.append(bpy.data.materials["joint"])
+for f in fas.data.polygons:
+    if f.normal.z > 0.2 and (f.center.z > 81.5 or (f.center.z > 65 and abs(f.center.x) > FP - 6)):
+        f.material_index = len(fas.data.materials) - 1
 box("strip", (0, -1.6, -0.2), (2 * FP - 2, 3.4, 6.4), "strip", 0.6, 2, HEAD)
 prism("bezel", rrect(99, 61, 2, 5, sx, sz), 1, "black", "XZ", -0.4, parent=HEAD)
 prism("screen_glass", rrect(98, 59.8, 1.6, 4, sx, sz), 0.4, "screenglass", "XZ", -0.5, parent=HEAD)
@@ -571,12 +591,18 @@ merge(cam)
 dx, dy = D["door"]["hingeX"], D["door"]["hingeY"]
 DOOR = node("door", ROOT, (dx, dy, 0))
 dz0, dz1 = 20, STRIP - 3.5
-dw = 2 * 173
-prism("door_glass", rrect(dw, dz1 - dz0, 9, 6, 174 + 2, (dz0 + dz1) / 2), 4, "glass", "XZ", -5,
-      0.7, 3, 40, parent=DOOR)
-band = prism("door_band", rrect(dw - 0.6, dz1 - dz0 - 0.6, 8.7, 6, 176, (dz0 + dz1) / 2), 0.5, "black",
-             "XZ", -0.95, parent=DOOR)
-boolean(band, [prism("c", rrect(dw - 7, dz1 - dz0 - 7, 6, 5, 176, (dz0 + dz1) / 2), 6, "black", "XZ", -4)])
+
+
+def pane(inset, top, bottom):
+    """Outline of the door: nearly square at the trim, round at the skirt."""
+    w, lo, hi = 171.8 - inset, dz0 + inset, dz1 - inset
+    return round_poly([(-dx - w, lo), (-dx + w, lo), (-dx + w, hi), (-dx - w, hi)], [bottom, bottom, top, top], 6)
+
+
+# A narrow edge: a broad one flashes at the corner beside the trim.
+prism("door_glass", pane(0, 0.8, 9), 4, "glass", "XZ", -5, 0.3, 2, 40, parent=DOOR)
+band = prism("door_band", pane(0.3, 1.3, 8.7), 0.5, "black", "XZ", -0.95, parent=DOOR)
+boolean(band, [prism("c", pane(3.5, 3, 6), 6, "black", "XZ", -4)])
 band.parent = DOOR
 hinges = []
 for hz in (62, 306):
@@ -1011,8 +1037,8 @@ boolean(bs, [merge(vents)])
 soften(bs, 0.3, 2, 45)
 bs.parent = BS
 for sx_ in (-1, 1):
-    merge([prism("clip", rrect(8, 9, 3, 4, sx_ * 33, 34.5), 13, "clip", "XZ", -1, 1.1, 3, 40, parent=TH),
-           cyl("k", (sx_ * 33, 5.5, 34.5), 2.2, 16, "clip", "Y", 16, 0.4, parent=TH)], "clip")
+    merge([prism("clip", rrect(8, 9, 3, 4, sx_ * 33, 34.5), 13, "clip", "XZ", -1, 1.1, 3, 40, parent=BS),
+           cyl("k", (sx_ * 33, 5.5, 34.5), 2.2, 16, "clip", "Y", 16, 0.4, parent=BS)], "clip")
 
 # Block with the funnel that the filament tube is pushed into.
 seat = box("tube_seat", (0, 1, 99), (19.4, 26, 9), "toolgrey2", 1.2, 2)
@@ -1320,7 +1346,7 @@ for ring, n_, w_ in ((9, 5, 5), (16, 8, 7.5), (23, 10, 9)):
         vc.append(o)
 for k in range(2):
     for q in range(4):
-        vc.append(box("c", (-28 + k * 52, 24, -48 - q * 7), (34, 8, 2.6), "psu", 1.2, 2))
+        vc.append(box("c", (-28 + k * 52, 24, -38 - q * 7), (34, 8, 2.6), "psu", 1.2, 2))
 boolean(pc, vc)
 soften(pc, 0.35, 1, 45)
 pc.parent = PSU

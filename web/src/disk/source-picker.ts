@@ -4,13 +4,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import "./source-picker.css";
-import { createPicker, type Picker, type PickerOptions, type PickerState, type Way } from "./source-state";
+import { createPicker, type Firmware, type Picker, type PickerOptions, type PickerState, type Way } from "./source-state";
 
 export type { PickedDisk } from "./recipe-disk";
 export type { FirmwareRef, PickerOptions } from "./source-state";
 
+/** A button that starts the stopped machine again. */
+export interface Again {
+  text: string;
+  go: () => void;
+}
+
 export interface SourcePicker {
   readonly picker: Picker;
+  /** What stands in the container. Its `data-phase` is that of the picker; `data-runs` while the machine runs. */
+  readonly root: HTMLElement;
+  /** How far the machine is that was made from the source. Until the first call its power is off. */
+  power(now: "starting" | "on"): void;
+  /** The machine ended by itself or did not start: tells why and offers what comes next. The first call counts. */
+  stopped(title: string, why: string, again: Again | null): void;
   /** Cancels, stops the machine through onRelease, deletes copies and empties the container. */
   dispose(): Promise<void>;
 }
@@ -51,10 +63,15 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
 
   const quiet = (...text: Child[]) => h("p", { className: "sp-quiet" }, ...text);
   const button = (text: string, onclick: () => void) => h("button", { type: "button", onclick }, text);
+  /** The button that leads on. The page fills one of them. */
+  const lead = <E extends HTMLElement>(e: E, on = true): E => {
+    e.classList.toggle("go", on);
+    return e;
+  };
   const buttons = (...all: HTMLElement[]) => h("div", { className: "sp-buttons" }, ...all);
 
   function filePicker(text: string, accept: string, open: (file: File) => void): HTMLElement {
-    const input = h("input", { type: "file", accept });
+    const input = lead(h("input", { type: "file", accept }));
     input.onchange = () => {
       const file = input.files?.[0];
       // Choosing the same file again must fire another change event.
@@ -68,7 +85,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     const all = picker.firmware();
     version = all.some((f) => f.version === version) ? version : (all[0]?.version ?? "");
     const packageSize = (v: string) => size(all.find((f) => f.version === v)?.recipe.ota.size ?? 0);
-    const start = button("", () => void picker.download(version, keep.checked));
+    const start = lead(button("", () => void picker.download(version, keep.checked)));
     const keep = h("input", { type: "checkbox", checked: picker.stored() !== null });
     const keepNote = quiet();
     keepNote.id = `${id}-keep`;
@@ -83,9 +100,12 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
       });
     }));
     const select = h("select", {}, ...all.map((f, i) => h("option", { value: f.version }, i === 0 ? `${f.version}, newest` : f.version)));
+    const loads = quiet();
     const refresh = () => {
-      const total = all.find((f) => f.version === version)?.recipe.ota.size ?? 0;
+      const recipe = all.find((f) => f.version === version)?.recipe;
+      const total = recipe?.ota.size ?? 0;
       const missing = total - picker.storedBytes(version);
+      if (recipe) loads.textContent = loadsText(recipe, missing === 0);
       start.textContent = missing > 0 ? `Download ${size(missing)} and start` : `Start with firmware ${version}`;
       const stored = picker.stored();
       storedBox.hidden = stored === null;
@@ -114,7 +134,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     const ways: [Way, string, Child[]][] = [
       ["official", "Official firmware", [
         h("label", {}, "Version", select),
-        quiet("The page fetches FlashForge's update package and checks every part of it."),
+        loads,
         storedBox,
         keepBox,
         start,
@@ -126,7 +146,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
       ]],
       ["image", "Image of your own printer", [
         h("p", {}, "Use a complete copy of your printer's internal storage (eMMC), as a raw image or .gz."),
-        quiet("The image stays in this browser and is not uploaded. The file is never changed. What the machine writes is lost when the page closes, unless you save the machine."),
+        quiet("The image stays in this browser and is not uploaded. The file is never changed. What the machine writes to its disk is kept in this browser."),
         filePicker("eMMC image", ".img,.bin,.raw,.dd,.gz", (f) => void picker.openImage(f)),
       ]],
     ];
@@ -141,8 +161,9 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         ? "The official firmware cannot be offered now, because the list of versions could not be loaded."
         : "The official firmware is not offered yet, because the open-source files it needs beside it are not published yet.";
       way = "image";
+      if (failed) lead(part.querySelector("input")!, false);
       return {
-        view: h("div", { className: "sp-view" }, h("p", {}, why), ...(failed ? [buttons(button("Try again", () => void picker.load()))] : []), error, h("h3", {}, title), part),
+        view: h("div", { className: "sp-view" }, h("p", {}, why), ...(failed ? [buttons(lead(button("Try again", () => void picker.load())))] : []), error, h("h3", {}, title), part),
         error,
         refresh: () => {},
         focus: () => part.querySelector("input")?.focus(),
@@ -211,6 +232,8 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
   let step: ReturnType<typeof buildStep> | null = null;
   let said = "";
   let lastPhase: PickerState["phase"] | null = null;
+  let ended: { title: string; why: string; again: Again | null } | null = null;
+  let power: "off" | "starting" | "on" = "off";
 
   function say(text: string): void {
     if (text === said) return;
@@ -221,14 +244,20 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
   function render(state: PickerState): void {
     const entered = state.phase !== lastPhase;
     const previous = lastPhase;
-    lastPhase = state.phase;
+    lastPhase = root.dataset["phase"] = state.phase;
     // Take the focus along only if it was in here, and not on the first view.
     const hadFocus = root.contains(document.activeElement);
     const moveTo = (target: { focus(): void } | null | undefined) => {
       if (entered && hadFocus) target?.focus();
     };
     const running = ["connect", "download", "check", "unpack"].includes(state.phase);
+    heading.textContent = state.phase !== "ready" ? "Start the live machine" : ended ? ended.title : "Live machine";
     if (!running) step = null;
+    if (state.phase !== "ready") {
+      ended = null;
+      power = "off";
+    }
+    root.toggleAttribute("data-runs", power === "on" && !ended);
 
     switch (state.phase) {
       case "loading":
@@ -247,17 +276,20 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         choice ??= buildChoice();
         choice.refresh();
         if (choice.view.parentNode !== body) body.replaceChildren(choice.view);
+        const refused = state.error !== null && (previous !== "choose" || choice.error.textContent !== state.error);
         choice.error.hidden = state.error === null;
         choice.error.textContent = state.error ?? "";
         // The alert speaks for a refusal.
         if (entered) say(state.error !== null || previous === "loading" ? "" : previous === "ready" ? "The machine was stopped. Choose a source." : "Cancelled. Choose a source.");
         moveTo(choice);
+        // After the focus, which stays with the file field below it.
+        if (refused) choice.error.scrollIntoView({ block: "nearest" });
         return;
       }
       case "confirm": {
         const free = state.free === undefined ? "" : ` ${size(state.free)} are free.`;
         const text = `This image is compressed. Unpacking it takes ${size(state.needed)} of this browser's storage.${free}`;
-        const go = button(`Unpack ${size(state.needed)} and start`, () => void picker.confirm());
+        const go = lead(button(`Unpack ${size(state.needed)} and start`, () => void picker.confirm()));
         body.replaceChildren(
           h("p", {}, text),
           quiet("The unpacked copy is deleted when you change the source, or on your next visit. A raw image needs no storage."),
@@ -268,19 +300,31 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         return;
       }
       case "ready": {
-        const what = state.way === "image" ? "The image of your printer is ready." : `Firmware ${state.version} is ready.`;
+        if (ended) {
+          const { why, again } = ended;
+          const change = button(again ? "Choose another source" : "Choose the source again", () => void picker.change());
+          const first = lead(again ? button(again.text, again.go) : change);
+          body.replaceChildren(h("p", {}, why), again ? buttons(first, change) : buttons(change));
+          say(why);
+          if (hadFocus) first.focus();
+          return;
+        }
+        const image = state.way === "image";
+        const what = power === "off" ? `${image ? "The image of your printer" : `Firmware ${state.version}`} is ready.`
+          : `${image ? "The firmware of your image" : `Firmware ${state.version}`} ${power === "on" ? "runs" : "is starting"}.`;
         const origin =
           state.way === "official" ? officialOrigin(state)
           : state.way === "package" ? "Your file matches the official package."
-          : "It stays in this browser and is not uploaded.";
+          : "Your image stays in this browser and is not uploaded.";
         const change = button("Stop and choose another source", () => void picker.change());
         body.replaceChildren(
           h("p", {}, what),
-          quiet(`${origin} What the machine writes is lost when the page closes, unless you save the machine.`),
+          // Of a machine that runs, the page tells more about its disk.
+          quiet(power === "on" || options.keeps?.() === false ? origin : `${origin} What the machine writes to its disk is kept in this browser.`),
           buttons(change),
         );
         say(what);
-        moveTo(change);
+        if (hadFocus) change.focus();
         return;
       }
       default: {
@@ -301,6 +345,17 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     const from = reused ? `Part of it was stored in this browser, the rest came from ${sourceName(source)}` : `It came from ${sourceName(source)}`;
     const copy = keep === "kept" ? " A copy stays in this browser for your next visit, unless this is a private window." : keep === "failed" ? " This browser could not keep a copy." : "";
     return `${from}, and every part matches the official package.${copy}`;
+  }
+
+  /** What a start loads. The button tells the size of the package. */
+  function loadsText({ ota, base }: Firmware["recipe"], stored: boolean): string {
+    if (ota.sources.every((s) => s.kind === "local")) {
+      return "FlashForge's update package, which the page checks, the open software and the emulator all come from this computer, not from the internet.";
+    }
+    const { machineBytes } = options;
+    // Only the parts of the pack that the machine reads are loaded.
+    const rest = machineBytes === undefined ? "The rest comes" : `Up to ${size(base.pack_size + machineBytes).replace(" ", "\u00a0")} more come`;
+    return `The page ${stored ? "checks the stored update package" : "fetches FlashForge's update package and checks it"}. ${rest} from this site: open software and the emulator.`;
   }
 
   function sourceName(source: { kind: string } | null): string {
@@ -337,6 +392,17 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
 
   return {
     picker,
+    root,
+    power(now) {
+      if (power === now || picker.state().phase !== "ready") return;
+      power = now;
+      render(picker.state());
+    },
+    stopped(title, why, again) {
+      if (ended) return;
+      ended = { title, why, again };
+      render(picker.state());
+    },
     async dispose() {
       await picker.dispose();
       root.remove();

@@ -63,7 +63,7 @@ const T113_FACTS: Readonly<Record<number, Fact>> = {
   0x00020000: { what: 'Boot memory inside the chip' },
   0x00028000: { what: 'Memory inside the chip' },
   0x00400000: { what: 'Memory of the audio processor' },
-  0x01c0e000: { what: 'Video decoder' },
+  0x01c0e000: { what: 'Video engine: makes JPEG pictures; Forge-X streams the screen with it' },
   0x02000000: { what: 'Pins: levels, directions and pin interrupts' },
   0x02000c00: { what: 'Pulse width outputs; one of them sets the backlight of the display', parts: PANEL },
   0x02001000: { what: 'Clock of every other block' },
@@ -129,10 +129,10 @@ const MAIN_FACTS: Readonly<Record<number, Fact>> = {
 };
 
 const TOOL_FACTS: Readonly<Record<number, Fact>> = {
-  0x40010800: { what: 'Pins: hot end heater, X endstop, vibration sensor', parts: ['hotend', 'adxl345'] },
-  0x40010c00: { what: 'Pins: steps of the extruder, part fan, hot end fan, Y endstop', parts: ['tmc_e', 'e_motor', 'part_fan', 'hb_fan'] },
+  0x40010800: { what: 'Pins: nozzle heater, X endstop, vibration sensor', parts: ['hotend', 'adxl345'] },
+  0x40010c00: { what: 'Pins: steps of the extruder, part fan, heat sink fan, Y endstop', parts: ['tmc_e', 'e_motor', 'part_fan', 'hb_fan'] },
   0x40013800: { what: 'Serial link to the T113', parts: ['soc_t113'], peer: { core: 0, base: 0x02500400 } },
-  0x40020800: { what: 'Analog inputs: thermistor of the hot end', parts: ['hotend'] },
+  0x40020800: { what: 'Analog inputs: thermistor of the nozzle', parts: ['hotend'] },
 };
 
 const FACTS: readonly Readonly<Record<number, Fact>>[] = [T113_FACTS, { ...MCU_COMMON, ...MAIN_FACTS }, { ...MCU_COMMON, ...TOOL_FACTS }];
@@ -169,7 +169,7 @@ const PART_NAMES: Readonly<Record<string, string>> = {
   wifi: 'Wireless module', camera: 'Camera', usb: 'USB port', screen_glass: 'Display', tmc_x: 'Driver of motor A', tmc_y: 'Driver of motor B',
   tmc_z: 'Driver of motor Z', tmc_e: 'Driver of the extruder', motor_a: 'Motor A', motor_b: 'Motor B', motor_z: 'Motor Z', e_motor: 'Extruder motor',
   led_bar: 'Chamber light', heat_plate: 'Bed heater', internal_fan: 'Internal fan', external_fan: 'External fan', chamber_fan: 'Chamber fan',
-  filament_sensor: 'Filament sensor', servo: 'Probe servo', hotend: 'Hot end', adxl345: 'Vibration sensor', part_fan: 'Part fan', hb_fan: 'Hot end fan',
+  filament_sensor: 'Filament sensor', servo: 'Probe servo', hotend: 'Hot end', adxl345: 'Vibration sensor', part_fan: 'Part fan', hb_fan: 'Heat sink fan',
 };
 
 export function partName(part: string): string {
@@ -213,7 +213,8 @@ export function blockName(r: MmioRegion): string {
   const file = r.core === 0 ? T113 : N32;
   const label = file.windows.find((w) => w.base === base)?.label;
   if (label && r.size <= 0x400) return label;
-  return r.name.replace(/^n32g455[-.]/, '').replace(/^(MB|EB)_/, '').replace(/_/g, ' ').toUpperCase();
+  // One region for several blocks: TIM2_7 is TIM2 to TIM7.
+  return r.name.replace(/^n32g455[-.]/, '').replace(/^(MB|EB)_/, '').replace(/_([A-Z]|\d)$/, '-$1').replace(/_/g, ' ').toUpperCase();
 }
 
 export interface Register {

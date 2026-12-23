@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 
+import add_ons
 import fsmap
 
 BLOCK = 4096
@@ -135,6 +136,10 @@ def verify(disk: Path, recipe_dir: Path, ota: Path, jobs: int = 4) -> tuple[dict
     with ota.open("rb") as fh:
         if hashlib.file_digest(fh, "sha256").hexdigest() != recipe["ota"]["sha256"]:
             raise ValueError("OTA SHA-256 differs from the recipe")
+    with disk.open("rb") as fh:
+        lacks = add_ons.missing(fh, recipe["disk_size"])
+    if recipe.get("add_ons", False) is not (not lacks):
+        raise ValueError(f"add_ons differs from the disk, which lacks: {', '.join(lacks) or 'nothing'}")
     pos = 0
     sectors = {"zero": 0, "base": 0, "ota": 0}
     for ext in extents:

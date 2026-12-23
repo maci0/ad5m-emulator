@@ -26,6 +26,6 @@ test('a simulated print does not stop for a clog or missing filament, and the pa
 });
 
 test('a loose sensor gives the real temperature, which the firmware does not see', () => {
-  expect(alertsOf(state(1 << 11, 410), false)[0]).toContain('the hot end is at 410 °C');
+  expect(alertsOf(state(1 << 11, 410), false)[0]).toContain('the nozzle is at 410 °C');
   expect(alertsOf(state(1 << 12), false)[0]).toContain('the bed is at 60 °C');
 });

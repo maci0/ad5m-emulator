@@ -31,7 +31,7 @@ const main = pattern(38_812, 4);
 const eboard = pattern(94_590, 5);
 
 /** `block` sets the ext4 block size; `control` the package directories. */
-async function image(name: string, block: number, control: Record<string, Record<string, Uint8Array>>) {
+async function image(name: string, block: number, control: Record<string, Record<string, Uint8Array>>, forgeX?: string) {
   const at = (n: string) => join(dir, `${name}-${n}`);
   writeFileSync(at('fat'), '');
   truncateSync(at('fat'), 36 * MIB);
@@ -50,7 +50,11 @@ async function image(name: string, block: number, control: Record<string, Record
     mkdirSync(to, { recursive: true });
     for (const [file, data] of Object.entries(files)) writeFileSync(join(to, file), data);
   }
-  mkdirSync(at('tree'), { recursive: true });
+  mkdirSync(join(at('tree'), 'opt/config/mod'), { recursive: true });
+  if (forgeX !== undefined) {
+    writeFileSync(join(at('tree'), 'opt/config/mod/version.txt'), forgeX);
+    writeFileSync(join(at('tree'), 'opt/config/printer.cfg'), '');
+  }
   run('mke2fs', '-q', '-t', 'ext4', '-b', String(block), '-d', at('tree'), at('ext'), '32M');
   const root = START.root / 512;
   const end = root + 32 * 2048;
@@ -72,7 +76,9 @@ for (const block of [1024, 4096]) {
       // Newer than 2.2.3 only if compared as numbers.
       '2.2.10': { ...many, 'Mainboard-20230831.bin': main, 'Eboard-20231012.hex': eboard },
       '2.3.0': { 'Mainboard-20240101.bin': dtb },
-    })));
+    }, block === 1024 ? '1.4.2' : '<b>1.4</b>')));
+    expect(r.forgeX).toBe(block === 1024 ? '1.4.2' : null);
+    expect(r.startedOnce).toBe(true);
     expect(same(r.kernel, kernel)).toBe(true);
     expect(same(r.dtb, dtb)).toBe(true);
     expect(same(r.logo, logo)).toBe(true);
@@ -83,7 +89,9 @@ for (const block of [1024, 4096]) {
 
 test.skipIf(missing.length > 0)('an image without controller firmware, and damaged ones', async () => {
   const disk = await image('none', 4096, {});
-  expect((await readBootFiles(reader(disk))).controllers).toBeNull();
+  const r = await readBootFiles(reader(disk));
+  expect(r.controllers).toBeNull();
+  expect(r.startedOnce).toBe(false);
   const damage = async (at: number, length: number) => {
     const d = disk.slice();
     d.fill(0xff, at, at + length);

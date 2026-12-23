@@ -7,6 +7,7 @@
   --text: #14201f;
   --muted: #4c5a58;
   --accent: #0a5568;
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1.2 4.8 3.6 7.2 7.9 1.9' fill='none' stroke='%23fff' stroke-width='1.7'/%3E%3C/svg%3E");
   --ok: #17683f;
   --warn: #7a5200;
   --danger: #a82018;
@@ -16,11 +17,26 @@
   --write: #b33a12;
   --fill: #e3d51c;
   --on-fill: #14201f;
+  /* What drives the picture. The same in every room and with every filament. */
+  --not-live: #e3d51c;
+  --live: #17683f;
   --veil: rgb(241 243 242 / 88%);
-  --font-ui: "B612", system-ui, sans-serif;
-  --font-mono: "B612 Mono", ui-monospace, monospace;
+  --shade: 0 6px 20px rgb(20 32 31 / 18%);
+  --font-ui: "IBM Plex Sans Condensed", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* The only three text sizes of the interface: notes, controls, titles. */
+  --small: 11px;
+  --body: 12px;
+  --title: 14px;
+  /* Height of everything that can be pressed. */
+  --tap: 26px;
   --radius: 3px;
   color-scheme: light;
+}
+@media (pointer: coarse), (max-width: 600px) {
+  :root {
+    --tap: 40px;
+  }
 }
 
 /* Room lights off: the page dims with the room. */
@@ -32,6 +48,7 @@
   --text: #e6ebe9;
   --muted: #a0acaa;
   --accent: #7cc4d8;
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1.2 4.8 3.6 7.2 7.9 1.9' fill='none' stroke='%2314201f' stroke-width='1.7'/%3E%3C/svg%3E");
   --ok: #6fcf97;
   --warn: #e8bd5a;
   --danger: #ff8a80;
@@ -40,5 +57,58 @@
   --read: #7db8f5;
   --write: #ff9266;
   --veil: rgb(20 23 26 / 88%);
+  --shade: 0 6px 20px rgb(0 0 0 / 50%);
   color-scheme: dark;
+}
+
+/* The interface. */
+@font-face {
+  font-family: "IBM Plex Sans Condensed";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/IBMPlexSansCondensed-Regular-Latin1.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans Condensed";
+  font-weight: 600 700;
+  font-display: swap;
+  src: url("./fonts/IBMPlexSansCondensed-SemiBold-Latin1.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/IBMPlexMono-Regular-Latin1.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 600 700;
+  font-display: swap;
+  src: url("./fonts/IBMPlexMono-SemiBold-Latin1.woff2") format("woff2");
+}
+
+/* The lettering on the printer, scene/decals.ts. */
+@font-face {
+  font-family: "B612";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/b612-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "B612";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/b612-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "B612 Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/b612-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "B612 Mono";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/b612-mono-latin-700-normal.woff2") format("woff2");
 }

@@ -274,6 +274,12 @@ static void soc_create_optional(T113SocState *s)
         soc_simple(s, TYPE_T113_IOMMU_STUB, "iommu", 0x02010000, 64, true);
     }
 
+    dev = soc_new(s, TYPE_T113_VE, "ve");
+    soc_set_dma(dev, soc_master_view(s, 0));
+    soc_realize(dev);
+    soc_map(dev, 0, "ve", 0x01c0e000, false);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, soc_spi(s, 66));
+
     if (soc_has("t113-de")) {
         de = soc_new(s, "t113-de", "de");
         soc_set_dma(de, soc_master_view(s, 2));
@@ -432,7 +438,6 @@ static const struct {
 } soc_blocks[] = {
     { "dsp-cfg",    NULL,               0x01700000, 0x1000, -1, true },
     { "msgbox-dsp", NULL,               0x01701000, 0x1000, -1, true },
-    { "ve",         NULL,               0x01c0e000, 0x2000, 66, true },
     { "ccu",        TYPE_T113_CCU,      0x02001000, 0x1000, -1, false },
     { "ir-tx",      NULL,               0x02003000, 0x400, 19, true },
     { "ledc",       NULL,               0x02008000, 0x400, 20, true },

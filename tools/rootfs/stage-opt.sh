@@ -285,6 +285,12 @@ build_ffmpeg() {
 build_qt() {
     local bdir="$BLD_DIR/qt-4.8.6"
     local wdir="/work/opt-build/qt-wrappers/bin"
+    local p
+    for p in /tools/patches/qt/*.patch; do
+        # Applied already when the reverse patch fits.
+        patch -d "$QT_SRC_DIR" -p1 -R -f -s --dry-run < "$p" > /dev/null \
+            || patch -d "$QT_SRC_DIR" -p1 -N -F0 < "$p"
+    done
     rm -rf "$wdir"
     mkdir -p "$bdir" "$wdir"
 

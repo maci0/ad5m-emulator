@@ -1,16 +1,15 @@
-// Builds the image of a USB stick from files the visitor drops: an MBR with one
+// Builds the image of a USB stick from files and folders: an MBR with one
 // FAT32 partition. Only the file system's own sectors are generated; the result
 // is a Blob that refers to the files, so large prints are not copied to memory.
 // Layout: Microsoft FAT32 File System Specification 1.03.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-export const STICK_EXTENSIONS = [".gx", ".gcode", ".3mf"] as const;
-
+/** `name` may be a path with slashes, "folder/a.txt". */
 export interface StickFile { name: string; data: Blob; modified?: Date }
 export interface StickImage {
   blob: Blob;
   size: number;
-  /** Names on the stick, in the order of the input. */
+  /** Paths on the stick, in the order of the input. */
   names: string[];
 }
 
@@ -34,48 +33,98 @@ const ENTRY = 32;
 const SPARE_BYTES = 16 * 1024 * 1024;
 
 const ATTR_VOLUME = 0x08;
+const ATTR_DIRECTORY = 0x10;
 const ATTR_ARCHIVE = 0x20;
 const ATTR_LONG_NAME = 0x0f;
 
-/** The name on the stick: no path, no characters that FAT forbids. */
+/** One name on the stick: no path, no characters that FAT forbids. */
 export function stickName(name: string): string {
-  const base = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1);
-  const clean = base.replace(/[\u0000-\u001f\u007f"*:<>?|\p{Surrogate}]/gu, "_").trim().replace(/[. ]+$/, "");
-  const ext = STICK_EXTENSIONS.find((e) => clean.toLowerCase().endsWith(e));
-  if (!ext || clean.length === ext.length) {
-    throw new StickError(`${base || "This file"} is not a ${STICK_EXTENSIONS.join(", ")} file`);
-  }
-  // 255 UTF-16 units is the limit of FAT, 255 UTF-8 bytes that of Linux.
-  let stem = clean.slice(0, -ext.length);
-  const utf8 = new TextEncoder();
-  while (utf8.encode(stem).length + ext.length > 255) stem = Array.from(stem).slice(0, -1).join("");
-  return stem + clean.slice(-ext.length);
+  const clean = name.replace(/[\u0000-\u001f\u007f"*:<>?|/\\\p{Surrogate}]/gu, "_").trim().replace(/[. ]+$/, "");
+  if (!clean) throw new StickError(`${name ? `"${name}"` : "An empty name"} cannot be used on a USB stick`);
+  const { stem, ext } = split(clean);
+  return fit(stem, ext);
+}
+
+/** The extension starts at the last dot. ".profile" has none. */
+function split(name: string): { stem: string; ext: string } {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? { stem: name.slice(0, dot), ext: name.slice(dot) } : { stem: name, ext: "" };
+}
+
+/** 255 UTF-16 units is the limit of FAT, 255 UTF-8 bytes that of Linux. */
+function fit(stem: string, tail: string): string {
+  const bytes = (t: string) => new TextEncoder().encode(t).length;
+  if (bytes(tail) > 100) return fit(stem + tail, "");
+  while (bytes(stem + tail) > 255) stem = Array.from(stem).slice(0, -1).join("");
+  return stem + tail;
 }
 
 /** FAT compares names without case; a second "a.gx" becomes "a (2).gx". */
-function uniqueNames(names: readonly string[]): string[] {
-  const taken = new Set<string>();
-  return names.map((name) => {
-    const dot = name.lastIndexOf(".");
-    let unique = name;
-    for (let n = 2; taken.has(unique.toUpperCase()); n++) {
-      const tail = ` (${n})${name.slice(dot)}`;
-      unique = stickName(name.slice(0, dot) + tail);
-      // Shortening took the number off again.
-      if (!unique.endsWith(tail)) unique = Array.from(name.slice(0, dot)).slice(0, 50).join("") + tail;
+function freeName(name: string, taken: ReadonlySet<string>): string {
+  const { stem, ext } = split(name);
+  let unique = name;
+  for (let n = 2; taken.has(unique.toUpperCase()); n++) unique = fit(stem, ` (${n})${ext}`);
+  return unique;
+}
+
+interface Folder {
+  parent: Folder | null;
+  /** Upper-case names of all entries. */
+  taken: Set<string>;
+  folders: Map<string, Folder>;
+  entries: ({ name: string; folder: Folder } | { name: string; file: StickFile })[];
+  cluster: number;
+}
+
+const newFolder = (parent: Folder | null): Folder =>
+  ({ parent, taken: new Set(), folders: new Map(), entries: [], cluster: 0 });
+
+/** Sorts the files into folders. Returns the path of each on the stick. */
+function plant(root: Folder, files: readonly StickFile[]): string[] {
+  return files.map((file) => {
+    const parts = file.name.split("/").filter((p) => p !== "" && p !== "." && p !== "..").map(stickName);
+    const last = parts.pop();
+    if (last === undefined) throw new StickError(`"${file.name}" cannot be used on a USB stick`);
+    let at = root;
+    const path: string[] = [];
+    for (const part of parts) {
+      let folder = at.folders.get(part.toUpperCase());
+      if (!folder) {
+        const name = freeName(part, at.taken);
+        folder = newFolder(at);
+        at.taken.add(name.toUpperCase());
+        at.folders.set(part.toUpperCase(), folder);
+        at.entries.push({ name, folder });
+      }
+      path.push(at.entries.find((e) => "folder" in e && e.folder === folder)?.name ?? part);
+      at = folder;
     }
-    taken.add(unique.toUpperCase());
-    return unique;
+    const name = freeName(last, at.taken);
+    at.taken.add(name.toUpperCase());
+    at.entries.push({ name, file });
+    return [...path, name].join("/");
   });
+}
+
+/** Bytes of a folder's list: long and short entries, label or "." and "..". */
+function listBytes(folder: Folder): number {
+  return ENTRY * folder.entries.reduce((n, e) => n + Math.ceil(e.name.length / 13) + 1, folder.parent ? 2 : 1);
+}
+
+/** All folders, each before those in it. */
+function allFolders(root: Folder): Folder[] {
+  const list = [root];
+  for (const folder of list) list.push(...folder.folders.values());
+  return list;
 }
 
 /** A numbered 8.3 name. Every entry also has a long name, which is what is shown. */
 function shortName(name: string, index: number): Uint8Array {
-  const ascii = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const dot = name.lastIndexOf(".");
+  const ascii = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const { stem, ext } = split(name);
   const tail = `~${index + 1}`;
-  const stem = (ascii(name.slice(0, dot)) || "FILE").slice(0, 8 - tail.length) + tail;
-  return new TextEncoder().encode(stem.padEnd(8) + ascii(name.slice(dot + 1)).slice(0, 3).padEnd(3));
+  const base = (ascii(stem) || "FILE").slice(0, 8 - tail.length) + tail;
+  return new TextEncoder().encode(base.padEnd(8) + ascii(ext).slice(0, 3).padEnd(3));
 }
 
 function shortNameChecksum(short: Uint8Array): number {
@@ -201,23 +250,23 @@ function partitionTable(g: Geometry, serial: number): Uint8Array {
 }
 
 /**
- * Build the stick. Throws StickError for a file the printer does not list, a
- * file of 4 GiB or more, and for no files at all.
+ * Build the stick. Throws StickError for a name that cannot be kept, a file of
+ * 4 GiB or more, and for no files at all.
  */
 export function buildUsbStick(files: readonly StickFile[], now = new Date()): StickImage {
   if (files.length === 0) throw new StickError("No files for the USB stick");
-  const names = uniqueNames(files.map((f) => stickName(f.name)));
+  const root = newFolder(null);
+  const names = plant(root, files);
   for (const [i, f] of files.entries()) {
     if (f.data.size > MAX_FILE) throw new StickError(`${names[i]} is larger than 4 GB, the limit of FAT32`);
   }
 
-  // The directory's length does not depend on where the files start.
-  const dirBytes = ENTRY * names.reduce((n, name) => n + Math.ceil(name.length / 13) + 1, 1);
+  // The length of a list does not depend on where the files start.
+  const folders = allFolders(root);
+  const sizes = [...folders.map(listBytes), ...files.map((f) => f.data.size)];
   const chainLength = (bytes: number, clusterBytes: number) => Math.ceil(bytes / clusterBytes);
-  const g = geometry((clusterBytes) => {
-    const used = files.reduce((n, f) => n + chainLength(f.data.size, clusterBytes), chainLength(dirBytes, clusterBytes));
-    return used * clusterBytes + SPARE_BYTES;
-  });
+  const g = geometry((clusterBytes) =>
+    sizes.reduce((n, bytes) => n + chainLength(bytes, clusterBytes), 0) * clusterBytes + SPARE_BYTES);
   const clusterBytes = g.clusterSectors * SECTOR;
 
   const fat = new Uint8Array(g.fatSectors * SECTOR);
@@ -234,20 +283,36 @@ export function buildUsbStick(files: readonly StickFile[], now = new Date()): St
     return first;
   };
 
-  const dir = new Uint8Array(chainLength(dirBytes, clusterBytes) * clusterBytes);
-  allocate(dirBytes);
-  let at = 0;
-  const append = (entry: Uint8Array) => { dir.set(entry, at); at += ENTRY; };
-  append(directoryEntry(new TextEncoder().encode("USB STICK  "), ATTR_VOLUME, 0, 0, now));
-
+  // Clusters are handed out in the order of the parts of the image.
+  for (const folder of folders) folder.cluster = allocate(listBytes(folder));
+  const padding = (bytes: number) => new Uint8Array((clusterBytes - (bytes % clusterBytes)) % clusterBytes);
   const contents: BlobPart[] = [];
-  for (const [i, f] of files.entries()) {
-    const name = names[i] ?? "";
-    const short = shortName(name, i);
-    const first = allocate(f.data.size);
-    for (const e of longNameEntries(name, shortNameChecksum(short))) append(e);
-    append(directoryEntry(short, ATTR_ARCHIVE, first, f.data.size, f.modified ?? now));
-    contents.push(f.data, new Uint8Array((clusterBytes - (f.data.size % clusterBytes)) % clusterBytes));
+  const lists: BlobPart[] = [];
+  for (const folder of folders) {
+    const list = new Uint8Array(chainLength(listBytes(folder), clusterBytes) * clusterBytes);
+    let at = 0;
+    const append = (entry: Uint8Array) => { list.set(entry, at); at += ENTRY; };
+    const plain = (name: string) => new TextEncoder().encode(name.padEnd(11));
+    if (folder.parent) {
+      // The root is cluster 0 in "..".
+      const up = folder.parent === root ? 0 : folder.parent.cluster;
+      append(directoryEntry(plain("."), ATTR_DIRECTORY, folder.cluster, 0, now));
+      append(directoryEntry(plain(".."), ATTR_DIRECTORY, up, 0, now));
+    } else {
+      append(directoryEntry(plain("USB STICK"), ATTR_VOLUME, 0, 0, now));
+    }
+    for (const [i, e] of folder.entries.entries()) {
+      const short = shortName(e.name, i);
+      for (const part of longNameEntries(e.name, shortNameChecksum(short))) append(part);
+      if ("folder" in e) {
+        append(directoryEntry(short, ATTR_DIRECTORY, e.folder.cluster, 0, now));
+        continue;
+      }
+      const { data, modified } = e.file;
+      append(directoryEntry(short, ATTR_ARCHIVE, allocate(data.size), data.size, modified ?? now));
+      contents.push(data, padding(data.size));
+    }
+    lists.push(list);
   }
 
   const serial = (Math.floor(now.getTime() / 1000) ^ (files.length << 24)) >>> 0;
@@ -265,7 +330,7 @@ export function buildUsbStick(files: readonly StickFile[], now = new Date()): St
   const mbr = new Uint8Array(PART_START * SECTOR);
   mbr.set(partitionTable(g, serial));
   const blob = new Blob([
-    mbr, reserved, ...Array.from({ length: FATS }, () => fat), dir, ...contents, new Uint8Array(freeBytes),
+    mbr, reserved, ...Array.from({ length: FATS }, () => fat), ...lists, ...contents, new Uint8Array(freeBytes),
   ]);
   const size = (PART_START + g.sectors) * SECTOR;
   if (blob.size !== size) throw new Error(`The stick image has ${blob.size} bytes instead of ${size}`);

@@ -24,6 +24,8 @@ export interface DiskRecipe {
   disk_size: number;
   /** True if base.pack holds files that must not be published. */
   local_only: boolean;
+  /** The base system can take add-ons such as Forge-X. Missing means false. */
+  add_ons?: boolean;
   ota: RecipeOta;
   base: {
     compression: "gzip";

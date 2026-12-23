@@ -126,8 +126,17 @@ typedef struct Ad5mTwinState {
     uint32_t mmio_head;
     uint32_t cmd_head;         /* written by the consumer side */
     uint32_t cmd_tail;         /* written by QEMU */
-    uint32_t reserved0;
+    uint32_t features;         /* Ad5mFeature bitmask, constant; 0 before */
 } Ad5mTwinState;
+
+/* What a page cannot see otherwise. The first release has none of them. */
+typedef enum Ad5mFeature {
+    /*
+     * AD5M_CMD_RESET works, and the machine survives the restart that ends a
+     * firmware update.
+     */
+    AD5M_FEATURE_RESTART = 1 << 0,
+} Ad5mFeature;
 
 typedef enum Ad5mBootStage {
     AD5M_STAGE_OFF = 0,
@@ -228,8 +237,11 @@ typedef struct Ad5mCmdRecord {
     uint32_t arg2;
     float    farg0;
     float    farg1;
-    uint32_t pad0;
-    uint32_t pad1;
+    /*
+     * Virtual time before which this command and those after it wait, 0 = at
+     * once. With -icount catchup=on QEMU stores the time it took the command.
+     */
+    uint64_t at_ns;
 } Ad5mCmdRecord;
 
 typedef enum Ad5mCmdOp {
@@ -240,6 +252,7 @@ typedef enum Ad5mCmdOp {
     AD5M_CMD_AMBIENT = 4,      /* farg0 = Celsius */
     AD5M_CMD_BED_TILT = 5,     /* farg0 = mm across X, farg1 = across Y */
     AD5M_CMD_MMIO_TRACE = 6,   /* arg0 = core mask, 0 = off */
+    AD5M_CMD_RESET = 7,        /* mains switch off and on */
 } Ad5mCmdOp;
 
 /* Implemented in hw/arm/ad5m/twin.c. Safe to call from the BQL only. */

@@ -125,6 +125,7 @@ struct T113DeState {
     MemoryRegion *logged;   /* RAM region with dirty logging enabled */
     bool stale;             /* decode and map the layers again */
     bool redraw;            /* compose every row */
+    bool loaded;            /* no frame since a state was loaded */
     bool blank;
 
     uint8_t *own_fb;
@@ -720,7 +721,7 @@ static void de_compose(T113DeState *s)
 {
     uint32_t row[AD5M_FB_WIDTH];
     int first = -1, last = 0, drawn = 0, y;
-    bool dirty, full;
+    bool dirty, drew, full;
 
     if (s->stale) {
         s->stale = false;
@@ -729,6 +730,9 @@ static void de_compose(T113DeState *s)
         }
     }
     dirty = de_collect_dirty(s);
+    /* All of memory counts as written then, also under the boot logo. */
+    drew = dirty && !s->loaded;
+    s->loaded = false;
     full = s->redraw;
     if ((!dirty && !full) || s->blank) {
         return;
@@ -758,7 +762,7 @@ static void de_compose(T113DeState *s)
      * The first picture that userspace draws. Clearing the boot logo is none:
      * it leaves rows of one colour, and at most one half-cleared row.
      */
-    if (dirty && drawn > 1 &&
+    if (drew && drawn > 1 &&
         ad5m_twin_state()->boot_stage == AD5M_STAGE_USERSPACE) {
         ad5m_twin_set_stage(AD5M_STAGE_UI);
     }
@@ -976,6 +980,7 @@ static int t113_de_post_load(void *opaque, int version_id)
 
     s->stale = true;
     s->redraw = true;
+    s->loaded = true;
     return 0;
 }
 

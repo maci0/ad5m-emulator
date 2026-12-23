@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { describe, expect, test } from 'bun:test';
+import { stickContent } from './stick-content';
+
+const at = (...paths: string[]) => stickContent(paths, { forgeX: false, startedOnce: null });
+
+describe('what a stick does', () => {
+  test('packages and scripts run at the start', () => {
+    expect(at('Adventurer5MPro-5.1.9.tgz', 'a.gx')).toEqual({ atStart: true, update: true, text: 'The printer installs Adventurer5MPro-5.1.9.tgz when it starts.' });
+    expect(at('Adventurer5MPro-5.2.0.tgz', 'Adventurer5MPro-5.1.9.tgz').text).toContain('installs Adventurer5MPro-5.2.0.tgz when it starts. It is the newest');
+    expect(at('flashforge_init.sh', 'live/run').atStart).toBe(true);
+    // The package comes first, as in auto_run.sh.
+    expect(at('flashforge_init.sh', 'Adventurer5MPro-x.tgz').text).toContain('Adventurer5MPro-x.tgz');
+  });
+  test('Forge-X needs a base system that can take it', () => {
+    const name = 'Adventurer5MPro-ForgeX-1.4.2.tgz';
+    expect(at(name)).toEqual({ atStart: false, update: false, text: `${name}: this version of the base system cannot install Forge-X yet.` });
+    const on = (startedOnce: boolean | null) => stickContent([name], { forgeX: true, startedOnce }).text;
+    const installs = `The printer installs ${name} when it starts.`;
+    const after = ' After the install, let the first start of Forge-X finish before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.';
+    expect(on(true)).toBe(`${installs}${after}`);
+    expect(on(null)).toBe(`${installs} Before that, the printer must have started once without the stick.${after}`);
+    expect(on(false)).toContain('pull it, restart, and wait for the home screen');
+  });
+  test.each([
+    ['Adventurer5M-5.1.9.tgz', 'This is the Pro'],
+    ['Adventurer5MPro-5.1.9.tgz.zip', 'packed once more'],
+    ['Adventurer5MPro-5.1.9.zip', 'packed once more'],
+    ['adventurer5mpro-5.1.9.tgz', 'starts with Adventurer5MPro-'],
+    ['Adventurer5MPro-5.1.9.TGZ', 'ends with .tgz'],
+    ['reforge-1.0.tar.gz', 'does not take reforge-1.0.tar.gz'],
+    ['software-5.1.9.tar.xz', 'without its flashforge_init.sh'],
+    ['x/flashforge_init.sh', 'lies in a folder'],
+    ['x/y/Adventurer5MPro-1.tgz', 'lies in a folder'],
+    ['cube.gx', 'Start the print on the display'],
+    ['notes.txt', 'Nothing on it starts by itself'],
+  ])('%s does not', (name, why) => {
+    const s = at(name);
+    expect(s.atStart).toBe(false);
+    expect(s.text).toContain(why);
+  });
+});

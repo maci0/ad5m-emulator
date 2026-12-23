@@ -1,0 +1,143 @@
+// A machine whose disk lasts: brings together the stored changes of its disk,
+// the saved machine that belongs to one state of them, and the start options.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import type { NextStart, Obstacle, Replay, WasmBackendOptions } from '../twin/wasm-backend';
+import type { Input } from '../twin/command-ring';
+import { ad5mMachine, CARD_BYTES } from './ad5m';
+import type { StoreStart } from './disk-worker';
+import type { DiskSource } from './disk-source';
+import { canStoreDisks, lockDisk, noteDisk, resetDisk, storedDisks } from './disk-store';
+import type { BootFiles } from './boot-files';
+import { readStoredBoot, type SavedState, type Vm } from './machine';
+import { dropState, keptState, loadState, stateKey, type StateNote, storeState } from './state-store';
+
+export interface StoredMachineOptions {
+  moduleUrl: string;
+  disk: DiskSource;
+  /** Hash of the base disk: names its changes. */
+  id: string;
+  /** Firmware of the base disk, or null for the visitor's own image. */
+  version: string | null;
+  eboardBoot?: Uint8Array;
+  icount?: string;
+  extraArgs?: readonly string[];
+  /** Go on from the saved machine, if there is one for this build and disk. Later writes to the disk are dropped. */
+  restore: boolean;
+  /** Repeat this run instead, on the base disk. The visitor's own disk is left alone, and nothing is stored. */
+  repeat?: { startTime: number; replay: Replay };
+}
+export interface StoredMachine {
+  options: Pick<WasmBackendOptions, 'moduleUrl' | 'args' | 'files' | 'disk' | 'store' | 'resumeFrom' | 'again' | 'before' | 'replay'>;
+  /** See BootFiles, at power on. null: not known, because the disk is not stored. */
+  startedOnce: boolean | null;
+  /** The printer's clock at power on, ms. */
+  startTime: number;
+  restored: boolean;
+  /** What the guest writes outlives the machine. */
+  stores: boolean;
+  /**
+   * Keep this machine instead of an earlier one, and return its size. `release` is Vm.releaseDisk: the disk then only
+   * keeps the state that belongs to it.
+   */
+  keep(state: SavedState, history: readonly Input[] | Obstacle, release: (kept: SavedState['moment']) => void): Promise<number>;
+  /** Give the disk to other tabs. Once nothing uses it any more. */
+  free(): void;
+}
+
+/** Rejects with DiskInUse if another tab has the disk. */
+export async function storedMachine(o: StoredMachineOptions): Promise<StoredMachine> {
+  const stores = !o.repeat && await canStoreDisks();
+  const free = stores ? await lockDisk(o.id) : () => {};
+  try {
+    return await open(o, stores, free);
+  } catch (e) {
+    free();
+    throw e;
+  }
+}
+
+/** Only the state of the disk that a saved machine needs. */
+function momentOf(note: StateNote | null, id: string) {
+  return note?.disk?.id === id ? note.disk.moment : null;
+}
+
+function sameBoot(a: BootFiles, b: BootFiles): boolean {
+  const parts = (f: BootFiles) => [f.kernel, f.dtb, f.logo, f.controllers?.mainboard, f.controllers?.eboard];
+  const other = parts(b);
+  return parts(a).every((p, i) => {
+    const q = other[i];
+    return p && q ? p.length === q.length && p.every((v, k) => v === q[k]) : !p && !q;
+  });
+}
+
+const NOTHING = new Uint8Array();
+const NO_BOOT = { kernel: NOTHING, dtb: NOTHING, logo: NOTHING, controllers: { mainboard: NOTHING, eboard: NOTHING }, forgeX: null, startedOnce: false };
+
+async function open(o: StoredMachineOptions, canStore: boolean, free: () => void): Promise<StoredMachine> {
+  let startTime = o.repeat?.startTime ?? Date.now();
+  const fixed = {
+    disk: o.disk, ...(o.eboardBoot && { eboardBoot: o.eboardBoot }), ...(o.icount && { icount: o.icount }),
+    ...(o.extraArgs && { extraArgs: o.extraArgs }),
+  };
+  const parts = (boot: BootFiles | null) => ad5mMachine({ ...fixed, startTime: new Date(startTime), ...(boot && { boot }) });
+  // The time and the content of the disk are not part of the name: the note has the one, the moment stands for the other.
+  const key = await stateKey(o.moduleUrl, [o.id, ...(await ad5mMachine({ ...fixed, startTime: new Date(0), boot: NO_BOOT })).args]);
+  let saved = o.restore && !o.repeat ? await loadState(key) : null;
+  // It needs the stored disk that belongs to it.
+  if (saved?.note.disk && (!canStore || !momentOf(saved.note, o.id))) saved = null;
+  if (saved) startTime = saved.note.startTime;
+  // A machine that was saved with its written disk goes on like that.
+  const stores = canStore && !(saved && saved.note.disk === null);
+  const store: StoreStart | undefined = stores
+    ? { id: o.id, size: CARD_BYTES, kept: momentOf(await keptState(), o.id) } : undefined;
+  const moment = saved && momentOf(saved.note, o.id);
+  const before = saved ? saved.note.history : stores && (await storedDisks()).some((d) => d.id === o.id) ? 'disk' as const : [];
+  let boot = store ? await readStoredBoot(o.disk, { ...store, ...(moment && { returnTo: moment }) }) : null;
+  const first = await parts(boot);
+  if (stores) {
+    await noteDisk(o.id, o.version, boot?.forgeX ?? null);
+    // Without it the browser may delete the disk when it needs room. It can ask the visitor, so nobody waits.
+    void navigator.storage.persist?.().catch(() => false);
+  }
+  const again = async (vm: Vm, ranMs: number): Promise<NextStart | null> => {
+    // Without a store the written disk is in the machine and ends with it.
+    if (!store || !boot) return null;
+    const now = await vm.readBoot();
+    await noteDisk(o.id, o.version, now.forgeX);
+    if (sameBoot(boot, now)) return null;
+    boot = now;
+    startTime += ranMs;
+    const { args, files } = await parts(boot);
+    return { args, ...(files && { files }), store: { ...store, kept: momentOf(await keptState(), o.id) } };
+  };
+  return {
+    options: { moduleUrl: o.moduleUrl, ...first, ...(store && { store }), ...(saved && { resumeFrom: saved.state }), again, before,
+      ...(o.repeat && { replay: o.repeat.replay }) },
+    startTime,
+    startedOnce: boot?.startedOnce ?? null,
+    restored: saved !== null,
+    stores,
+    async keep({ data, moment: at }, history, release) {
+      const bytes = await storeState(key, data, { startTime, disk: at && { id: o.id, moment: at }, history });
+      release(at);
+      return bytes;
+    },
+    free,
+  };
+}
+
+/**
+ * Delete the changes of a disk and a saved machine that depends on them. The
+ * disk is its base again then. Rejects with DiskInUse while a tab uses it.
+ */
+export async function resetToBase(id: string): Promise<void> {
+  const free = await lockDisk(id);
+  try {
+    // First: without its disk the machine could not go on.
+    if (momentOf(await keptState(), id)) await dropState();
+    await resetDisk(id);
+  } finally {
+    free();
+  }
+}

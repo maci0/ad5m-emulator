@@ -9,6 +9,7 @@
 #   opt      libraries and programs in /opt
 #   python   Python, its modules, Klipper and OpenSSL 1.1.1w
 #   system   BusyBox and the rest of the system, with Buildroot
+#   base     C library and bash
 #   compose  WORKDIR/rootfs/rootfs.tar, checked against manifest.tsv
 #
 # WORKDIR needs about 12 GB and must be outside this repository. JOBS and CPUS
@@ -16,11 +17,11 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-[ $# -ge 1 ] || { sed -n '4,16s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '4,17s/^# \{0,1\}//p' "$0"; exit 2; }
 mkdir -p "$1"
 work=$(cd "$1" && pwd)
 shift
-[ $# -gt 0 ] || set -- fetch image opt python system compose
+[ $# -gt 0 ] || set -- fetch image opt python system base compose
 
 buildroot_url=https://gitlab.com/buildroot.org/buildroot.git
 buildroot_rev=cd8011d7c9965e1bcfc9c18d4272943f9c333b68 # 2026.08.2
@@ -69,6 +70,7 @@ step_image() { docker build -q -t ad5m-rootfs-builder - < "$here/Dockerfile"; }
 step_opt() { "$here/enter.sh" "$work" /tools/stage-opt.sh; }
 step_python() { "$here/enter.sh" "$work" /tools/stage-python.sh; }
 step_system() { "$here/enter.sh" "$work" /tools/stage-buildroot.sh; }
+step_base() { "$here/enter.sh" "$work" /tools/stage-base.sh; }
 step_compose() {
     # The container has the same Python for every builder, and the target
     # paths in .pyc files do not name the work directory.

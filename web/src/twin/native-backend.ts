@@ -11,6 +11,7 @@ import type {
   TwinSnapshot,
   UartEvent,
 } from './backend.ts';
+import { Ad5mFeature, Ad5mInput, Ad5mTwinStateLayout as State } from './layout.gen';
 
 const BRIDGE_PROTO_VERSION = 1;
 const FRAME_HEADER_SIZE = 8;
@@ -20,6 +21,9 @@ const STATE_SIZE = 256;
 const CMD_RECORD_SIZE = 32;
 /** The bridge closes with this code when the machine has ended (tools/bridge/protocol.ts). */
 const ENDED = 4000;
+
+const USB_LIMIT_MS = 10_000;
+const USB_POLL_MS = 50;
 
 const FrameType = {
   SNAPSHOT: 1,
@@ -44,6 +48,7 @@ const CMD_OP = {
   ambient: 4,
   bedTilt: 5,
   mmioTrace: 6,
+  reset: 7,
 } as const;
 
 function encodeFrame(type: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -153,6 +158,9 @@ function encodeCommand(cmd: TwinCommand): Uint8Array {
       dv.setUint32(0, CMD_OP.mmioTrace, true);
       dv.setUint32(4, cmd.coreMask >>> 0, true);
       break;
+    case 'reset':
+      dv.setUint32(0, CMD_OP.reset, true);
+      break;
   }
   return buf;
 }
@@ -163,6 +171,7 @@ export class NativeTwinBackend implements TwinBackend {
   private ws: WebSocket | null = null;
   private currentStatus: BackendStatus = { phase: 'idle' };
   private latestSnapshot: TwinSnapshot | null = null;
+  private features = 0;
   private fb: Uint8ClampedArray | null = null;
   private regions: MmioRegion[] = [];
   private counts: Uint32Array | null = null;
@@ -177,8 +186,40 @@ export class NativeTwinBackend implements TwinBackend {
   private readonly mmioListeners = new Set<(e: readonly MmioEvent[]) => void>();
   private readonly consoleListeners = new Set<(b: Uint8Array) => void>();
 
-  constructor(url: string) {
+  /** `addOns`: the base system of its disk can take Forge-X. */
+  constructor(url: string, readonly addOns = true) {
     this.url = url;
+  }
+
+  /** Put a stick with this image into the port, in the place of one that is there. */
+  async plugUsb(image: Blob): Promise<void> {
+    await this.unplugUsb();
+    const at = new URL(this.url);
+    at.protocol = 'http:';
+    at.pathname = '/stick';
+    const answer = await fetch(at, { method: 'PUT', body: image });
+    if (!answer.ok) throw new Error(await answer.text());
+    await this.setUsb(true);
+  }
+
+  async unplugUsb(): Promise<void> {
+    await this.setUsb(false);
+  }
+
+  /** Whether this build takes { op: 'reset' } and carries an update through. Known with the first state. */
+  get canRestart(): boolean {
+    return (this.features & Ad5mFeature.AD5M_FEATURE_RESTART) !== 0;
+  }
+
+  private async setUsb(plugged: boolean): Promise<void> {
+    const bit = Ad5mInput.AD5M_IN_USB_STICK;
+    const is = () => ((this.latestSnapshot?.inputs ?? 0) & bit) !== 0;
+    if (is() === plugged) return;
+    this.send({ op: 'input', bit, active: plugged });
+    for (const end = performance.now() + USB_LIMIT_MS; is() !== plugged;) {
+      if (performance.now() > end) throw new Error(`The USB stick could not be ${plugged ? 'plugged in' : 'unplugged'}`);
+      await new Promise((r) => setTimeout(r, USB_POLL_MS));
+    }
   }
 
   /** After the caller is done: a new source first clears the plastic of the old one. */
@@ -243,7 +284,9 @@ export class NativeTwinBackend implements TwinBackend {
     switch (type) {
       case FrameType.SNAPSHOT: {
         const snap = parseSnapshot(payload);
-        if (snap) this.latestSnapshot = snap;
+        if (!snap) break;
+        this.latestSnapshot = snap;
+        this.features = new DataView(payload.buffer, payload.byteOffset).getUint32(State.features, true);
         break;
       }
       case FrameType.DEP_RECORDS: {

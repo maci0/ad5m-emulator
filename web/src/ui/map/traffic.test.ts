@@ -38,6 +38,16 @@ describe('CountRates', () => {
     expect(r.known).toBe(true);
   });
 
+  test('says when a rate changed, once', () => {
+    const r = new CountRates(1);
+    const said = (count: number, t: number) => r.update(counts(count, 0), t);
+    expect([said(0, 1), said(50, 2), said(50, 2.5)]).toEqual([true, false, false]);
+    expect([said(100, 3), said(100, 3.1), said(100, 5)]).toEqual([true, false, false]);
+    // The last report is too old: the rate becomes 0.
+    expect([said(100, 5.6), said(100, 5.7)]).toEqual([true, false]);
+    expect([said(200, 6.6), said(200, 6.7)]).toEqual([true, false]);
+  });
+
   test('survives a wrap; a jump of the clock starts again', () => {
     const r = new CountRates(1);
     r.update(counts(0xfffffff0, 0), 1);

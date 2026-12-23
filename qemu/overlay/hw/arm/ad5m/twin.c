@@ -32,6 +32,7 @@
 #include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 #include "system/reset.h"
+#include "system/runstate.h"
 #include "ui/input.h"
 #include "hw/ad5m/twin.h"
 #include "t113.h"
@@ -104,6 +105,9 @@ typedef struct KlipperSniffer {
     uint8_t buf[64];
     uint8_t len;
 } KlipperSniffer;
+
+/* Only in the browser, see system/wasm-bridge.c */
+__attribute__((weak)) void wasm_bridge_tick(int64_t now);
 
 static uint8_t twin_static[AD5M_TWIN_REGION_SIZE] QEMU_ALIGNED(4096);
 static uint8_t *twin_base = twin_static;
@@ -458,9 +462,14 @@ static void twin_touch(uint32_t x, uint32_t y, bool down)
     qemu_input_event_sync();
 }
 
-static bool twin_run_commands(void)
+/*
+ * With -icount catchup=on, commands are taken on the publish tick only, and
+ * at_ns returns its time: sent again with these times to an equal machine, the
+ * commands have the same effect on it.
+ */
+static bool twin_run_commands(int64_t now)
 {
-    const Ad5mCmdRecord *ring = (Ad5mCmdRecord *)(twin_base + OFF_CMD);
+    Ad5mCmdRecord *ring = (Ad5mCmdRecord *)(twin_base + OFF_CMD);
     Ad5mTwinState *s = shared_state();
     uint32_t head = qatomic_load_acquire(&s->cmd_head);
     uint32_t tail = work.cmd_tail;
@@ -471,8 +480,15 @@ static bool twin_run_commands(void)
     }
     while (tail != head) {
         /* Copied, because the producer can rewrite the slot. */
-        Ad5mCmdRecord cmd = ring[tail % AD5M_CMD_RING_LEN];
+        Ad5mCmdRecord *slot = &ring[tail % AD5M_CMD_RING_LEN];
+        Ad5mCmdRecord cmd = *slot;
 
+        if (icount_catchup_enabled()) {
+            if (cmd.at_ns > now) {
+                break;
+            }
+            slot->at_ns = now;
+        }
         switch (cmd.op) {
         case AD5M_CMD_NOP:
             break;
@@ -481,6 +497,10 @@ static bool twin_run_commands(void)
             break;
         case AD5M_CMD_MMIO_TRACE:
             trace_cores = cmd.arg0;
+            break;
+        case AD5M_CMD_RESET:
+            notifier_list_notify(&command_notifiers, &cmd);
+            qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_UI);
             break;
         default:
             notifier_list_notify(&command_notifiers, &cmd);
@@ -499,7 +519,7 @@ static void twin_cmd_tick(void *opaque)
     Ad5mTwin *t = opaque;
 
     /* A stopped VM does not run the publish timer. */
-    if (twin_run_commands()) {
+    if (twin_run_commands(-1)) {
         twin_publish();
     }
     timer_mod(&t->cmd_timer,
@@ -519,7 +539,13 @@ static void twin_publish_tick(void *opaque)
             heat[i] >>= 1;
         }
     }
+    if (icount_catchup_enabled()) {
+        twin_run_commands(now);
+    }
     twin_publish();
+    if (wasm_bridge_tick) {
+        wasm_bridge_tick(now);
+    }
     timer_mod(&t->publish_timer,
               QEMU_ALIGN_DOWN(now, t->period_ns) + t->period_ns);
 }
@@ -600,13 +626,17 @@ static void ad5m_twin_realize(DeviceState *dev, Error **errp)
     h->off_mmio_ring = OFF_MMIO_RING;
     h->off_cmd_ring = OFF_CMD;
     h->off_fb = OFF_FB;
+    ((Ad5mTwinState *)(twin_base + OFF_STATE))->features =
+        AD5M_FEATURE_RESTART;
     qatomic_store_release(&h->magic, AD5M_TWIN_MAGIC);
 
     qemu_register_reset(twin_reset, t);
     timer_init_ns(&t->publish_timer, QEMU_CLOCK_VIRTUAL, twin_publish_tick, t);
     timer_init_ms(&t->cmd_timer, QEMU_CLOCK_REALTIME, twin_cmd_tick, t);
     timer_mod(&t->publish_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
-    timer_mod(&t->cmd_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME));
+    if (!icount_catchup_enabled()) {
+        timer_mod(&t->cmd_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME));
+    }
 }
 
 /*
@@ -615,7 +645,9 @@ static void ad5m_twin_realize(DeviceState *dev, Error **errp)
  */
 static int twin_pre_load(void *opaque)
 {
-    twin_run_commands();
+    if (!icount_catchup_enabled()) {
+        twin_run_commands(-1);
+    }
     return 0;
 }
 

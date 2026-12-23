@@ -42,6 +42,9 @@ NOTICE = re.compile(r"(?:copyright|\(c\)|©).*", re.IGNORECASE)
 # Sentences about copyright, and the holder of the GNU licence texts themselves.
 NOT_A_HOLDER = re.compile(r"copyright (?:treaty|notice|law|holder)|Free Software Foundation", re.IGNORECASE)
 
+# A font under the OFL: the reserved name is part of its notice.
+RESERVED = re.compile(r'.*with Reserved Font Names? "[^"]+"')
+
 
 def decode(raw: bytes) -> str:
     try:
@@ -67,7 +70,8 @@ def notices(text: str, skip: re.Pattern[str] | None = NOT_A_HOLDER) -> list[str]
         note = re.sub(r"\s+", " ", note)
         # The innermost notice, for sentences that quote one.
         note = note[max(0, *(note.lower().rfind(mark) for mark in ("copyright (c)", "copyright ©", "copyright 2"))) :]
-        note = re.split(r"[.;,]? All\b|,? and are\b|,? and (?:is )?licensed\b| It is licensed\b| Distributed under\b|\\n| or$|\"", note)[0].strip(" '#")
+        reserved = RESERVED.match(note)
+        note = reserved[0] if reserved else re.split(r"[.;,]? All\b|,? and are\b|,? and (?:is )?licensed\b| It is licensed\b| Distributed under\b|\\n| or$|\"", note)[0].strip(" '#")
         dated = YEAR.search(note) or (skip is None and re.match(r"copyright \(c\) ", note, re.IGNORECASE))
         if dated and not (skip and skip.search(note)):
             found[note] = None

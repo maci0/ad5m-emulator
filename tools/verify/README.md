@@ -28,6 +28,7 @@ FlashForge's and NetEase's binaries include open-source code, so a match alone d
 | zlib 1.3.1 | CRC tables, compiled from the archive |
 | klipper 0.11.0 | `tmc.py` in the archive |
 | glibc 2.21 | constants of libc and libm in the Linaro toolchain archive |
+| glibc 2.25 | constants of libm as `tools/rootfs/build.sh` builds it, pinned by SHA-256 |
 | openssl 1.0.2d, 1.1.1w, 3.6.5; ffmpeg 4.0.2; x264; qt 4.8.6 | constants of the libraries that `tools/rootfs/build.sh` builds from the archives, pinned by SHA-256; for openssl 1.0.2d also the code |
 | u-boot 2018.05 | the boot area that `tools/bootchain/own/build.sh` builds from the archive, pinned by SHA-256 |
 

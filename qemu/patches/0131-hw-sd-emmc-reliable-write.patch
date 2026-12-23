@@ -1,0 +1,22 @@
+Subject: hw/sd: let an eMMC take a reliable write in one command
+
+Linux wrote the commit block of a journal sector by sector. A reset in between
+left it torn, and ext4 did not mount the file system again.
+
+diff --git a/hw/sd/sd.c b/hw/sd/sd.c
+index 8e961e3280..4e494c8722 100644
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -524,6 +524,12 @@ static void emmc_set_ext_csd(SDState *sd, uint64_t size)
+     sd->ext_csd[EXT_CSD_HC_ERASE_GRP_SIZE] = 0x01; /* HC Erase unit size */
+     sd->ext_csd[EXT_CSD_ERASE_TIMEOUT_MULT] = 0x01; /* HC erase timeout */
+     sd->ext_csd[EXT_CSD_REL_WR_SEC_C] = 0x1; /* Reliable write sector count */
++    /*
++     * EN_REL_WR: a reliable write can have any length and is not torn. Without
++     * it Linux sends one command per sector, see mmc_apply_rel_rw(), and a
++     * reset between two of them leaves a torn journal commit block.
++     */
++    sd->ext_csd[EXT_CSD_WR_REL_PARAM] = EXT_CSD_WR_REL_PARAM_EN;
+     sd->ext_csd[EXT_CSD_HC_WP_GRP_SIZE] = 0x01; /* HC write protect group size */
+     sd->ext_csd[EXT_CSD_S_C_VCC] = 0x01; /* Sleep current VCC  */
+     sd->ext_csd[EXT_CSD_S_C_VCCQ] = 0x01; /* Sleep current VCCQ */

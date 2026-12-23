@@ -84,7 +84,7 @@ export const STATE_OFF = {
   mmio_head: 240,
   cmd_head: 244,
   cmd_tail: 248,
-  reserved0: 252,
+  features: 252,
 } as const;
 
 export const CMD_OP = {
@@ -95,6 +95,7 @@ export const CMD_OP = {
   ambient: 4,
   bedTilt: 5,
   mmioTrace: 6,
+  reset: 7,
 } as const;
 
 export interface TwinHeader {

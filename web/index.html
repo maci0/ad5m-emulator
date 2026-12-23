@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AD5M digital twin, simulated demo</title>
-    <meta name="description" content="A 3D model of the FlashForge Adventurer 5M Pro running a simulated print. Independent project, not affiliated with FlashForge." />
+    <title>AD5M digital twin</title>
+    <meta name="description" content="A 3D model of the FlashForge Adventurer 5M Pro and an emulator of its computer that runs in the browser. Independent project, not affiliated with FlashForge." />
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/styles/tokens.css" />
     <link rel="stylesheet" href="/src/styles/base.css" />
@@ -12,8 +12,8 @@
   <body>
     <div id="app">
       <header class="head">
-        <h1>Adventurer 5M Pro <span>digital twin, first version</span></h1>
-        <p class="label" id="source">Simulated run, no firmware. The official printer firmware is not running now.</p>
+        <h1>Adventurer 5M Pro <span>digital twin</span></h1>
+        <div class="source" id="source"><span class="tag"><strong>Simulated run, no firmware</strong></span></div>
         <dl class="read" id="read" hidden></dl>
         <button type="button" id="dock-toggle" aria-expanded="false" aria-controls="dock">Instruments</button>
       </header>
@@ -26,13 +26,14 @@
         <div class="legend" id="legend" hidden></div>
         <p class="hint" id="hint" hidden></p>
         <div class="start" id="start" hidden></div>
+        <p class="note" id="note"><span id="plain" hidden>Simplified picture: this browser draws slowly.</span> <span class="long">Independent project.</span> Not affiliated with or endorsed by FlashForge. <a href="./licences.html">Licences<span> and source code</span></a></p>
       </main>
       <aside id="dock" aria-label="Instruments" hidden></aside>
       <footer class="foot">
         <fieldset class="row transport" id="transport" aria-label="Recording" hidden></fieldset>
         <fieldset class="row shots" id="shots" aria-label="Camera views" hidden></fieldset>
         <fieldset class="row tools" id="tools" aria-label="Printer and view controls" hidden></fieldset>
-        <p class="note" id="note">Independent project. Not affiliated with or endorsed by FlashForge. <a href="./licences.html">Licences and source code</a><span id="plain" hidden> The picture is simplified because this browser draws slowly.</span></p>
+        <fieldset class="extra" id="extra" aria-label="More controls" hidden></fieldset>
       </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>

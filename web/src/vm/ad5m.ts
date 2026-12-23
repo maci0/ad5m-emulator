@@ -1,14 +1,20 @@
 // The printer as a machine for Vm.start(), from nothing but its eMMC image.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { readBootFiles } from './boot-files';
+import { type BootFiles, readBootFiles } from './boot-files';
 import { type DiskSource, openDisk } from './disk-source';
 import type { VmOptions } from './machine';
 
 export interface Ad5mOptions {
   disk: DiskSource;
+  /** Read from the disk if absent. Needed when the disk has stored changes: see readStoredBoot(). */
+  boot?: BootFiles;
   /** Output of scripts/build-iap.sh. Without it the controller boards are absent. */
   eboardBoot?: Uint8Array;
+  /** JPEG, 640x480: what the chamber camera sends unless the page supplies pictures. */
+  still?: Uint8Array;
+  /** The printer's battery clock at power on. The run depends on it. */
+  startTime: Date;
   /** Value of -icount. */
   icount?: string;
   extraArgs?: readonly string[];
@@ -21,12 +27,12 @@ export interface Ad5mOptions {
 export const DEFAULT_ICOUNT = 'shift=0,sleep=on,catchup=on';
 
 /** A card holds a power of two; the image is shorter and ends in zeros. */
-const CARD_SIZE = '8G';
+export const CARD_BYTES = 8 * 2 ** 30;
 
 export async function ad5mMachine(
-  { disk, eboardBoot, icount = DEFAULT_ICOUNT, extraArgs = [] }: Ad5mOptions,
+  { disk, boot: known, eboardBoot, still, startTime, icount = DEFAULT_ICOUNT, extraArgs = [] }: Ad5mOptions,
 ): Promise<Pick<VmOptions, 'args' | 'files' | 'disk'>> {
-  const boot = await readBootFiles(await openDisk(disk));
+  const boot = known ?? await readBootFiles(await openDisk(disk));
   const files = [{ path: '/uImage', data: boot.kernel }, { path: '/sunxi.dtb', data: boot.dtb }];
   const options: string[] = [];
   let machine = 'ad5m';
@@ -43,15 +49,18 @@ export async function ad5mMachine(
     files.push({ path: '/bootlogo.bmp', data: boot.logo });
     options.push('-global', 't113-de.boot-logo=/bootlogo.bmp');
   }
+  if (still) files.push({ path: '/camera.jpg', data: still });
   return {
     disk,
     files,
     args: [
       '-M', machine, '-kernel', '/uImage', '-dtb', '/sunxi.dtb', ...options,
+      // Without these two a run could not be repeated.
+      '-seed', '1', '-rtc', `base=${startTime.toISOString().slice(0, 19)},clock=vm`,
       '-display', 'none', '-monitor', 'none', '-nic', 'none',
       '-chardev', 'wasm,id=con', '-serial', 'chardev:con', '-icount', icount,
       '-global', 'ad5m-usb-stick.image=json:{"driver":"ad5m-chunk","slot":"usb"}',
-      '-drive', `if=sd,index=0,driver=ad5m-chunk,size=${CARD_SIZE}`, ...extraArgs,
+      '-drive', `if=sd,index=0,driver=ad5m-chunk,size=${CARD_BYTES}`, ...extraArgs,
     ],
   };
 }

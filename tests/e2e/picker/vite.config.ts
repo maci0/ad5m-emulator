@@ -10,6 +10,7 @@
 //   slow      the archive stalls after the first chunk
 //   down      the archive answers 503
 //   local     as ok, with a recipe marked local_only
+//   own       the package comes from this computer too, as with tools/local.ts
 //   real      packs named by AD5M_LOCAL_RECIPES=5.2.0=DIR:5.1.9=DIR, for
 //             a run by hand with &local; they never leave this machine
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -66,7 +67,7 @@ function local(req: IncomingMessage, res: ServerResponse, next: () => void): voi
   }
   if (file === 'base.pack') return sendRange(req, res, basePack);
   const at = (server: string) => `${REMOTE.url}${server}/${name}/${version}.tgz`;
-  const body = recipe(version as Version, { vendor: at('vendor'), archive: at('archive') }, name === 'local');
+  const body = recipe(version as Version, { vendor: at('vendor'), archive: at('archive'), local: name === 'own' ? at('archive') : undefined }, name === 'local');
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 }
 

@@ -54,7 +54,8 @@ A trace is a directory (or static HTTP prefix) containing:
 - `chunks`: sorted by `startNs`, non-overlapping. Each starts with a `SNAPSHOT`.
   A `keyframe: true` chunk also starts with the whole screen. Seeking draws the
   screen updates from the last keyframe on, and reads everything else from the
-  target chunk alone.
+  target chunk alone. An open console also gets the text of all chunks before
+  it; those that were not played are loaded for that.
 - `deposition`: `null` if there are no deposition records. Otherwise the file
   holds the `count` records of all chunks in order: each `uint32` of a record
   minus the same one of the record before it (the first minus 0), modulo 2^32,
@@ -176,8 +177,8 @@ void twin.start();
 twin.attachLive(new NativeTwinBackend(url));
 ```
 
-- Always show `state().label`. It is "Recording of a native run", "Simulated
-  run, no firmware" or "Live machine".
+- Always show `state().label`. It is "Recording", "Simulated run, no
+  firmware" or "Live machine".
 - A recording that is missing, malformed, or fails while it plays is replaced by
   the simulated run; `problem` holds the reason.
 - `attachLive` starts the machine and takes over with its first state while

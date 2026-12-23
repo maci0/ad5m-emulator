@@ -19,26 +19,30 @@ import type {
   TwinSnapshot,
   UartEvent,
 } from './backend';
+import { NativeTwinBackend } from './native-backend';
 import { ReplayBackend } from './replay';
 import { SyntheticBackend } from './synthetic';
 import type { ChapterId } from './trace-records';
 
 const BLEND_MS = 1200;
+/** How long one measurement of a live machine's speed lasts. */
+const RATE_MS = 2000;
 
 export type OpeningSource = 'loading' | 'recording' | 'simulated' | 'live';
 
 const LABEL: Record<OpeningSource, string> = {
   loading: 'Loading the recording',
-  recording: 'Recording of a native run',
+  recording: 'Recording',
   simulated: 'Simulated run, no firmware',
   live: 'Live machine',
 };
 const NATIVE = 'Live machine, native';
 
+/** "kernel" lasts until the menu of the printer is drawn, so it holds the whole start of Linux and Klipper. */
 const CHAPTER_LABEL: Record<ChapterId, string> = {
   power: 'Power on',
-  kernel: 'Kernel',
-  home: 'UI',
+  kernel: 'Boot',
+  home: 'Menu',
   homing: 'Homing',
   heating: 'Heating',
   'first-layer': 'First layer',
@@ -122,6 +126,9 @@ class Relay<T> {
   protected send(v: T): void {
     for (const fn of this.fns) fn(v);
   }
+  get heard(): boolean {
+    return this.fns.size > 0;
+  }
   readonly add = (fn: (v: T) => void) => this.listen(fn);
   readonly emit = (v: T) => this.send(v);
 }
@@ -135,6 +142,8 @@ const CLEAR = new Uint8Array([0x1b, 0x63]);
 class ConsoleRelay extends Relay<Uint8Array> {
   private parts: Uint8Array[] = [];
   private bytes = 0;
+  /** How many of the parts came from precede(). */
+  private head = 0;
   override readonly add = (fn: (b: Uint8Array) => void) => {
     for (const b of this.parts) fn(b);
     return this.listen(fn);
@@ -142,10 +151,30 @@ class ConsoleRelay extends Relay<Uint8Array> {
   override readonly emit = (b: Uint8Array) => {
     this.parts.push(b.slice());
     this.bytes += b.length;
-    while (this.bytes > CONSOLE_BYTES && this.parts.length > 1) this.bytes -= this.parts.shift()!.length;
+    this.trim();
     this.send(b);
   };
+  private trim(): void {
+    while (this.bytes > CONSOLE_BYTES && this.parts.length > 1) {
+      this.bytes -= this.parts.shift()!.length;
+      this.head = Math.max(0, this.head - 1);
+    }
+  }
+  /** Adds text from before the first emit, after that of earlier calls. Listeners get all of it anew. */
+  precede(b: Uint8Array): void {
+    this.parts.splice(this.head++, 0, b);
+    this.bytes += b.length;
+    this.trim();
+    this.send(CLEAR);
+    for (const p of this.parts) this.send(p);
+  }
+  /** Takes back what precede() added; listeners keep what they have. */
+  behead(): void {
+    for (const p of this.parts.splice(0, this.head)) this.bytes -= p.length;
+    this.head = 0;
+  }
   clear(): void {
+    this.head = 0;
     if (this.bytes === 0) return;
     this.parts = [];
     this.bytes = 0;
@@ -173,6 +202,11 @@ export class OpeningView implements TwinBackend {
   private glide: { from: TwinSnapshot; at: number | null } | null = null;
   private timeOffset = 0n;
   private seqOffset = 0;
+  /** A seek has left out console text that nobody has asked for yet. */
+  private gap = false;
+  private fills = 0;
+  private rateFrom: { wall: number; ns: bigint } | null = null;
+  private rate: { x: number; atNs: bigint } | null = null;
 
   private readonly deposition = new Relay<DepositionBatch>();
   private readonly uart = new Relay<readonly UartEvent[]>();
@@ -185,7 +219,11 @@ export class OpeningView implements TwinBackend {
   readonly onDeposition = this.deposition.add;
   readonly onUart = this.uart.add;
   readonly onMmio = this.mmio.add;
-  readonly onConsole = this.console.add;
+  readonly onConsole = (fn: (b: Uint8Array) => void) => {
+    const off = this.console.add(fn);
+    void this.fill();
+    return off;
+  };
   readonly onStatus = this.statuses.add;
   /** Source, label, play state or problem changed. Position changes do not call it. */
   readonly onState = this.states.add;
@@ -198,13 +236,23 @@ export class OpeningView implements TwinBackend {
 
   constructor(url: string, options: OpeningOptions = {}) {
     this.replay = new ReplayBackend(url);
-    this.replay.onSeek = () => this.resets.emit();
+    this.replay.onSeek = () => {
+      this.fills++;
+      this.gap = true;
+      this.console.clear();
+      this.resets.emit();
+    };
     this.makeFallback = options.fallback ?? (() => new SyntheticBackend());
     this.now = options.now ?? (() => performance.now());
   }
 
   get kind(): BackendKind {
     return this.source?.kind ?? 'replay';
+  }
+
+  /** Takes a USB stick, if the page shows the machine on this computer. */
+  get usb(): Pick<NativeTwinBackend, 'plugUsb' | 'unplugUsb' | 'send' | 'canRestart' | 'addOns'> | null {
+    return this.name === 'live' && this.source instanceof NativeTwinBackend ? this.source : null;
   }
 
   /** Load the recording and play it, or start the simulated run. */
@@ -370,8 +418,29 @@ export class OpeningView implements TwinBackend {
     try {
       await this.replay.seek(ns);
       if (this.source === this.replay) this.changed();
+      void this.fill();
     } catch (err) {
       if (this.source === this.replay) this.fallBack(message(err));
+    }
+  }
+
+  /** Gives an open console the text that a seek left out. Closing it ends the loading. */
+  private async fill(): Promise<void> {
+    if (!this.gap || !this.console.heard) return;
+    this.gap = false;
+    const turn = ++this.fills;
+    this.console.behead();
+    try {
+      for await (const text of this.replay.textBefore()) {
+        if (turn !== this.fills || this.source !== this.replay) return;
+        if (text.length > 0) this.console.precede(text);
+        if (this.console.heard) continue;
+        this.gap = true;
+        return;
+      }
+    } catch {
+      // The recording plays on; the next console that opens tries again.
+      if (turn === this.fills) this.gap = true;
     }
   }
 
@@ -419,6 +488,26 @@ export class OpeningView implements TwinBackend {
   /** Virtual time of the machine itself; snapshot().vtimeNs runs on across sources. */
   machineTimeNs(): bigint | null {
     return this.source?.snapshot()?.vtimeNs ?? null;
+  }
+
+  /**
+   * Machine time per wall time of a live machine, and its clock at the end of
+   * that measurement. One lasts RATE_MS, so that the number can be read, and
+   * every place on the page shows the same one. null before the first. Call it
+   * a few times per second.
+   */
+  liveRate(): { x: number; atNs: bigint } | null {
+    const ns = this.machineTimeNs();
+    if (this.name !== 'live' || ns === null || this.status().phase === 'error') {
+      this.rateFrom = null;
+      return (this.rate = null);
+    }
+    const wall = this.now();
+    const from = this.rateFrom;
+    if (from && wall - from.wall < RATE_MS) return this.rate;
+    if (from) this.rate = { x: Number(ns - from.ns) / 1e6 / (wall - from.wall), atNs: ns };
+    this.rateFrom = { wall, ns };
+    return this.rate;
   }
 
   framebuffer(): Uint8ClampedArray | null {

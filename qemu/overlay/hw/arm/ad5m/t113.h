@@ -100,6 +100,7 @@ extern const VMStateDescription vmstate_t113_regs;
 #define TYPE_T113_BROM      "t113-brom"
 #define TYPE_T113_CPUCFG    "t113-cpucfg"
 #define TYPE_T113_R_WDT     "t113-r-wdt"
+#define TYPE_T113_VE        "t113-ve"
 
 #define TYPE_T113_SOC "t113-soc"
 OBJECT_DECLARE_SIMPLE_TYPE(T113SocState, T113_SOC)

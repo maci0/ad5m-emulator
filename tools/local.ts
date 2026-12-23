@@ -2,33 +2,44 @@
 // Runs the emulated printer with the official firmware on this computer, from
 // nothing but a clone of this repository. Ctrl-C ends it.
 //
-// Usage: bun tools/local.ts [--browser] [VERSION] [--ota FILE]
-//          [--release DIR] [--port N]
+// Usage: bun tools/local.ts [--browser] [VERSION] [--fresh] [--reset]
+//          [--usb PATH]... [--net] [--ota FILE] [--release DIR] [--port N]
 //
 //   VERSION       firmware: 5.2.0 (default) or 5.1.9
 //   --browser     run QEMU as WebAssembly in the browser; without it in the
 //                 native build, which scripts/build-native.sh makes
+//   --fresh       start from the factory state and keep nothing
+//   --reset       delete what earlier starts of this version kept, then start
+//   --usb PATH    USB stick in the port at power on: files or folders, or one
+//                 raw .img; what the printer writes to it is discarded
+//   --net         network of the printer, without a way out: this computer
+//                 reaches the pages, Moonraker and SSH of Forge-X
 //   --ota FILE    the official package, instead of downloading it
 //   --release DIR files of a release that is not published, from
 //                 tools/verify/packs.ts stage
-//   --port N      port of the page (default: a free one)
+//   --port N      port of the page (default: 17325 with --browser, where the
+//                 browser keeps the printers per port; else a free one). 0: a
+//                 free one
 //
 // The parts we built come from the release that published-packs.json pins, the
 // package from FlashForge or the public archive. All are checked and kept in
 // build/local, so that the next start needs no network.
+// What the native machine writes to its disk is kept there too, for the next
+// start of the same version.
 // tools/local-executable.ts is the same program as one file.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createOtaReader, type RecipeOta } from '../web/src/disk/ota-source.ts';
 import { packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu } from '../web/src/disk/published.ts';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
-import { readBootFiles } from '../web/src/vm/boot-files.ts';
+import { type BootFiles, readBootFiles } from '../web/src/vm/boot-files.ts';
 import { buildSite, main as live, servePage } from './bridge/live.ts';
 import { assembleDisk, dataBytes, hashDisk } from './image/assemble.ts';
 import { checkPair, download, machineDir, packAsset, parsePacks, QEMU_FILES, recipeAsset, RELEASES } from './verify/packs.ts';
@@ -39,6 +50,8 @@ const DOWNLOAD_MS = 30 * 60_000;
 const PARALLEL_READS = 4;
 /** For what the guest writes, the built page and rounding. */
 const SPARE_BYTES = 500_000_000;
+/** For what the printer writes to a kept disk: installing Forge-X writes about 1 GB. */
+const SPARE_KEPT_BYTES = 1_500_000_000;
 
 /** Where the program runs from: a clone, or the executable. */
 export interface Place {
@@ -57,8 +70,39 @@ const CLONE: Place = { command: 'bun tools/local.ts', dir: join(ROOT, 'build/loc
 export const cacheDir = (xdg: string | undefined, home: string): string =>
   join(xdg && isAbsolute(xdg) ? xdg : join(home, '.cache'), 'ad5m-emulator/local');
 
+/** The page of the browser way. Fixed, because its address is where the browser keeps the printers. Below the ports that systems hand out. */
+export const BROWSER_PORT = 17325;
+/** How local.js begins. */
+const LOCAL_JS = 'globalThis.AD5M_LOCAL = ';
+
+/** Throws with words for the user if `port` of 127.0.0.1 is taken. */
+export async function needPort(port: number): Promise<void> {
+  const probe = createServer();
+  const failed = await new Promise<NodeJS.ErrnoException | null>((done) => {
+    probe.once('error', done);
+    probe.listen(port, '127.0.0.1', () => probe.close(() => done(null)));
+  });
+  if (!failed) return;
+  if (failed.code !== 'EADDRINUSE') throw new Error(`Port ${port} of 127.0.0.1 cannot be used: ${failed.code ?? failed.message}. Choose another one with --port N.`);
+  const url = `http://127.0.0.1:${port}/`;
+  const ours = await fetch(`${url}local.js`, { redirect: 'error', signal: AbortSignal.timeout(1000) }).then(startsLikeOurs, () => false);
+  const why = 'The browser keeps your printers per port: under another one they are not there, so none is taken by itself.';
+  throw new Error(ours
+    ? `The page already runs at ${url}. Open it there, or end the other program first. For a second page: --port N.\n${why}`
+    : `Port ${port} of 127.0.0.1 is taken by another program. End that program, or choose another port with --port N and use the same one each time.\n${why}`);
+}
+
+/** Reads no more than the first piece: any program can answer here. */
+async function startsLikeOurs(answer: Response): Promise<boolean> {
+  const reader = answer.body?.getReader();
+  const first = await reader?.read();
+  await reader?.cancel();
+  return answer.ok && new TextDecoder().decode(first?.value).startsWith(LOCAL_JS);
+}
+
 const usage = ({ command, site }: Place): string =>
-  `Usage: ${command} ${site === undefined ? '[--browser] ' : ''}[VERSION] [--ota FILE] [--release DIR] [--port N]${site === undefined ? '' : `\n       ${command} --licences`}`;
+  `Usage: ${command} ${site === undefined ? '[--browser] ' : ''}[VERSION] ${site === undefined ? '[--fresh] [--reset] [--usb PATH]... [--net] ' : ''}[--ota FILE] [--release DIR] [--port N]${site === undefined ? '' : `\n       ${command} --licences`}
+--port: ${site === undefined ? `with --browser ${BROWSER_PORT}, else a free one` : BROWSER_PORT}, if not given. The browser keeps your printers per port, so use the same one each time.`;
 
 const mb = (bytes: number): string => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.ceil(bytes / 1e6)} MB`);
 
@@ -202,16 +246,72 @@ export async function getDisk({ pack, recipe, basePack, ota }: Files, dir: strin
   return path;
 }
 
-/** Puts the firmware of both controller boards, read from the disk, into `dir`. */
-async function getControllers(disk: string, dir: string): Promise<string> {
+/** The disk that a version writes to. The name has the recipe of the factory disk it was made from. */
+export const keptDisk = (dir: string, { version, recipe }: PublishedPack): string =>
+  join(dir, `kept-${version}-${recipe.sha256.slice(0, 12)}.img`);
+
+/** All of a version, also those made from an earlier release. */
+export const keptDisks = (dir: string, version: string): string[] =>
+  existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(`kept-${version}-`) && f.endsWith('.img')).sort().map((f) => join(dir, f)) : [];
+
+/** Date of the last change and size, for the user. */
+export function describe(path: string): string {
+  const { mtime, blocks } = statSync(path);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const day = `${mtime.getFullYear()}-${two(mtime.getMonth() + 1)}-${two(mtime.getDate())}`;
+  return `${day} ${two(mtime.getHours())}:${two(mtime.getMinutes())}, ${mb(blocks * 512)}`;
+}
+
+/** Back to the factory state. Says what it deletes. */
+export function reset(dir: string, version: string): void {
+  const kept = keptDisks(dir, version);
+  if (kept.length === 0) console.log(`Firmware ${version} has no kept disk.`);
+  for (const path of kept) {
+    console.log(`Deleting the kept disk of firmware ${version} from ${describe(path)}: ${path}`);
+    rmSync(path);
+  }
+}
+
+/**
+ * Holds `version` in `dir` until this process ends, or throws if another one
+ * has it. An abstract socket: the kernel removes it with the process.
+ */
+export async function hold(dir: string, version: string): Promise<{ release(): void }> {
+  mkdirSync(dir, { recursive: true });
+  const id = createHash('sha256').update(`${realpathSync(dir)}\0${version}`).digest('hex');
+  const lock = createServer((s) => s.destroy());
+  await new Promise<void>((done, fail) => {
+    lock.once('error', (e: NodeJS.ErrnoException) => fail(e.code === 'EADDRINUSE'
+      ? new Error(`Firmware ${version} runs already with the kept disk in ${dir}. End that one first, or add --fresh to start one that keeps nothing.`) : e));
+    lock.listen(`\0ad5m-emulator-${id}`, done);
+  });
+  lock.unref();
+  return { release: () => void lock.close() };
+}
+
+type Controllers = NonNullable<BootFiles['controllers']>;
+
+/** The firmware of both controller boards that a disk holds. */
+async function readControllers(disk: string): Promise<Controllers> {
   const file = Bun.file(disk);
   const { controllers } = await readBootFiles({ read: async (at, length) => new Uint8Array(await file.slice(at, at + length).arrayBuffer()) });
   if (!controllers) throw new Error(`${disk} has no firmware for the controller boards`);
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir);
-  writeFileSync(join(dir, 'Mainboard-0.bin'), controllers.mainboard);
-  writeFileSync(join(dir, 'Eboard-0.hex'), controllers.eboard);
-  return dir;
+  return controllers;
+}
+
+/**
+ * What to tell the user if the kept disk brings other controller firmware than
+ * the boards start with, or null. `read` gives that of the kept disk.
+ */
+export async function controllerWarning(loaded: Controllers, read: () => Promise<Controllers>): Promise<string | null> {
+  let kept: Controllers;
+  try {
+    kept = await read();
+  } catch (e) {
+    return `Warning: the controller firmware on the kept disk could not be read (${e instanceof Error ? e.message : String(e)}). The boards start with that of the factory disk.`;
+  }
+  const other = (['mainboard', 'eboard'] as const).filter((part) => !Buffer.from(kept[part]).equals(loaded[part]));
+  return other.length === 0 ? null : `Warning: the kept disk holds other firmware for the ${other.join(' and the ')} than the factory disk. The boards start with the old one of the factory disk, which may not fit the software on the kept disk.`;
 }
 
 /** The files that the page finds beside it, by path. local.js is for tools/local-site.config.ts. */
@@ -222,7 +322,7 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
   const local: DiskRecipe = { ...recipe, ota: { ...recipe.ota, sources } };
   const release = JSON.stringify({ list: { ...list, packs: [pack] }, machine: dir });
   return new Map<string, Blob>([
-    ['local.js', new Blob([`globalThis.AD5M_LOCAL = ${release};\n`], { type: 'text/javascript' })],
+    ['local.js', new Blob([`${LOCAL_JS}${release};\n`], { type: 'text/javascript' })],
     [`${packDir(pack)}recipe.json`, new Blob([JSON.stringify(local)], { type: 'application/json' })],
     [`${packDir(pack)}base.pack`, Bun.file(basePack)],
     [otaPath, Bun.file(ota)],
@@ -249,30 +349,54 @@ async function main(argv: string[], place: Place): Promise<number> {
   const text = { type: 'string' } as const;
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { browser: { type: 'boolean', default: false }, ota: text, release: text, port: { ...text, default: '0' }, help: { type: 'boolean', short: 'h', default: false } } });
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { browser: { type: 'boolean', default: false }, fresh: { type: 'boolean', default: false }, reset: { type: 'boolean', default: false }, usb: { ...text, multiple: true }, net: { type: 'boolean', default: false }, ota: text, release: text, port: text, help: { type: 'boolean', short: 'h', default: false } } });
   } catch (e) {
     console.error(`${(e as Error).message}\n${usage(place)}`);
     return 2;
   }
   const { values: v, positionals } = parsed;
   const version = positionals[0] ?? '5.2.0';
-  const port = Number(v.port);
+  const inBrowser = v.browser || place.site !== undefined;
+  const port = Number(v.port ?? (inBrowser ? BROWSER_PORT : 0));
   if (v.help || positionals.length > 1 || !/^\d+\.\d+\.\d+$/.test(version) || !Number.isInteger(port) || port < 0 || port > 65535) {
     console.error(usage(place));
     return v.help ? 0 : 2;
   }
   // What the user has to do comes before any download.
   const source = openSource(v.release, place.list);
+  if (inBrowser && (v.fresh || v.reset || v.usb || v.net)) throw new Error('--fresh, --reset, --usb and --net are for the native machine.');
+  if (inBrowser) await needPort(port);
   if (place.site !== undefined) return browser(source, version, place, port, v.ota);
   if (!v.browser && !existsSync(join(ROOT, 'build/native/qemu-system-arm'))) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
   if (!existsSync(join(ROOT, 'web/node_modules'))) throw new Error('The page needs its packages once:\n  bun install --frozen-lockfile --cwd web');
   const { dir } = place;
   if (v.browser) return browser(source, version, place, port, v.ota);
+  if (!v.fresh || v.reset) await hold(dir, version);
+  if (v.reset) reset(dir, version);
   const files = await getFiles(source, version, dir, v.ota);
   const { [QEMU_FILES.bootloader]: iap } = await getMachine(source, ['bootloader'], dir);
   const disk = await getDisk(files, dir);
-  const mcus = await getControllers(disk, join(dir, `control-${version}`));
-  return live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', v.port]);
+  const controllers = await readControllers(disk);
+  const mcus = join(dir, `control-${version}`);
+  rmSync(mcus, { recursive: true, force: true });
+  mkdirSync(mcus);
+  writeFileSync(join(mcus, 'Mainboard-0.bin'), controllers.mainboard);
+  writeFileSync(join(mcus, 'Eboard-0.hex'), controllers.eboard);
+  const keep: string[] = [];
+  if (!v.fresh) {
+    const kept = keptDisk(dir, files.pack);
+    for (const old of keptDisks(dir, version)) {
+      if (old !== kept) console.log(`Not used, because it was made from another release: the disk from ${describe(old)} in ${old}. --reset deletes it.`);
+    }
+    if (existsSync(kept)) {
+      console.log(`Going on with the disk from ${describe(kept)}. Factory state: --reset`);
+      const warning = await controllerWarning(controllers, () => readControllers(kept));
+      if (warning) console.error(warning);
+    } else console.log(`What the printer writes is kept in ${kept}. Factory state: --reset`);
+    needSpace(dir, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
+    keep.push('--keep', kept);
+  }
+  return live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(files.recipe.add_ons === true ? [] : ['--no-add-ons']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p])]);
 }
 
 /** Runs the command line and ends the process. */

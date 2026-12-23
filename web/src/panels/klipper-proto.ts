@@ -12,6 +12,9 @@ export const KLIPPER_SYNC = 0x7e;
 export const KLIPPER_MIN_LEN = 5;
 export const KLIPPER_MAX_LEN = 64;
 export const KLIPPER_SEQ_MASK = 0x0f;
+const LINE_FEED = 0x0a;
+/** Upper half of the sequence byte, MESSAGE_DEST in klippy/msgproto.py. */
+const KLIPPER_DEST = 0x10;
 
 export interface KlipperMessageDef {
   id: number;
@@ -31,6 +34,8 @@ export interface DecodedKlipperFrame {
   name: string;
   params: Record<string, number | string>;
   raw: Uint8Array;
+  /** A line of plain text instead of a frame: the boot loader of a board speaks before Klipper does. */
+  text?: string;
 }
 
 export function crc16Ccitt(buf: Uint8Array): number {
@@ -156,7 +161,8 @@ export const STOCK_IDENTIFY_DICT: {
 };
 
 export class KlipperStreamDecoder {
-  private buf: number[] = [];
+  /** Bytes of the frame in work, for each port and direction: both directions run at the same time. */
+  private readonly bufs = new Map<number, number[]>();
   private dict = new Map<number, KlipperMessageDef>();
   private identifyChunks: Uint8Array[] = [];
   dictionarySource: 'stock-fallback' | 'stream' = 'stock-fallback';
@@ -206,10 +212,23 @@ export class KlipperStreamDecoder {
   }
 
   push(port: number, dir: 0 | 1, byte: number): DecodedKlipperFrame | null {
-    this.buf.push(byte & 0xff);
-    if (byte !== KLIPPER_SYNC) return null;
-    const frameBytes = new Uint8Array(this.buf);
-    this.buf = [];
+    const key = port * 2 + dir;
+    const buf = this.bufs.get(key) ?? [];
+    this.bufs.set(key, buf);
+    // A sync byte alone separates frames.
+    if (buf.length === 0 && byte === KLIPPER_SYNC) return null;
+    buf.push(byte & 0xff);
+    // The length comes first, and the value of the sync byte may occur inside.
+    const need = buf[0]!;
+    const framed = need >= KLIPPER_MIN_LEN && need <= KLIPPER_MAX_LEN && (buf.length < 2 || (buf[1]! & ~KLIPPER_SEQ_MASK) === KLIPPER_DEST);
+    if (byte === LINE_FEED && buf.length > 2 && buf.every((b) => (b >= 0x20 && b < 0x7f) || b === 0x0d || b === LINE_FEED)) {
+      const raw = new Uint8Array(buf);
+      buf.length = 0;
+      return { port, dir, seq: 0, len: raw.length, crc: 0, crcOk: true, msgId: null, name: '', params: {}, raw, text: String.fromCharCode(...raw).trim() };
+    }
+    if (byte !== KLIPPER_SYNC || (framed && buf.length < need)) return null;
+    const frameBytes = new Uint8Array(buf);
+    buf.length = 0;
     if (frameBytes.length < KLIPPER_MIN_LEN || frameBytes.length > KLIPPER_MAX_LEN) {
       return {
         port, dir, seq: 0, len: frameBytes.length, crc: 0, crcOk: false,
@@ -248,7 +267,8 @@ export class KlipperStreamDecoder {
         } else {
           const [val, nextOff] = decodeVarint(payload, off);
           off = nextOff;
-          params[p.name] = val;
+          // The type says whether the number has a sign, as in klippy/msgproto.py.
+          params[p.name] = p.type === '%i' || p.type === '%hi' ? val : val >>> 0;
         }
       }
     }

@@ -4,16 +4,17 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { packDir, publishedFirmware, type PublishedPacks } from '../../web/src/disk/published.ts';
-import { type Archives, type Build, checkPublicCommit, fetchPacks, machineDir, machineEnv, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
+import { type Archives, type Build, checkPublicCommit, fetchPacks, MAX_SITE, machineDir, machineEnv, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
 
 let dir = '';
 let server: ReturnType<typeof Bun.serve>;
 let list: PublishedPacks;
+let requests: string[] = [];
 const at = (...p: string[]) => join(dir, ...p);
 
 function writePack(name: string, change: object = {}): string {
@@ -66,11 +67,13 @@ beforeEach(() => {
   };
   publish(build.commit);
   list = stagePacks('packs-1', at('release'), at('src'), [['5.2.0', writePack('a')], ['5.1.9', writePack('b')]], build);
+  requests = [];
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(req) {
-      const name = new URL(req.url).pathname.replace('/packs-1/', '');
-      return existsSync(at('release', name)) ? new Response(readFileSync(at('release', name))) : new Response(null, { status: 404 });
+      const path = new URL(req.url).pathname.slice(1).replace('packs-1/', 'release/');
+      if (req.method === 'GET') requests.push(path);
+      return existsSync(at(path)) ? new Response(readFileSync(at(path))) : new Response(null, { status: 404 });
     },
   });
 });
@@ -216,7 +219,7 @@ describe('packs', () => {
   });
 
   test('our own source is a public commit with the source that was built', () => {
-    const check = (change: Partial<Build>) => () => checkPublicCommit({ ...build, ...change });
+    const check = (change: Partial<Build>) => () => checkPublicCommit({ ...build, ...change }, 'packs-1');
     expect(check({})).not.toThrow();
     const listed = Bun.spawnSync(['tar', '-tzf', at('release', ownSource(build.commit))]).stdout.toString();
     expect(listed).toContain('/tools/bootchain/own/loader.c');
@@ -230,7 +233,7 @@ describe('packs', () => {
     for (const [name, where] of [['qemu/a.c', 'qemu/'], ['scripts/new.sh', 'scripts/'], ['wasm/x', 'wasm/'], ['tools/bootchain/own/loader.c', 'tools/bootchain/'],
       ['tools/rootfs/build.sh', 'tools/rootfs/'], ['tools/rootfs/patches/busybox/1.patch', 'tools/rootfs/'], ['firmware/eboard_iap/a.c', 'firmware/']] as const) {
       const id = commit('public', { [name]: 'changed' });
-      expect(check({ commit: id })).toThrow('is not on the public main branch');
+      expect(check({ commit: id })).toThrow('is neither on the public main branch nor the public tag packs-1');
       publish(id);
       expect(check({ commit: id })).toThrow(new RegExp(`differs from ${build.built} in ${where}$`));
       git(at('public'), 'reset', '-q', '--hard', build.commit);
@@ -239,13 +242,22 @@ describe('packs', () => {
     const other = commit('public', { 'web/x.ts': 'x' });
     publish(other);
     expect(check({ commit: other })).not.toThrow();
+    // Before main moves, the commit is public as the tag of the release. A tag of the clone is not.
+    const next = commit('public', { 'web/x.ts': 'y' });
+    git(at('public'), 'tag', 'packs-1', next);
+    expect(check({ commit: next })).toThrow('nor the public tag packs-1');
+    git(at('public'), 'update-ref', 'refs/remotes/origin/tags/packs-2', next);
+    expect(check({ commit: next })).toThrow('nor the public tag packs-1');
+    git(at('public'), 'update-ref', 'refs/remotes/origin/tags/packs-1', next);
+    expect(check({ commit: next })).not.toThrow();
+    expect(check({ commit: commit('public', { 'web/x.ts': 'z' }) })).toThrow('nor the public tag packs-1');
   });
 
   test('no build script takes files from another repository of ours', () => {
     const check = (file: string, line: string) => () => {
       const id = commit('public', { [file]: line });
       publish(id);
-      checkPublicCommit({ ...build, built: commit('local', { [file]: line }), commit: id });
+      checkPublicCommit({ ...build, built: commit('local', { [file]: line }), commit: id }, 'packs-1');
     };
     for (const [file, line] of [
       ['tools/rootfs/build.sh', 'url=https://github.com/maci0/ad5m-decomp.git'], ['tools/rootfs/build.sh', 'git clone git@github.com:maci0/other'],
@@ -287,6 +299,82 @@ describe('packs', () => {
     expect(() => parsePacks(text({ release: '../x' }))).toThrow('without a release');
     expect(() => parsePacks(text({ sources: [{ ...list.sources[0], name: '../x' }] }))).toThrow('bad source');
     expect(() => parsePacks(text({ packs: [list.packs[0], list.packs[0]] }))).toThrow('twice');
+  });
+
+  /** Release packs-2 after packs-1: pack a stays, pack b and the QEMU build are new. */
+  function releaseNext(): { old: PublishedPacks; oldMachine: string; machine: string } {
+    const oldMachine = releaseQemu();
+    const old = list;
+    writeFileSync(at('vm', 'eboard_iap_64k.bin'), 'boot 2');
+    list = stagePacks('packs-2', at('packs-2'), at('src'), [['5.2.0', at('a')], ['5.1.9', at('b')]], { ...build, previous: old });
+    const machine = machineDir(list.qemu!);
+    writeFileSync(at('site', 'assets', 'index.js'), machine);
+    return { old, oldMachine, machine };
+  }
+
+  test('the site keeps the directories of earlier releases', async () => {
+    const { old, oldMachine, machine } = releaseNext();
+    expect(list.earlier).toEqual([old]);
+    expect(machine).not.toBe(oldMachine);
+    expect(machineEnv(list)).toBe(`VITE_MACHINE=${machine}\n`);
+    expect(publishedFirmware(list).length).toBe(2);
+    expect(await get()).toEqual([packDir(list.packs[0]!), packDir(list.packs[1]!), machine, oldMachine]);
+    expect(readFileSync(at('site', oldMachine, 'eboard_iap_64k.bin'), 'utf8')).toBe('boot');
+    expect(readFileSync(at('site', machine, 'eboard_iap_64k.bin'), 'utf8')).toBe('boot 2');
+    // The pack that both have is loaded once.
+    expect(requests.filter((r) => r.endsWith('base-5.2.0.pack'))).toEqual(['packs-2/base-5.2.0.pack']);
+    // The licence page names newer archives than an earlier release has.
+    list.earlier![0]!.sources.find((s) => s.name === 'u-boot.zip')!.sha256 = hash('older');
+    await get();
+    const third = stagePacks('packs-3', at('packs-3'), at('src'), [['5.2.0', at('a')]], { ...build, previous: list });
+    expect(third.earlier?.map((r) => r.release)).toEqual(['packs-2', 'packs-1']);
+    expect(third.earlier?.some((r) => 'earlier' in r)).toBe(false);
+  });
+
+  test('a missing or changed file of an earlier release stops it and leaves nothing', async () => {
+    releaseNext();
+    for (const name of ['qemu-system-arm.wasm', 'busybox.tar.bz2']) {
+      const good = readFileSync(at('release', name));
+      rmSync(at('release', name));
+      await expect(get()).rejects.toThrow(`packs-1/${name}: HTTP 404`);
+      writeFileSync(at('release', name), good);
+    }
+    writeFileSync(at('release', 'eboard_iap_64k.bin'), 'toob');
+    await expect(get()).rejects.toThrow('packs-1/eboard_iap_64k.bin: SHA-256 differs');
+    list.earlier![0]!.packs[0]!.pack.size++;
+    await expect(get()).rejects.toThrow('two releases have different files');
+    expect(readdirSync(at('site'))).toEqual(['assets']);
+  });
+
+  test('a site near the limit of Pages stops before any download', async () => {
+    const { oldMachine } = releaseNext();
+    const { wasm } = list.earlier![0]!.qemu!;
+    const others = (await get()).length;
+    expect(others).toBe(4);
+    const size = readdirSync(at('site'), { recursive: true, encoding: 'utf8' })
+      .reduce((sum, f) => sum + (statSync(at('site', f)).isFile() ? statSync(at('site', f)).size : 0), 0);
+    requests = [];
+    // One byte over the limit, then exactly at it, where the size of the file is what is wrong.
+    wasm.size += MAX_SITE - size + 1;
+    await expect(get()).rejects.toThrow('the site would have 901 MB, more than our limit of 900 MB');
+    expect(requests).toEqual([]);
+    wasm.size--;
+    await expect(get()).rejects.toThrow('qemu-system-arm.wasm: 4 bytes, expected');
+    expect(existsSync(at('site', oldMachine))).toBe(false);
+  });
+
+  test('an earlier release is complete, named once and has no list of its own', () => {
+    const { old } = releaseNext();
+    const text = (...earlier: unknown[]) => JSON.stringify({ ...list, earlier });
+    expect(parsePacks(text(old)).earlier).toEqual([old]);
+    expect(() => parsePacks(text(old, old))).toThrow('a release is listed twice');
+    expect(() => parsePacks(text({ ...old, release: 'packs-2' }))).toThrow('a release is listed twice');
+    expect(() => parsePacks(text({ ...old, earlier: [] }))).toThrow('has a list of its own');
+    expect(() => parsePacks(text({ ...old, packs: [], qemu: undefined }))).toThrow('has no files for the site');
+    expect(() => parsePacks(text({ ...old, commit: undefined }))).toThrow('packs-1: the commit of our own source is not named');
+    expect(() => parsePacks(text({ ...old, release: null }))).toThrow('without a release');
+    expect(() => parsePacks(text(null))).toThrow('unknown format');
+    expect(() => parsePacks(JSON.stringify({ ...list, earlier: {} }))).toThrow('not a list');
   });
 
   test('the committed list is valid', async () => {

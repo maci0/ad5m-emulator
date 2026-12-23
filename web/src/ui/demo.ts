@@ -65,8 +65,8 @@ export class DemoScreen {
     const c = this.ctx;
     const l = layerOf(s.pos[2]);
     const f = l / DEMO.layers;
-    const text = (t: string, x: number, y: number, size: number, color: string, weight = 400, face = 'B612') => {
-      c.font = `${weight} ${size}px "${face}", sans-serif`;
+    const text = (t: string, x: number, y: number, size: number, color: string, weight = 400) => {
+      c.font = `${weight} ${size}px B612, sans-serif`;
       c.fillStyle = color;
       c.fillText(t, x, y);
     };
@@ -83,7 +83,7 @@ export class DemoScreen {
     c.fillRect(28, 268, 744 * f, 14);
     const cell = (k: string, v: string, x: number) => {
       text(k, x, 336, 24, '#9fb0ae');
-      text(v, x, 376, 32, '#f2f6f5', 400, 'B612 Mono');
+      text(v, x, 376, 32, '#f2f6f5');
     };
     cell('Nozzle', `${s.temp.hotend.toFixed(0)} °C`, 28);
     cell('Bed', `${s.temp.bed.toFixed(0)} °C`, 220);

@@ -1,38 +1,138 @@
 // startMachine with a shell script in the place of QEMU.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC } from './layout.ts';
-import { startMachine } from './machine.ts';
+import { type MachineOptions, startMachine } from './machine.ts';
+import { announce, pickPorts } from './net.ts';
 
 const SCRATCH = resolve(import.meta.dir, '../../.scratch');
 
-test('waits for the header of the twin region, not only for its file', async () => {
-  mkdirSync(SCRATCH, { recursive: true });
-  const dir = mkdtempSync(join(SCRATCH, 'machinetest-'));
-  try {
-    const at = (name: string) => join(dir, name);
-    const image = Buffer.alloc(200 * 1024);
-    image.write('eGON.BT0', 128 * 1024 + 4, 'latin1');
-    writeFileSync(at('image'), image);
-    const magic = Buffer.alloc(4);
-    magic.writeUInt32LE(AD5M_TWIN_MAGIC);
-    writeFileSync(at('header'), magic);
-    writeFileSync(at('qemu-img'), '#!/bin/sh\n', { mode: 0o755 });
-    // The files are there first, the header half a second later.
-    writeFileSync(at('qemu-system-arm'), `#!/bin/sh
-cd '${dir}'; head -c 4096 /dev/zero > twin.bin; : > qmp; : > console
-sleep 0.5; : > written; cat header > twin.bin; exec sleep 20
+let dir = '';
+const at = (name: string) => join(dir, name);
+/** A QEMU that makes its files as `script` says; it writes its arguments, one per line. */
+const fake = (script: string) => writeFileSync(at('qemu-system-arm'), `#!/bin/sh
+cd '${dir}'; printf '%s\\n' "$@" > args; : > qmp; : > console
+${script}; exec sleep 20
 `, { mode: 0o755 });
-    const machine = await startMachine({ image: at('image'), dir, qemu: at('qemu-system-arm'), boot: 'flash', iap: '', icount: 'off' });
-    try {
-      expect(existsSync(at('written'))).toBe(true);
-    } finally {
-      await machine.stop();
-    }
+const start = (more: Partial<MachineOptions> = {}) => startMachine({ image: at('image'), dir, qemu: at('qemu-system-arm'), boot: 'flash', iap: '', icount: 'off', ...more });
+
+beforeEach(() => {
+  mkdirSync(SCRATCH, { recursive: true });
+  dir = mkdtempSync(join(SCRATCH, 'machinetest-'));
+  const image = Buffer.alloc(200 * 1024);
+  image.write('eGON.BT0', 128 * 1024 + 4, 'latin1');
+  writeFileSync(at('image'), image);
+  const magic = Buffer.alloc(4);
+  magic.writeUInt32LE(AD5M_TWIN_MAGIC);
+  writeFileSync(at('header'), magic);
+  // qemu-img: a file that names what it was asked for.
+  writeFileSync(at('qemu-img'), '#!/bin/sh\nfor a; do case $a in *.qcow2 | *.part) echo "$@" > "$a"; esac; done\n', { mode: 0o755 });
+  fake('cat header > twin.bin');
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+test('waits for the header of the twin region, not only for its file', async () => {
+  fake('head -c 4096 /dev/zero > twin.bin; sleep 0.5; : > written; cat header > twin.bin');
+  const machine = await start();
+  try {
+    expect(existsSync(at('written'))).toBe(true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await machine.stop();
+  }
+}, 20_000);
+
+test('makes the kept disk once, whole or not at all, and gives it to QEMU again', async () => {
+  const keep = at('kept.img');
+  await (await start({ keep })).stop();
+  expect(readFileSync(keep, 'utf8')).toBe(`convert -O raw ${keep}.qcow2.part ${keep}.part\n`);
+  writeFileSync(keep, 'written by the printer');
+  await (await start({ keep })).stop();
+  expect(readFileSync(keep, 'utf8')).toBe('written by the printer');
+  expect(readFileSync(at('args'), 'utf8')).toContain(`file=${keep},if=sd,format=raw,index=0,discard=unmap`);
+  expect(existsSync(at('disk.qcow2'))).toBe(false);
+  expect(readdirSync(dir).filter((f) => f.endsWith('.part'))).toEqual([]);
+  // Without it the machine starts from the image.
+  await (await start()).stop();
+  expect(readFileSync(at('args'), 'utf8')).toContain(`file=${at('disk.qcow2')},if=sd,format=qcow2`);
+
+  writeFileSync(keep, 'QFI\xfb and more', 'latin1');
+  await expect(start({ keep })).rejects.toThrow('is a qcow2 file');
+  rmSync(keep);
+  writeFileSync(at('qemu-img'), '#!/bin/sh\n[ $1 = create ] || exit 1\n', { mode: 0o755 });
+  await expect(start({ keep })).rejects.toThrow('exit code 1');
+  expect(existsSync(keep)).toBe(false);
+}, 20_000);
+
+test('the stick has the files, or is a copy of an image of the user', async () => {
+  const text = 'G28\n'.repeat(3000);
+  mkdirSync(at('prints'));
+  writeFileSync(at('prints/one.gcode'), text);
+  writeFileSync(at('two.gx'), 'second');
+  const machine = await start({ usb: [at('prints'), at('two.gx')] });
+  await machine.stop();
+  expect(machine.stick).toBe('one.gcode, two.gx');
+  expect(readFileSync(at('args'), 'utf8')).toContain(`-global\nad5m-usb-stick.plugged=on\n-global\nad5m-usb-stick.image=${at('stick.img')}\n`);
+  const image = readFileSync(at('stick.img'));
+  expect(image.readUInt16LE(510)).toBe(0xaa55);
+  expect(image.includes(text)).toBe(true);
+  expect(image.includes('second')).toBe(true);
+
+  writeFileSync(at('mine.img'), Buffer.alloc(1024, 7));
+  const copy = await start({ usb: [at('mine.img')] });
+  await copy.stop();
+  expect(copy.stick).toBe('a copy of mine.img');
+  expect(readFileSync(at('stick.img')).equals(Buffer.alloc(1024, 7))).toBe(true);
+  writeFileSync(at('stick.img'), 'written by the printer');
+  expect(readFileSync(at('mine.img')).equals(Buffer.alloc(1024, 7))).toBe(true);
+
+  writeFileSync(at('odd.img'), 'odd');
+  await expect(start({ usb: [at('odd.img')] })).rejects.toThrow('not a raw image');
+  await expect(start({ usb: [at('mine.img'), at('two.gx')] })).rejects.toThrow('nothing beside it');
+  await expect(start({ usb: [at('none')] })).rejects.toThrow('not found');
+}, 20_000);
+
+test('the network has no way out, and its ports are those of 127.0.0.1', async () => {
+  const net = await pickPorts();
+  await (await start({ net })).stop();
+  const args = readFileSync(at('args'), 'utf8').split('\n');
+  const nic = args[args.indexOf('-nic') + 1]!;
+  expect(nic).toStartWith('user,model=emac,restrict=on,hostfwd=');
+  expect(nic.match(/hostfwd=tcp:127\.0\.0\.1:\d+-:(80|7125|22)(?=,|$)/g)).toHaveLength(3);
+  expect(nic.match(/hostfwd/g)).toHaveLength(3);
+  await (await start()).stop();
+  expect(readFileSync(at('args'), 'utf8')).toContain('-nic\nnone\n');
+}, 20_000);
+
+test('a taken port is replaced; an address is told once, when the service answers', async () => {
+  const services = (host: number) => [
+    { name: 'Page', guest: 80, host, ask: 'GET / HTTP/1.0\r\n\r\n', address: (p: number) => `http://127.0.0.1:${p}/` },
+    { name: 'Shell', guest: 22, host: 0, ask: '', address: (p: number) => `port ${p}` },
+  ];
+  const taken = createServer().listen(0, '127.0.0.1');
+  await new Promise((done) => taken.once('listening', done));
+  const busy = (taken.address() as AddressInfo).port;
+  const [page, shell] = await pickPorts(services(busy));
+  taken.close();
+  expect(page!.port).not.toBe(busy);
+
+  // Like QEMU's forward: it accepts, and closes while nothing in the printer listens.
+  let up = false;
+  const web = createServer((s) => (up ? s.once('data', () => s.end('HTTP/1.0 200 OK\r\n\r\n')) : s.destroy())).listen(page!.port, '127.0.0.1');
+  const ssh = createServer((s) => (up ? s.end('SSH-2.0-test\r\n') : s.destroy())).listen(shell!.port, '127.0.0.1');
+  try {
+    const told: string[] = [];
+    const done = announce([page!, shell!], (t) => told.push(t), () => false, 20);
+    await Bun.sleep(100);
+    expect(told).toEqual([]);
+    up = true;
+    await done;
+    expect(told.sort()).toEqual([`Page answers: http://127.0.0.1:${page!.port}/`, `Shell answers: port ${shell!.port}`]);
+  } finally {
+    web.close();
+    ssh.close();
   }
 }, 20_000);

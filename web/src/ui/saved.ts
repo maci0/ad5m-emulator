@@ -4,7 +4,8 @@
 
 import type { Picker } from '../disk/source-state';
 import { dropState, StorageRefused } from '../vm/state-store';
-import { button, clock } from './controls';
+import { button, clock, sentence } from './controls';
+import { dateText, megabytes } from './disks';
 import type { BrowserMachine } from './machine';
 import { dropPlastic } from './plastic-store';
 
@@ -44,7 +45,7 @@ export function pageStore(): Store {
 /** What the visitor reads when a save failed. The machine has gone on by then. */
 export function notSaved(err: unknown): string {
   if (err instanceof StorageRefused) return `The machine was not saved, but it goes on running. ${err.message}`;
-  return `The machine was not saved: ${(err instanceof Error ? err.message : String(err)).replace(/\.?$/, '.')}`;
+  return sentence(`The machine was not saved: ${err instanceof Error ? err.message : String(err)}`);
 }
 
 export function readSaved(store: Store = pageStore()): Saved | null {
@@ -62,7 +63,8 @@ export function readSaved(store: Store = pageStore()): Saved | null {
 }
 
 const what = (s: Saved) => (s.version === null ? 'a machine with your own image' : `a machine with firmware ${s.version}`);
-const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+
+const LATER = ' The printer has run since and changed its disk. To continue here takes the disk back to the moment of the save: what was written or installed after it is lost. To keep that, start the printer below instead.';
 
 export class SavedView {
   /** Above the picker: the way back into the saved machine. */
@@ -75,7 +77,10 @@ export class SavedView {
   private saved: Saved | null;
   /** The emulator is another one than the saved machine ran in. */
   private outdated = false;
+  /** The printer wrote to its disk after the save. */
+  private later = false;
   private busy = false;
+  /** How the last save went. */
   private readonly said = document.createElement('p');
   private readonly about = document.createElement('p');
   private readonly go: HTMLButtonElement;
@@ -85,16 +90,21 @@ export class SavedView {
 
   constructor(private readonly machine: BrowserMachine, private readonly store: Store = pageStore()) {
     this.saved = readSaved(store);
-    const title = document.createElement('h3');
-    title.textContent = 'Continue where you stopped';
+    const title = (text: string) => {
+      const h = document.createElement('h3');
+      h.textContent = text;
+      return h;
+    };
     this.go = button('Continue', () => {
       const { picker, saved } = this;
       if (!picker || !saved || saved.version === null) return;
       this.wanted = true;
       void picker.download(saved.version, picker.stored()?.version === saved.version);
     });
+    this.go.className = 'go';
     const file = document.createElement('input');
     file.type = 'file';
+    file.className = 'go';
     file.addEventListener('change', () => {
       const f = file.files?.[0];
       file.value = '';
@@ -106,11 +116,12 @@ export class SavedView {
     const row = document.createElement('div');
     row.className = 'buttons';
     row.append(this.go, button('Delete the saved machine', () => void this.forget()));
-    this.offer.append(title, this.about, this.again, row);
+    this.offer.append(title('Continue where you stopped'), this.about, this.again, row);
     this.save = button('Save this machine', () => void this.keepIt());
     this.said.setAttribute('role', 'status');
-    this.said.textContent = 'To go on from here on your next visit. It is kept in this browser; a private window forgets it when it closes.';
-    this.keep.append(this.save, this.said);
+    const why = document.createElement('p');
+    why.textContent = 'Go on from here on your next visit. What you save stays in this browser; a private window forgets it when it closes.';
+    this.keep.append(title('Save this printer'), why, this.save, this.said);
     this.offer.className = 'saved';
     this.keep.className = 'saved';
     this.update();
@@ -141,16 +152,28 @@ export class SavedView {
     this.offer.hidden = s === null || this.picker?.state().phase !== 'choose';
     if (s) {
       const offered = !this.outdated && (s.version === null || this.picker?.firmware().some((f) => f.version === s.version) === true);
-      const date = new Date(s.at).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' });
       const why = this.outdated
         ? ' It cannot go on: the emulator on this page has changed since, and a saved machine only runs in the one that saved it. Start a new machine below.'
         : offered ? '' : ' This page does not offer that firmware at the moment.';
-      this.about.textContent = `Saved here on ${date}: ${what(s)}, ${clock(s.own)} after its power came on.${why}`;
+      this.about.textContent = `Saved here on ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.${why}${offered && this.later ? LATER : ''}`;
       this.go.hidden = s.version === null || !offered;
       this.again.hidden = s.version !== null || !offered;
     }
-    this.keep.hidden = !this.machine.shown || this.machine.progress()?.done !== true;
+    const p = this.machine.progress();
+    this.keep.hidden = !this.machine.shown || this.machine.earlier || p?.done !== true || p.ended !== null;
     this.save.setAttribute('aria-disabled', String(this.busy));
+  }
+
+  /** Read again what is stored. The machine can be gone together with its disk. */
+  async refresh(): Promise<void> {
+    if (!this.saved) return;
+    const [{ keptState }, { storedDisks, writtenAfter }] = await Promise.all([import('../vm/state-store'), import('../vm/disk-store')]);
+    const note = await keptState();
+    if (!note) this.write(null);
+    const disk = note?.disk;
+    const now = disk ? (await storedDisks()).find((d) => d.id === disk.id) : undefined;
+    this.later = disk !== null && disk !== undefined && now !== undefined && writtenAfter(now, disk.moment);
+    this.update();
   }
 
   private async forget(): Promise<void> {
@@ -176,7 +199,7 @@ export class SavedView {
       const p = this.picker?.state();
       const { bytes, own } = await this.machine.save(() => this.write(null));
       this.write({ version: p?.phase === 'ready' ? p.version : null, at: Date.now(), own, bytes, build: await this.machine.build() });
-      this.said.textContent = `Saved at ${clock(own)} of its own clock. It takes ${megabytes(bytes)} in this browser. On your next visit choose "Continue the live machine".`;
+      this.said.textContent = `Saved at ${clock(own)} of its own clock. It takes ${megabytes(bytes)} in this browser. Your next visit can continue from here.`;
     } catch (err) {
       this.said.textContent = notSaved(err);
     } finally {

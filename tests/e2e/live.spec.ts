@@ -35,15 +35,19 @@ interface Machine {
   bridge: ChildProcess;
   /** Touches the machine has taken from the command ring. */
   commands(): number;
+  /** Ad5mCmdOp of the newest command. */
+  lastCommand(): number;
 }
 
-const test = base.extend<{ machine: Machine }>({
-  machine: async ({}, use) => {
+const test = base.extend<{ features: number; machine: Machine }>({
+  /** Ad5mTwinState.features. */
+  features: [1, { option: true }],
+  machine: async ({ features }, use) => {
     mkdirSync(join(ROOT, '.scratch'), { recursive: true });
     const dir = mkdtempSync(join(ROOT, '.scratch/e2e-live-'));
     const [fake, twin] = [join(dir, 'fake-twin'), join(dir, 'twin.bin')];
     execFileSync('cc', ['-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(ROOT, 'tools/bridge/fake-twin.c'), '-lm'], { timeout: 20_000 });
-    const writer = spawn(fake, ['--twin', twin], { stdio: 'ignore' });
+    const writer = spawn(fake, ['--twin', twin, '--features', String(features)], { stdio: 'ignore' });
     const procs = [writer];
     try {
       await expect.poll(() => existsSync(twin) && readFileSync(twin).readUInt32LE(0) !== 0).toBe(true);
@@ -57,6 +61,11 @@ const test = base.extend<{ machine: Machine }>({
           const b = readFileSync(twin);
           // Ad5mTwinHeader.off_state, Ad5mTwinState.cmd_tail
           return b.readUInt32LE(b.readUInt32LE(12) + 248);
+        },
+        lastCommand: () => {
+          const b = readFileSync(twin);
+          // off_cmd_ring; 256 records of 32 bytes
+          return b.readUInt32LE(b.readUInt32LE(40) + ((b.readUInt32LE(b.readUInt32LE(12) + 248) - 1) & 255) * 32);
         },
       });
     } finally {
@@ -74,15 +83,16 @@ test.use({ viewport: { width: 480, height: 640 }, reducedMotion: 'reduce' });
 /** Opens the page on `machine` and waits until it shows it. */
 async function openLive(page: Page, machine: Machine): Promise<void> {
   await page.goto(`./#native=${machine.address}`);
-  await expect(page.locator('#source')).toContainText('Live machine, native.', { timeout: 60_000 });
+  await expect(page.locator('#source')).toContainText('Live machine, native', { timeout: 60_000 });
 }
 
 test('connects, hides the token, shows the speed and touches the machine', async ({ page, machine }) => {
   await openLive(page, machine);
   expect(page.url()).toBe(SITE.url);
   await expect(page.locator('#source')).toContainText(/at \d+\.\d\d times the real speed\. Its clock: \d+:\d\d/, { timeout: 20_000 });
-  await expect(page.getByRole('button', { name: 'Live machine' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Live machine', exact: true })).toBeHidden();
   await expect(page.locator('.ended')).toBeHidden();
+  await expect(page.locator('.tag[data-live]')).toBeVisible();
 
   const controls = page.getByRole('button', { name: 'Controls', exact: true });
   await controls.click();
@@ -98,6 +108,32 @@ test('connects, hides the token, shows the speed and touches the machine', async
   await pad.focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => machine.commands()).toBe(before + 2);
+
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  await expect(page.locator('.inst-tag[data-live]')).toHaveText('Live machine');
+});
+
+const RESTART = { name: 'Restart the printer', includeHidden: true } as const;
+
+test('restarts the printer', async ({ page, machine }) => {
+  await openLive(page, machine);
+  const before = machine.commands();
+  await page.locator('button.more').click();
+  await page.getByRole('button', RESTART).click();
+  await expect.poll(() => machine.commands()).toBe(before + 1);
+  // AD5M_CMD_RESET
+  expect(machine.lastCommand()).toBe(7);
+});
+
+test.describe('an emulator of the first release', () => {
+  test.use({ features: 0 });
+
+  test('has no button for a restart', async ({ page, machine }) => {
+    await openLive(page, machine);
+    await page.locator('button.more').click();
+    await expect(page.getByRole('button', { name: 'USB stick in' }).first()).toBeVisible();
+    await expect(page.getByRole('button', RESTART)).toBeHidden();
+  });
 });
 
 test('a view does not open the door or lid of the machine', async ({ page, machine }) => {
@@ -126,7 +162,8 @@ for (const [name, signal, text] of [
     await openLive(page, machine);
     machine.bridge.kill(signal);
     await expect(page.locator('.ended')).toContainText(text);
-    await expect(page.locator('#source')).toContainText('Machine stopped.');
+    await expect(page.locator('#source')).toContainText('Machine stopped');
+    await expect(page.locator('.tag:not([data-live])')).toBeVisible();
     await page.getByRole('button', { name: 'Screen', exact: true }).click();
     await expect(page.locator('#hint')).toHaveText('The machine has stopped. It does not react to touch.');
     await expect(page.getByRole('button', { name: 'Door open', includeHidden: true })).toHaveAttribute('aria-disabled', 'true');
@@ -136,6 +173,8 @@ for (const [name, signal, text] of [
     await page.keyboard.press('Enter');
     await page.waitForTimeout(300);
     expect(await page.locator('#view').getAttribute('data-touch')).toBeNull();
+    await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+    await expect(page.locator('.inst-tag:not([data-live])')).toHaveText('Machine stopped');
   });
 }
 

@@ -1,0 +1,66 @@
+// What the views really show, against the packed model.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { beforeAll, expect, test } from 'bun:test';
+import * as THREE from 'three';
+import { KY, NOZZLE_Y } from './dims';
+import { APART } from './explode';
+import { distanceFor, type Extent, frameOf, throughDoor } from './framing';
+import { cameraOf, explodedCamera, FOV, HEIGHTS, loadPacked, outline, type Packed, pageMatrix, PICTURES, pose } from './model/packed';
+import PINS from './model/pins.json';
+import { SHOTS } from './rig';
+
+/** Shapes of the picture: phones with and without instruments, tablets, docks from narrow to wide, large screens. */
+const ASPECTS = [0.45, 0.55, 0.65, 0.75, 0.9, 1.05, 1.24, 1.45, 1.75, 2.1, 2.6] as const;
+const PRINT = SHOTS.find((s) => s.id === 'print')!;
+/** The first layer, a part half way, the last layer of a high one. */
+const TOPS = [0.2, 25, 60, 180] as const;
+/** Middle, the four corners of the plate and the place of the first line. */
+const PLACES = [[0, 0], [-100, -100], [100, -100], [-100, 100], [100, 100], [-105, 20]] as const;
+
+let model: Packed;
+beforeAll(async () => {
+  model = await loadPacked();
+});
+
+test('nothing stands between the camera of the view "Print" and the nozzle or the layer', () => {
+  const hidden: string[] = [];
+  for (const [x, y] of PLACES) {
+    for (const top of TOPS) {
+      pose(model, [x, y, top], 0);
+      const part: Extent = { x0: x - 12, x1: x + 12, y0: y - 12, y1: y + 12, top };
+      for (const aspect of ASPECTS) {
+        const f = frameOf(part, [x, y, top], aspect, PRINT.az);
+        const s = throughDoor(f, PRINT.az, PRINT.el, FOV, aspect);
+        const camera = cameraOf(s.target, s.az, s.el, distanceFor(f.w, f.h, FOV, aspect));
+        // The tip, and the front edge of the layer it lays.
+        for (const [what, to] of [['nozzle', new THREE.Vector3(x, NOZZLE_Y + 0.4, -KY - y)], ['layer', new THREE.Vector3(x, NOZZLE_Y - 0.1, -KY - y + 12)]] as const) {
+          const hit = model.meets(camera, to);
+          const left = hit ? hit.at.distanceTo(to) : 0;
+          const short = hit !== null && camera.distanceTo(hit.at) < camera.distanceTo(to) - 3;
+          if (short) hidden.push(`${what} at ${x},${y}, layer ${top}, shape ${aspect}: ${hit.part} stands ${left.toFixed(0)} mm before it`);
+        }
+      }
+    }
+  }
+  expect(hidden).toEqual([]);
+});
+
+test('every line of the exploded view ends on a visible surface of its own part', () => {
+  const pins = PINS as Record<string, number[]>;
+  const wrong: string[] = [];
+  for (const [name, a] of Object.entries(APART)) if (a.label && !pins[name]) wrong.push(`${name} has no pin`);
+  const points = outline(model, true);
+  for (const z of HEIGHTS) {
+    pose(model, [0, 0, z], 1);
+    for (const [name, pin] of Object.entries(pins)) {
+      const part = model.part(name);
+      const at = part.localToWorld(new THREE.Vector3().fromArray(pin).applyMatrix4(pageMatrix(part).invert()));
+      for (const picture of PICTURES) {
+        const hit = model.meets(explodedCamera(points, picture), at, name);
+        if (hit?.part !== name || hit.at.distanceTo(at) > 1.5) wrong.push(`${name}, bed at ${z}, picture ${picture.join('x')}: the line ends on ${hit?.part ?? 'nothing'}`);
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
+});

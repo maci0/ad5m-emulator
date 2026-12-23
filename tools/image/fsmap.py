@@ -33,6 +33,7 @@ class FileMap:
 class FsMap:
     files: list[FileMap] = field(default_factory=list)
     metadata: list[tuple[int, int]] = field(default_factory=list)  # (disk offset, length)
+    links: dict[str, str] = field(default_factory=dict)  # ext4 links stored in their inode: path -> target
 
 
 def pread(fh: BinaryIO, off: int, length: int) -> bytes:
@@ -214,6 +215,7 @@ def map_ext4(fh: BinaryIO, base: int) -> FsMap:
     names: dict[int, list[str]] = {}
     files: dict[int, FileMap] = {}
     dirs: dict[int, list[tuple[int, int, int]]] = {}
+    targets: dict[int, str] = {}
     for g, table in enumerate(tables):
         # Unused inode tables are zero, so skip groups that hold nothing.
         raw = pread(fh, base + table * bs, table_blocks * bs)
@@ -237,7 +239,8 @@ def map_ext4(fh: BinaryIO, base: int) -> FsMap:
                     meta.add(u32(inode, 0x28 + 13 * 4))
                 continue
             if kind == 0xA000 and size < 60:
-                continue  # target stored in the inode
+                targets[number] = inode[0x28 : 0x28 + size].decode("utf-8", "surrogateescape")
+                continue
             if kind not in (0x8000, 0x4000, 0xA000):
                 continue  # device nodes and FIFOs have no blocks
             if not u32(inode, 0x20) & 0x80000:
@@ -273,6 +276,7 @@ def map_ext4(fh: BinaryIO, base: int) -> FsMap:
     for number, item in sorted(files.items()):
         item.paths = sorted(names.get(number, []))
         out.files.append(item)
+    out.links = {path: target for number, target in targets.items() for path in names.get(number, [])}
     for b in sorted(meta):
         off = base + b * bs
         if out.metadata and sum(out.metadata[-1]) == off:

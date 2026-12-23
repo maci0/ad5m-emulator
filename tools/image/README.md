@@ -50,6 +50,8 @@ Files identical to an OTA member are mapped to the OTA. Every other non-zero blo
 
 FlashForge and NetEase names are refused even if a manifest lists them. If anything is left, the tool writes nothing, prints a table of every blocking file and exits 1. `--allow-local` packs it anyway and sets `local_only`.
 
+`add_ons` is true if the root file system has glibc 2.25 or newer, `/bin/bash`, `/usr/bin/python3` and an `/opt/klipper/start.sh` that returns, which Forge-X needs. The tool reads that from the disk (`add_ons.py`) and prints what is missing as `add_ons_need`; there is no option for it. `verify_recipe.py` refuses a recipe that differs.
+
 A manifest is a tab-separated file with the header `path component version licence source` and optionally `sha256`. `path` is relative to the rootfs and may be a glob (`*` also matches `/`), `source` is a URL, `version` may be empty. With `sha256`, the file on the disk must match. `data/` stands for `p7` and `boot-resource/` for `p1`.
 
 A boot area is refused too, unless `make_recipe.py --boot-area DIR` gets the same directory and `boot-area.tsv` has a row `boot-area/NAME` with the `sha256` of that entry. A glob is not enough. The rows are those of `tools/bootchain/own/build.sh` ([docs/bootchain-own.md](../../docs/bootchain-own.md)). Any change to that build needs new rows, and the new hash in `tools/verify/derive-open-blocks.ts`. The area built from the stock parts must not get rows, see [docs/bootchain.md](../../docs/bootchain.md).

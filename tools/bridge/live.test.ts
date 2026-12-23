@@ -135,7 +135,7 @@ test('live.ts and run-native.sh start QEMU with the same clock, and --icount rep
     rmSync(seen, { force: true });
     Bun.spawnSync(cmd, { timeout: 20_000, env: { ...process.env, SEEN: seen, QEMU: at('qemu-system-arm') } });
     const args = readFileSync(seen, 'utf8').split('\n');
-    return ['-icount', '-global'].map((name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : [])));
+    return ['-icount', '-global'].map((name) => args.flatMap((a, i) => (a === name && !args[i + 1]!.startsWith('ad5m-usb-stick.') ? [args[i + 1]] : [])));
   };
   for (const cmd of commands) {
     expect(clock(cmd)).toEqual([['shift=0,sleep=on,align=on'], ['n32g455-tim.burst-us=200']]);
@@ -159,7 +159,40 @@ test('refuses to start from an image without a boot chain', () => {
 });
 
 test('refuses contradicting options', () => {
-  for (const args of [[], ['image'], ['image', '--mcus', 'x', '--direct', '--flash-boot'], ['image', '--attach', twin], ['--attach', twin, '--port', '99999']]) {
+  for (const args of [[], ['image'], ['image', '--mcus', 'x', '--direct', '--flash-boot'], ['image', '--attach', twin], ['--attach', twin, '--no-add-ons'], ['--attach', twin, '--port', '99999']]) {
     expect(Bun.spawnSync(['bun', LIVE, ...args], { timeout: 10_000 }).exitCode).toBe(2);
   }
 });
+
+test('the bridge takes the image of a stick from its page only, while the port is empty', async () => {
+  const image = join(dir, 'stick.img');
+  const origin = 'http://127.0.0.1:1';
+  const token = 'a'.repeat(32);
+  const proc = Bun.spawn(['bun', join(import.meta.dir, 'bridge.ts'), '--twin', twin, '--port', '0', '--origin', origin, '--token', token, '--stick', image], { timeout: 20_000, stdout: 'pipe', stderr: 'inherit' });
+  try {
+    let text = '';
+    for await (const part of proc.stdout) if (/token=/.test(text += new TextDecoder().decode(part))) break;
+    const port = /127\.0\.0\.1:(\d+)/.exec(text)![1];
+    const send = (query: string, from: string, method = 'PUT') => fetch(`http://127.0.0.1:${port}/stick?token=${query}`, { method, headers: { Origin: from }, ...(method === 'PUT' ? { body: 'x'.repeat(100_000) } : {}) });
+    expect((await send('b'.repeat(32), origin)).status).toBe(401);
+    expect((await send(token, 'https://maci0.github.io')).status).toBe(403);
+    expect(existsSync(image)).toBe(false);
+    const asked = await send(token, origin, 'OPTIONS');
+    expect([asked.status, asked.headers.get('access-control-allow-origin'), asked.headers.get('access-control-allow-methods')]).toEqual([204, origin, 'PUT']);
+    const taken = await send(token, origin);
+    expect([taken.status, taken.headers.get('access-control-allow-origin')]).toEqual([204, origin]);
+    expect(readFileSync(image, 'utf8')).toBe('x'.repeat(100_000));
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 30_000);
+
+test('Ctrl-C reaches the whole process group and ends it without an error text', async () => {
+  const proc = Bun.spawn(['bun', LIVE, '--attach', twin, '--site', site], { timeout: 20_000, stdout: 'pipe', stderr: 'pipe', detached: true });
+  let text = '';
+  for await (const part of proc.stdout) if (/Ctrl-C/.test(text += new TextDecoder().decode(part))) break;
+  process.kill(-proc.pid, 'SIGINT');
+  expect(await proc.exited).toBe(0);
+  expect(await new Response(proc.stderr).text()).toBe('');
+}, 30_000);

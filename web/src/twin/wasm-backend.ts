@@ -3,18 +3,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { TimeRatio } from '../vm/bridge';
-import { Vm, type VmOptions } from '../vm/machine';
+import type { Moment } from '../disk/changes';
+import { type SavedState, Vm, type VmOptions } from '../vm/machine';
 import type {
   BackendStatus, DepositionBatch, MmioEvent, MmioRegion, TwinBackend, TwinCommand,
   TwinSnapshot, UartEvent,
 } from './backend';
+import { CommandRing, type Input, commandInput, consoleInputs } from './command-ring';
 import {
-  AD5M_CMD_RECORD_SIZE, AD5M_CMD_RING_LEN, AD5M_MMIO_DESC_SIZE, AD5M_MMIO_REGIONS,
-  AD5M_TWIN_MAGIC, Ad5mCmdOp, Ad5mCmdRecordLayout as Cmd, Ad5mInput, Ad5mTwinStateLayout as State,
+  AD5M_MMIO_DESC_SIZE, AD5M_MMIO_REGIONS, AD5M_TWIN_MAGIC, Ad5mFeature, Ad5mInput, Ad5mTwinStateLayout as State,
 } from './layout.gen';
 import { TwinReader } from './reader';
 
 const PUMP_MS = 16;
+/** QEMU takes inputs and stops on multiples of this virtual time. */
+const TICK_NS = 5_000_000n;
 /** Slow machines publish their inputs late. */
 const USB_LIMIT_MS = 10_000;
 /** After a picture of the chamber failed. */
@@ -22,47 +25,6 @@ const PICTURE_RETRY_MS = 1000;
 /** Boot stage "both controllers configured", and the virtual time klippy needs from there until it is ready. */
 const STAGE_KLIPPER = 7;
 const READY_NS = 5_000_000_000n;
-
-/** Appends to the region's command ring; the page is its only producer. */
-export class CommandRing {
-  private readonly view: DataView;
-  private readonly head: Int32Array;
-  private readonly tail: Int32Array;
-  private readonly offset: number;
-
-  constructor(memory: ArrayBufferLike, base: number, offState: number, offCmdRing: number) {
-    this.view = new DataView(memory, base);
-    this.head = new Int32Array(memory, base + offState + State.cmd_head, 1);
-    this.tail = new Int32Array(memory, base + offState + State.cmd_tail, 1);
-    this.offset = offCmdRing;
-  }
-
-  /** Returns false if the ring is full. */
-  push(cmd: TwinCommand): boolean {
-    const head = Atomics.load(this.head, 0) >>> 0;
-    if (((head - Atomics.load(this.tail, 0)) >>> 0) >= AD5M_CMD_RING_LEN) return false;
-    const at = this.offset + (head % AD5M_CMD_RING_LEN) * AD5M_CMD_RECORD_SIZE;
-    const put = (op: number, args: readonly number[], floats: readonly number[] = []) => {
-      const v = this.view;
-      v.setUint32(at + Cmd.op, op, true);
-      v.setUint32(at + Cmd.arg0, args[0] ?? 0, true);
-      v.setUint32(at + Cmd.arg1, args[1] ?? 0, true);
-      v.setUint32(at + Cmd.arg2, args[2] ?? 0, true);
-      v.setFloat32(at + Cmd.farg0, floats[0] ?? 0, true);
-      v.setFloat32(at + Cmd.farg1, floats[1] ?? 0, true);
-    };
-    switch (cmd.op) {
-      case 'touch': put(Ad5mCmdOp.AD5M_CMD_TOUCH, [cmd.x, cmd.y, cmd.down ? 1 : 0]); break;
-      case 'fault': put(Ad5mCmdOp.AD5M_CMD_FAULT, [cmd.bit, cmd.on ? 1 : 0]); break;
-      case 'input': put(Ad5mCmdOp.AD5M_CMD_INPUT, [cmd.bit, cmd.active ? 1 : 0]); break;
-      case 'ambient': put(Ad5mCmdOp.AD5M_CMD_AMBIENT, [], [cmd.celsius]); break;
-      case 'bedTilt': put(Ad5mCmdOp.AD5M_CMD_BED_TILT, [], [cmd.xMm, cmd.yMm]); break;
-      case 'mmioTrace': put(Ad5mCmdOp.AD5M_CMD_MMIO_TRACE, [cmd.coreMask]); break;
-    }
-    Atomics.store(this.head, 0, (head + 1) | 0);
-    return true;
-  }
-}
 
 class Listeners<T> {
   private readonly set = new Set<(v: T) => void>();
@@ -74,7 +36,38 @@ class Listeners<T> {
   emit(v: T): void { for (const fn of this.set) fn(v); }
 }
 
-export interface WasmBackendOptions extends Omit<VmOptions, 'onProgress' | 'onExit' | 'signal'> {
+/** Inputs for an equal machine from power on, and the tick at which to compare it. */
+export interface Replay {
+  inputs: readonly Input[];
+  until: bigint;
+  /** Ticks before `until`, in order, at which to compare as well. */
+  checks?: readonly bigint[];
+  onCheck?: (state: StateDigest) => void;
+}
+/** Why a machine cannot be repeated from its inputs. */
+export type Obstacle = 'disk' | 'stick' | 'restart';
+export interface StateDigest {
+  /** Virtual time in ns, on a tick. */
+  at: bigint;
+  /** SHA-256 in hex over memory, registers and devices. */
+  digest: string;
+}
+
+/** What differs from one power on to the next. */
+export type NextStart = Pick<VmOptions, 'args' | 'files' | 'store'>;
+
+export interface WasmBackendOptions extends Omit<VmOptions, 'onProgress' | 'onExit' | 'signal' | 'prepare'> {
+  /** Go through these inputs without waiting, then pause. See replayed(). */
+  replay?: Replay;
+  /** With resumeFrom: what had entered the machine when it was saved, or why that is not enough to repeat it. */
+  before?: readonly Input[] | Obstacle;
+  /** Report the digest of each part of the machine to onLog. */
+  logParts?: boolean;
+  /**
+   * Asked after each reset: what the machine has to start with if that is not what it was started with, else null. Gets
+   * the running machine and its virtual time. The answer makes a new machine, null lets this one go on from its reset.
+   */
+  again?: (vm: Vm, ranMs: number) => Promise<NextStart | null>;
   /** Skip idle time until klippy is ready. setTurbo() ends this. */
   fastBoot?: boolean;
   /**
@@ -89,7 +82,13 @@ export class WasmBackend implements TwinBackend {
   /** Ring records the page was too slow to read. */
   readonly dropped = { deposition: 0, uart: 0, mmio: 0 };
 
-  private readonly options: WasmBackendOptions;
+  private options: WasmBackendOptions;
+  /** Counts the starts, so that a machine that has ended is not heard any more. */
+  private run = 0;
+  private resets = 0;
+  /** What is in the USB port. */
+  private stick: Blob | null = null;
+  private obstacle: Obstacle | null;
   private vm: Vm | null = null;
   private reader: TwinReader | null = null;
   private commands: CommandRing | null = null;
@@ -106,6 +105,10 @@ export class WasmBackend implements TwinBackend {
   private booting: boolean;
   private readyAt: bigint | null = null;
   private pictureBusy = false;
+  private replaying: boolean;
+  /** The machine is stopped for a digest. */
+  private holding = false;
+  private readonly replayDone = Promise.withResolvers<StateDigest>();
 
   private readonly statusL = new Listeners<BackendStatus>();
   private readonly depL = new Listeners<DepositionBatch>();
@@ -115,7 +118,11 @@ export class WasmBackend implements TwinBackend {
 
   constructor(options: WasmBackendOptions) {
     this.options = options;
-    this.booting = options.fastBoot === true && !options.resumeFrom;
+    this.booting = options.fastBoot === true && !options.resumeFrom && !options.replay;
+    this.replaying = options.replay !== undefined;
+    this.obstacle = typeof options.before === 'string' ? options.before : null;
+    // Without a replay nobody waits for it.
+    this.replayDone.promise.catch(() => {});
   }
 
   status(): BackendStatus { return this.st; }
@@ -132,19 +139,28 @@ export class WasmBackend implements TwinBackend {
   }
 
   private async load(): Promise<void> {
+    const run = ++this.run;
     this.setStatus({ phase: 'loading', label: 'Loading QEMU', done: 0, total: 1 });
     try {
       const vm = await Vm.start({
         ...this.options,
         onProgress: (label, done, total) => this.setStatus({ phase: 'loading', label, done, total }),
+        prepare: (b) => {
+          if (this.options.replay) b.stopAt(TICK_NS, false);
+          if (this.options.logParts) b.logParts();
+        },
         signal: this.abort.signal,
-        onExit: (reason) => this.fail(this.options.resumeFrom && this.st.phase === 'loading'
-          ? 'The saved machine does not fit this version of the emulator. Start the printer again.'
-          : `QEMU ended: ${reason}`),
+        onExit: (reason) => {
+          if (run !== this.run) return;
+          this.fail(this.options.resumeFrom && this.st.phase === 'loading'
+            ? 'The saved machine does not fit this version of the emulator. Start the printer again.'
+            : `The emulator stopped by itself: ${reason}`);
+        },
       });
       if (this.disposed) { await vm.dispose(); return; }
       this.vm = vm;
-      if (this.booting) vm.bridge.setTurbo(true);
+      this.resets = 0;
+      if (this.booting || this.options.replay) vm.bridge.setTurbo(true);
       this.timer = setInterval(() => this.pump(), PUMP_MS);
     } catch (e) {
       this.fail(e instanceof Error ? e.message : String(e));
@@ -160,11 +176,18 @@ export class WasmBackend implements TwinBackend {
   private pump(): void {
     const vm = this.vm;
     if (!vm) return;
+    if (vm.bridge.resets !== this.resets && !vm.bridge.running) void this.afterReset(vm);
     const out = vm.bridge.readConsole();
     if (out) this.consoleL.emit(out);
     this.flushInput(vm);
 
-    const phase = vm.bridge.running ? 'running' : 'paused';
+    // Before the status, whose listeners ask for the features.
+    const r = this.reader ?? this.openRegion(vm);
+    this.commands?.pump();
+    if (this.replaying) this.stepReplay(vm);
+
+    // The short stops for a digest or for more inputs are not shown.
+    const phase = vm.bridge.running || this.holding || this.replaying ? 'running' : 'paused';
     if (this.st.phase === 'loading' ? phase === 'running' : this.st.phase !== phase) {
       this.ratio.reset();
       this.setStatus({ phase });
@@ -172,7 +195,6 @@ export class WasmBackend implements TwinBackend {
     this.timeRatio = this.ratio.update(vm.bridge.vtimeNs, performance.now());
     if (vm.bridge.pictureWanted && !this.pictureBusy) void this.takePicture(vm);
 
-    const r = this.reader ?? this.openRegion(vm);
     if (!r) return;
     const s = r.readSnapshot();
     if (s) {
@@ -206,6 +228,7 @@ export class WasmBackend implements TwinBackend {
     }
     const h = this.reader.header;
     this.commands = new CommandRing(memory, base, h.offState, h.offCmdRing);
+    if (this.options.replay) this.commands.push(...this.options.replay.inputs);
     return this.reader;
   }
 
@@ -223,7 +246,72 @@ export class WasmBackend implements TwinBackend {
     this.pictureBusy = false;
   }
 
+  /** The machine stops one tick before an input that found no room in the ring. */
+  private stepReplay(vm: Vm): void {
+    const { bridge } = vm;
+    const { until, checks = [], onCheck } = this.options.replay ?? { until: 0n };
+    if (bridge.stopPending || !this.commands) return;
+    const { ns, digest } = bridge.stopped;
+    if (digest && ns < until) onCheck?.({ at: ns, digest });
+    if (ns >= until) {
+      this.replaying = false;
+      this.booting = this.options.fastBoot === true && (this.latest?.bootStage ?? 0) < STAGE_KLIPPER;
+      if (!this.booting) bridge.setTurbo(false);
+      if (digest) this.replayDone.resolve({ at: ns, digest });
+      else this.replayDone.reject(new Error('QEMU could not compare the state'));
+      return;
+    }
+    const next = this.commands.waitingFrom;
+    const goal = checks.find((t) => t > ns) ?? until;
+    const stop = next !== null && next <= goal ? next - TICK_NS : goal;
+    bridge.stopAt(stop, stop === goal);
+    bridge.resume();
+  }
+
+  /** Settles when the replay has reached its end. The machine is paused then. */
+  replayed(): Promise<StateDigest> { return this.replayDone.promise; }
+
+  /** What has entered the machine since power on, with virtual times. */
+  inputs(): readonly Input[] {
+    this.commands?.pump();
+    const { before } = this.options;
+    return [...(typeof before === 'object' ? before : []), ...(this.commands?.taken ?? [])];
+  }
+
+  /** What has entered the machine if an equal one can be made from that, else why not. */
+  history(): readonly Input[] | Obstacle { return this.obstacle ?? this.inputs(); }
+
+  /** Digest of the state at the next tick. The machine goes on after it. */
+  async digest(): Promise<StateDigest> {
+    const vm = this.vm;
+    if (!vm || this.replaying || this.holding) throw new Error('The machine is not ready');
+    const { bridge } = vm;
+    const wasRunning = bridge.running;
+    this.holding = true;
+    try {
+      bridge.stopAt(TICK_NS, true);
+      if (!wasRunning) bridge.resume();
+      while (bridge.stopPending) {
+        await new Promise((r) => setTimeout(r, PUMP_MS));
+        if (this.vm !== vm) throw new Error('The machine has ended');
+      }
+      const { ns, digest } = bridge.stopped;
+      if (wasRunning) bridge.resume();
+      if (!digest) throw new Error('QEMU could not compute the digest');
+      return { at: ns, digest };
+    } finally {
+      this.holding = false;
+    }
+  }
+
   private flushInput(vm: Vm): void {
+    if (this.commands) {
+      for (const bytes of this.input) this.commands.push(...consoleInputs(bytes));
+      this.input = [];
+      return;
+    }
+    // Which machine it is shows before its first instruction.
+    if (vm.bridge.vtimeNs === 0n) return;
     for (let next = this.input[0]; next; next = this.input[0]) {
       const n = vm.bridge.writeConsole(next);
       if (n < next.length) {
@@ -234,21 +322,82 @@ export class WasmBackend implements TwinBackend {
     }
   }
 
+  private async afterReset(vm: Vm): Promise<void> {
+    this.resets = vm.bridge.resets;
+    this.readyAt = null;
+    if (this.options.fastBoot && !this.replaying) {
+      this.booting = true;
+      vm.bridge.setTurbo(true);
+    }
+    this.holding = true;
+    try {
+      const next = await this.options.again?.(vm, Number(vm.bridge.vtimeNs / 1_000_000n)) ?? null;
+      if (this.vm !== vm) return;
+      if (next) await this.renew(vm, next);
+      else vm.bridge.resume();
+    } catch (e) {
+      this.fail(e instanceof Error ? e.message : String(e));
+    } finally {
+      this.holding = false;
+    }
+  }
+
+  /** Another machine in place of this one, with the disk as it is. */
+  private async renew(vm: Vm, next: NextStart): Promise<void> {
+    this.run++;
+    // A replay has one machine from power on.
+    this.obstacle ??= 'restart';
+    this.vm = null;
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    this.reader = null;
+    this.commands = null;
+    this.input = [];
+    this.regions = [];
+    this.setStatus({ phase: 'loading', label: 'The printer restarts', done: 0, total: 1 });
+    const { resumeFrom: _state, replay: _replay, before: _before, ...rest } = this.options;
+    this.options = { ...rest, ...next };
+    this.starting = vm.dispose().then(() => (this.disposed ? undefined : this.load()));
+    await this.starting;
+    const { stick } = this;
+    if (!stick) return;
+    // Still in the port. The new machine takes commands once it runs.
+    const off = this.onStatus((s) => {
+      if (s.phase === 'loading') return;
+      off();
+      if (s.phase === 'running') void this.plugUsb(stick).catch((e: unknown) => console.warn('The USB stick is out after the restart:', e));
+    });
+  }
+
   pause(): void { this.vm?.bridge.pause(); }
   resume(): void { this.vm?.bridge.resume(); }
   /** The paused machine, for the resumeFrom option of a later start. */
-  async saveState(): Promise<Uint8Array> {
+  async saveState(): Promise<SavedState> {
     if (!this.vm) throw new Error('The machine is not running');
     return this.vm.saveState();
   }
+  /** See the methods of Vm. */
+  releaseDisk(kept: Moment | null): void { this.vm?.releaseDisk(kept); }
+  retryDisk(): void { this.vm?.retryDisk(); }
   /** Plug in a USB stick with this image. Rejects if the printer does not take it. */
   async plugUsb(blob: Blob): Promise<void> {
     const vm = this.running();
+    if (this.replaying) throw new Error('The machine is not ready');
     vm.setUsbImage(blob);
+    this.obstacle ??= 'stick';
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: true });
-    if (await this.waitUsb(true)) return;
+    if (await this.waitUsb(true)) {
+      this.stick = blob;
+      return;
+    }
     await this.unplugUsb();
     throw new Error('The USB stick could not be plugged in');
+  }
+
+  /** Whether this build takes { op: 'reset' } and carries an update through. Known once it runs. */
+  get canRestart(): boolean {
+    const r = this.reader;
+    return r !== null && (r.view.getUint32(r.header.offState + State.features, true) & Ad5mFeature.AD5M_FEATURE_RESTART) !== 0;
   }
 
   /** Settles when nothing reads the image any more. */
@@ -257,6 +406,7 @@ export class WasmBackend implements TwinBackend {
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: false });
     if (!await this.waitUsb(false)) throw new Error('The USB stick could not be unplugged');
     await vm.clearUsbImage();
+    this.stick = null;
   }
 
   private running(): Vm {
@@ -326,10 +476,12 @@ export class WasmBackend implements TwinBackend {
   mmioCounts(): Uint32Array | null { return this.reader?.mmioCounts() ?? null; }
   dramHeat(): Uint8Array | null { return this.reader?.dramHeat() ?? null; }
 
+  /** Ignored during a replay, which it would change. */
   send(cmd: TwinCommand): void {
-    if (this.commands && !this.commands.push(cmd)) console.warn('twin command ring is full');
+    if (!this.replaying) this.commands?.push(commandInput(cmd));
   }
   consoleInput(bytes: Uint8Array): void {
+    if (this.replaying) return;
     this.input.push(bytes.slice());
     if (this.vm) this.flushInput(this.vm);
   }

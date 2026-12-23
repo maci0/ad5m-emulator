@@ -9,9 +9,11 @@ import { blockName, CHIPS, type Register, registersIn } from './blocks';
 import { address, clampRange, flight, placeLabels, type Range, ticks, zoomAt } from './scale';
 import { type CountRates, dotsPerSecond, fmtRate, UNKNOWN, type LastSeen, level, type UartRates } from './traffic';
 
-export const MONO = '"B612 Mono", ui-monospace, monospace';
-const UI = '"B612", system-ui, sans-serif';
-const HEAD = 70;
+const MONO = '"IBM Plex Mono", ui-monospace, monospace';
+const UI = '"IBM Plex Sans Condensed", system-ui, sans-serif';
+/** The two sizes of the map's text, px: --small and --body in tokens.css. */
+const [SMALL, BODY] = [11, 12];
+const HEAD = 62;
 const EDGE = 16;
 const ROW = 15;
 const BAR = 15;
@@ -164,6 +166,8 @@ export class AddressMap {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D canvas is unavailable');
     this.ctx = ctx;
+    // Names cut to fit before the typeface was there are cut again.
+    void document.fonts.load(`${SMALL}px ${MONO}`).then(() => this.fitted.clear(), () => {});
     this.spaces = CHIPS.map((chip) => {
       const own = regions.flatMap((region, index) => (region.core === chip.core ? [{ index, region, base: region.base >>> 0, end: (region.base >>> 0) + region.size, name: blockName(region), outer: false }] : []));
       for (const b of own) b.outer = own.some((o) => o !== b && o.base >= b.base && o.end <= b.end && b.region.size > 4 * o.region.size && b.region.size > 0x4000);
@@ -259,7 +263,7 @@ export class AddressMap {
   }
 
   private boxes(): { core: number; x: number; w: number }[] {
-    const [a, b] = this.narrow ? [84, 92] : [Math.max(126, this.w * 0.17), Math.max(160, this.w * 0.24)];
+    const [a, b] = this.w < 330 ? [70, 72] : this.narrow ? [84, 92] : [Math.max(126, this.w * 0.17), Math.max(160, this.w * 0.24)];
     return [
       { core: 1, x: 0, w: a },
       { core: 0, x: (this.w - b) / 2, w: b },
@@ -363,7 +367,7 @@ export class AddressMap {
       g.moveTo(bx - 4, y);
       g.lineTo(bx, y);
       g.stroke();
-      this.text(address(a), bx - 6, y, c.muted, `9px ${MONO}`, 'right');
+      this.text(address(a), bx - 6, y, c.muted, `${SMALL}px ${UI}`, 'right');
     }
 
     for (const b of s.blocks) {
@@ -416,7 +420,8 @@ export class AddressMap {
     }
 
     // Leaders and labels.
-    const wide = s.w > 270;
+    // Names take 80 px and more, the bars with their numbers 100.
+    const wide = s.x + s.w - lx > 180;
     for (const r of s.rows) {
       // An open block is marked on the scale; its registers stay quiet.
       const chosen = !r.register && this.isSelected(s, r.block);
@@ -442,15 +447,15 @@ export class AddressMap {
       }
       const busy = read + write > 0;
       const ink = chosen ? c.surface : busy ? c.text : c.muted;
-      const font = `${busy ? '700 ' : ''}11px ${UI}`;
+      const font = `${busy ? '600 ' : ''}${SMALL}px ${UI}`;
       const right = wide ? Math.min(s.x + s.w - 3, lx + 206) : s.x + s.w - 3;
       const rate = busy ? fmtRate(read + write) : r.block.region.stub ? 'stub' : '';
-      g.font = `10px ${MONO}`;
-      const room = right - lx - (rate ? g.measureText(rate).width + 6 : 0) - (wide && busy ? 66 : 0);
+      g.font = `${SMALL}px ${UI}`;
+      const room = right - lx - (wide && busy ? 100 : rate ? g.measureText(rate).width + 6 : 0);
       this.text(this.fit(r.block.name, room, font), lx, r.row, ink, font);
-      if (rate) this.text(rate, right, r.row, ink, `10px ${MONO}`, 'right');
+      if (rate) this.text(rate, right, r.row, ink, `${SMALL}px ${UI}`, 'right');
       if (wide && busy) {
-        const x = right - 100;
+        const x = right - 94;
         g.fillStyle = chosen ? c.surface : c.read;
         g.fillRect(x, r.row - 3.5, 60 * level(read), 3);
         g.fillStyle = chosen ? c.surface : c.write;
@@ -465,11 +470,11 @@ export class AddressMap {
     const open = s.rows.find((q) => q.register)?.block;
     if (open) {
       const rate = rates.known ? `R ${fmtRate(rates.reads[open.index] ?? 0)}  W ${fmtRate(rates.writes[open.index] ?? 0)}` : `R ${UNKNOWN}  W ${UNKNOWN}`;
-      this.text(open.name, lx, top - 8, c.text, `700 11px ${UI}`);
-      this.text(rate, s.x + s.w - 3, top - 8, c.text, `10px ${MONO}`, 'right');
-    } else if (above) this.text(`${above} active above`, lx, top - 8, c.muted, `10px ${UI}`);
+      this.text(open.name, lx, top - 8, c.text, `600 ${SMALL}px ${UI}`);
+      this.text(rate, s.x + s.w - 3, top - 8, c.text, `${SMALL}px ${UI}`, 'right');
+    } else if (above) this.text(`${above} active above`, lx, top - 8, c.muted, `${SMALL}px ${UI}`);
     const more = [below ? `${below} active below` : '', s.hidden ? `${s.hidden} more, zoom in` : ''].filter(Boolean).join(', ');
-    if (more) this.text(this.fit(more, s.x + s.w - lx, `10px ${UI}`), lx, bottom + 9, c.muted, `10px ${UI}`);
+    if (more) this.text(this.fit(more, s.x + s.w - lx, `${SMALL}px ${UI}`), lx, bottom + 9, c.muted, `${SMALL}px ${UI}`);
     // The bus, from the processor along the scale.
     g.strokeStyle = c.line;
     g.lineWidth = 1;
@@ -492,8 +497,8 @@ export class AddressMap {
       g.globalAlpha = 1;
     }
     const value = hit ? hit.value.toString(16).toUpperCase().padStart(8, '0') : '';
-    this.text(this.fit(r.name, right - lx - (value ? 56 : 0), `10px ${MONO}`), lx, row, c.text, `10px ${MONO}`);
-    if (value) this.text(value, right, row, c.muted, `10px ${MONO}`, 'right');
+    this.text(this.fit(r.name, right - lx - (value ? 60 : 0), `${SMALL}px ${MONO}`), lx, row, c.text, `${SMALL}px ${MONO}`);
+    if (value) this.text(value, right, row, c.muted, `${SMALL}px ${MONO}`, 'right');
   }
 
   private readonly fitted = new Map<string, string>();
@@ -568,9 +573,9 @@ export class AddressMap {
         g.fill();
       }
       const cx = (x0 + x1) / 2;
-      this.text(cut ? 'cut' : `UART${port}`, cx, 17, cut ? c.write : c.text, `10px ${UI}`, 'center');
+      this.text(cut ? 'cut' : `UART${port}`, cx, 16, cut ? c.write : c.text, `${SMALL}px ${UI}`, 'center');
       const sum = `${uart.known ? fmtRate(to + back) : UNKNOWN} B/s`;
-      this.text(sum, cx, 44, c.muted, `10px ${MONO}`, 'center');
+      this.text(sum, cx, 43, c.muted, `${SMALL}px ${UI}`, 'center');
     }
     for (const b of boxes) {
       const chip = CHIPS[b.core]!;
@@ -587,11 +592,11 @@ export class AddressMap {
         r += rates.reads[q.index] ?? 0;
         w += rates.writes[q.index] ?? 0;
       }
-      this.text(this.fit(chip.name, b.w - 14, `700 12px ${UI}`), b.x + 8, 18, ink, `700 12px ${UI}`);
-      if (!this.narrow) this.text(this.fit(chip.cpu, b.w - 14, `10px ${UI}`), b.x + 8, 33, ink, `10px ${UI}`);
-      const y = this.narrow ? 38 : 48;
-      this.text(`R ${rates.known ? fmtRate(r) : UNKNOWN}`, b.x + 8, y, ink, `10px ${MONO}`);
-      this.text(`W ${rates.known ? fmtRate(w) : UNKNOWN}`, b.x + (this.narrow ? 8 : b.w / 2), this.narrow ? 51 : 48, ink, `10px ${MONO}`);
+      this.text(this.fit(chip.name, b.w - 14, `600 ${BODY}px ${UI}`), b.x + 8, 17, ink, `600 ${BODY}px ${UI}`);
+      if (!this.narrow) this.text(this.fit(chip.cpu, b.w - 14, `${SMALL}px ${UI}`), b.x + 8, 32, ink, `${SMALL}px ${UI}`);
+      const y = this.narrow ? 32 : 46;
+      this.text(`R ${rates.known ? fmtRate(r) : UNKNOWN}`, b.x + 8, y, ink, `${SMALL}px ${UI}`);
+      this.text(`W ${rates.known ? fmtRate(w) : UNKNOWN}`, b.x + (this.narrow ? 8 : b.w / 2), 46, ink, `${SMALL}px ${UI}`);
     }
   }
 }

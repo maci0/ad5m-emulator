@@ -13,6 +13,10 @@ export interface PickerTestHooks {
   released: number;
   /** Reads the disk that was handed over last, as the VM's worker does. */
   read(offset: number, length: number): Promise<number[]>;
+  /** The machine that was made from the disk. */
+  power(now: 'starting' | 'on'): void;
+  /** The machine ends by itself; `again` names the button that starts it anew. */
+  end(why: string, again: string | null): void;
 }
 
 const query = new URLSearchParams(location.search);
@@ -27,12 +31,15 @@ const hooks: PickerTestHooks = {
     if (!disk) throw new Error('no disk');
     return [...await (await openPickedDisk(disk)).read(offset, length)];
   },
+  power: (now) => sources.power(now),
+  end: (why, again) => sources.stopped('The machine has stopped', why, again === null ? null : { text: again, go: () => { document.title = again; } }),
 };
 (window as unknown as { hooks: PickerTestHooks }).hooks = hooks;
 
-mountSourcePicker(document.getElementById('place')!, {
+const sources = mountSourcePicker(document.getElementById('place')!, {
   machineAvailable: name !== 'nomachine',
   firmware: name.startsWith('no') ? [] : ['5.2.0', '5.1.9'].map((version) => ({ version, recipeUrl: `${new URL('.', location.href).pathname}fw/${name}/${version}/recipe.json` })),
+  machineBytes: 6_000_000,
   allowLocalOnly: query.has('local'),
   onDisk: (disk) => hooks.disks.push(disk),
   onRelease: () => { hooks.released++; },

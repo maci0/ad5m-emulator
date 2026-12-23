@@ -15,6 +15,7 @@ Inputs, read-only (override with the environment variable):
 
 import argparse
 import concurrent.futures
+import contextlib
 import functools
 import itertools
 import json
@@ -26,6 +27,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import zlib
@@ -62,6 +64,8 @@ ICOUNT = ["-icount", "shift=3,sleep=on"]
 EXTRA_ARGS: list[str] = []  # for every QEMU started
 CLOCK_HZ = 144_000_000
 FLASH = 0x08000000
+# periodic_event() in Klipper's sched.c wakes all tasks at multiples of this.
+WAKE_CLOCKS = CLOCK_HZ // 10
 UNREAD_CLOCKS = 7 * CLOCK_HZ
 Params = dict[str, int | bytes]
 
@@ -150,7 +154,13 @@ class Machine:
     """One QEMU with its serial links and pin log."""
 
     def __init__(
-        self, tmp: Path, machine: str, *args: str, ports: int = 1, log: bool = True
+        self,
+        tmp: Path,
+        machine: str,
+        *args: str,
+        ports: int = 1,
+        log: bool = True,
+        soc: str = "soc",
     ) -> None:
         self.deadline = time.monotonic() + CASE_WALL_LIMIT
         self.log_path = tmp / "pins"
@@ -178,8 +188,10 @@ class Machine:
             self.close()
             raise
         self.qtest_path = tmp / "qtest"
+        self.soc = soc
         self.link = b""
         self.seq = 0
+        self.resent = 0
         self.inbox: list[tuple[str, Params]] = []
         self.messages = {
             0: Message("identify_response offset=%u data=%.*s", 0),
@@ -282,6 +294,7 @@ class Machine:
             while time.monotonic() < retry:
                 if self.pump(0.5):
                     return
+            self.resent += 1
 
     def wait(self, name: str, limit: float | None = None) -> Params:
         end = time.monotonic() + self.left(limit)
@@ -345,7 +358,7 @@ class Machine:
 
     def set_input(self, name: str, n: int, level: int) -> None:
         with self.connect(self.qtest_path) as s:
-            s.sendall(f"set_irq_in /machine/soc {name} {n} {level}\n".encode())
+            s.sendall(f"set_irq_in /machine/{self.soc} {name} {n} {level}\n".encode())
             s.settimeout(self.left(10))
             check(s.recv(64).startswith(b"OK"), "qtest set_irq_in")
 
@@ -373,11 +386,20 @@ def eboard(
 
 
 def both(
-    tmp: Path, extra: Sequence[str] = (), log: bool = True, busy: int = 0
+    tmp: Path,
+    extra: Sequence[str] = (),
+    log: bool = True,
+    busy: int = 0,
+    soc: str = "soc",
 ) -> Machine:
     args = ("-bios", str(IAP), "-kernel", str(MAINBOARD), *extra)
     return Machine(
-        tmp, f"ad5m-mcus,eboard-app={EBOARD},busy-cores={busy}", *args, ports=8, log=log
+        tmp,
+        f"ad5m-mcus,eboard-app={EBOARD},busy-cores={busy}",
+        *args,
+        ports=8,
+        log=log,
+        soc=soc,
     )
 
 
@@ -474,31 +496,61 @@ def case_clock(tmp: Path, m: Machine, up_for: int = 0) -> str:
     return f"up {up / CLOCK_HZ:.1f} s, 14.4 M clocks took {gaps} ns, boot {boot:.4f} s"
 
 
+def run_steps(
+    m: Machine, step: str, edges: int, *commands: tuple[str, Params]
+) -> list[tuple[int, list[float]]]:
+    """Queue moves and return their step edges, none moved by a woken task.
+
+    While a task is awake, SysTick_Handler puts off a timer that is due within
+    2 us, a step or the end of its pulse, by 5 us (TIMER_DEFER_REPEAT_TICKS in
+    Klipper's armcm_timer.c). A received command wakes a task, and so does
+    periodic_event() every 100 ms. So the moves lie between two of these events,
+    and the board must have handled all commands before the first step. If the
+    host was too slow for that, the moves run again with more time.
+    """
+    for lead in (1, 4, 8):
+        have, resent = len(m.pins("out", step)), m.resent
+        event = uptime(m) // WAKE_CLOCKS + 10 * lead + 1
+        start = event * WAKE_CLOCKS + CLOCK_HZ // 1000
+        m.send("reset_step_clock", oid=0, clock=start & 0xFFFFFFFF)
+        for name, args in commands:
+            m.send(name, oid=0, **args)
+        left = start - uptime(m)
+        ev = m.wait_pins("out", step, have + edges)[have:]
+        check(ev[-1][0] - ev[0][0] < 98_000_000, "moves longer than 98 ms")
+        # A frame sent twice may arrive again while the steps run.
+        if left > CLOCK_HZ // 100 and m.resent == resent:
+            return ev
+    raise TimeoutError("commands reached the board after the first step")
+
+
+def config_stepper(m: Machine, step: str, dir_: str) -> None:
+    args: Params = {
+        "oid": 0,
+        "step_pin": pin(step),
+        "dir_pin": pin(dir_),
+        "invert_step": 0,
+        "step_pulse_ticks": 288,
+    }
+    m.configure(1, ("config_stepper", args))
+
+
 def case_stepper(tmp: Path, m: Machine, step: str = "C1", dir_: str = "C0") -> str:
     """X stepper of the stock config: PC1 step, PC0 dir."""
     m.identify()
-    m.configure(
-        1,
-        (
-            "config_stepper",
-            {
-                "oid": 0,
-                "step_pin": pin(step),
-                "dir_pin": pin(dir_),
-                "invert_step": 0,
-                "step_pulse_ticks": 288,
-            },
-        ),
+    config_stepper(m, step, dir_)
+    ev = run_steps(
+        m,
+        step,
+        1200,
+        ("set_next_step_dir", {"dir": 1}),
+        ("queue_step", {"interval": 14400, "count": 500, "add": 0}),
+        ("set_next_step_dir", {"dir": 0}),
+        ("queue_step", {"interval": 28800, "count": 100, "add": -100}),
     )
-    start = m.clock() + CLOCK_HZ // 4
-    m.send("reset_step_clock", oid=0, clock=start & 0xFFFFFFFF)
-    m.send("set_next_step_dir", oid=0, dir=1)
-    m.send("queue_step", oid=0, interval=14400, count=500, add=0)
-    m.send("set_next_step_dir", oid=0, dir=0)
-    m.send("queue_step", oid=0, interval=28800, count=100, add=-100)
-    ev = m.wait_pins("out", step, 1200)
     time.sleep(0.2)
-    check(len(m.pins("out", step)) == 1200, "extra step edges")
+    runs, extra = divmod(len(m.pins("out", step)), 1200)
+    check(not extra, "extra step edges")
     check([v[0] for _, v in ev] == [1, 0] * 600, "step levels do not alternate")
     rise = [t for t, v in ev if v[0] == 1]
     gaps = [b - a for a, b in itertools.pairwise(rise[:500])]
@@ -511,11 +563,35 @@ def case_stepper(tmp: Path, m: Machine, step: str = "C1", dir_: str = "C0") -> s
     want = sum(28800 - 100 * n for n in range(1, 100)) * 1e9 / CLOCK_HZ
     check(abs(ramp - want) < 15_000, f"ramp {ramp} ns, expected {want}")
     dirs = [v[0] for _, v in m.pins("out", dir_)]
-    check(dirs == [1, 0], f"dir edges: {dirs}")
+    check(dirs == [1, 0] * runs, f"dir edges: {dirs}")
     pos = m.query("stepper_position", "stepper_get_position", oid=0)
-    check(pos["pos"] == 400, f"position: {pos}")
+    check(pos["pos"] == 400 * runs, f"position after {runs} runs: {pos}")
     jitter = max(abs(g - 100_000) for g in gaps)
-    return f"1200 edges, 10 kHz, worst jitter {jitter} ns, position 400"
+    return f"1200 edges, 10 kHz, worst jitter {jitter} ns, position {pos['pos']}"
+
+
+def case_step_at_wake(tmp: Path, m: Machine, step: str = "C1", dir_: str = "C0") -> str:
+    """The firmware delays a step due just after periodic_event().
+
+    This shows where the event lies, which run_steps() relies on.
+    """
+    m.identify()
+    config_stepper(m, step, dir_)
+    late = []
+    for i, after in enumerate((100, CLOCK_HZ // 1000)):
+        due = (uptime(m) // WAKE_CLOCKS + 11) * WAKE_CLOCKS + after
+        m.send("reset_step_clock", oid=0, clock=(due - 14400) & 0xFFFFFFFF)
+        m.send("queue_step", oid=0, interval=14400, count=3, add=0)
+        ev = m.wait_pins("out", step, 6 * (i + 1))[6 * i :]
+        late.append(ev[0][0] + 100_000 - ev[2][0])
+    check(4_000 < late[0] < 7_000, f"0.7 us after the event: {late[0]} ns late")
+    check(abs(late[1]) < 1_000, f"1 ms after the event: {late[1]} ns late")
+    return f"0.7 us after the event {late[0]} ns late, 1 ms after it {late[1]} ns"
+
+
+def case_eboard_step_at_wake(tmp: Path, m: Machine) -> str:
+    eboard_boot(m)
+    return case_step_at_wake(tmp, m, "B14", "B15")
 
 
 def tim_burst(us: int) -> list[str]:
@@ -528,11 +604,12 @@ def step_edges(m: Machine, step: str = "C1", dir_: str = "C0") -> list[int]:
     The second is the extruder pulling back at 37 mm/s in the stock print.
     """
     case_stepper(Path(), m, step, dir_)
-    start = m.clock() + CLOCK_HZ // 4
-    m.send("reset_step_clock", oid=0, clock=start & 0xFFFFFFFF)
-    m.send("queue_step", oid=0, interval=5880, count=2000, add=0)
-    ev = m.wait_pins("out", step, 5200)
-    slow, fast = ev[:1200], ev[1200:]
+    slow = m.pins("out", step)[-1200:]
+    pull: tuple[str, Params] = (
+        "queue_step",
+        {"interval": 5880, "count": 2000, "add": 0},
+    )
+    fast = run_steps(m, step, 4000, pull)
     return [t - part[0][0] for part in (slow, fast) for t, _ in part]
 
 
@@ -1127,19 +1204,26 @@ def rom_call(m: Machine, cmd: int, param: int = 0, data: bytes = b"") -> int:
     r = b""
     while len(r) < 6 or len(r) < 9 + int.from_bytes(r[4:6], "little"):
         r += m.recv()
+    # After a reset the application may have spoken already.
+    size = 9 + int.from_bytes(r[4:6], "little")
+    r, m.link = r[:size], r[size:]
     check(r[:4] == frame[:4], f"reply head {r[:4].hex()}")
     check(functools.reduce(operator.xor, r) == 0, f"checksum of {r.hex()}")
     return int.from_bytes(r[-3:-1], "big")
+
+
+def enter_rom(m: Machine) -> None:
+    m.set_input("boot0", 0, 1)
+    m.set_input("nrst", 0, 0)
+    m.set_input("nrst", 0, 1)
+    m.set_input("boot0", 0, 0)
 
 
 def case_mainboard_rom(tmp: Path, m: Machine) -> str:
     """BOOT0 and NRST start the ROM loader, which programs an empty chip."""
     image = MAINBOARD.read_bytes()
     image = image.ljust(-(-len(image) // 16) * 16, b"\xff")
-    m.set_input("boot0", 0, 1)
-    m.set_input("nrst", 0, 0)
-    m.set_input("nrst", 0, 1)
-    m.set_input("boot0", 0, 0)
+    enter_rom(m)
     # The reset runs after the pin change; until then the request is lost.
     info = bytes.fromhex("aa551000000000000000ef")
     m.socks[0].sendall(info)
@@ -1165,6 +1249,32 @@ def case_mainboard_rom(tmp: Path, m: Machine) -> str:
     check(rom_call(m, 0x50) == 0xA000, "reset")
     check_dict(m.identify())
     return f"{len(image)} bytes programmed, application answers after the reset"
+
+
+def discard(s: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        while s.recv(4096):
+            pass
+
+
+def case_rom_idle(tmp: Path, m: Machine) -> str:
+    """BOOT0 and NRST while the application is halted in its idle loop."""
+    # The bootloader of the eboard never idles, so the mainboard does halt.
+    # Its banners would fill a socket that nobody reads.
+    threading.Thread(target=discard, args=(m.socks[7],), daemon=True).start()
+    check_dict(m.identify())
+    while select.select([m.socks[0]], [], [], m.left(0.3))[0]:
+        m.recv()  # the last acknowledgement of the application
+    # With both loaders running no core may run. A mainboard that does so
+    # stops QEMU when it finds the eboard awake in its idle loop. That needs a
+    # reset right after the halt: about one run in three catches the fault.
+    for m.soc in ("mainboard", "eboard"):
+        enter_rom(m)
+    time.sleep(0.2)
+    m.set_input("nrst", 0, 0)
+    m.set_input("nrst", 0, 1)
+    m.soc, m.link, m.seq = "mainboard", b"", 0
+    return case_mainboard_rom(tmp, m)
 
 
 def empty_mainboard(tmp: Path) -> Machine:
@@ -1241,10 +1351,17 @@ CASES: dict[str, Case] = {
     "watchdog": (eboard, case_watchdog),
     "mainboard_identify": (mainboard, case_mainboard_identify),
     "mainboard_rom": (empty_mainboard, case_mainboard_rom),
+    "rom_idle": (
+        # The loop halts the core only if another one can run.
+        lambda tmp: both(tmp, IDLE_SKIP, soc="mainboard"),
+        case_rom_idle,
+    ),
     "clock": (mainboard, case_clock),
     "clock_up_30": (fast_mainboard, lambda tmp, m: case_clock(tmp, m, 30)),
     "clock_up_60": (fast_mainboard, lambda tmp, m: case_clock(tmp, m, 60)),
     "stepper": (mainboard, case_stepper),
+    "step_at_wake": (mainboard, case_step_at_wake),
+    "eboard_step_at_wake": (eboard, case_eboard_step_at_wake),
     "stepper_burst": (lambda tmp: mainboard(tmp, tim_burst(0)), case_stepper_burst),
     "tick": (
         lambda tmp: gdb_mainboard(tmp, tim_burst(0)),

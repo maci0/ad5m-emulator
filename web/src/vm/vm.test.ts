@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
 import { AD5M_CMD_RECORD_SIZE, AD5M_CMD_RING_LEN, Ad5mTwinStateLayout as State } from '../twin/layout.gen';
-import { CommandRing } from '../twin/wasm-backend';
+import { CommandRing, commandInput, consoleInputs } from '../twin/command-ring';
 import { BridgeWord as W, TimeRatio, VmBridge } from './bridge';
 import { serveDisk } from './disk-ring';
-import { missingFeature } from './machine';
+import { missingFeature, threadError } from './machine';
+import { emulatorFile } from './state-store';
 
 const BRIDGE = 1024;
 const POLL = 2048;
@@ -13,7 +14,7 @@ const OUT = 8192;
 
 function bridge() {
   const memory = new SharedArrayBuffer(65536);
-  const w = new Uint32Array(memory, BRIDGE, 28);
+  const w = new Uint32Array(memory, BRIDGE, 50);
   w[W.magic] = 0x31524257;
   w[W.pollSeq] = POLL;
   w[W.inAddr] = IN; w[W.inSize] = 16;
@@ -80,15 +81,29 @@ test('time ratio covers the last second', () => {
 test('command ring refuses a 257th record', () => {
   const memory = new SharedArrayBuffer(32768);
   const c = new CommandRing(memory, 4096, 0, 8192);
-  expect(c.push({ op: 'touch', x: 10, y: 20, down: true })).toBe(true);
+  c.push(commandInput({ op: 'touch', x: 10, y: 20, down: true }));
   expect([...new Uint32Array(memory, 4096 + 8192, 4)]).toEqual([1, 10, 20, 1]);
-  expect(c.push({ op: 'bedTilt', xMm: 0.5, yMm: -0.25 })).toBe(true);
+  c.push(commandInput({ op: 'bedTilt', xMm: 0.5, yMm: -0.25 }));
   const at = 4096 + 8192 + AD5M_CMD_RECORD_SIZE + 16;
   expect([...new Float32Array(memory, at, 2)]).toEqual([0.5, -0.25]);
-  for (let i = 2; i < AD5M_CMD_RING_LEN; i++) expect(c.push({ op: 'ambient', celsius: 20 })).toBe(true);
-  expect(c.push({ op: 'ambient', celsius: 20 })).toBe(false);
+  const later = { ...commandInput({ op: 'ambient', celsius: 20 }), at: 7n };
+  for (let i = 2; i < AD5M_CMD_RING_LEN; i++) c.push(later);
+  expect(c.waitingFrom).toBeNull();
+  c.push({ ...later, at: 9n });
+  expect(c.waitingFrom).toBe(9n);
+  // The machine takes the first one at 5 ms and writes the time into it.
+  new BigUint64Array(memory, 4096 + 8192 + 24, 1)[0] = 5_000_000n;
   Atomics.store(new Int32Array(memory, 4096 + State.cmd_tail, 1), 0, 1);
-  expect(c.push({ op: 'ambient', celsius: 20 })).toBe(true);
+  c.pump();
+  expect(c.waitingFrom).toBeNull();
+  expect(c.taken).toEqual([{ at: 5_000_000n, op: 1, words: [10, 20, 1, 0, 0] }]);
+  expect(c.idle).toBe(false);
+});
+
+test('console input travels in records of 16 bytes', () => {
+  const [first, second] = consoleInputs(new Uint8Array(17).fill(65));
+  expect(first).toEqual({ at: 0n, op: 32, words: [16, 0x41414141, 0x41414141, 0x41414141, 0x41414141] });
+  expect(second).toEqual({ at: 0n, op: 32, words: [1, 0x41, 0, 0, 0] });
 });
 
 test('disk ring answers requests and reports failures', async () => {
@@ -188,4 +203,22 @@ test('the feature test names what the browser lacks', () => {
     if (isolated === undefined) delete g.crossOriginIsolated;
     else g.crossOriginIsolated = isolated;
   }
+});
+
+test('the end of a thread is told without the address of the script', () => {
+  const said = 'worker sent an error! http://127.0.0.1:8080/vm/qemu-system-arm.js:1: Uncaught RangeError: WebAssembly.Table.grow(): failed to grow table by 512';
+  expect(threadError(said)).toBe('one of its threads failed (RangeError: WebAssembly.Table.grow(): failed to grow table by 512)');
+  expect(threadError('worker sent an error! undefined:undefined: undefined')).toBe('one of its threads failed');
+  expect(threadError('qemu-system-arm: warning')).toBeNull();
+});
+
+test('an emulator that cannot be loaded is named in the reason', async () => {
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req) => new Response('here', { status: req.url.endsWith('/here.wasm') ? 200 : 404 }) });
+  const url = `http://127.0.0.1:${server.port}/`;
+  expect(await (await emulatorFile(`${url}here.wasm`)).text()).toBe('here');
+  await expect(emulatorFile(`${url}gone.wasm`)).rejects.toThrow('The emulator could not be loaded: HTTP 404 for /gone.wasm');
+  await server.stop(true);
+  await expect(emulatorFile(`${url}here.wasm`)).rejects.toThrow(/^The emulator could not be loaded: ./);
+  // A machine that the visitor stopped is no failure to load.
+  await expect(emulatorFile(url, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
 });

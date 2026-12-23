@@ -44,6 +44,30 @@
   },
   {
    "group": "pack",
+   "name": "bash",
+   "version": "5.2.37",
+   "licence": "GPL-3.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1989-2022 Free Software Foundation, Inc.",
+    "Copyright (C) 2022 Free Software Foundation, Inc.",
+    "Copyright (C) 1987-2022 Free Software Foundation, Inc.",
+    "Copyright (C) 1985, 1986, 1993,1994, 1995, 1998, 2001,2003,2005,2006,2008,2009 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz",
+    "file": "bash-5.2.37.tar.gz",
+    "sha256": "9599b22ecd1d5787ad7d3b7bf0c59f312b3396d1e281175dd1f8a4014da621ff"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "8ceb4b9ee5adedde.txt"
+    }
+   ]
+  },
+  {
+   "group": "pack",
    "name": "boost",
    "version": "1.58.0",
    "licence": "BSL-1.0",
@@ -312,7 +336,7 @@
   {
    "group": "pack",
    "name": "glibc",
-   "version": "2.21-a68cafa1",
+   "version": "2.25-a0408ec5",
    "licence": "LGPL-2.1-or-later AND GPL-2.0-or-later",
    "contains": [],
    "copyright": [
@@ -333,12 +357,12 @@
     "Copyright (c) 1997-2003 University of Cambridge",
     "Copyright (C) 1993 by Sun Microsystems, Inc",
     "Copyright 2001 by Stephen L. Moshier <moshier@na-net.ornl.gov>",
-    "Copyright (C) 1998-2015 Free Software Foundation, Inc."
+    "Copyright (C) 1998-2017 Free Software Foundation, Inc."
    ],
    "source": {
-    "url": "https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz",
-    "file": "glibc-a68cafa11c50.tar.gz",
-    "sha256": "1a682256497f4e0eaca1a30d46414594569616ce31e1399adf2ad0d89edd2263"
+    "url": "https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz",
+    "file": "glibc-a0408ec51ea8.tar.gz",
+    "sha256": "c8d491a68591b5a7ad548d56068eda407ec00b77bcdb70355addf182a1b006b1"
    },
    "texts": [
     {
@@ -834,6 +858,12 @@
     {
      "name": "src_3rdparty_libpng_LICENSE",
      "file": "6bde443f8341f6b9.txt"
+    }
+   ],
+   "changes": [
+    {
+     "what": "a screen with 8 alpha bits has a premultiplied format",
+     "path": "tools/rootfs/patches/qt/0001-premultiplied-screen.patch"
     }
    ]
   },
@@ -1639,6 +1669,26 @@
     }
    ],
    "note": "Latin subset in WOFF2, regular and bold."
+  },
+  {
+   "group": "page",
+   "name": "IBM Plex Sans Condensed and IBM Plex Mono",
+   "version": "3.0.0 and 2.5.0",
+   "licence": "OFL-1.1",
+   "contains": [],
+   "copyright": [
+    "Copyright © 2017 IBM Corp. with Reserved Font Name \"Plex\""
+   ],
+   "source": {
+    "url": "https://github.com/IBM/plex"
+   },
+   "texts": [
+    {
+     "name": "OFL-Plex.txt",
+     "file": "37784b44044a4ffd.txt"
+    }
+   ],
+   "note": "The Latin 1 files of IBM in WOFF2, regular and semibold, unchanged."
   },
   {
    "group": "page",

@@ -71,11 +71,15 @@ export const memoryMapPanel: Panel = {
       i.style.background = colour;
       return i;
     };
-    const waiting = h('span', '', 'Counting: a rate needs two reports from the machine.');
+    const waiting = h('span', '', ' Counting', h('span', 'mm-why', ': a rate needs two reports from the machine'), '.');
     const legend = h('p', 'mm-legend', dot(c.read), 'read', dot(c.write), 'write, accesses per second. Dots and bars are logarithmic.', waiting);
     const chips = CHIPS.map((chip) => button(chip.name, () => activate(chip.core)));
-    const chipRow = h('div', 'mm-row', ...chips, h('span', 'mm-gap'));
-    const views = h('div', 'mm-row mm-slide');
+    const chipRow = h('div', 'mm-set', ...chips);
+    const views = h('div', 'mm-set');
+    for (const [e, name] of [[chipRow, 'Chip'], [views, 'Part of the address space']] as const) {
+      e.setAttribute('role', 'group');
+      e.setAttribute('aria-label', name);
+    }
     const pick = document.createElement('select');
     pick.setAttribute('aria-label', 'Go to a block');
     pick.add(new Option('Go to a block', ''));
@@ -94,7 +98,8 @@ export const memoryMapPanel: Panel = {
       open(b);
     });
 
-    chipRow.append(pick, Object.assign(button('−', () => scale(2)), { ariaLabel: 'Zoom out' }), Object.assign(button('+', () => scale(0.5)), { ariaLabel: 'Zoom in' }));
+    const zoom = h('div', 'mm-set', Object.assign(button('−', () => scale(2)), { ariaLabel: 'Zoom out' }), Object.assign(button('+', () => scale(0.5)), { ariaLabel: 'Zoom in' }));
+    const bar = h('div', 'mm-bar', chipRow, views, pick, zoom);
 
     const activate = (core: number) => {
       map.activate(core);
@@ -218,9 +223,10 @@ export const memoryMapPanel: Panel = {
     const show = (b: Block | null, r: Register | null = null) => {
       shown = b && { block: b, register: r };
       actions.replaceChildren();
+      detail.toggleAttribute('data-empty', b === null);
       if (!b) {
         title.textContent = 'Select a block';
-        what.textContent = 'Click a name, or drag and scroll on a scale to move and zoom. Blocks are drawn at their true address and size.';
+        what.textContent = 'Click a name. Drag or scroll on a scale to move and zoom. Blocks have their true address and size.';
         numbers.textContent = '';
         return;
       }
@@ -289,7 +295,7 @@ export const memoryMapPanel: Panel = {
     follow.type = 'checkbox';
     const followRow = h('label', 'mm-note', follow, ' Follow single accesses. This slows the machine down.');
     const live = twin.kind === 'native' || twin.kind === 'wasm';
-    const single = h('p', 'mm-note', twin.kind === 'replay' ? 'This recording may hold counts per block only. Registers then show their names without values.' : '');
+    const single = h('p', 'mm-note', twin.kind === 'replay' ? 'This recording counts the accesses to each block. It holds no register values.' : '');
     followRow.hidden = !live;
     single.hidden = single.textContent === '';
     follow.addEventListener('change', () => twin.send({ op: 'mmioTrace', coreMask: follow.checked ? 7 : 0 }));
@@ -304,7 +310,7 @@ export const memoryMapPanel: Panel = {
       if (b) choose(b);
     });
 
-    const root = h('section', 'memmap', chipRow, views, stage, legend, detail, followRow, single, h('div', 'mm-below', dram.root, emmc.root, path.root));
+    const root = h('section', 'memmap', bar, stage, legend, detail, followRow, single, h('div', 'mm-below', dram.root, emmc.root, path.root));
     root.setAttribute('role', 'region');
     root.setAttribute('aria-label', 'Memory Map');
     host.append(root);
@@ -321,6 +327,7 @@ export const memoryMapPanel: Panel = {
     const off = [
       twin.onUart((e) => uart.add(e)),
       twin.onMmio((e) => {
+        single.hidden = true;
         if (isHostVisible(host)) seen.add(e, performance.now());
       }),
       offLink,
@@ -347,9 +354,10 @@ export const memoryMapPanel: Panel = {
       const dt = Math.min(0.1, (t - last) / 1000);
       last = t;
       const s = twin.snapshot();
+      let fresh = false;
       if (s) {
         const machine = Number(s.vtimeNs) / 1e9;
-        rates.update(twin.mmioCounts(), machine);
+        fresh = rates.update(twin.mmioCounts(), machine);
         uart.tick(machine);
         if (machine < fbAt.t || fbAt.t < 0) {
           fbAt = { seq: s.fbSeq, t: machine };
@@ -362,8 +370,10 @@ export const memoryMapPanel: Panel = {
       }
       map.step(twin.status().phase === 'running' || !s ? dt : 0);
       map.draw(t);
-      if (t < slow) return;
-      slow = t + 250;
+      const due = t >= slow;
+      if (due) slow = t + 250;
+      // A new rate shows in the text in the same frame as in the drawing.
+      else if (!fresh) return;
       waiting.hidden = rates.known || twin.mmioCounts() === null;
       numbersNow();
       const rate = (id: BlockId): number | null => {
@@ -374,7 +384,7 @@ export const memoryMapPanel: Panel = {
       emmc.update(rates.known && mmc ? { read: rates.reads[mmc.index]!, write: rates.writes[mmc.index]! } : null);
       path.update((base) => rate({ core: 0, base }), rates.known, fps === null ? null : Math.max(0, fps), seen.get(0, IOMMU_TTB)?.value ?? null);
       // The simulated run fills its grid at random.
-      if (frames++ % 2 === 0) dram.update(twin.kind === 'synthetic' ? null : twin.dramHeat());
+      if (due && frames++ % 2 === 0) dram.update(twin.kind === 'synthetic' ? null : twin.dramHeat());
       root.dataset['active'] = String(regions.reduce((n, _, i) => n + ((rates.reads[i] ?? 0) + (rates.writes[i] ?? 0) > 0 ? 1 : 0), 0));
     };
     raf = requestAnimationFrame(frame);

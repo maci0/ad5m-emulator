@@ -1,0 +1,1258 @@
+Subject: icount: make catchup=on repeatable, add a digest of the machine
+
+What the guest does depends on the machine and on its inputs with their
+virtual times, not on the host: idle time passes in whole periods, timers and
+bottom halves of devices run in the vCPU thread, other threads take effect
+between two slices, and all memory and state starts out defined. The bridge
+stops the machine at a virtual time and hashes memory, registers and devices.
+
+diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
+index 954cc1acb8..360aa8a469 100644
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -295,35 +295,33 @@ int64_t icount_catchup_ahead(void)
+     return MAX(0, -icount_catchup_lag());
+ }
+ 
+-bool icount_catchup_idle(void)
++/*
++ * The clock moves by whole idle periods only. A step that depended on real
++ * time would end the next slices elsewhere, and the run could not be repeated.
++ */
++int icount_catchup_idle(void)
+ {
+-    int64_t deadline, skip;
++    int64_t deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
++                                                  ~QEMU_TIMER_ATTR_EXTERNAL);
+ 
+-    if (!icount_catchup || !runstate_is_running()) {
+-        return false;
+-    }
+-    deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
+-                                          ~QEMU_TIMER_ATTR_EXTERNAL);
+     if (deadline < 0) {
+-        return false;
++        return 50;
+     }
+-    skip = icount_turbo || icount_catchup_behind(deadline)
+-        ? deadline : MIN(deadline, icount_catchup_lag());
+-    if (skip > 0) {
+-        seqlock_write_lock(&timers_state.vm_clock_seqlock,
+-                           &timers_state.vm_clock_lock);
+-        qatomic_set(&timers_state.qemu_icount_bias,
+-                    timers_state.qemu_icount_bias + skip);
+-        /* This idle period is accounted for up to now. */
+-        if (timers_state.vm_clock_warp_start != -1) {
+-            timers_state.vm_clock_warp_start =
+-                REPLAY_CLOCK_LOCKED(REPLAY_CLOCK_VIRTUAL_RT,
+-                                    cpu_get_clock_locked());
++    /* A lead of less than 1 ms does not count. */
++    if (!icount_turbo && !icount_catchup_behind(deadline - SCALE_MS)) {
++        int64_t ahead = MIN(deadline, ICOUNT_MAX_LAG) - icount_catchup_lag();
++
++        if (ahead >= SCALE_MS) {
++            return MIN(ahead / SCALE_MS, 50);
+         }
+-        seqlock_write_unlock(&timers_state.vm_clock_seqlock,
+-                             &timers_state.vm_clock_lock);
+     }
+-    return skip >= deadline;
++    seqlock_write_lock(&timers_state.vm_clock_seqlock,
++                       &timers_state.vm_clock_lock);
++    qatomic_set(&timers_state.qemu_icount_bias,
++                timers_state.qemu_icount_bias + deadline);
++    seqlock_write_unlock(&timers_state.vm_clock_seqlock,
++                         &timers_state.vm_clock_lock);
++    return 0;
+ }
+ 
+ static void icount_warp_rt(void)
+@@ -398,7 +396,7 @@ void icount_start_warp_timer(void)
+      * Nothing to do if the VM is stopped: QEMU_CLOCK_VIRTUAL timers
+      * do not fire, so computing the deadline does not make sense.
+      */
+-    if (!runstate_is_running()) {
++    if (icount_catchup || !runstate_is_running()) {
+         return;
+     }
+ 
+@@ -490,7 +488,7 @@ void icount_start_warp_timer(void)
+ 
+ void icount_account_warp_timer(void)
+ {
+-    if (!icount_sleep) {
++    if (!icount_sleep || icount_catchup) {
+         return;
+     }
+ 
+diff --git a/accel/tcg/tb-internal.h b/accel/tcg/tb-internal.h
+index 40439f03c3..118d4a6e3c 100644
+--- a/accel/tcg/tb-internal.h
++++ b/accel/tcg/tb-internal.h
+@@ -52,4 +52,10 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t ram_addr,
+ bool tb_invalidate_phys_page_unwind(CPUState *cpu, tb_page_addr_t addr,
+                                     uintptr_t pc);
+ 
++/*
++ * A CPU left its slice only because the buffer of translated code was full.
++ * For the one TCG thread of -icount.
++ */
++extern bool tb_buffer_was_full;
++
+ #endif
+diff --git a/accel/tcg/tcg-accel-ops-rr.c b/accel/tcg/tcg-accel-ops-rr.c
+index 28e94ae5fc..35b7c9747e 100644
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -31,10 +31,12 @@
+ #include "qemu/main-loop.h"
+ #include "qemu/notify.h"
+ #include "qemu/guest-random.h"
++#include "migration/vmstate.h"
+ #include "exec/cpu-common.h"
+ #include "accel/tcg/cpu-loop.h"
+ #include "tcg/startup.h"
+ #include "tcg-accel-ops.h"
++#include "tb-internal.h"
+ #include "tcg-accel-ops-rr.h"
+ #include "tcg-accel-ops-icount.h"
+ 
+@@ -43,6 +45,10 @@ void rr_kick_vcpu_thread(CPUState *unused)
+ {
+     CPUState *cpu;
+ 
++    /* The slice of a repeatable run ends at a timer; that is soon enough. */
++    if (icount_catchup_enabled() && !qemu_in_vcpu_thread()) {
++        return;
++    }
+     CPU_FOREACH(cpu) {
+         tcg_kick_vcpu_thread(cpu);
+     };
+@@ -65,7 +71,13 @@ static CPUState *rr_current_cpu;
+ 
+ static inline int64_t rr_next_kick_time(void)
+ {
+-    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + TCG_KICK_PERIOD;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    /* On multiples of the period, a pause or a loaded state changes nothing. */
++    if (icount_catchup_enabled()) {
++        now = QEMU_ALIGN_DOWN(now, TCG_KICK_PERIOD);
++    }
++    return now + TCG_KICK_PERIOD;
+ }
+ 
+ /* Kick the currently round-robin scheduled vCPU to next */
+@@ -106,6 +118,35 @@ static void rr_stop_kick_timer(void)
+     }
+ }
+ 
++/*
++ * With catchup=on, a stop or work request from another thread waits until the
++ * vCPU thread takes it between two rounds.
++ */
++static bool rr_can_run(CPUState *cpu)
++{
++    return cpu_can_run(cpu) || (icount_catchup_enabled() && !cpu->stopped);
++}
++
++static bool rr_idle(CPUState *cpu)
++{
++    if (icount_catchup_enabled()) {
++        return cpu->stopped || (cpu->halted && !cpu_has_work(cpu));
++    }
++    return cpu_thread_is_idle(cpu);
++}
++
++static bool rr_all_idle(void)
++{
++    CPUState *cpu;
++
++    CPU_FOREACH(cpu) {
++        if (!rr_idle(cpu)) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ static void rr_wait_io_event(void)
+ {
+     CPUState *cpu;
+@@ -140,6 +181,9 @@ static void rr_deal_with_unplugged_cpus(void)
+ 
+ static void rr_force_rcu(Notifier *notify, void *data)
+ {
++    if (icount_catchup_enabled()) {
++        return;
++    }
+     rr_kick_next_cpu();
+ }
+ 
+@@ -154,7 +198,7 @@ static int rr_cpu_count(void)
+     CPUState *cpu;
+ 
+     CPU_FOREACH(cpu) {
+-        cpu_count += !cpu_thread_is_idle(cpu);
++        cpu_count += !rr_idle(cpu);
+     }
+ 
+     return MAX(cpu_count, 1);
+@@ -172,7 +216,7 @@ static CPUState *rr_leading_cpu(void)
+ 
+     CPU_FOREACH(cpu) {
+         if (cpu->icount_lead > (lead ? lead->icount_lead : 0) &&
+-            cpu_can_run(cpu) && !cpu_thread_is_idle(cpu)) {
++            rr_can_run(cpu) && !rr_idle(cpu)) {
+             lead = cpu;
+         }
+     }
+@@ -197,17 +241,130 @@ static void rr_resume_idle_loop(void)
+ {
+     CPUState *cpu;
+ 
+-    if (!all_cpu_threads_idle()) {
++    if (!rr_all_idle()) {
+         return;
+     }
+     CPU_FOREACH(cpu) {
+-        if (cpu->icount_idle_loop && cpu->halted && cpu_can_run(cpu)) {
++        if (cpu->icount_idle_loop && cpu->halted && rr_can_run(cpu)) {
+             cpu->halted = 0;
+             return;
+         }
+     }
+ }
+ 
++/* The machines that use catchup=on have four. */
++#define RR_MAX_CPUS 8
++
++/*
++ * catchup=on: where the round goes on. Part of a saved machine, so that it
++ * continues like one that was not saved.
++ */
++static struct {
++    uint32_t next;              /* index of the CPU, UINT32_MAX = none */
++    int64_t lead[RR_MAX_CPUS];
++    bool idle_loop[RR_MAX_CPUS];
++    bool loaded;
++} rr_position;
++
++static int rr_position_pre_save(void *opaque)
++{
++    CPUState *cpu;
++
++    CPU_FOREACH(cpu) {
++        if (cpu->cpu_index < RR_MAX_CPUS) {
++            rr_position.lead[cpu->cpu_index] = cpu->icount_lead;
++            rr_position.idle_loop[cpu->cpu_index] = cpu->icount_idle_loop;
++        }
++    }
++    return 0;
++}
++
++static int rr_position_post_load(void *opaque, int version_id)
++{
++    CPUState *cpu;
++
++    CPU_FOREACH(cpu) {
++        if (cpu->cpu_index < RR_MAX_CPUS) {
++            cpu->icount_lead = rr_position.lead[cpu->cpu_index];
++            cpu->icount_idle_loop = rr_position.idle_loop[cpu->cpu_index];
++        }
++    }
++    rr_position.loaded = true;
++    return 0;
++}
++
++static const VMStateDescription vmstate_rr_position = {
++    .name = "tcg-rr-position",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .pre_save = rr_position_pre_save,
++    .post_load = rr_position_post_load,
++    .fields = (const VMStateField[]) {
++        { .name = "next", .version_id = 0, .size = sizeof(uint32_t),
++          .info = &vmstate_info_uint32, .flags = VMS_SINGLE,
++          .offset = offsetof(typeof(rr_position), next) },
++        { .name = "lead", .version_id = 0, .num = RR_MAX_CPUS,
++          .size = sizeof(int64_t), .info = &vmstate_info_int64,
++          .flags = VMS_ARRAY, .offset = offsetof(typeof(rr_position), lead) },
++        { .name = "idle_loop", .version_id = 0, .num = RR_MAX_CPUS,
++          .size = sizeof(bool), .info = &vmstate_info_bool,
++          .flags = VMS_ARRAY,
++          .offset = offsetof(typeof(rr_position), idle_loop) },
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static bool rr_any_stopped(void)
++{
++    CPUState *cpu;
++
++    CPU_FOREACH(cpu) {
++        if (cpu->stop || cpu->stopped) {
++            return true;
++        }
++    }
++    return false;
++}
++
++/*
++ * catchup=on: between two slices, do what other threads asked for, and pass
++ * idle time. Returns true if there was some. What the machine does next must
++ * not depend on requests and pauses, so they leave no trace here.
++ */
++static bool rr_wait_repeatable(void)
++{
++    bool idle = false;
++    CPUState *cpu;
++    int ms;
++
++    for (;;) {
++        CPU_FOREACH(cpu) {
++            current_cpu = cpu;
++            qemu_process_cpu_events_common(cpu);
++        }
++        if (rr_any_stopped()) {
++            qemu_cond_wait_bql(first_cpu->halt_cond);
++            continue;
++        }
++        if (!rr_all_idle()) {
++            rr_start_kick_timer();
++            return idle;
++        }
++        idle = true;
++        rr_position.next = first_cpu->cpu_index;
++        rr_start_kick_timer();
++        ms = icount_catchup_idle();
++        if (ms) {
++            qemu_cond_timedwait_bql(first_cpu->halt_cond, ms);
++            continue;
++        }
++        icount_handle_deadline();
++        /* Let the main loop in */
++        bql_unlock();
++        bql_lock();
++    }
++}
++
+ /*
+  * In the single-threaded case each vCPU is simulated in turn. If
+  * there is more than a single vCPU we create a simple timer to kick
+@@ -266,28 +423,30 @@ static void *rr_cpu_thread_fn(void *arg)
+         if (icount_enabled() && icount_catchup_enabled()) {
+             int64_t ahead = icount_catchup_ahead();
+ 
+-            if (ahead > 2 * SCALE_MS && !all_cpu_threads_idle()) {
++            if (ahead > 2 * SCALE_MS && !rr_all_idle()) {
+                 qemu_cond_timedwait_bql(first_cpu->halt_cond,
+                                         MIN(ahead / SCALE_MS, 50));
+             }
+-            while (all_cpu_threads_idle() && icount_catchup_idle()) {
+-                current_cpu = first_cpu;
+-                icount_handle_deadline();
+-                /* Let the main loop in */
+-                bql_unlock();
+-                bql_lock();
++            if (rr_position.loaded) {
++                /* NULL for the end of a round, as below */
++                cpu = qemu_get_cpu(rr_position.next);
++                rr_position.loaded = false;
+             }
++            rr_position.next = cpu ? cpu->cpu_index : UINT32_MAX;
++            if (rr_wait_repeatable()) {
++                cpu = first_cpu;
++            }
++        } else {
++            if (icount_enabled() && all_cpu_threads_idle()) {
++                /*
++                 * When all cpus are sleeping (e.g in WFI), to avoid a deadlock
++                 * in the main_loop, wake it up in order to start the warp
++                 * timer.
++                 */
++                qemu_notify_event();
++            }
++            rr_wait_io_event();
+         }
+-
+-        if (icount_enabled() && all_cpu_threads_idle()) {
+-            /*
+-             * When all cpus are sleeping (e.g in WFI), to avoid a deadlock
+-             * in the main_loop, wake it up in order to start the warp timer.
+-             */
+-            qemu_notify_event();
+-        }
+-
+-        rr_wait_io_event();
+         rr_deal_with_unplugged_cpus();
+ 
+         bql_unlock();
+@@ -303,6 +462,12 @@ static void *rr_cpu_thread_fn(void *arg)
+              */
+             icount_handle_deadline();
+ 
++            if (icount_catchup_enabled() && rr_any_stopped()) {
++                /* A timer stopped the machine: before the next instruction. */
++                replay_mutex_unlock();
++                continue;
++            }
++
+             lead = rr_leading_cpu();
+             if (lead) {
+                 turn = cpu;
+@@ -322,8 +487,10 @@ static void *rr_cpu_thread_fn(void *arg)
+             cpu = first_cpu;
+         }
+ 
+-        while (cpu && cpu_work_list_empty(cpu)) {
+-            if (icount_enabled() && cpu_thread_is_idle(cpu)) {
++        while (cpu && (icount_catchup_enabled() || cpu_work_list_empty(cpu))) {
++            int64_t left = cpu_budget;
++
++            if (icount_enabled() && rr_idle(cpu)) {
+                 cpu = CPU_NEXT(cpu);
+                 continue;
+             }
+@@ -343,20 +510,51 @@ static void *rr_cpu_thread_fn(void *arg)
+             qemu_clock_enable(QEMU_CLOCK_VIRTUAL,
+                               (cpu->singlestep_flags & SSTEP_NOTIMER) == 0);
+ 
+-            if (cpu_can_run(cpu)) {
++            if (rr_can_run(cpu)) {
+                 int excp;
+ 
++                if (icount_catchup_enabled()) {
++                    /*
++                     * Without leaving the round. A new memory map is such
++                     * work: the CPU must not run with the old one.
++                     */
++                    process_queued_cpu_work(cpu);
++                }
++
++resume:
+                 bql_unlock();
+                 if (icount_enabled()) {
+                     cpu->icount_idle_loop = false;
+-                    icount_prepare_for_run(cpu, cpu_budget);
++                    icount_prepare_for_run(cpu, left);
++                    if (icount_catchup_enabled()) {
++                        /*
++                         * A timer that ran there may have changed the memory
++                         * map for a cache of its device, which a loaded
++                         * machine has to fill again. The CPU takes the new
++                         * map when it starts; the round must not end for it.
++                         */
++                        rr_clear_exit_requests();
++                    }
+                 }
++                tb_buffer_was_full = false;
+                 excp = tcg_cpu_exec(cpu);
+                 if (icount_enabled()) {
++                    left = cpu->icount_extra + cpu->neg.icount_decr.u16.low;
+                     icount_process_data(cpu);
+                 }
+                 bql_lock();
+ 
++                if (excp == EXCP_INTERRUPT && left > 0 &&
++                    icount_catchup_enabled() && tb_buffer_was_full) {
++                    /*
++                     * That must not end the slice. The exit requests are
++                     * those of the queued flush: with one of a device the
++                     * CPU would have left before it looked for a TB.
++                     */
++                    process_queued_cpu_work(cpu);
++                    goto resume;
++                }
++
+                 if (excp == EXCP_DEBUG) {
+                     cpu_handle_guest_debug(cpu);
+                     break;
+@@ -407,6 +605,9 @@ void rr_start_vcpu_thread(CPUState *cpu)
+ 
+     if (!single_tcg_cpu_thread) {
+         single_tcg_halt_cond = cpu->halt_cond;
++        if (icount_catchup_enabled()) {
++            vmstate_register(NULL, 0, &vmstate_rr_position, &rr_position);
++        }
+         single_tcg_cpu_thread = cpu->thread;
+ 
+         /* share a single thread for all cpus with TCG */
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+index f482f5a7a8..b21f56ef20 100644
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -39,6 +39,7 @@
+ #include "tcg/insn-start-words.h"
+ 
+ TBContext tb_ctx;
++bool tb_buffer_was_full;
+ 
+ /*
+  * Encode VAL as a signed leb128 sequence at P.
+@@ -294,9 +295,12 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+          */
+         trace_tb_gen_code_buffer_overflow("tcg_tb_alloc");
+         queue_tb_flush(cpu);
++        tb_buffer_was_full = true;
+         mmap_unlock();
+         /* Make the execution loop process the flush as soon as possible.  */
+         cpu->exception_index = EXCP_INTERRUPT;
++        /* This TB is still to come, with its flags for one execution. */
++        cpu->cflags_next_tb = s.cflags;
+         cpu_loop_exit(cpu);
+     }
+ 
+diff --git a/hw/usb/hcd-ehci.c b/hw/usb/hcd-ehci.c
+index f371e567f3..7b4086c2bd 100644
+--- a/hw/usb/hcd-ehci.c
++++ b/hw/usb/hcd-ehci.c
+@@ -32,6 +32,7 @@
+ #include "hw/usb/ehci-regs.h"
+ #include "hw/usb/hcd-ehci.h"
+ #include "migration/vmstate.h"
++#include "exec/icount.h"
+ #include "trace.h"
+ #include "qemu/error-report.h"
+ #include "qemu/main-loop.h"
+@@ -2504,11 +2505,17 @@ static int usb_ehci_pre_save(void *opaque)
+     EHCIState *ehci = opaque;
+     uint32_t new_frindex;
+ 
++    /* Saving a machine that can be repeated must not change it. */
++    if (icount_catchup_enabled()) {
++        goto fetch_addr;
++    }
++
+     /* Round down frindex to a multiple of 8 for migration compatibility */
+     new_frindex = ehci->frindex & ~7;
+     ehci->last_run_ns -= (ehci->frindex - new_frindex) * UFRAME_TIMER_NS;
+     ehci->frindex = new_frindex;
+ 
++fetch_addr:
+     if (!ehci->migrate_fetch_addr_64bit) {
+         ehci->migrate_a_fetch_addr = ehci->a_fetch_addr;
+         ehci->migrate_p_fetch_addr = ehci->p_fetch_addr;
+@@ -2522,6 +2529,7 @@ static int usb_ehci_post_load(void *opaque, int version_id)
+     EHCIState *s = opaque;
+     int i;
+ 
++    s->rebuild = true;
+     for (i = 0; i < EHCI_PORTS; i++) {
+         USBPort *companion = s->companion_ports[i];
+         if (companion == NULL) {
+@@ -2552,7 +2560,8 @@ static void usb_ehci_vm_state_change(void *opaque, bool running, RunState state)
+      * USB-devices which have async handled packages have a packet in the
+      * ep queue to match the completion with.
+      */
+-    if (running) {
++    if (running && (ehci->rebuild || !icount_catchup_enabled())) {
++        ehci->rebuild = false;
+         ehci_advance_async_state(ehci);
+     }
+ 
+diff --git a/hw/usb/hcd-ehci.h b/hw/usb/hcd-ehci.h
+index b5ac9c8670..9c017959c7 100644
+--- a/hw/usb/hcd-ehci.h
++++ b/hw/usb/hcd-ehci.h
+@@ -267,6 +267,7 @@ struct EHCIState {
+      * Old machine types only transfer 32-bit fetch addresses.
+      */
+     bool migrate_fetch_addr_64bit;
++    bool rebuild;               /* loaded, the queues are not there yet */
+     bool caps_64bit_addr;
+     uint32_t ctrldssegment_default;
+ 
+diff --git a/include/exec/icount.h b/include/exec/icount.h
+index 4864e3fd9f..2e9f17332a 100644
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -74,11 +74,11 @@ void icount_account_warp_timer(void);
+ void icount_notify_exit(void);
+ 
+ /*
+- * catchup=on: called with the BQL from the vCPU thread. If all vCPUs are idle
+- * and the virtual clock is behind real time, move it towards the next timer
+- * deadline. Returns true if that deadline is reached.
++ * catchup=on: called with the BQL from the vCPU thread when all vCPUs are
++ * halted. Moves the virtual clock to the next timer deadline and returns 0, or
++ * returns the milliseconds to wait before that.
+  */
+-bool icount_catchup_idle(void);
++int icount_catchup_idle(void);
+ /* catchup=on: nanoseconds the virtual clock is ahead of real time, or 0 */
+ int64_t icount_catchup_ahead(void);
+ /*
+@@ -86,6 +86,12 @@ int64_t icount_catchup_ahead(void);
+  * nothing waits. Takes effect with catchup=on only.
+  */
+ extern bool icount_turbo;
++/*
++ * With catchup=on a run can be repeated: what the guest does depends on the
++ * machine and on what enters it at which virtual time, not on real time.
++ * Virtual timers and device bottom halves run in the vCPU thread between
++ * slices, and other threads cannot cut a slice short.
++ */
+ bool icount_catchup_enabled(void);
+ 
+ #endif /* EXEC_ICOUNT_H */
+diff --git a/include/system/state-digest.h b/include/system/state-digest.h
+new file mode 100644
+index 0000000000..7f619b05a0
+--- /dev/null
++++ b/include/system/state-digest.h
+@@ -0,0 +1,17 @@
++/*
++ * Digest of the state of a machine
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef SYSTEM_STATE_DIGEST_H
++#define SYSTEM_STATE_DIGEST_H
++
++#define STATE_DIGEST_LEN 64
++
++/*
++ * Writes the digest of the machine in hex to @out and one line per part to
++ * @log, unless it is NULL. Needs the BQL and no vCPU in the middle of a slice.
++ */
++bool state_digest(char out[STATE_DIGEST_LEN + 1], FILE *log, Error **errp);
++
++#endif
+diff --git a/include/system/wasm-bridge.h b/include/system/wasm-bridge.h
+index 605ed6d8ab..892a241264 100644
+--- a/include/system/wasm-bridge.h
++++ b/include/system/wasm-bridge.h
+@@ -32,6 +32,24 @@ enum {
+     WASM_CAMERA_READY,      /* page: camera_len bytes are at camera_addr */
+ };
+ 
++enum {
++    WASM_DIGEST_NONE,
++    WASM_DIGEST_WANTED,     /* page: take one when the machine stops */
++    WASM_DIGEST_DONE,
++    WASM_DIGEST_FAILED,
++};
++
++/*
++ * With -icount catchup=on and a twin region, everything that enters the
++ * machine goes through the twin's command ring with a virtual time, see
++ * hw/arm/ad5m/twin.c; the console ring here is not read. Console input is
++ * this command: arg0 = 1 to 16 bytes, in arg1, arg2, farg0 and farg1.
++ */
++#define WASM_CMD_CONSOLE 32
++
++/* The picture the camera sends until the page supplies its own */
++#define WASM_STILL_FILE "/camera.jpg"
++
+ /* Largest picture, see hw/arm/ad5m/usb-camera.h */
+ #define WASM_CAMERA_SIZE 614400
+ 
+@@ -60,17 +78,31 @@ struct WasmBridge {
+     uint32_t camera;      /* WASM_CAMERA_* */
+     uint32_t camera_addr; /* 0 if the machine has no camera */
+     uint32_t camera_len;  /* page */
+-    uint32_t pad;
++    uint32_t camera_live; /* page: 1 = ask it for pictures. Not repeatable */
++    uint64_t stop_at_ns;  /* page: pause at the first tick from then on; 0 once paused */
++    uint64_t stopped_ns;  /* QEMU: the tick at which it did */
++    uint32_t digest;      /* WASM_DIGEST_* */
++    uint32_t digest_log;  /* page: 1 = report the digest of each part */
++    char digest_hex[64];  /* QEMU: of the state at stopped_ns */
++    uint32_t disk_stores; /* page, before main(): its worker takes writes */
++    uint32_t resets;      /* QEMU: counts resets, and pauses after each */
+ };
+ 
+ extern struct WasmBridge wasm_bridge_state;
+ 
++/* From the twin's publish timer, after the commands of this tick */
++void wasm_bridge_tick(int64_t now);
++
+ /*
+  * Disk requests, see block/ad5m-chunk.c. The worker waits on doorbell, copies
+  * the data to addr, sets the slot's state and notifies that word.
++ *
++ * The last slot is for writes, if disk_stores is set: the worker stores the
++ * data at addr and answers once it outlives the page. While there is no room
++ * it does not answer, and the machine stands still.
+  */
+ #define WASM_DISK_MAGIC 0x31534457u /* "WDS1" */
+-#define WASM_DISK_SLOTS 32
++#define WASM_DISK_SLOTS 32          /* for reads */
+ 
+ enum {
+     WASM_DISK_FREE,
+@@ -83,7 +115,7 @@ struct WasmDiskSlot {
+     uint32_t state;
+     uint32_t addr;
+     uint32_t len;
+-    uint32_t pad;
++    uint32_t erase;       /* write slot: no data, len bytes are zero now */
+     uint64_t offset;
+ };
+ 
+@@ -92,7 +124,7 @@ struct WasmDiskRing {
+     uint32_t n_slots;
+     uint32_t doorbell;    /* incremented per request */
+     uint32_t pad;
+-    struct WasmDiskSlot slot[WASM_DISK_SLOTS];
++    struct WasmDiskSlot slot[WASM_DISK_SLOTS + 1];
+ };
+ 
+ #endif
+diff --git a/migration/savevm.c b/migration/savevm.c
+index fe94ba96e4..1b51dda377 100644
+--- a/migration/savevm.c
++++ b/migration/savevm.c
+@@ -1974,6 +1974,48 @@ static bool qemu_savevm_se_iterable(SaveStateEntry *se)
+     return se->ops && se->ops->save_setup;
+ }
+ 
++/*
++ * Host clock offsets and the run state differ between equal machines; the
++ * caller covers the virtual clock. SCSI requests can be saved only while the
++ * machine is stopped; what they transfer shows in memory.
++ */
++static bool digest_wanted(SaveStateEntry *se)
++{
++    return ((se->ops && se->ops->save_state) || se->vmsd) &&
++           !g_str_equal(se->idstr, "timer") &&
++           !g_str_equal(se->idstr, "globalstate") &&
++           !g_str_equal(se->idstr, "configuration") &&
++           !strstr(se->idstr, "scsi");
++}
++
++bool qemu_savevm_visit_devices(SaveVMVisitor *fn, void *opaque, Error **errp)
++{
++    SaveStateEntry *se;
++
++    QTAILQ_FOREACH(se, &savevm_state.handlers, entry) {
++        QIOChannelBuffer *ch;
++        QEMUFile *f;
++        int ret;
++
++        if (!digest_wanted(se)) {
++            continue;
++        }
++        ch = qio_channel_buffer_new(4096);
++        f = qemu_file_new_output(QIO_CHANNEL(ch));
++        ret = vmstate_save(f, se, NULL, errp);
++        qemu_fflush(f);
++        if (!ret) {
++            fn(se->idstr, se->instance_id, ch->data, ch->usage, opaque);
++        }
++        qemu_fclose(f);
++        object_unref(OBJECT(ch));
++        if (ret) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ int qemu_save_device_state(QEMUFile *f, Error **errp)
+ {
+     int ret;
+diff --git a/migration/savevm.h b/migration/savevm.h
+index 9988dd4b8a..4c99914003 100644
+--- a/migration/savevm.h
++++ b/migration/savevm.h
+@@ -83,4 +83,12 @@ int qemu_savevm_state_non_iterable_early(QEMUFile *f,
+ bool qemu_loadvm_load_state_buffer(const char *idstr, uint32_t instance_id,
+                                    char *buf, size_t len, Error **errp);
+ 
++/*
++ * Calls @fn with the stream of each device section, without host clocks. Needs
++ * the BQL and no vCPU in the middle of a slice.
++ */
++typedef void SaveVMVisitor(const char *idstr, uint32_t instance,
++                           const uint8_t *data, size_t len, void *opaque);
++bool qemu_savevm_visit_devices(SaveVMVisitor *fn, void *opaque, Error **errp);
++
+ #endif
+diff --git a/stubs/icount.c b/stubs/icount.c
+index ceb73b4fc2..73fe2b41e2 100644
+--- a/stubs/icount.c
++++ b/stubs/icount.c
+@@ -30,3 +30,7 @@ void icount_notify_exit(void)
+ {
+     abort();
+ }
++bool icount_catchup_enabled(void)
++{
++    return false;
++}
+diff --git a/system/cpus.c b/system/cpus.c
+index 985732217f..156a6af09e 100644
+--- a/system/cpus.c
++++ b/system/cpus.c
+@@ -29,6 +29,7 @@
+ #include "accel/accel-cpu-ops.h"
+ #include "system/hw_accel.h"
+ #include "exec/cpu-common.h"
++#include "exec/icount.h"
+ #include "qemu/thread.h"
+ #include "qemu/main-loop.h"
+ #include "qemu/plugin.h"
+@@ -558,7 +559,12 @@ void cpu_pause(CPUState *cpu)
+         qemu_cpu_stop(cpu, true);
+     } else {
+         cpu->stop = true;
+-        cpu_exit(cpu);
++        if (icount_catchup_enabled()) {
++            /* Taken at the end of a slice, see exec/icount.h. */
++            qemu_cpu_kick(cpu);
++        } else {
++            cpu_exit(cpu);
++        }
+     }
+ }
+ 
+diff --git a/system/meson.build b/system/meson.build
+index 286bf0ffac..27ca919b30 100644
+--- a/system/meson.build
++++ b/system/meson.build
+@@ -22,6 +22,7 @@ system_ss.add(files(
+   'qdev-monitor.c',
+   'qtest.c',
+   'rtc.c',
++  'state-digest.c',
+   'runstate-action.c',
+   'runstate.c',
+   'watchpoint.c',
+diff --git a/system/state-digest.c b/system/state-digest.c
+new file mode 100644
+index 0000000000..eab9276a89
+--- /dev/null
++++ b/system/state-digest.c
+@@ -0,0 +1,73 @@
++/*
++ * Digest of the state of a machine
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * Two machines with the same digest have the same guest memory, registers and
++ * device state at the same virtual time. SHA-256 over one line per RAM block
++ * and device section, in the order in which they were registered.
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qemu/main-loop.h"
++#include "qemu/rcu.h"
++#include "qemu/timer.h"
++#include "exec/icount.h"
++#include "system/ramblock.h"
++#include "system/ramlist.h"
++#include "system/state-digest.h"
++#include "migration/ram.h"
++#include "migration/savevm.h"
++
++typedef struct Digest {
++    GChecksum *all;
++    FILE *log;
++} Digest;
++
++static void digest_line(Digest *d, const char *name, uint32_t instance,
++                        const uint8_t *data, size_t len)
++{
++    g_autofree char *sum =
++        g_compute_checksum_for_data(G_CHECKSUM_SHA256, data, len);
++    g_autofree char *line =
++        g_strdup_printf("%s %u %zu %s\n", name, instance, len, sum);
++
++    g_checksum_update(d->all, (const guchar *)line, -1);
++    if (d->log) {
++        fputs(line, d->log);
++    }
++}
++
++static void digest_device(const char *idstr, uint32_t instance,
++                          const uint8_t *data, size_t len, void *opaque)
++{
++    /* Whether the written disk is here or with the page is no difference. */
++    if (strcmp(idstr, "ad5m-chunk")) {
++        digest_line(opaque, idstr, instance, data, len);
++    }
++}
++
++bool state_digest(char out[STATE_DIGEST_LEN + 1], FILE *log, Error **errp)
++{
++    int64_t now = cpu_to_le64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    int64_t icount = cpu_to_le64(icount_enabled() ? icount_get_raw() : 0);
++    Digest d = { .all = g_checksum_new(G_CHECKSUM_SHA256), .log = log };
++    RAMBlock *block;
++    bool ok;
++
++    digest_line(&d, "clock", 0, (uint8_t *)&now, sizeof(now));
++    digest_line(&d, "icount", 0, (uint8_t *)&icount, sizeof(icount));
++    WITH_RCU_READ_LOCK_GUARD() {
++        RAMBLOCK_FOREACH_MIGRATABLE(block) {
++            digest_line(&d, qemu_ram_get_idstr(block), 0,
++                        qemu_ram_get_host_addr(block),
++                        qemu_ram_get_used_length(block));
++        }
++    }
++    ok = qemu_savevm_visit_devices(digest_device, &d, errp);
++    if (ok) {
++        g_strlcpy(out, g_checksum_get_string(d.all), STATE_DIGEST_LEN + 1);
++    }
++    g_checksum_free(d.all);
++    return ok;
++}
+diff --git a/system/wasm-bridge.c b/system/wasm-bridge.c
+index 3a85465c2e..4cfd6f129d 100644
+--- a/system/wasm-bridge.c
++++ b/system/wasm-bridge.c
+@@ -24,9 +24,12 @@
+ #include "qapi/qapi-commands-migration.h"
+ #include "qemu/error-report.h"
+ #include "system/cpu-timers.h"
++#include "system/reset.h"
+ #include "system/runstate.h"
++#include "system/state-digest.h"
+ #include "system/system.h"
+ #include "system/wasm-bridge.h"
++#include "hw/ad5m/twin.h"
+ #include <emscripten.h>
+ 
+ #define IN_SIZE  4096
+@@ -43,6 +46,7 @@ struct WasmBridge wasm_bridge_state = {
+ 
+ /* Optional: only the ad5m machine has them */
+ __attribute__((weak)) void *ad5m_twin_region(void);
++__attribute__((weak)) void ad5m_twin_add_command_notifier(Notifier *n);
+ __attribute__((weak)) bool ad5m_usb_camera_wanted(void);
+ __attribute__((weak)) bool ad5m_usb_camera_frame(const void *jpeg, size_t len,
+                                                  Error **errp);
+@@ -179,6 +183,87 @@ static void wasm_save(void)
+     }
+ }
+ 
++/* All that enters the machine has a virtual time and is taken on a tick. */
++static bool wasm_repeatable(void)
++{
++    return ad5m_twin_region && icount_catchup_enabled() &&
++           ((Ad5mTwinHeader *)ad5m_twin_region())->magic == AD5M_TWIN_MAGIC;
++}
++
++static void wasm_command(Notifier *n, void *data)
++{
++    struct WasmBridge *b = &wasm_bridge_state;
++    const Ad5mCmdRecord *cmd = data;
++    uint8_t bytes[16];
++
++    QEMU_BUILD_BUG_ON(offsetof(Ad5mCmdRecord, at_ns) -
++                      offsetof(Ad5mCmdRecord, arg1) != sizeof(bytes));
++    if (cmd->op != WASM_CMD_CONSOLE) {
++        return;
++    }
++    memcpy(bytes, &cmd->arg1, sizeof(bytes));
++    for (uint32_t i = 0; i < MIN(cmd->arg0, sizeof(bytes)); i++) {
++        if (b->in_head - b->in_tail < IN_SIZE) {
++            in_ring[b->in_head++ % IN_SIZE] = bytes[i];
++        }
++    }
++}
++
++static void wasm_camera_still(void)
++{
++    static gchar *still;
++    static gsize len;
++    Error *err = NULL;
++
++    if (!ad5m_usb_camera_wanted ||
++        !object_resolve_path("/machine/usb-camera", NULL) ||
++        !ad5m_usb_camera_wanted()) {
++        return;
++    }
++    if (!still && !g_file_get_contents(WASM_STILL_FILE, &still, &len, NULL)) {
++        return;
++    }
++    if (!ad5m_usb_camera_frame(still, len, &err)) {
++        error_report_err(err);
++    }
++}
++
++/* A tick asked for the stop; the main loop carries it out. */
++static bool tick_stops;
++
++void wasm_bridge_tick(int64_t now)
++{
++    struct WasmBridge *b = &wasm_bridge_state;
++    uint64_t stop_at = qatomic_read(&b->stop_at_ns);
++    char hex[STATE_DIGEST_LEN + 1];
++    Error *err = NULL;
++
++    if (!wasm_repeatable()) {
++        return;
++    }
++    if (console) {
++        wasm_chr_accept_input(console);
++    }
++    if (!b->camera_live) {
++        wasm_camera_still();
++    }
++    if (!stop_at || now < stop_at) {
++        return;
++    }
++    if (b->digest == WASM_DIGEST_WANTED) {
++        if (state_digest(hex, b->digest_log ? stderr : NULL, &err)) {
++            memcpy(b->digest_hex, hex, sizeof(b->digest_hex));
++            b->digest = WASM_DIGEST_DONE;
++        } else {
++            error_report_err(err);
++            b->digest = WASM_DIGEST_FAILED;
++        }
++    }
++    b->stopped_ns = now;
++    tick_stops = true;
++    vm_stop(RUN_STATE_PAUSED);
++}
++
+ static void wasm_camera_poll(struct WasmBridge *b)
+ {
+     static uint8_t picture[WASM_CAMERA_SIZE];
+@@ -207,9 +292,23 @@ static void wasm_camera_poll(struct WasmBridge *b)
+     }
+ }
+ 
++/*
++ * The guest may have written another kernel to its disk, but -kernel was read
++ * at the start. The page looks, then resumes this machine or starts another.
++ */
++static void wasm_reset(void *opaque)
++{
++    if (runstate_is_running()) {
++        qatomic_inc(&wasm_bridge_state.resets);
++        qemu_system_vmstop_request_prepare();
++        qemu_system_vmstop_request(RUN_STATE_PAUSED);
++    }
++}
++
+ /* Runs in the main loop after every wait, which lasts 100 ms at most. */
+ static void wasm_bridge_poll(Notifier *n, void *data)
+ {
++    static bool listening;
+     CPUState *cpu;
+     struct WasmBridge *b = &wasm_bridge_state;
+     MainLoopPoll *poll = data;
+@@ -217,7 +316,11 @@ static void wasm_bridge_poll(Notifier *n, void *data)
+     if (poll->state == MAIN_LOOP_POLL_FILL) {
+         return;
+     }
+-    if (console) {
++    if (!listening) {
++        listening = true;
++        qemu_register_reset(wasm_reset, NULL);
++    }
++    if (console && !wasm_repeatable()) {
+         wasm_chr_accept_input(console);
+     }
+     switch (qatomic_xchg(&b->ctl, WASM_CTL_NONE)) {
+@@ -239,8 +342,15 @@ static void wasm_bridge_poll(Notifier *n, void *data)
+         qemu_system_shutdown_request(SHUTDOWN_CAUSE_HOST_UI);
+         break;
+     }
++    if (tick_stops && !runstate_is_running()) {
++        tick_stops = false;
++        qatomic_store_release(&b->running, 0);
++        qatomic_store_release(&b->stop_at_ns, 0);
++    }
+     icount_turbo = qatomic_read(&b->turbo);
+-    wasm_camera_poll(b);
++    if (b->camera_live || !wasm_repeatable()) {
++        wasm_camera_poll(b);
++    }
+     b->vtime_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     b->rtime_ns = cpu_get_clock();
+     b->icount = 0;
+@@ -251,11 +361,15 @@ static void wasm_bridge_poll(Notifier *n, void *data)
+ }
+ 
+ static Notifier wasm_bridge_notifier = { .notify = wasm_bridge_poll };
++static Notifier wasm_command_notifier = { .notify = wasm_command };
+ 
+ static void wasm_bridge_register(void)
+ {
+     type_register_static(&wasm_chr_info);
+     main_loop_poll_add_notifier(&wasm_bridge_notifier);
++    if (ad5m_twin_add_command_notifier) {
++        ad5m_twin_add_command_notifier(&wasm_command_notifier);
++    }
+ }
+ 
+ type_init(wasm_bridge_register);
+diff --git a/target/arm/machine.c b/target/arm/machine.c
+index 02a2b78506..078fd6aaa4 100644
+--- a/target/arm/machine.c
++++ b/target/arm/machine.c
+@@ -3,6 +3,7 @@
+ #include "cpregs.h"
+ #include "trace.h"
+ #include "qemu/error-report.h"
++#include "exec/icount.h"
+ #include "system/hvf.h"
+ #include "system/tcg.h"
+ #include "kvm_arm.h"
+@@ -527,6 +528,25 @@ static const VMStateDescription vmstate_event = {
+     }
+ };
+ 
++static bool halt_reason_needed(void *opaque)
++{
++    ARMCPU *cpu = opaque;
++
++    return cpu->env.halt_reason != NOT_HALTED;
++}
++
++/* Without it a CPU saved in WFE does not see the event it waits for. */
++static const VMStateDescription vmstate_halt_reason = {
++    .name = "cpu/halt-reason",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = halt_reason_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(env.halt_reason, ARMCPU),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ static const VMStateDescription vmstate_m = {
+     .name = "cpu/m",
+     .version_id = 4,
+@@ -1032,6 +1052,16 @@ static int cpu_pre_save(void *opaque)
+ {
+     ARMCPU *cpu = opaque;
+ 
++    if (icount_catchup_enabled()) {
++        /*
++         * Left over from the last register state that was restored from a TB.
++         * Exceptions are taken within a slice, so nothing reads it again.
++         */
++        cpu->env.exception.syndrome = 0;
++        cpu->env.exception.fsr = 0;
++        cpu->env.exception.vaddress = 0;
++    }
++
+     if (tcg_enabled() || hvf_enabled()) {
+         pmu_op_start(&cpu->env);
+     }
+@@ -1437,6 +1467,7 @@ const VMStateDescription vmstate_arm_cpu = {
+         &vmstate_syndrome64,
+         &vmstate_pstate64,
+         &vmstate_event,
++        &vmstate_halt_reason,
+         &vmstate_fpmr,
+         &vmstate_secure_banked_regs_ok,
+         NULL
+diff --git a/util/async.c b/util/async.c
+index 741fcfd6a7..605b5b9e0d 100644
+--- a/util/async.c
++++ b/util/async.c
+@@ -68,8 +68,26 @@ struct QEMUBH {
+     QSLIST_ENTRY(QEMUBH) next;
+     unsigned flags;
+     MemReentrancyGuard *reentrancy_guard;
++    /*
++     * Device models only, with -icount catchup=on: runs @cb in the vCPU thread
++     * at a virtual time, so that a run can be repeated.
++     */
++    QEMUTimer *timer;
++    bool running;
+ };
+ 
++/* A device that goes on in its next bottom half lets the guest run first. */
++#define BH_AGAIN_NS 20000
++
++static void bh_timer_cb(void *opaque)
++{
++    QEMUBH *bh = opaque;
++
++    bh->running = true;
++    aio_bh_call(bh);
++    bh->running = false;
++}
++
+ /* Called concurrently from any thread */
+ static void aio_bh_enqueue(QEMUBH *bh, unsigned new_flags)
+ {
+@@ -153,6 +171,9 @@ QEMUBH *aio_bh_new_full(AioContext *ctx, QEMUBHFunc *cb, void *opaque,
+         .name = name,
+         .reentrancy_guard = reentrancy_guard,
+     };
++    if (reentrancy_guard && icount_catchup_enabled()) {
++        bh->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bh_timer_cb, bh);
++    }
+     return bh;
+ }
+ 
+@@ -234,6 +255,11 @@ void qemu_bh_schedule_idle(QEMUBH *bh)
+ 
+ void qemu_bh_schedule(QEMUBH *bh)
+ {
++    if (bh->timer) {
++        timer_mod_anticipate(bh->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                             (bh->running ? BH_AGAIN_NS : 0));
++        return;
++    }
+     aio_bh_enqueue(bh, BH_SCHEDULED);
+ }
+ 
+@@ -241,6 +267,10 @@ void qemu_bh_schedule(QEMUBH *bh)
+  */
+ void qemu_bh_cancel(QEMUBH *bh)
+ {
++    if (bh->timer) {
++        timer_del(bh->timer);
++        return;
++    }
+     qatomic_and(&bh->flags, ~BH_SCHEDULED);
+ }
+ 
+@@ -249,6 +279,10 @@ void qemu_bh_cancel(QEMUBH *bh)
+  */
+ void qemu_bh_delete(QEMUBH *bh)
+ {
++    if (bh->timer) {
++        timer_free(bh->timer);
++        bh->timer = NULL;
++    }
+     aio_bh_enqueue(bh, BH_DELETED);
+ }
+ 
+diff --git a/util/fifo8.c b/util/fifo8.c
+index cc4f590b7a..94a2c1325c 100644
+--- a/util/fifo8.c
++++ b/util/fifo8.c
+@@ -24,7 +24,7 @@ void fifo8_reset(Fifo8 *fifo)
+ 
+ void fifo8_create(Fifo8 *fifo, uint32_t capacity)
+ {
+-    fifo->data = g_new(uint8_t, capacity);
++    fifo->data = g_new0(uint8_t, capacity);
+     fifo->capacity = capacity;
+     fifo8_reset(fifo);
+ }
+diff --git a/util/oslib-posix.c b/util/oslib-posix.c
+index dc001da66d..cc73610ccf 100644
+--- a/util/oslib-posix.c
++++ b/util/oslib-posix.c
+@@ -225,6 +225,18 @@ void *qemu_anon_ram_alloc(size_t size, uint64_t *alignment, bool shared,
+      * processes on Emscripten.
+      */
+     void *ptr = qemu_memalign(align, size);
++
++    /*
++     * Cleared like the memory of mmap(). Writing only where it is needed
++     * leaves the rest of a large block uncommitted.
++     */
++    for (size_t i = 0; i < size; i += 4096) {
++        size_t n = MIN(4096, size - i);
++
++        if (!buffer_is_zero(ptr + i, n)) {
++            memset(ptr + i, 0, n);
++        }
++    }
+ #endif
+ 
+     if (alignment) {

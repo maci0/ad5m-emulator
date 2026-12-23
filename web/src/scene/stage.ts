@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import groundUrl from './model/ao-ground.png?url';
-import { APART, LIFT, travel } from './explode';
+import { APART, apartBy, LIFT, travel } from './explode';
 import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, serviceLabel, supplyLabel } from './decals';
 import { ChamberCamera, PICTURE } from './chamber';
 import { DIMS, FAN_RPM, GLOW_FROM, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
@@ -43,6 +43,10 @@ export interface MachineState {
 }
 
 const TAU = Math.PI * 2;
+/** Table and room behind it in the thermal view, °C. One value: the table has no visible end. A guess. */
+const ROOM_C = 21.5;
+/** Upper ends of the thermal view's range, °C. */
+const HEAT_ENDS = [60, 80, 120, 180, 240, 300, 400, 600] as const;
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -119,6 +123,7 @@ export class Stage {
    */
   seeThrough: 'door' | 'lid' | null = null;
   private readonly panes: ['door' | 'lid', PaneFilter][] = [];
+  private lidEdge!: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>;
   private lastShadowKey = '';
   screenTexture!: THREE.DataTexture;
   private lcd!: Surface;
@@ -260,7 +265,7 @@ void main(){
 	c += uFloor * vec3( 1.0, 0.94, 0.84 ) * uSpill * exp( - dot( d, d ) ) * step( 208.0, vW.z ) * smoothstep( 208.0, 260.0, vW.z );
 	c = mix( c, uBg, smoothstep( 500.0, 2100.0, r ) );
 	gl_FragColor = vec4( c, 1.0 );
-	if ( uThermal > 0.5 ) gl_FragColor = vec4( ( 21.5 + 2.0 * ( 1.0 - ao ) ) / 300.0, 0., 0., 1. );
+	if ( uThermal > 0.5 ) gl_FragColor = vec4( ( ${ROOM_C.toFixed(1)} + 2.0 * ( 1.0 - ao ) ) / 300.0, 0., 0., 1. );
 }`,
     });
     mat.uniforms['tAo']!.value = ao;
@@ -301,6 +306,13 @@ void main(){
         if (o.name === PANE_FILTER) this.panes.push([name, o as PaneFilter]);
       });
     }
+    // The thermal view leaves the panes out, and the lid is nothing else. Its
+    // bevel turns 22.5 degrees at a time, its corners 18.
+    const lid = this.panes.find(([name]) => name === 'lid')![1];
+    this.lidEdge = new THREE.LineSegments(new THREE.EdgesGeometry(lid.geometry, 20), new THREE.LineBasicMaterial());
+    this.lidEdge.visible = false;
+    this.lidEdge.raycast = () => {};
+    this.part('lid').add(this.lidEdge);
     M.root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       const s = o.material as Surface;
@@ -412,7 +424,8 @@ void main(){
 
   /** The thermal view reads red as degrees / 300, also where an edge pixel averages part and backdrop. */
   private setBackground(): void {
-    this.scene.background = this.thermal ? new THREE.Color(this.state.temp.ambient / 300, 0, 0) : new THREE.Color(ROOM[this.room].bg);
+    this.scene.background = this.thermal ? new THREE.Color(ROOM_C / 300, 0, 0) : new THREE.Color(ROOM[this.room].bg);
+    this.lidEdge.material.color = new THREE.Color(this.state.temp.ambient / 300, 0, 0);
   }
 
   setThermal(on: boolean): void {
@@ -424,6 +437,7 @@ void main(){
     this.model.root.traverse((o) => {
       if (o.name === 'decal' || (o instanceof THREE.Mesh && (o.material as Surface).spec?.glass)) o.visible = !on;
     });
+    this.lidEdge.visible = on;
     for (const b of Object.values(this.blur)) b.visible = !on;
     this.marks.show(!on);
   }
@@ -505,10 +519,8 @@ void main(){
 
   /** Base position in Blender axes plus this part's exploded offset. */
   private place(name: string, x: number, y: number, z: number): void {
-    const a = APART[name];
-    const k = a ? travel(a.stage, this.explode) : 0;
-    const [ex, ey, ez] = a?.by ?? [0, 0, 0];
-    this.part(name).position.set(x + ex * k, z + ez * k, -(y + ey * k));
+    const [ex, ey, ez] = apartBy(name, this.explode);
+    this.part(name).position.set(x + ex, z + ey, ez - y);
   }
 
   /** Move everything to the current machine state. dt is wall time; fans stand while the machine's clock does. */
@@ -526,9 +538,9 @@ void main(){
       for (const [name, a] of Object.entries(APART)) {
         const o = this.part(name);
         const r = o.userData['rest'] as THREE.Vector3;
-        const t = travel(a.stage, k);
-        o.position.set(r.x + a.by[0] * t, r.y + a.by[2] * t, r.z - a.by[1] * t);
-        if (a.yaw) o.quaternion.setFromAxisAngle(UP, (a.yaw * Math.PI * t) / 180).multiply(o.userData['turn'] as THREE.Quaternion);
+        const [ex, ey, ez] = apartBy(name, k);
+        o.position.set(r.x + ex, r.y + ey, r.z + ez);
+        if (a.yaw) o.quaternion.setFromAxisAngle(UP, (a.yaw * Math.PI * travel(a.stage, k)) / 180).multiply(o.userData['turn'] as THREE.Quaternion);
       }
       this.printer.position.y = LIFT * travel(0, k);
       this.bedSpace.position.y = APART['build_plate']!.by[2] * travel(1, k);
@@ -588,8 +600,10 @@ void main(){
     const ease = 1 - Math.exp(-dt * 5);
     this.doorAngle += ((s.doorClosed ? 0 : -1.95) - this.doorAngle) * ease;
     this.lidAngle += ((s.lidClosed ? 0 : -1.15) - this.lidAngle) * ease;
-    this.part('door').rotation.y = this.doorAngle;
-    this.part('lid').rotation.x = this.lidAngle;
+    // Taken off, they have no hinge to turn on, and turned they would leave the picture.
+    const hung = 1 - THREE.MathUtils.smoothstep(this.explode, 0, 0.25);
+    this.part('door').rotation.y = this.doorAngle * hung;
+    this.part('lid').rotation.x = this.lidAngle * hung;
     for (const [name, pane] of this.panes) {
       const clear = pane.material.uniforms.uClear;
       clear.value += (Number(this.seeThrough === name) - clear.value) * ease;
@@ -606,6 +620,20 @@ void main(){
     this.updateGlow();
     this.updateLight();
   }
+
+  /** Corners of an open door and lid, mm, as last drawn. */
+  swung(): THREE.Vector3[] {
+    const corners: THREE.Vector3[] = [];
+    for (const [name, pane] of this.panes) {
+      const { x, y } = this.part(name).rotation;
+      if (Math.abs(x) + Math.abs(y) < 0.01) continue;
+      if (!pane.geometry.boundingBox) pane.geometry.computeBoundingBox();
+      const { min, max } = pane.geometry.boundingBox!;
+      for (let i = 0; i < 8; i++) corners.push(new THREE.Vector3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).applyMatrix4(pane.matrixWorld));
+    }
+    return corners;
+  }
+
   private wasExploded = false;
 
   private readonly feedPts = Array.from({ length: 6 }, () => new THREE.Vector3());
@@ -663,6 +691,7 @@ void main(){
     if (!this.thermal) return;
     const t = this.state.temp;
     const shell = t.ambient + (t.chamber - t.ambient) * 0.35;
+    let top = 0;
     for (const [key, s] of this.model.surfaces) {
       const [name, ao] = key.split('|');
       let v = shell;
@@ -683,7 +712,10 @@ void main(){
       if (name === 'motor' && ao === 'body') v = t.chamber + 14;
       s.temp.value = v;
       s.grad.value = g;
+      top = Math.max(top, v + Math.max(0, g));
     }
+    // From just below the room to just above the hottest part, in steps that do not follow every degree.
+    this.post.range = [Math.floor(t.ambient / 5) * 5 - 5, HEAT_ENDS.find((end) => end >= top) ?? HEAT_ENDS.at(-1)!];
   }
 
   /**
@@ -808,16 +840,26 @@ void main(){
     this.post.configure(p);
   }
 
+  /** The canvas takes its size with the next picture, see settle(). */
   resize(w: number, h: number, dpr: number): void {
-    const size = `${w}x${h}x${dpr}`;
-    // Even the same size again would clear the canvas and wait for all queued drawing.
-    if (size === this.size) return;
-    this.size = size;
-    this.stale = true;
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h, false);
+    const { size } = this;
+    if (size.w === w && size.h === h && size.dpr === dpr) return;
+    this.size = { w, h, dpr };
+    this.stale = this.resized = true;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Call before the work for a picture. A new size clears the canvas; when a
+   * slow machine still draws, the page would show an empty view until it is done.
+   */
+  settle(): void {
+    if (!this.resized) return;
+    this.resized = false;
+    const { w, h, dpr } = this.size;
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
     this.post.resize(Math.round(w * dpr), Math.round(h * dpr));
   }
 
@@ -866,7 +908,8 @@ void main(){
   /** Set when something changed that changed() does not compare. */
   stale = true;
   private drawn: number[] = [];
-  private size = '';
+  private size = { w: 0, h: 0, dpr: 0 };
+  private resized = false;
 
   /**
    * A picture of the camera in the chamber as a JPEG file: the machine as it

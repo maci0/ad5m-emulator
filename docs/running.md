@@ -8,7 +8,9 @@
 `ad5m-emulator` is in the [release](https://github.com/maci0/ad5m-emulator/releases),
 with its SHA-256 in the notes. It runs on Linux on x86-64, needs nothing
 installed, and prints the address of the page. Choose "Live machine" there.
-Ctrl-C ends it. More under [As one executable](#as-one-executable).
+Ctrl-C ends it. The next start shows the same printers, if you use the
+[same port and browser](#the-port-of-the-page). More under
+[As one executable](#as-one-executable).
 
 ## From a clone
 
@@ -41,9 +43,104 @@ recording of the public site is not included.
 - While the list of published files is empty, `--release DIR` names a directory
   made by `tools/verify/packs.ts stage`.
 - All servers listen on 127.0.0.1 only. The machine has no network.
-- `--port N` sets the port of the page. The settings below are those of
+- `--port N` sets the port of the page, see [below](#the-port-of-the-page). The settings below are those of
   `live.ts`, which takes the disk too:
   `bun tools/bridge/live.ts build/local/disk-5.2.0.img --mcus build/local/control-5.2.0 --iap build/local/eboard_iap_64k.bin --flash-boot`.
+
+### The port of the page
+
+With `--browser`, and from the executable, the page is always at
+`http://127.0.0.1:17325/`. The browser keeps what the printers write, and it
+keeps it per address: under another port, or as `localhost`, they are not there.
+
+- If the port is taken, the start stops and says so. It does not take another
+  one by itself. It also says if the program there is this page, already running.
+- `--port N` sets another port. Use the same one each time.
+- `--port 0` takes any free port, a different one at each start.
+
+Without `--browser` the disk is a file in `build/local`, and the page takes a
+free port.
+
+### What the printer keeps
+
+The native machine keeps what it writes to its disk, so an update or a setting
+is still there at the next start.
+
+- It writes to `build/local/kept-VERSION-RECIPE.img`, a copy of the factory disk
+  `disk-VERSION.img`, which stays untouched. The copy needs about 210 MB, and
+  grows with what the printer writes. Each version has its own. A new
+  release with another recipe does not use the old one; the start names it.
+- `--reset` goes back to the factory state: it names version, date and size of
+  the kept disk, deletes it and starts.
+- `--fresh` starts from the factory state once and keeps nothing.
+- One machine at a time can use the kept disk of a version. A second start is
+  refused; with `--fresh` it works.
+- Ctrl-C is a power cut for the printer. Wait until it has finished writing, for
+  example after an update. If QEMU itself is killed, all that it has written is
+  there. The disk goes to the medium every 5 s, for a crash of this computer.
+- The flash of the two controller boards is not kept. It starts with the images
+  of the factory disk each time. If the kept disk holds other images, the start
+  prints a warning.
+
+### USB stick
+
+    bun tools/local.ts --usb Adventurer5M.gcode --usb more/
+    bun tools/local.ts --usb stick.img
+
+puts a stick into the port before power on: files and folders, or one raw image.
+The printer gets a copy and what it writes there is lost at the end; the
+originals stay as they are. While the machine runs, the page has the button
+"USB stick in".
+
+### Network
+
+`--net` connects the printer to a network of its own. This computer reaches it
+at ports of 127.0.0.1, and nobody else does; the printer has no way out
+([network.md](network.md)). These ports are passed on:
+
+| Service | In the printer | On this computer |
+|---|---|---|
+| Fluidd or Mainsail | 80 | `http://127.0.0.1:8080/` |
+| Moonraker | 7125 | `http://127.0.0.1:7125/` |
+| SSH | 22 | `ssh -p 2222 root@127.0.0.1` |
+
+If a port is taken, a free one is used. The terminal prints each address when
+its service answers for the first time. The stock firmware has none of
+these services, [Forge-X](#forge-x) has all. The stock firmware's own (8898,
+8899) are not passed on.
+
+### Forge-X
+
+Tried with Forge-X 1.4.2 on the published disks of 5.2.0 and 5.1.9, in the
+browser and in the native QEMU. Take the package for the Adventurer 5M Pro from
+the [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases).
+
+- In the browser: start the machine and wait until the header says "Save or
+  stop". Open "Controls", choose the package at "USB stick in" and press "Restart
+  the printer". It installs what it finds on the stick while it starts.
+- Native: `bun tools/local.ts` once until the printer is ready, Ctrl-C, then
+  `bun tools/local.ts --usb PACKAGE --net`.
+
+Forge-X needs a base system with glibc 2.25: a disk whose `recipe.json` has
+`"add_ons": true`, or an image of your own printer. The disks of the first
+release, `machine-1`, do not have it; the page says so beside a Forge-X package.
+
+- Before Forge-X is installed on a new disk, start the stock software on it
+  once. The installation needs the `printer.cfg` that this start writes.
+- Let a start of Forge-X finish before you restart the printer, reload or close
+  the page, or press Ctrl-C: wait until the printer's clock is a minute past the
+  welcome screen. After a start that was cut short, the next one runs the stock
+  software once; restart the printer again and Forge-X is back. A cut in the
+  first seconds opens Forge-X's recovery menu instead: press REBOOT there, twice.
+- If the first start after the install was cut before Forge-X had patched
+  Klipper, the stock start shows "E0120: Restarted" and Klipper does not run.
+  Forge-X 1.4.2 has then put its settings into `printer.cfg`, and the unpatched
+  Klipper refuses them. Restart the printer: Forge-X starts and patches Klipper.
+- The network is off at first. Press NETWORK, then ETHERNET on the printer's
+  screen; the choice is kept.
+- Fluidd shows the printer's screen as a camera. Mainsail's camera panel stays
+  empty: it asks port 80 for the picture, not 8080. The screen is also at
+  `http://127.0.0.1:8080/screen/`.
 
 ### As one executable
 
@@ -51,8 +148,8 @@ recording of the public site is not included.
 
 writes `build/ad5m-emulator`, 55 MB: `bun tools/local.ts --browser` as one file
 for Linux on x86-64, with the built page and `published-packs.json` as they are
-at that moment. It takes the same options, `--browser` apart, and needs neither
-git nor Bun.
+at that moment. It is the browser way only, so it has no `--browser`, `--fresh`,
+`--reset`, `--usb` or `--net`. It needs neither git nor Bun.
 
 - Its files go to `${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/local`, about
   120 MB. It asks for 500 MB of free space.
@@ -230,6 +327,28 @@ measures both clocks within 0.1 % of 144 MHz. With `--query` it must also be
 ready at each question, and without `--tap` both heaters must read 15 to 40 °C.
 The header of the script lists the files it writes. `deposits.bin` goes to
 `tools/verify/compare-motion.ts` ([path-comparison.md](path-comparison.md)).
+
+## Installing from a USB stick
+
+`tests/usb/install.py` installs packages one after another, each as a visitor
+does it: stick in, power on, install, stick out, power off and on.
+
+    AD5M_MCU_DIR=CONTROL_DIR tests/usb/install.py DISK.img .scratch/install \
+        Adventurer5MPro-5.1.9.tgz
+
+It prints a line per step and saves a picture. The disk is not changed; the
+changes go to `disk.qcow2` in the work directory. The firmware looks for a
+package only while it starts. After a stock update the next start also flashes
+both controllers and restarts by itself.
+
+For Forge-X see [above](#forge-x).
+
+`tests/usb/stick-page.mjs` does a stock update on the built page in Chromium.
+
+`tests/usb/cut.py` resets the printer at random moments while it writes, and
+checks the journal and both ext4 partitions with e2fsck after each reset. With
+`--looks 700` it checks copies of the disk made while the printer writes, which
+finds a torn write sooner. It needs a file system with reflinks.
 
 ## Known open point
 

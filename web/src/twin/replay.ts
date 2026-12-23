@@ -26,6 +26,16 @@ const TICK_MS = 1000 / 60;
 const MAX_STEP_MS = 250;
 const NO_MARK: SnapshotMark = { depositions: 0, uart: 0, mmio: 0, fbRects: 0, mmioCounts: 0, dramHeat: 0, consoleBytes: 0 };
 
+const joined = (parts: readonly Uint8Array[]): Uint8Array => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+};
+
 export class ReplayBackend implements TwinBackend {
   readonly kind = 'replay' as const;
 
@@ -63,6 +73,10 @@ export class ReplayBackend implements TwinBackend {
   private disposed = false;
   /** Every deposition record of the recording. */
   private deposited: Promise<DepositionBatch> | null = null;
+  /** The console text of each chunk that was read. */
+  private readonly texts = new Map<number, Promise<Uint8Array>>();
+  /** The chunk of the last seek. */
+  private sought = 0;
   /** Called after a seek has loaded, before the records of the new place. */
   onSeek: (() => void) | null = null;
 
@@ -156,7 +170,11 @@ export class ReplayBackend implements TwinBackend {
     this.curChunk = chunk;
     this.chunkIdx = idx;
     this.released = NO_MARK;
-    if (targetNs !== null) this.onSeek?.();
+    this.texts.set(idx, Promise.resolve(joined(chunk.consoleBytes)));
+    if (targetNs !== null) {
+      this.sought = idx;
+      this.onSeek?.();
+    }
     if (past) {
       const batch = { count: n, f32: past.f32.subarray(0, n * 6), meta: past.meta.subarray(0, n) };
       for (const fn of this.depListeners) fn(batch);
@@ -237,13 +255,31 @@ export class ReplayBackend implements TwinBackend {
   /**
    * Jump to the first state at or after `targetNs`. All deposition records up
    * to it are delivered again, those of earlier chunks as one batch; other
-   * records only from the start of its chunk. The screen is rebuilt from the
+   * records only from the start of its chunk (textBefore() has the console's). The screen is rebuilt from the
    * last keyframe.
    */
   async seek(targetNs: bigint): Promise<void> {
     if (!this.manifest) return;
     const idx = this.manifest.chunks.findIndex((c) => BigInt(c.endNs) >= targetNs);
     await this.enter(idx >= 0 ? idx : this.manifest.chunks.length - 1, targetNs);
+  }
+
+  /**
+   * The console text that the last seek left out: of each chunk before its own,
+   * in order, also if it is empty. Loads the ones that were not played, one
+   * after another.
+   */
+  async *textBefore(): AsyncGenerator<Uint8Array> {
+    const end = this.sought;
+    for (let i = 0; i < end; i++) {
+      let text = this.texts.get(i);
+      if (!text) {
+        text = this.fetchChunk(i).then((c) => joined(c.consoleBytes));
+        this.texts.set(i, text);
+        text.catch(() => this.texts.delete(i));
+      }
+      yield await text;
+    }
   }
 
   pause(): void {

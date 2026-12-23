@@ -36,6 +36,11 @@ opt/Python-3.7.11/lib/python3.7/site-packages/cffi*/*	cffi	1.15.1	MIT	https://fi
 opt/Python-3.7.11/lib/python3.7/site-packages/*cffi*	cffi	1.15.1	MIT	https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz
 opt/Python-3.7.11/*	python	3.7.11	Python-2.0	https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz
 usr/lib/libpython3.7m.so.1.0	python	3.7.11	Python-2.0	https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz
+usr/bin/python	python	3.7.11	Python-2.0	https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz
+usr/bin/python3	python	3.7.11	Python-2.0	https://www.python.org/ftp/python/3.7.11/Python-3.7.11.tar.xz
+bin/bash	bash	5.2.37	GPL-3.0-or-later	https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz
+lib/ld-*	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/*-2.25.so	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 usr/lib/libssl.so.1.1	openssl-1.1.1w	1.1.1w	OpenSSL	https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz
 usr/lib/libcrypto.so.1.1	openssl-1.1.1w	1.1.1w	OpenSSL	https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz
 lib/libgcc_s.so.1	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-exception-3.1	https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz
@@ -146,7 +151,7 @@ etc/network/if-pre-up.d/wait_iface	buildroot	2026.08.2	GPL-2.0-or-later	https://
 etc/network/if-up.d/wpasupplicant	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
 etc/network/interfaces	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
 etc/network/nfs_check	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
-etc/nsswitch.conf	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+etc/nsswitch.conf	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 etc/os-release	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
 etc/passwd	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
 etc/profile	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
@@ -404,36 +409,22 @@ etc/ssl/openssl.cnf.dist	libopenssl	3.6.5	Apache-2.0	https://github.com/openssl/
 etc/timezone	tzdata	2026e	LicenseRef-public-domain	https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz
 etc/udev/udev.conf	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
 etc/wpa_supplicant.conf	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz
-lib/ld-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/ld-linux.so.3	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libanl-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libanl.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libanl.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libblkid.so.1	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 lib/libblkid.so.1.1.0	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
-lib/libc-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libc.so.6	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libcrypt-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libcrypt.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libdl-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libdl.so.2	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libm-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libm.so.6	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libnsl-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libnsl.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libnss_dns-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libnss_dns.so.2	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libnss_files-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libnss_files.so.2	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libpthread-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libpthread.so.0	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libresolv-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libresolv.so.2	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/librt-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/librt.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libc.so.6	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libcrypt.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libdl.so.2	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libm.so.6	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libnsl.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libnss_dns.so.2	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libnss_files.so.2	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libpthread.so.0	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libresolv.so.2	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/librt.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libudev.so.1	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
 lib/libudev.so.1.6.3	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
-lib/libutil-2.21.so	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
-lib/libutil.so.1	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+lib/libutil.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libuuid.so.1	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 lib/libuuid.so.1.3.0	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 lib/udev/ata_id	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
@@ -592,7 +583,7 @@ usr/bin/ipcrm	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.ne
 usr/bin/ipcs	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/killall	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/last	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/ldd	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+usr/bin/ldd	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 usr/bin/less	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/logger	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/logname	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -893,6 +884,7 @@ var/spool	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/
 var/tmp	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
 usr/share/zoneinfo/*	tzdata	2026e	LicenseRef-public-domain	https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz
 usr/share/licenses/ad5m-emulator/*	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+usr/share/licenses/bash/*	bash	5.2.37	GPL-3.0-or-later	https://ftp.gnu.org/gnu/bash/bash-5.2.37.tar.gz
 usr/share/licenses/boost/*	boost	1.58.0	BSL-1.0	https://archives.boost.io/release/1.58.0/source/boost_1_58_0.tar.bz2
 usr/share/licenses/buildroot/*	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
 usr/share/licenses/busybox/*	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -903,7 +895,7 @@ usr/share/licenses/e2fsprogs/*	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-
 usr/share/licenses/eudev/*	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
 usr/share/licenses/ffmpeg/*	ffmpeg	4.0.2	GPL-2.0-or-later	https://ffmpeg.org/releases/ffmpeg-4.0.2.tar.xz
 usr/share/licenses/gcc-runtime/*	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-exception-3.1	https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz
-usr/share/licenses/glibc/*	glibc	2.21-a68cafa1	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a68cafa11c500d8a49a3014c43c5152859d037ae.tar.gz
+usr/share/licenses/glibc/*	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 usr/share/licenses/greenlet/*	greenlet	1.1.2	MIT AND Python-2.0	https://files.pythonhosted.org/packages/0c/10/754e21b5bea89d0e73f99d60c83754df7cc64db74f47d98ab187669ce341/greenlet-1.1.2.tar.gz
 usr/share/licenses/hostapd/*	hostapd	2.12	BSD-3-Clause	http://w1.fi/releases/hostapd-2.12.tar.gz
 usr/share/licenses/jinja2/*	jinja2	3.1.2	BSD-3-Clause	https://files.pythonhosted.org/packages/7a/ff/75c28576a1d900e87eb6335b063fab47a8ef3c8b4d88524c4bf78f670cce/Jinja2-3.1.2.tar.gz

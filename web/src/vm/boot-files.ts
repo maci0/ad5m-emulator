@@ -12,6 +12,10 @@ export interface BootFiles {
   logo: Uint8Array | null;
   /** Null if the image has no firmware package for the controller boards. */
   controllers: { mainboard: Uint8Array; eboard: Uint8Array } | null;
+  /** Version of an installed Forge-X. */
+  forgeX: string | null;
+  /** The stock software has run on this disk: it makes its Klipper configuration, which Forge-X needs, at its first start. */
+  startedOnce: boolean;
 }
 
 const SECTOR = 512;
@@ -238,6 +242,13 @@ async function controllers(fs: Ext4): Promise<BootFiles['controllers']> {
   return null;
 }
 
+/** Its installer writes the version there (seen with 1.4.2). Anything else in that file is no name to show. */
+async function forgeX(fs: Ext4): Promise<string | null> {
+  const text = new TextDecoder().decode(await fs.file('/opt/config/mod/version.txt') ?? new Uint8Array()).trim();
+  return VERSION.test(text) ? text : null;
+}
+export const VERSION = /^\d{1,3}(\.\d{1,3}){1,3}$/;
+
 export async function readBootFiles(disk: { read: DiskRead }): Promise<BootFiles> {
   const table = await partitions(disk.read);
   const boot = table.get('boot-resource');
@@ -246,5 +257,6 @@ export async function readBootFiles(disk: { read: DiskRead }): Promise<BootFiles
   const fat = await openFat(disk.read, boot);
   const [kernel, dtb, logo] = [await fat('UIMAGE'), await fat('SUNXI.DTB'), await fat('BOOTLOGO.BMP')];
   if (!kernel || !dtb) throw new Error('The image has no kernel or device tree in its boot partition');
-  return { kernel, dtb, logo, controllers: await controllers(await Ext4.open(disk.read, rootfs)) };
+  const fs = await Ext4.open(disk.read, rootfs);
+  return { kernel, dtb, logo, controllers: await controllers(fs), forgeX: await forgeX(fs), startedOnce: await fs.file('opt/config/printer.cfg') !== null };
 }

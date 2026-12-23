@@ -4,6 +4,10 @@
 //
 // Usage: bun tools/bridge/bridge.ts --twin PATH [--console SOCKET] [--port 8787]
 //        [--origin ORIGIN] [--token TOKEN] [--hz 60] [--read-only]
+//        [--stick FILE]
+//
+// --stick is the image that the machine takes as USB stick. PUT /stick with
+// the token replaces it while no stick is in the port.
 //
 // --read-only opens the twin file without write access and refuses commands.
 //
@@ -38,7 +42,9 @@ import {
   type TwinHeader,
   UART_RECORD_SIZE,
 } from './layout.ts';
+import { Ad5mInput } from '../../web/src/twin/layout.gen.ts';
 import { CLOSE_ENDED, decodeFrame, encodeFrame, FrameType } from './protocol.ts';
+import { writeImage } from './stick.ts';
 
 interface BridgeOptions {
   twinPath: string;
@@ -48,6 +54,8 @@ interface BridgeOptions {
   token: string;
   hz: number;
   readOnly: boolean;
+  /** Image of the USB stick, or empty. */
+  stick: string;
 }
 
 function parseArgs(argv: string[]): BridgeOptions {
@@ -58,6 +66,7 @@ function parseArgs(argv: string[]): BridgeOptions {
   let token = randomBytes(16).toString('hex');
   let hz = 60;
   let readOnly = false;
+  let stick = '';
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -80,6 +89,9 @@ function parseArgs(argv: string[]): BridgeOptions {
     } else if (arg === '--hz' && next) {
       hz = Math.max(1, Math.min(60, Number.parseInt(next, 10)));
       i++;
+    } else if (arg === '--stick' && next) {
+      stick = next;
+      i++;
     } else if (arg === '--read-only') {
       readOnly = true;
     }
@@ -93,7 +105,7 @@ function parseArgs(argv: string[]): BridgeOptions {
     allowedOrigins.add('http://localhost:4173');
     allowedOrigins.add('http://127.0.0.1:4173');
   }
-  return { twinPath, consoleSocket, port, allowedOrigins, token, hz, readOnly };
+  return { twinPath, consoleSocket, port, allowedOrigins, token, hz, readOnly, stick };
 }
 
 class TwinReader {
@@ -347,6 +359,8 @@ class History {
 const deposited = new History(64 << 20);
 /** Console text. */
 const said = new History(1 << 20);
+/** FAT32 files end at 4 GB; the stick around them needs a little more. */
+const MAX_STICK_BYTES = 5e9;
 /** Records per frame, 2 MB. */
 const DEP_BATCH = 65536 * DEP_RECORD_SIZE;
 
@@ -380,18 +394,43 @@ if (opts.consoleSocket) {
   });
 }
 
+const cors = (origin: string | null): Record<string, string> => (origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {});
+let stickBusy = false;
+
+async function takeStick(req: Request, origin: string | null): Promise<Response> {
+  const say = (status: number, text: string | null) => new Response(text, { status, headers: cors(origin) });
+  if (!opts.stick || opts.readOnly) return say(404, 'This machine takes no USB stick');
+  if (req.method !== 'PUT' || !req.body) return say(405, 'PUT the image');
+  const state = reader.readState();
+  if (stickBusy || !state || (state.dv.getUint32(STATE_OFF.inputs, true) & Ad5mInput.AD5M_IN_USB_STICK) !== 0) return say(409, 'A stick is in the port');
+  stickBusy = true;
+  try {
+    await writeImage(req.body, opts.stick);
+    return say(204, null);
+  } catch (e) {
+    console.error(`[bridge] USB stick: ${e instanceof Error ? e.message : String(e)}`);
+    return say(500, 'The image could not be written');
+  } finally {
+    stickBusy = false;
+  }
+}
+
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: opts.port,
+  maxRequestBodySize: MAX_STICK_BYTES,
   fetch(req, srv) {
     const url = new URL(req.url);
     const origin = req.headers.get('origin');
     if (origin && !opts.allowedOrigins.has(origin)) {
       return new Response('Forbidden origin', { status: 403 });
     }
+    // A browser asks first, without the token's request.
+    if (req.method === 'OPTIONS' && origin) return new Response(null, { status: 204, headers: { ...cors(origin), 'Access-Control-Allow-Methods': 'PUT' } });
     if (url.searchParams.get('token') !== opts.token) {
       return new Response('Unauthorized', { status: 401 });
     }
+    if (url.pathname === '/stick') return takeStick(req, origin);
     if (srv.upgrade(req)) {
       return undefined;
     }
@@ -474,7 +513,12 @@ const timer = setInterval(() => {
 const url = `ws://127.0.0.1:${server.port}/?token=${opts.token}`;
 console.log(`[bridge] listening on ${url}`);
 
+let ending = false;
+
+/** Ctrl-C comes twice: from the terminal and from live.ts. */
 function shutdown(): void {
+  if (ending) return;
+  ending = true;
   clearInterval(timer);
   consoleSock?.destroy();
   for (const ws of clients) ws.close(CLOSE_ENDED, 'The machine has ended');
