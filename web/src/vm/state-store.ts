@@ -93,7 +93,7 @@ export async function keptState(): Promise<StateNote | null> {
 export const noteText = (n: StateNote): string => JSON.stringify(n, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
 
 function readHistory(v: unknown): StateNote['history'] | null {
-  if (v === 'disk' || v === 'stick' || v === 'restart') return v;
+  if (v === 'disk' || v === 'stick' || v === 'restart' || v === 'camera') return v;
   if (!Array.isArray(v)) return null;
   const word = (w: unknown): w is number => typeof w === 'number' && Number.isInteger(w) && w >= 0 && w <= 0xffffffff;
   const out: Input[] = [];

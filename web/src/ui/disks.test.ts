@@ -52,7 +52,10 @@ test('the note of a saved machine is taken only when it is whole', () => {
   const inputs = [{ at: 5_000_000n, op: 1, words: [1, 2, 3, 0, 0] }];
   const note = { startTime: 5, disk: { id: 'd', moment: { at: 40, sum: 7 } }, history: inputs };
   expect(readNote(noteText(note))).toEqual(note);
-  expect(readNote('{"startTime":5,"disk":null,"history":"stick"}')).toEqual({ startTime: 5, disk: null, history: 'stick' });
+  for (const history of ['disk', 'stick', 'restart', 'camera'] as const) {
+    expect(readNote(noteText({ startTime: 5, disk: null, history }))).toEqual({ startTime: 5, disk: null, history });
+  }
+  expect(readNote('{"startTime":5,"disk":null,"history":"other"}')).toBeNull();
   for (const text of ['', '{', 'null', '7', '{}', '{"startTime":5}', '{"startTime":"5","disk":null}', '{"startTime":5,"disk":{"id":"d"}}', '{"startTime":5,"disk":{"id":"d","moment":{"at":"1","sum":1}}}']) {
     expect(readNote(text)).toBeNull();
   }

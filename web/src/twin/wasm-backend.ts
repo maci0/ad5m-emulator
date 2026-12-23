@@ -46,7 +46,7 @@ export interface Replay {
   onCheck?: (state: StateDigest) => void;
 }
 /** Why a machine cannot be repeated from its inputs. */
-export type Obstacle = 'disk' | 'stick' | 'restart';
+export type Obstacle = 'disk' | 'stick' | 'restart' | 'camera';
 export interface StateDigest {
   /** Virtual time in ns, on a tick. */
   at: bigint;
@@ -152,6 +152,8 @@ export class WasmBackend implements TwinBackend {
         prepare: (b) => {
           if (this.options.replay) b.stopAt(TICK_NS, false);
           if (this.options.logParts) b.logParts();
+          // Changes nothing in the machine until a picture is put.
+          if (this.options.chamberPicture) b.setLivePictures(true);
         },
         signal: this.abort.signal,
         onExit: (reason) => {
@@ -197,7 +199,9 @@ export class WasmBackend implements TwinBackend {
       this.setStatus({ phase });
     }
     this.timeRatio = this.ratio.update(vm.bridge.vtimeNs, performance.now());
-    if (vm.bridge.pictureWanted && !this.pictureBusy) void this.takePicture(vm);
+    // The state of a digest, and that at the end of a replay, are those without a picture.
+    const still = this.replaying || this.holding || !vm.bridge.running;
+    if (vm.bridge.pictureWanted && !this.pictureBusy && !still) void this.takePicture(vm);
 
     if (!r) return;
     const s = r.readSnapshot();
@@ -239,7 +243,10 @@ export class WasmBackend implements TwinBackend {
     this.pictureBusy = true;
     try {
       const jpeg = await make();
-      if (this.vm === vm) vm.bridge.putPicture(jpeg);
+      if (this.vm === vm) {
+        vm.bridge.putPicture(jpeg);
+        this.obstacle ??= 'camera';
+      }
     } catch (e) {
       console.warn('No picture of the chamber:', e);
       await new Promise((r) => setTimeout(r, PICTURE_RETRY_MS));

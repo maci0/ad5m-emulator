@@ -119,7 +119,7 @@ export class VmBridge {
     this.wake();
   }
 
-  /** On: the camera asks for pictures of the page. Such a run cannot be repeated. */
+  /** On: the camera asks for pictures of the page. From the first one on the run cannot be repeated. */
   setLivePictures(on: boolean): void { Atomics.store(this.words, BridgeWord.cameraLive, on ? 1 : 0); }
 
   /**

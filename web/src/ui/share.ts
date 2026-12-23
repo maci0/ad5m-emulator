@@ -16,6 +16,7 @@ const WHY: Record<Obstacle, string> = {
   disk: 'its disk was written to in an earlier run. A link repeats a run from the factory state. Reset the printer to that first, then what you do from there on can be shared',
   stick: 'a USB stick was plugged in, and a link cannot carry its files',
   restart: 'it was restarted with another kernel or controller firmware than it had at power on',
+  camera: 'its software has read the chamber camera, and a link cannot carry the pictures',
 };
 const NOT_YET = 'the emulator still repeats the run of another link';
 
@@ -196,7 +197,7 @@ export class ShareView {
     const why = noLink(machine);
     this.copy.hidden = why !== null;
     this.copy.setAttribute('aria-disabled', String(this.busy));
-    this.note.textContent = why !== null ? `There is no link to this printer: ${why}.`
+    this.note.textContent = why !== null ? `There is no ${this.field.hidden ? '' : 'new '}link to this printer: ${why}.`
       : 'The link repeats everything since power on, in any current browser. It holds everything that was typed or touched on the printer, for example a Wi-\u2060Fi password.';
   }
 

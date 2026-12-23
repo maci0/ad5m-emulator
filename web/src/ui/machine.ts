@@ -148,6 +148,8 @@ interface Attempt {
   /** Directory of its emulator, or null for that of the page. */
   emulator: string | null;
   same: boolean | null;
+  /** Whether its run could be repeated when that was last looked at. */
+  repeats: boolean;
   /** When and why it stopped by itself after it was shown. */
   ended: { at: number; why: string } | null;
 }
@@ -266,7 +268,7 @@ export class BrowserMachine {
   /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. `emulator` as in Maker.make(). */
   async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null, emulator: string | null = null): Promise<void> {
     await this.stop();
-    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, ended: null };
+    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, ended: null };
     this.attempt = mine;
     this.failure = null;
     this.own = disk.kind === 'blob';
@@ -396,8 +398,10 @@ export class BrowserMachine {
     // The printer restarted: its start is followed from the beginning.
     if (mine.seen.length > 0 && stage < STEPS[mine.seen.length - 1]![0]) Object.assign(mine, { seen: [], since: this.now(), wanted: false });
     if (finished(mine)) {
+      const { repeats } = mine;
+      mine.repeats = typeof mine.made?.run.history() !== 'string';
       // The run of a link can go on for long after that.
-      if (mine.shared && mine.same === null) this.onChange?.();
+      if ((mine.shared && mine.same === null) || repeats !== mine.repeats) this.onChange?.();
       return;
     }
     // A stage can pass between two looks.

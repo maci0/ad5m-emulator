@@ -31,7 +31,7 @@ export const PLAIN_LOOK = { ao: false, bloom: false, dof: false } as const satis
 
 /**
  * The line below the view "Camera". `reads`: the software of the printer was seen to take a picture just now.
- * That it takes none is not known: the machine may not ask the page, see setLivePictures() in ../vm/bridge.ts.
+ * Nothing is said without one: the camera may be off, or the printer is slow and its next picture not yet due.
  */
 export const cameraHint = (reads: boolean): string =>
   `Chamber camera, ${PICTURE.width}\u00a0×\u00a0${PICTURE.height}. This view does not turn.${reads ? " The printer's software reads it now." : ''}`;

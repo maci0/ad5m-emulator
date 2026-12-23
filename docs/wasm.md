@@ -110,7 +110,9 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
   installer that waits for a click never gets there. Virtual time can then run
   ahead of the wall clock. `setTurbo()` does the same by hand and ends `fastBoot`.
 - `chamberPicture()` returns a 640x480 JPEG of at most 614,400 bytes. It is
-  called when the guest reads the chamber camera and needs the next picture.
+  called when the guest reads the chamber camera and needs the next picture, at
+  most once per virtual second, and not while the machine stands still or repeats
+  the run of a link.
 - `plugUsb(blob)` and `unplugUsb()` need an image from
   `web/src/disk/usb-stick.ts`.
 - `Vm.setUsbImage(image, store)` with a `store` keeps what the guest writes to
@@ -213,8 +215,10 @@ A saved machine belongs to its `shift`.
 A run can be repeated: with the same disk, `-seed`, `-rtc base=` and the same
 inputs at the same virtual times, memory, registers and devices are the same,
 whatever the host does. Inputs are taken on a tick of 5 ms and their times are
-noted, see `web/src/twin/command-ring.ts`. Live pictures for the camera are not
-noted, so a page that sends them cannot be repeated.
+noted, see `web/src/twin/command-ring.ts`. The pictures of the chamber camera
+are not noted. The page switches them on at every start, which changes nothing
+while the guest does not read the camera. A run cannot be repeated from the
+first picture on.
 
 A saved machine that is loaded goes on like one that was not saved. Its inputs
 since power on are kept with it.
@@ -275,10 +279,10 @@ same, and never leaves the visitor's own printers changed. Up to a minute after
 power on without a touch, a link has about 115 characters.
 
 There is no link, and the page says why, for an own image, a disk that an
-earlier run has written to, after a USB stick was plugged in, and after a
-restart with another kernel or controller firmware. Any other restart is an
-input like the rest. Nor is there one after more than a day of virtual time or
-more than 100,000 inputs.
+earlier run has written to, after a USB stick was plugged in, after the camera
+got a picture, and after a restart with another kernel or controller firmware.
+Any other restart is an input like the rest. Nor is there one after more than a
+day of virtual time or more than 100,000 inputs.
 
 A link names one QEMU build and one disk. The page loads both from their
 directories, also those of an earlier release, and says so if the site no longer

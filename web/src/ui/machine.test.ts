@@ -209,6 +209,26 @@ test('a shown machine that stops stays, and nothing of it goes on counting', asy
   expect(f.calls).toEqual([]);
 });
 
+test('it is told once when the run of a machine that is up can no longer be repeated', async () => {
+  const f = fake();
+  let history: ReturnType<Made['run']['history']> = [];
+  f.made.run.history = () => history;
+  const { m, look } = page(async () => f.made);
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
+  look();
+  expect(m.progress()?.done).toBe(true);
+  let told = 0;
+  m.onChange = () => void told++;
+  look();
+  expect(told).toBe(0);
+  history = 'camera';
+  look();
+  look();
+  expect(told).toBe(1);
+});
+
 test('an unreadable disk is reported', async () => {
   const { m, reports } = page(() => Promise.reject(new Error('no kernel')));
   await m.start(DISK);

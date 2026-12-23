@@ -23,6 +23,7 @@ describe('share', () => {
     expect(noLink(machine('disk'))).toContain('factory state');
     expect(noLink(machine('stick'))).toContain('USB stick');
     expect(noLink(machine('restart'))).toContain('restarted');
+    expect(noLink(machine('camera'))).toContain('has read the chamber camera');
     expect(noLink(machine([touch], false, null, 86_401))).toContain('more than a day');
     expect(noLink(machine(Array.from({ length: 100_001 }, () => touch)))).toContain('100,000 inputs');
     expect(noLink(machine([{ at: 0n, op: 99, words: [] }]))).not.toBeNull();
