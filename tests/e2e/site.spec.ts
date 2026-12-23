@@ -340,6 +340,38 @@ test('on a phone the start panel and the controls do not lie over each other', a
   await expect(controls).toBeHidden();
 });
 
+for (const [width, height] of [[1366, 560], [390, 844], [844, 390]] as const) {
+  test(`an open panel leaves the picture beside it whole at ${width}x${height}`, async ({ page }) => {
+    test.setTimeout(SCENE_TIMEOUT);
+    await page.setViewportSize({ width, height });
+    await openIsolated(page, './');
+    await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+    // Red shows where the browser leaves out the picture. The panel scrolls, as with a machine.
+    await page.addStyleTag({ content: '#view { background: #f00 !important; } #start::after { content: ""; height: 900px; }' });
+    const holes = async () => {
+      const png = (await page.screenshot()).toString('base64');
+      return page.evaluate(async (data) => {
+        const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const context = new OffscreenCanvas(picture.width, picture.height).getContext('2d')!;
+        context.drawImage(picture, 0, 0);
+        const { left, top, width: w, height: h } = document.querySelector('#view')!.getBoundingClientRect();
+        const { data: dots } = context.getImageData(left, top + 1, w, h - 2);
+        let red = 0;
+        for (let i = 0; i < dots.length; i += 4) if (dots[i]! > 150 && dots[i + 1]! < 90 && dots[i + 2]! < 90) red++;
+        return red;
+      }, png);
+    };
+    // The printer has a few red dots of its own.
+    const own = await holes();
+    expect(own).toBeLessThan(200);
+    for (const name of ['Live machine', 'Controls']) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await page.waitForTimeout(500);
+      expect(await holes(), name).toBeLessThan(own + 200);
+    }
+  });
+}
+
 test('in the Screen view neither alerts nor the open controls nor the hint lie over the display', async ({ page }) => {
   test.setTimeout(SCENE_TIMEOUT);
   await page.emulateMedia({ reducedMotion: 'reduce' });

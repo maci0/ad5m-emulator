@@ -37,7 +37,7 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
     const first = /forge-?x/i.test(pack) && rules.startedOnce !== true
       ? ` Before that, the printer must have started once without the stick${rules.startedOnce === null ? '' : ': pull it, restart, and wait for the home screen'}.` : '';
     // Its boot guard starts the stock software once after a start that was cut short.
-    const after = /forge-?x/i.test(pack) ? ' After the install, let the first start of Forge-X finish before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.' : '';
+    const after = /forge-?x/i.test(pack) ? ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.' : '';
     return { atStart: true, update: true, text: `The printer installs ${pack} when it starts.${more}${first}${after}` };
   }
   if (root.includes(SCRIPT)) return { atStart: true, update: false, text: `The printer runs ${SCRIPT} when it starts.` };

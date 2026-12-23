@@ -106,8 +106,9 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
   the disk. `eboardBoot` is the output of `scripts/build-iap.sh`; without it
   the machine has no controller boards.
 - `fastBoot` skips all idle time until klippy is ready, about 5 virtual seconds
-  after both controllers are configured. Virtual time can then run ahead of the
-  wall clock. `setTurbo()` does the same by hand and ends `fastBoot`.
+  after both controllers are configured, but for two virtual minutes at most: an
+  installer that waits for a click never gets there. Virtual time can then run
+  ahead of the wall clock. `setTurbo()` does the same by hand and ends `fastBoot`.
 - `chamberPicture()` returns a 640x480 JPEG of at most 614,400 bytes. It is
   called when the guest reads the chamber camera and needs the next picture.
 - `plugUsb(blob)` and `unplugUsb()` need an image from

@@ -1,6 +1,7 @@
-// The USB stick of the machine in this browser: files, a folder or a whole
-// image of the visitor. They stay in the browser. It can be chosen before the
-// printer is switched on, because the firmware looks for updates only then.
+// The USB stick of the machine on the page: files, a folder or a whole image of
+// the visitor. It can be chosen before the printer is switched on, because the
+// firmware looks for updates only then. A machine on this computer may hold a
+// stick that this page did not put in; its port tells.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { stickContent, type StickRules } from '../disk/stick-content';
@@ -14,6 +15,8 @@ export interface UsbPort {
   plugUsb(image: Blob): Promise<void>;
   /** Settles when nothing reads the image any more. */
   unplugUsb(): Promise<void>;
+  /** Only where others can use the port too: calls `fn` with whether a stick is in it, now if known and at each change. */
+  onUsb?(fn: (plugged: boolean) => void): () => void;
   send(cmd: TwinCommand): void;
   /** This emulator can switch the printer off and on. Known once it runs. */
   readonly canRestart: boolean;
@@ -21,6 +24,8 @@ export interface UsbPort {
 
 const FORGE_X = 'https://github.com/DrA1ex/ff5m/releases';
 const NAMES = 3;
+const BEFORE = 'This stick was in the port before the page opened: from --usb, or from another page.';
+const MEANWHILE = 'This stick was put in from another page or the instruments.';
 
 /** One place on the page with the buttons and the text of the stick. */
 interface Controls { toggle: HTMLButtonElement; folder: HTMLButtonElement; text: HTMLElement }
@@ -42,6 +47,11 @@ export class StickControl {
   private image: Blob | null = null;
   private chosen: readonly StickFile[] = [];
   private busy = false;
+  /** Whether a stick is in the port; null where the port does not tell or not yet. */
+  private there: boolean | null = null;
+  /** The stick in the port is not from here. */
+  private foreign = false;
+  private deaf: (() => void) | null = null;
 
   /** `rules`: of the next or present machine. */
   constructor(private readonly rules: () => StickRules) {
@@ -60,7 +70,7 @@ export class StickControl {
       text.className = 'why';
       text.setAttribute('role', 'status');
       return {
-        toggle: button('USB stick in', () => (this.image ? void this.pull() : this.files.click()), false),
+        toggle: button('USB stick in', () => (this.image || this.foreign ? void this.pull() : this.files.click()), false),
         folder: button('Folder as USB stick', () => this.folders.click()),
         text,
       };
@@ -87,7 +97,17 @@ export class StickControl {
   use(port: UsbPort | null): void {
     // The stick of a machine that has ended is gone with it.
     if (this.holder && port !== this.holder && this.port === this.holder) this.set(null, '');
-    this.port = port;
+    if (port !== this.port) {
+      this.deaf?.();
+      this.deaf = this.there = null;
+      if (this.foreign) this.set(null, '');
+      this.port = port;
+      this.deaf = port?.onUsb?.((plugged) => {
+        const first = this.there === null;
+        this.there = plugged;
+        this.follow(first ? BEFORE : MEANWHILE);
+      }) ?? null;
+    }
     for (const e of this.tools) e.hidden = port === null;
     this.restart.hidden = !port?.canRestart;
   }
@@ -148,9 +168,19 @@ export class StickControl {
   }
 
   private async empty(): Promise<void> {
-    const { holder } = this;
+    const holder = this.holder ?? (this.there ? this.port : null);
     this.holder = null;
     if (holder) await holder.unplugUsb();
+  }
+
+  /** Show what the port tells. A change made here shows itself. */
+  private follow(text: string): void {
+    if (this.busy) return;
+    if (this.there === false && (this.image || this.foreign)) this.set(null, '');
+    if (this.there && !this.image && !this.foreign) {
+      this.foreign = true;
+      this.set(null, text);
+    }
   }
 
   /** One change at a time; a failure is shown. */
@@ -163,16 +193,18 @@ export class StickControl {
       this.say(err instanceof Error ? err.message : String(err));
     } finally {
       this.busy = false;
+      this.follow(MEANWHILE);
     }
   }
 
   private set(image: Blob | null, text: string): void {
     this.image = image;
+    if (image || !this.there) this.foreign = false;
     if (!image) {
       this.holder = null;
       this.chosen = [];
     }
-    for (const p of this.places) p.toggle.setAttribute('aria-pressed', String(image !== null));
+    for (const p of this.places) p.toggle.setAttribute('aria-pressed', String(image !== null || this.foreign));
     this.say(text);
   }
 

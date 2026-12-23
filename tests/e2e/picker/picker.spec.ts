@@ -70,6 +70,15 @@ test('the line above the button tells what a start loads beside the package', as
   await expect(line).toHaveText(/^FlashForge's update package, .* all come from this computer, not from the internet\.$/);
 });
 
+test('only one of several versions is called the newest', async ({ page }) => {
+  await open(page);
+  await expect(page.getByLabel('Version').locator('option')).toHaveText(['5.2.0, newest', '5.1.9']);
+  await open(page, 'ok', '&one');
+  await expect(page.getByText('Version 5.1.9', { exact: true })).toBeVisible();
+  await expect(page.locator('.source-picker select')).toHaveCount(0);
+  await expect(page.locator('.source-picker')).not.toContainText('newest');
+});
+
 test('says that the firmware is ready only until the power is on', async ({ page }) => {
   const power = (now: 'starting' | 'on') => page.evaluate((n) => (window as unknown as Hooked).hooks.power(n), now);
   const line = page.locator('.source-picker .sp-view p').first();

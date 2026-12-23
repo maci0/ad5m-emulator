@@ -21,6 +21,9 @@
   --not-live: #e3d51c;
   --live: #17683f;
   --veil: rgb(241 243 242 / 88%);
+  /* A panel over the picture that can scroll. Chromium takes an opaque one for larger than it is
+     and leaves out the picture beside it, on a phone half of it. */
+  --over: color-mix(in srgb, var(--surface) 99.9%, transparent);
   --shade: 0 6px 20px rgb(20 32 31 / 18%);
   --font-ui: "IBM Plex Sans Condensed", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;

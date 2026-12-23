@@ -89,8 +89,8 @@ is still there at the next start.
 
 puts a stick into the port before power on: files and folders, or one raw image.
 The printer gets a copy and what it writes there is lost at the end; the
-originals stay as they are. While the machine runs, the page has the button
-"USB stick in".
+originals stay as they are. While the machine runs, "USB stick in" under
+"Controls" on the page takes this stick out and puts another one in.
 
 ### Network
 
@@ -122,12 +122,18 @@ the [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases).
   `bun tools/local.ts --usb PACKAGE --net`.
 
 At the end the screen shows "INSTALLATION COMPLETE" and asks for the stick to be
-removed; native this takes about 3 minutes, in the browser longer. In the
-browser press "USB stick in" again, then REBOOT on the printer's screen. Native,
-the page cannot take out a stick from `--usb`: press Ctrl-C and start
-`bun tools/local.ts --net`. With the stick still in, the printer installs again.
-The first start of Forge-X then goes on to its welcome screen, native in less
-than 2 minutes.
+removed. Open "Controls", press "USB stick in", which takes the stick out, then
+REBOOT on the printer's screen. With the stick still in, the printer installs
+again. The first start of Forge-X then goes on to its welcome screen.
+
+| Step | Native | In the browser |
+|---|---|---|
+| Install | about 3 minutes | 4 to 5 minutes |
+| First start of Forge-X | less than 2 minutes | 5 to 6 minutes |
+| Later starts | not measured | 3 minutes |
+
+One computer, the install in the browser three times, the rest once. In the browser
+the disk then holds 990 MB.
 
 Forge-X needs a base system with glibc 2.25: a disk whose `recipe.json` has
 `"add_ons": true`, or an image of your own printer. The disks of the first

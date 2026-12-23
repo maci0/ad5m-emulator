@@ -1,6 +1,6 @@
 // Test page of the firmware source picker. ?case= names a server behaviour in
 // vite.config.ts, "none" a page without a firmware pack, "nomachine" one without
-// a live machine, ?room=dark the page's dark colours.
+// a live machine, ?one offers a single version, ?room=dark the page's dark colours.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import '../../../web/src/styles/tokens.css';
@@ -38,7 +38,7 @@ const hooks: PickerTestHooks = {
 
 const sources = mountSourcePicker(document.getElementById('place')!, {
   machineAvailable: name !== 'nomachine',
-  firmware: name.startsWith('no') ? [] : ['5.2.0', '5.1.9'].map((version) => ({ version, recipeUrl: `${new URL('.', location.href).pathname}fw/${name}/${version}/recipe.json` })),
+  firmware: name.startsWith('no') ? [] : (query.has('one') ? ['5.1.9'] : ['5.2.0', '5.1.9']).map((version) => ({ version, recipeUrl: `${new URL('.', location.href).pathname}fw/${name}/${version}/recipe.json` })),
   machineBytes: 6_000_000,
   allowLocalOnly: query.has('local'),
   onDisk: (disk) => hooks.disks.push(disk),

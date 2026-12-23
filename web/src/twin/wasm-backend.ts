@@ -10,6 +10,7 @@ import type {
   TwinSnapshot, UartEvent,
 } from './backend';
 import { CommandRing, type Input, commandInput, consoleInputs } from './command-ring';
+import { FastStart, STAGE_KLIPPER } from './fast-start';
 import {
   AD5M_MMIO_DESC_SIZE, AD5M_MMIO_REGIONS, AD5M_TWIN_MAGIC, Ad5mFeature, Ad5mInput, Ad5mTwinStateLayout as State,
 } from './layout.gen';
@@ -22,9 +23,6 @@ const TICK_NS = 5_000_000n;
 const USB_LIMIT_MS = 10_000;
 /** After a picture of the chamber failed. */
 const PICTURE_RETRY_MS = 1000;
-/** Boot stage "both controllers configured", and the virtual time klippy needs from there until it is ready. */
-const STAGE_KLIPPER = 7;
-const READY_NS = 5_000_000_000n;
 
 class Listeners<T> {
   private readonly set = new Set<(v: T) => void>();
@@ -68,7 +66,7 @@ export interface WasmBackendOptions extends Omit<VmOptions, 'onProgress' | 'onEx
    * the running machine and its virtual time. The answer makes a new machine, null lets this one go on from its reset.
    */
   again?: (vm: Vm, ranMs: number) => Promise<NextStart | null>;
-  /** Skip idle time until klippy is ready. setTurbo() ends this. */
+  /** Skip idle time until klippy is ready, for two virtual minutes at most. setTurbo() ends this. */
   fastBoot?: boolean;
   /**
    * Makes a 640x480 JPEG of the chamber, at most PICTURE_SIZE bytes. Called only when the guest needs one, never twice
@@ -103,7 +101,7 @@ export class WasmBackend implements TwinBackend {
   private get disposed(): boolean { return this.abort.signal.aborted; }
   private input: Uint8Array[] = [];
   private booting: boolean;
-  private readyAt: bigint | null = null;
+  private fastStart = new FastStart();
   private pictureBusy = false;
   private replaying: boolean;
   /** The machine is stopped for a digest. */
@@ -199,10 +197,7 @@ export class WasmBackend implements TwinBackend {
     const s = r.readSnapshot();
     if (s) {
       this.latest = { ...s, timeRatio: this.timeRatio };
-      if (this.booting && s.bootStage >= STAGE_KLIPPER) {
-        this.readyAt ??= s.vtimeNs + READY_NS;
-        if (s.vtimeNs >= this.readyAt) this.setTurbo(false);
-      }
+      if (this.booting && this.fastStart.over(s.bootStage, s.vtimeNs)) this.setTurbo(false);
     }
     const dep = r.drainDeposition();
     this.dropped.deposition += dep.dropped;
@@ -324,7 +319,7 @@ export class WasmBackend implements TwinBackend {
 
   private async afterReset(vm: Vm): Promise<void> {
     this.resets = vm.bridge.resets;
-    this.readyAt = null;
+    this.fastStart = new FastStart();
     if (this.options.fastBoot && !this.replaying) {
       this.booting = true;
       vm.bridge.setTurbo(true);

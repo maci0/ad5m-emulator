@@ -172,6 +172,8 @@ export class NativeTwinBackend implements TwinBackend {
   private currentStatus: BackendStatus = { phase: 'idle' };
   private latestSnapshot: TwinSnapshot | null = null;
   private features = 0;
+  /** What the last state said about the USB port; null before the first of a connection. */
+  private stick: boolean | null = null;
   private fb: Uint8ClampedArray | null = null;
   private regions: MmioRegion[] = [];
   private counts: Uint32Array | null = null;
@@ -185,6 +187,7 @@ export class NativeTwinBackend implements TwinBackend {
   private readonly uartListeners = new Set<(e: readonly UartEvent[]) => void>();
   private readonly mmioListeners = new Set<(e: readonly MmioEvent[]) => void>();
   private readonly consoleListeners = new Set<(b: Uint8Array) => void>();
+  private readonly stickListeners = new Set<(plugged: boolean) => void>();
 
   /** `addOns`: the base system of its disk can take Forge-X. */
   constructor(url: string, readonly addOns = true) {
@@ -206,6 +209,13 @@ export class NativeTwinBackend implements TwinBackend {
     await this.setUsb(false);
   }
 
+  /** Whether a stick is in the port, whoever put it in: now, if that is known, and at each change. */
+  onUsb(fn: (plugged: boolean) => void): () => void {
+    this.stickListeners.add(fn);
+    if (this.stick !== null) fn(this.stick);
+    return () => this.stickListeners.delete(fn);
+  }
+
   /** Whether this build takes { op: 'reset' } and carries an update through. Known with the first state. */
   get canRestart(): boolean {
     return (this.features & Ad5mFeature.AD5M_FEATURE_RESTART) !== 0;
@@ -213,7 +223,7 @@ export class NativeTwinBackend implements TwinBackend {
 
   private async setUsb(plugged: boolean): Promise<void> {
     const bit = Ad5mInput.AD5M_IN_USB_STICK;
-    const is = () => ((this.latestSnapshot?.inputs ?? 0) & bit) !== 0;
+    const is = () => this.stick === true;
     if (is() === plugged) return;
     this.send({ op: 'input', bit, active: plugged });
     for (const end = performance.now() + USB_LIMIT_MS; is() !== plugged;) {
@@ -249,6 +259,7 @@ export class NativeTwinBackend implements TwinBackend {
       const ws = new WebSocket(this.url);
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
+      this.stick = null;
       ws.onopen = () => {
         this.setStatus({ phase: 'running' });
         resolve();
@@ -287,6 +298,11 @@ export class NativeTwinBackend implements TwinBackend {
         if (!snap) break;
         this.latestSnapshot = snap;
         this.features = new DataView(payload.buffer, payload.byteOffset).getUint32(State.features, true);
+        const stick = (snap.inputs & Ad5mInput.AD5M_IN_USB_STICK) !== 0;
+        if (stick !== this.stick) {
+          this.stick = stick;
+          for (const fn of this.stickListeners) fn(stick);
+        }
         break;
       }
       case FrameType.DEP_RECORDS: {

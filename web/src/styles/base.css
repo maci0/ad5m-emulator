@@ -808,7 +808,7 @@ button:has(> .rest) {
   max-height: calc(100dvh - 120px);
   padding: 10px;
   overflow-y: auto;
-  background: var(--surface);
+  background: var(--over);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shade);
@@ -935,7 +935,7 @@ button:has(> .rest) {
   padding: 4px 12px 12px;
   overflow-y: auto;
   scroll-padding-top: calc(var(--tap) + 4px);
-  background: var(--surface);
+  background: var(--over);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shade);
@@ -1070,7 +1070,7 @@ button:has(> .rest) {
   max-width: min(360px, calc(100% - 24px));
   padding: 10px 14px;
   transform: translate(-50%, -50%);
-  background: var(--surface);
+  background: var(--over);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shade);

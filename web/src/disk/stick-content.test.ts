@@ -17,7 +17,7 @@ describe('what a stick does', () => {
     expect(at(name)).toEqual({ atStart: false, update: false, text: `${name}: this version of the base system cannot install Forge-X yet.` });
     const on = (startedOnce: boolean | null) => stickContent([name], { forgeX: true, startedOnce }).text;
     const installs = `The printer installs ${name} when it starts.`;
-    const after = ' After the install, let the first start of Forge-X finish before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.';
+    const after = ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.';
     expect(on(true)).toBe(`${installs}${after}`);
     expect(on(null)).toBe(`${installs} Before that, the printer must have started once without the stick.${after}`);
     expect(on(false)).toContain('pull it, restart, and wait for the home screen');

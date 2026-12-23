@@ -41,6 +41,11 @@ function size(bytes: number): string {
 
 const percent = (done: number, total: number): number => (total > 0 ? Math.floor((done / total) * 100) : 0);
 
+/** `offered` are those of `listed`, newest first, whose files were found. */
+export function versionName(version: string, offered: readonly { version: string }[], listed: readonly { version: string }[]): string {
+  return offered.length > 1 && version === listed[0]?.version ? `${version}, newest` : version;
+}
+
 let instances = 0;
 
 export function mountSourcePicker(container: HTMLElement, options: PickerOptions): SourcePicker {
@@ -99,7 +104,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         start.focus();
       });
     }));
-    const select = h("select", {}, ...all.map((f, i) => h("option", { value: f.version }, i === 0 ? `${f.version}, newest` : f.version)));
+    const select = h("select", {}, ...all.map((f) => h("option", { value: f.version }, versionName(f.version, all, options.firmware))));
     const loads = quiet();
     const refresh = () => {
       const recipe = all.find((f) => f.version === version)?.recipe;
@@ -133,7 +138,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
 
     const ways: [Way, string, Child[]][] = [
       ["official", "Official firmware", [
-        h("label", {}, "Version", select),
+        all.length > 1 ? h("label", {}, "Version", select) : h("p", {}, `Version ${version}`),
         loads,
         storedBox,
         keepBox,

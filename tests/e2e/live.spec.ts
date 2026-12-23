@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test as base, type Page } from '@playwright/test';
@@ -37,6 +37,10 @@ interface Machine {
   commands(): number;
   /** Ad5mCmdOp of the newest command. */
   lastCommand(): number;
+  /** Put a stick into the port as `live.ts --usb` does. */
+  plug(): void;
+  /** End the bridge and start it again at the same address. */
+  again(): Promise<void>;
 }
 
 const test = base.extend<{ features: number; machine: Machine }>({
@@ -51,9 +55,12 @@ const test = base.extend<{ features: number; machine: Machine }>({
     const procs = [writer];
     try {
       await expect.poll(() => existsSync(twin) && readFileSync(twin).readUInt32LE(0) !== 0).toBe(true);
-      const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--port', '0', '--origin', new URL(SITE.url).origin], { stdio: ['ignore', 'pipe', 'inherit'] });
-      procs.push(bridge);
-      const m = await line(bridge, /ws:\/\/127\.0\.0\.1:(\d+)\/\?token=([0-9a-f]{32})\n/);
+      const serve = async (...more: string[]) => {
+        const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(dir, 'stick.img'), '--origin', new URL(SITE.url).origin, ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
+        procs.push(bridge);
+        return { bridge, m: await line(bridge, /ws:\/\/127\.0\.0\.1:(\d+)\/\?token=([0-9a-f]{32})\n/) };
+      };
+      const { bridge, m } = await serve('--port', '0');
       await use({
         address: `${m[1]}:${m[2]}`,
         bridge,
@@ -66,6 +73,25 @@ const test = base.extend<{ features: number; machine: Machine }>({
           const b = readFileSync(twin);
           // off_cmd_ring; 256 records of 32 bytes
           return b.readUInt32LE(b.readUInt32LE(40) + ((b.readUInt32LE(b.readUInt32LE(12) + 248) - 1) & 255) * 32);
+        },
+        plug: () => {
+          // As the command ring takes it: the one writer of `inputs` is the machine.
+          const b = readFileSync(twin);
+          const at = b.readUInt32LE(12) + 244;
+          const head = b.readUInt32LE(at);
+          const record = Buffer.alloc(32);
+          for (const [i, v] of [3, 1 << 8, 1].entries()) record.writeUInt32LE(v, i * 4);
+          const next = Buffer.alloc(4);
+          next.writeUInt32LE(head + 1);
+          const fd = openSync(twin, 'r+');
+          writeSync(fd, record, 0, 32, b.readUInt32LE(40) + (head & 255) * 32);
+          writeSync(fd, next, 0, 4, at);
+          closeSync(fd);
+        },
+        again: async () => {
+          bridge.kill('SIGKILL');
+          await ended(bridge);
+          await serve('--port', m[1]!, '--token', m[2]!);
         },
       });
     } finally {
@@ -123,6 +149,32 @@ test('restarts the printer', async ({ page, machine }) => {
   await expect.poll(() => machine.commands()).toBe(before + 1);
   // AD5M_CMD_RESET
   expect(machine.lastCommand()).toBe(7);
+});
+
+test('shows and takes out a stick that the page did not put in', async ({ page, machine }) => {
+  machine.plug();
+  await openLive(page, machine);
+  const [stick, text] = [page.locator('.usb button').first(), page.locator('.usb .why')];
+  await page.locator('button.more').click();
+  await expect(stick).toHaveText('USB stick in');
+  await expect(stick).toHaveAttribute('aria-pressed', 'true');
+  await expect(text).toContainText('from --usb, or from another page');
+  await stick.click();
+  await expect(stick).toHaveAttribute('aria-pressed', 'false');
+  await expect(text).toBeEmpty();
+  expect(machine.lastCommand()).toBe(3);
+
+  // Put in by another page while this one is open.
+  machine.plug();
+  await expect(stick).toHaveAttribute('aria-pressed', 'true');
+  await expect(text).toContainText('from another page or the instruments');
+
+  // The connection is lost and back; the address is kept over a reload.
+  await machine.again();
+  await expect(page.locator('.ended')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#source')).toContainText('Live machine, native', { timeout: 60_000 });
+  await expect(stick).toHaveAttribute('aria-pressed', 'true');
 });
 
 test.describe('an emulator of the first release', () => {
