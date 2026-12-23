@@ -326,6 +326,8 @@ test('a page without a machine shows a notice and nothing to start', async ({ pa
 });
 
 test('without a publishable pack the own image is offered alone, with the reason', async ({ page }) => {
+  // Opens the page three times.
+  test.setTimeout(60_000);
   for (const name of ['none', 'local']) {
     await open(page, name);
     await expect(page.getByText(/^The official firmware is not offered yet, because/)).toBeVisible();

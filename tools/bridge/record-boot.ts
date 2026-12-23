@@ -88,7 +88,7 @@ async function run(live: LiveClient): Promise<void> {
   const now = () => live.latest?.vtimeNs ?? 0n;
   const wait = async (what: string, ok: () => boolean) => {
     while (!ok()) {
-      if (qemu.exitCode !== null) throw new Error(`QEMU exited with ${qemu.exitCode}: ${machine.errors()}`);
+      if (qemu.exitCode !== null || qemu.signalCode !== null) throw new Error(`QEMU exited with ${qemu.exitCode ?? qemu.signalCode}: ${machine.errors()}`);
       if (Date.now() > deadline) throw new Error(`Timed out: ${what}`);
       await Bun.sleep(20);
     }

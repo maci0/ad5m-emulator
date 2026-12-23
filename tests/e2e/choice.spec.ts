@@ -733,3 +733,19 @@ test('a page that cannot start says so', async ({ browser, page }) => {
   await expect(still.locator('#wait-text')).toBeHidden();
   await plain.close();
 });
+
+test('a page without its layout says so and goes on saying it', async ({ page }) => {
+  await page.route(/\/assets\/[^/]*\.css$/, (r) => r.fulfill({ status: 404, body: '' }));
+  await page.goto(MACHINE.url);
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
+  const said = page.getByRole('alert').filter({ hasText: 'The page did not load completely. Reload it.' });
+  await expect(said).toHaveCount(1);
+  // On top of whatever the page has become, at its start and further down.
+  const onTop = () => said.evaluate((e) => {
+    const b = e.getBoundingClientRect();
+    return b.top >= 0 && b.bottom <= innerHeight && b.width > 100 && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === e;
+  });
+  expect(await onTop()).toBe(true);
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  expect(await onTop()).toBe(true);
+});

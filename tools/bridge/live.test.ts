@@ -71,6 +71,7 @@ test('serves the page on the loopback address, and nothing outside it', async ()
     expect((await fetch(`${live.page}%2e%2e/secret`)).status).toBe(404);
     // A foreign name that resolves to 127.0.0.1 must not read the page.
     expect((await fetch(live.page, { headers: { Host: `evil.example:${live.pagePort}` } })).status).toBe(403);
+    expect(page.headers.get('cross-origin-resource-policy')).toBe('same-origin');
     const listening = Bun.spawnSync(['ss', '-Hltn'], { timeout: 60_000 }).stdout.toString();
     for (const port of [live.pagePort, live.port]) expect(listening.split('\n').filter((l) => l.includes(`:${port} `)).every((l) => l.includes(`127.0.0.1:${port} `))).toBe(true);
 
@@ -298,4 +299,34 @@ for (const signal of ['SIGINT', 'SIGHUP'] as const) test(`${signal === 'SIGINT' 
   expect(await proc.exited).toBe(0);
   expect(await new Response(proc.stderr).text()).toBe('');
   expect(readdirSync(SCRATCH).filter((n) => n.startsWith('live-') && !before.includes(n))).toEqual([]);
+}, 60_000);
+
+test('started with nohup, the machine goes on when the terminal is closed', async () => {
+  const bin = join(dir, 'nohup');
+  mkdirSync(bin);
+  const at = (name: string) => join(bin, name);
+  // Like QEMU it ends at SIGHUP, whatever was set before. It never gets ready.
+  writeFileSync(at('qemu-system-arm'), `#!/bin/sh\ntrap 'exit 0' HUP\necho $$ > ${at('pid')}\nwhile :; do sleep 0.1; done\n`, { mode: 0o755 });
+  writeFileSync(at('qemu-img'), '#!/bin/sh\n', { mode: 0o755 });
+  for (const f of ['image', 'uImage', 'sunxi.dtb', 'Mainboard-1.bin', 'Eboard-1.hex', 'iap']) writeFileSync(at(f), '');
+  const attached = Bun.spawn(['nohup', 'bun', LIVE, '--attach', twin, '--site', site], { timeout: 60_000, stdout: 'pipe', stderr: 'pipe', detached: true });
+  let text = '';
+  for await (const part of attached.stdout) if (/Ctrl-C/.test(text += new TextDecoder().decode(part))) break;
+  const page = /http:\/\/[^#]+/.exec(text)![0];
+  const bridge = /native=(\d+)/.exec(text)![1];
+  process.kill(-attached.pid, 'SIGHUP');
+  await Bun.sleep(500);
+  expect([(await fetch(page)).status, (await fetch(`http://127.0.0.1:${bridge}/`)).status]).toEqual([200, 401]);
+  attached.kill('SIGINT');
+  expect(await attached.exited).toBe(0);
+
+  const whole = Bun.spawn(['nohup', 'bun', LIVE, at('image'), '--mcus', bin, '--kernel', at('uImage'), '--iap', at('iap'), '--qemu', at('qemu-system-arm'), '--site', site], { timeout: 60_000, stdout: 'ignore', stderr: 'ignore', detached: true });
+  await until('QEMU', () => existsSync(at('pid')) && readFileSync(at('pid'), 'utf8').endsWith('\n'));
+  const qemu = Number(readFileSync(at('pid'), 'utf8'));
+  process.kill(-whole.pid, 'SIGHUP');
+  await Bun.sleep(500);
+  expect(readFileSync(`/proc/${qemu}/stat`, 'utf8')).not.toContain(') Z ');
+  whole.kill('SIGTERM');
+  process.kill(qemu, 'SIGTERM');
+  expect(await whole.exited).toBe(0);
 }, 60_000);

@@ -3,7 +3,7 @@
 // until powerOn(), so that nothing it prints is lost.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync, openSync, readSync, renameSync, rmSync, statfsSync } from 'node:fs';
+import { closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,7 +20,7 @@ const BOOT0_MAGIC = 'eGON.BT0';
 const QCOW2_MAGIC = Buffer.from('QFI\xfb', 'latin1');
 const SYNC_MS = 5000;
 /** Free space below which the machine waits. It writes less than this between two looks. */
-const LEAST_FREE = 300_000_000;
+export const LEAST_FREE = 300_000_000;
 const LOOK_MS = 2000;
 /** For QEMU to end by itself. */
 const STOP_MS = 60_000;
@@ -84,6 +84,14 @@ export interface Machine {
 /** Exit code for a disk that another QEMU has. */
 const TAKEN = 75;
 
+/**
+ * Started with nohup: the printer goes on when the terminal is closed. Read before
+ * anything handles the signal. A child does not inherit it, so it needs a group of its own.
+ */
+export const staysWithoutTerminal = existsSync('/proc/self/status') && (parseInt(/^SigIgn:\s*([0-9a-f]+)$/m.exec(readFileSync('/proc/self/status', 'utf8'))?.[1]?.slice(-1) ?? '0', 16) & 1) === 1;
+/** What ends the machine: Ctrl-C, kill, and a closed terminal. */
+export const END_SIGNALS: readonly NodeJS.Signals[] = staysWithoutTerminal ? ['SIGINT', 'SIGTERM'] : ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
 /** The child gets SIGTERM when this process dies, however it dies. */
 export const tied = (command: string[]): string[] => (Bun.which('setpriv') ? ['setpriv', '--pdeathsig', 'TERM', '--', ...command] : command);
 
@@ -132,8 +140,10 @@ export function hasTwinHeader(path: string): boolean {
  * flushes its card: qcow2 holds its tables in memory until QEMU ends, and an
  * abort left a file with mixed up contents. In a raw file every write is in place.
  */
-function makeKept(disk: string, qemuImg: string, create: (file: string) => void): void {
+function makeKept(disk: string, image: string, qemuImg: string, create: (file: string) => void): void {
   if (existsSync(disk)) {
+    // The printer would stay dark, without a word.
+    if (statSync(disk).size < statSync(image).size) throw new Error(`${disk} is cut off: it is smaller than the factory disk. Put a whole copy there, or start from the factory state with --reset.`);
     const fd = openSync(disk, 'r');
     try {
       const magic = Buffer.alloc(4);
@@ -196,7 +206,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
   const [qemuImg, qemuIo] = ['qemu-img', 'qemu-io'].map((n) => join(dirname(o.qemu), n)) as [string, string];
   const args: string[] = [];
   const make = (create: (file: string) => void) => {
-    if (o.keep) makeKept(resolve(o.keep), qemuImg, create);
+    if (o.keep) makeKept(resolve(o.keep), image, qemuImg, create);
     else create(at('disk.qcow2'));
   };
   if (typeof o.boot === 'object' && 'area' in o.boot) {
@@ -246,7 +256,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
     '-drive', `file=${quote(o.keep ? resolve(o.keep) : at('disk.qcow2'))},if=sd,format=${o.keep ? 'raw' : 'qcow2'},index=0,discard=unmap`,
     '-chardev', `socket,id=con,path=${quote(con)},server=on,wait=off,logfile=${quote(at('console.log'))}`, '-serial', 'chardev:con',
     '-qmp', `unix:${quote(qmp)},server=on,wait=off`]);
-  const qemu = Bun.spawn(o.keep ? alone(resolve(o.keep), command) : command, { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+  const qemu = Bun.spawn(o.keep ? alone(resolve(o.keep), command) : command, { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe', detached: staysWithoutTerminal });
   let text = '';
   const reading = (async () => {
     for await (const part of qemu.stderr) text = (text + new TextDecoder().decode(part)).slice(-ERROR_BYTES);
@@ -273,10 +283,10 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
   const errors = () => text.trim();
   try {
     for (const end = Date.now() + START_MS; !([qmp, con].every((f) => existsSync(f)) && hasTwinHeader(at('twin.bin'))); await Bun.sleep(50)) {
-      if (qemu.exitCode !== null) {
+      if (qemu.exitCode !== null || qemu.signalCode !== null) {
         await Promise.race([reading, Bun.sleep(10_000)]);
         if (o.keep && qemu.exitCode === TAKEN) throw new Error(`Another QEMU still uses ${resolve(o.keep)}. End it first: fuser "${resolve(o.keep)}" names its process.`);
-        throw new Error(`QEMU exited with ${qemu.exitCode}: ${errors()}`);
+        throw new Error(`QEMU exited with ${qemu.exitCode ?? qemu.signalCode}: ${errors()}`);
       }
       if (Date.now() > end) throw new Error(`QEMU did not start within ${START_MS / 1000} s`);
     }

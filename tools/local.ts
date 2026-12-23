@@ -45,6 +45,7 @@ import { packDir, recipeName, type PinnedFile, type PublishedPack, type Publishe
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { type BootFiles, readBootFiles } from '../web/src/vm/boot-files.ts';
 import { buildSite, main as live, portOf, servePage } from './bridge/live.ts';
+import { END_SIGNALS } from './bridge/machine.ts';
 import { checkStick } from './bridge/stick.ts';
 import { assembleDisk, dataBytes, hashDisk } from './image/assemble.ts';
 import { checkPair, download, machineDir, packAsset, parsePacks, QEMU_FILES, recipeAsset, RELEASES } from './verify/packs.ts';
@@ -78,6 +79,8 @@ export const cacheDir = (xdg: string | undefined, home: string): string =>
 
 /** The page of the browser way. Fixed, because its address is where the browser keeps the printers. Below the ports that systems hand out. */
 export const BROWSER_PORT = 17325;
+/** For the program at a taken port to say what it is. A busy computer needs more than a second. */
+const OURS_MS = 10_000;
 /** How local.js begins. */
 const LOCAL_JS = 'globalThis.AD5M_LOCAL = ';
 
@@ -91,7 +94,7 @@ export async function needPort(port: number, keepsPrinters = true): Promise<void
   if (!failed) return;
   if (failed.code !== 'EADDRINUSE') throw new Error(`Port ${port} of 127.0.0.1 cannot be used: ${failed.code ?? failed.message}. Choose another one with --port N.`);
   const url = `http://127.0.0.1:${port}/`;
-  const ours = await fetch(`${url}local.js`, { redirect: 'error', signal: AbortSignal.timeout(1000) }).then(startsLikeOurs, () => false);
+  const ours = await fetch(`${url}local.js`, { redirect: 'error', signal: AbortSignal.timeout(OURS_MS) }).then(startsLikeOurs, () => false);
   if (!keepsPrinters) throw new Error(`Port ${port} of 127.0.0.1 is taken. End the program that has it, choose another one with --port N, or leave --port out for a free one.`);
   const why = 'The browser keeps your printers per port: under another one they are not there, so none is taken by itself.';
   throw new Error(ours
@@ -240,7 +243,7 @@ const getAsset = (base: string, name: string, want: PinnedFile, dir: string): Pr
   console.log(`Getting ${name}, ${mb(want.size)}`);
   const data = await download(base + name, want, DOWNLOAD_MS).catch((e: unknown) => {
     if (base.startsWith('file:')) throw e;
-    throw new Error(`${e instanceof Error ? e.message : String(e)}\nIs this computer online? Start again: what is already in ${dir} is kept.`);
+    throw new Error(`${e instanceof Error ? e.message : String(e)}\nIs this computer online? Then try again: what is already in ${dir} is kept.`);
   });
   writeFileSync(part, data);
 });
@@ -540,8 +543,7 @@ async function browser(source: Source, version: string, { dir, site }: Place, po
     if (site === undefined) rmSync(built, { recursive: true });
   }
   const signalled = new Promise<void>((done) => {
-    // SIGHUP: the terminal was closed.
-    for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(name, () => done());
+    for (const name of END_SIGNALS) process.on(name, () => done());
   });
   const url = `http://127.0.0.1:${page.port}/`;
   console.log(`Open ${url} and choose "Run the real firmware". ${url}#run starts it at once.\nCtrl-C ends the server.`);
@@ -556,7 +558,8 @@ async function main(argv: string[], place: Place): Promise<number> {
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: { browser: { type: 'boolean', default: false }, fresh: { type: 'boolean', default: false }, reset: { type: 'boolean', default: false }, new: { type: 'boolean', default: false }, printer: text, usb: { ...text, multiple: true }, net: { type: 'boolean', default: false }, ota: text, release: text, port: text, help: { type: 'boolean', short: 'h', default: false } } });
   } catch (e) {
-    console.error(`${(e as Error).message}\n${usage(place)}`);
+    // The advice at the end is about names that begin with "-", which nothing here takes.
+    console.error(`${(e as Error).message.split(/\s+To specify /)[0]}\n${usage(place)}`);
     return 2;
   }
   const { values: v, positionals } = parsed;

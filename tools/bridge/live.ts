@@ -42,7 +42,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { hasTwinHeader, type Machine, startMachine, tied } from './machine.ts';
+import { END_SIGNALS, hasTwinHeader, type Machine, startMachine, staysWithoutTerminal, tied } from './machine.ts';
 import { announce, pickPorts } from './net.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -52,6 +52,8 @@ const SIGNAL_MS = 500;
 const HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',
+  // No other site can load the files, and see by that who runs this.
+  'Cross-Origin-Resource-Policy': 'same-origin',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
   'Cache-Control': 'no-store',
@@ -78,6 +80,9 @@ export function buildSite(parent: string, config?: string): string {
   return out;
 }
 
+/** Of the page. A browser leaves out port 80. */
+const originsOf = (port: number): string[] => ['127.0.0.1', 'localhost'].map((host) => new URL(`http://${host}:${port}`).origin);
+
 /**
  * Serves the files of `site`, and only to a browser that asked for this host.
  * They are read once: the directory is not needed any more.
@@ -90,8 +95,8 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
     hostname: '127.0.0.1',
     port,
     async fetch(req, server) {
-      const { pathname, host } = new URL(req.url);
-      if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return new Response('Forbidden host', { status: 403 });
+      const { pathname, origin } = new URL(req.url);
+      if (!originsOf(server.port!).includes(origin)) return new Response('Forbidden host', { status: 403 });
       const name = pathname.slice(1) || 'index.html';
       const found = more.get(name);
       if (found) {
@@ -100,7 +105,7 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
           extra = typeof found === 'function' ? await found() : found;
         } catch (e) {
           console.error(e instanceof Error ? e.message : String(e));
-          return new Response('Not available', { status: 503, headers: HEADERS });
+          return new Response('Not available', { status: 502, headers: HEADERS });
         }
         const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get('range') ?? '');
         if (!range) return new Response(extra, { headers: HEADERS });
@@ -117,8 +122,8 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
 
 async function startBridge(twin: string, console: string | undefined, machine: Pick<Machine, 'usbImage' | 'qmp' | 'picture'> | null, pagePort: number) {
   const proc = Bun.spawn(tied([process.execPath, join(import.meta.dir, 'bridge.ts'), '--twin', twin, '--port', '0',
-    '--origin', `http://127.0.0.1:${pagePort}`, '--origin', `http://localhost:${pagePort}`, ...(console ? ['--console', console] : []), ...(machine ? ['--stick', machine.usbImage, '--qmp', machine.qmp, '--picture', machine.picture] : [])]),
-  { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' });
+    ...originsOf(pagePort).flatMap((origin) => ['--origin', origin]), ...(console ? ['--console', console] : []), ...(machine ? ['--stick', machine.usbImage, '--qmp', machine.qmp, '--picture', machine.picture] : [])]),
+  { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit', detached: staysWithoutTerminal });
   let text = '';
   for await (const part of proc.stdout) {
     text += new TextDecoder().decode(part);
@@ -188,8 +193,7 @@ export async function main(argv: string[]): Promise<number> {
   if (v.attach !== undefined && !hasTwinHeader(v.attach)) throw new Error(`${v.attach} is not the twin file of a machine that runs (run-native.sh --twin FILE)`);
 
   const signalled = new Promise<'signal'>((done) => {
-    // SIGHUP: the terminal was closed.
-    for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(name, () => done('signal'));
+    for (const name of END_SIGNALS) process.on(name, () => done('signal'));
   });
   const wasStopped = async () => await Promise.race([signalled, Bun.sleep(SIGNAL_MS)]) === 'signal';
 
@@ -224,7 +228,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     const end = await Promise.race([signalled, bridge.proc.exited.then(() => 'bridge' as const), ...(machine ? [machine.qemu.exited.then(() => 'qemu' as const)] : [])]);
     if (end === 'signal') return 0;
-    if (end === 'bridge') throw new Error(`The bridge exited with ${bridge.proc.exitCode}`);
+    if (end === 'bridge') throw new Error(`The bridge exited with ${bridge.proc.exitCode ?? bridge.proc.signalCode}`);
     if (await wasStopped()) return 0;
     const { exitCode, signalCode } = machine!.qemu;
     const text = machine!.errors();

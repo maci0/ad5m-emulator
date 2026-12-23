@@ -122,6 +122,7 @@ test('a download that gets further is not given up, however often it breaks', as
 test('gives up in the end and says which file, from where and why', async () => {
   const { url, ranges } = serve(503);
   expect((await failure(url, { what: 'The emulator' })).message).toBe('The emulator (file.bin) could not be loaded from this computer: the server answered HTTP 503, 5 times in a row.');
+  expect((await failure(serve(502).url, { what: 'The emulator' })).message).toBe('The emulator (file.bin) could not be loaded from this computer: it is not here yet and could not be downloaded from the internet, 5 times in a row.');
   expect(ranges.length).toBe(5);
   expect(await failure(serve({ stall: -1 }).url, { retryAfterMs: [1] })).toMatchObject({ kind: 'silent' });
   const dead = serve('good');

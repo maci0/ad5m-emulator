@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { accessSync, chmodSync, constants, copyFileSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, statfs } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { buildUsbStick, type StickFile } from '../../web/src/disk/usb-stick.ts';
 
@@ -11,6 +11,8 @@ const SECTOR = 512;
 /** The files are read into memory; an image is copied. */
 const MOST_BYTES = 2_000_000_000;
 const NAMES_TOLD = 10;
+/** Files and folders looked at. Folders with links to each other are found again on every way, which has no end in practice. */
+const MOST_ENTRIES = 10_000;
 
 interface Found { at: string; name: string; stat: Stats }
 
@@ -19,7 +21,7 @@ interface Found { at: string; name: string; stat: Stats }
  * stick can be made from them.
  */
 export function checkStick(paths: readonly string[]): number {
-  const found = paths.flatMap(filesAt);
+  const found = filesOf(paths);
   const image = found.find((f) => paths.includes(f.at) && isImage(f.at));
   if (image && paths.length > 1) throw new Error('--usb takes one .img and nothing beside it, or files and folders');
   if (found.length === 0) throw new Error(`--usb: no files in ${paths.join(', ')}`);
@@ -43,22 +45,31 @@ function can<T>(path: string, read: () => T): T {
   }
 }
 
-function filesAt(path: string): Found[] {
+function filesOf(paths: readonly string[]): Found[] {
+  let seen = 0;
+  const count = () => {
+    if (++seen > MOST_ENTRIES) throw new Error(`--usb: more than ${MOST_ENTRIES.toLocaleString('en')} files and folders in ${paths.join(', ')}`);
+  };
+  return paths.flatMap((path) => filesAt(path, count));
+}
+
+function filesAt(path: string, count: () => void): Found[] {
   const stat = can(path, () => statSync(path));
-  if (stat.isDirectory()) return inFolder(path, '', []);
+  if (stat.isDirectory()) return inFolder(path, '', [], count);
   if (!stat.isFile()) throw new Error(`--usb: ${path} is neither a file nor a folder`);
   return [{ at: path, name: basename(path), stat }];
 }
 
 /** Links are followed, but not into a folder that this one is in (`above`). */
-function inFolder(path: string, name: string, above: readonly string[]): Found[] {
+function inFolder(path: string, name: string, above: readonly string[], count: () => void): Found[] {
   const real = can(path, () => realpathSync(path));
   if (above.includes(real)) return [];
   return can(path, () => readdirSync(path)).sort().flatMap((entry) => {
+    count();
     const at = join(path, entry);
     // A link to nothing is no file.
     const stat = can(at, () => statSync(at, { throwIfNoEntry: false }));
-    if (stat?.isDirectory()) return inFolder(at, join(name, entry), [...above, real]);
+    if (stat?.isDirectory()) return inFolder(at, join(name, entry), [...above, real], count);
     return stat?.isFile() ? [{ at, name: join(name, entry), stat }] : [];
   });
 }
@@ -73,19 +84,40 @@ export async function makeStick(paths: readonly string[], out: string): Promise<
     return `a copy of ${basename(image)}`;
   }
   // Read now: Bun 1.5.0 counts a Bun.file() inside a Blob as empty.
-  const files = paths.flatMap(filesAt).map(({ at, name, stat }): StickFile => ({ name, data: new Blob([readFileSync(at)]), modified: stat.mtime }));
+  const files = filesOf(paths).map(({ at, name, stat }): StickFile => ({ name, data: new Blob([readFileSync(at)]), modified: stat.mtime }));
   const { blob, names } = buildUsbStick(files);
   await writeImage(blob.stream(), out);
   const more = names.length - NAMES_TOLD;
   return more > 1 ? `${names.slice(0, NAMES_TOLD).join(', ')} and ${more} more files` : names.join(', ');
 }
 
-/** At least `size` bytes long: what `data` leaves out is a hole. */
-export async function writeImage(data: ReadableStream<Uint8Array>, out: string, size = 0): Promise<void> {
+async function freeAt(path: string): Promise<number> {
+  const { bavail, bsize } = await statfs(path);
+  return bavail * bsize;
+}
+
+/** The disk has no room for the stick beside what the printer writes. */
+export class NoRoomError extends Error {}
+
+/**
+ * At least `size` bytes long: what `data` leaves out is a hole. If `spare` bytes
+ * of the disk would not stay free, or anything else fails, the file ends empty.
+ */
+export async function writeImage(data: ReadableStream<Uint8Array>, out: string, size = 0, spare = 0): Promise<void> {
   const file = await open(out, 'w', 0o600);
+  let written = 0;
   try {
-    for await (const part of data) await file.writeFile(part);
+    // A file system can count what was just written with a delay.
+    const room = spare > 0 ? await freeAt(out) - spare : Infinity;
+    for await (const part of data) {
+      written += part.byteLength;
+      if (written > room || spare > 0 && await freeAt(out) < spare + part.byteLength) throw new NoRoomError();
+      await file.writeFile(part);
+    }
     if ((await file.stat()).size < size) await file.truncate(size);
+  } catch (e) {
+    await file.truncate(0);
+    throw e;
   } finally {
     await file.close();
   }

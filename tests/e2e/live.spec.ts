@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statfsSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test as base, type Page } from '@playwright/test';
@@ -53,9 +53,11 @@ const test = base.extend<{ features: number; machine: Machine }>({
   machine: async ({ features }, use) => {
     mkdirSync(join(ROOT, '.scratch'), { recursive: true });
     const dir = mkdtempSync(join(ROOT, '.scratch/e2e-live-'));
-    // A file system that is busy can hold up a write to a mapped page for
-    // seconds, and the stand-in with it.
-    const shared = existsSync('/dev/shm') ? mkdtempSync('/dev/shm/ad5m-e2e-') : dir;
+    // A disk that is busy can hold up a write to a mapped page for seconds, and
+    // the stand-in with it. A stick of 17 MB has taken 10 s and more. In a
+    // container the place can be too small for the space that the bridge wants.
+    const shm = existsSync('/dev/shm') ? statfsSync('/dev/shm') : null;
+    const shared = shm && shm.bavail * shm.bsize > 1e9 ? mkdtempSync('/dev/shm/ad5m-e2e-') : dir;
     const [fake, twin] = [join(dir, 'fake-twin'), join(shared, 'twin.bin')];
     execFileSync('cc', ['-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(ROOT, 'tools/bridge/fake-twin.c'), '-lm'], { timeout: 20_000 });
     const writer = spawn(fake, ['--twin', twin, '--features', String(features)], { stdio: 'ignore' });
@@ -63,7 +65,7 @@ const test = base.extend<{ features: number; machine: Machine }>({
     try {
       await expect.poll(() => writer.exitCode !== null ? 'ended' : existsSync(twin) && statSync(twin).size > 0 && readFileSync(twin).readUInt32LE(0) !== 0, { timeout: 20_000 }).toBe(true);
       const serve = async (...more: string[]) => {
-        const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(dir, 'stick.img'), '--origin', new URL(SITE.url).origin, ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
+        const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(shared, 'stick.img'), '--origin', new URL(SITE.url).origin, ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
         procs.push(bridge);
         return { bridge, m: await line(bridge, /ws:\/\/127\.0\.0\.1:(\d+)\/\?token=([0-9a-f]{32})\n/) };
       };
@@ -81,7 +83,7 @@ const test = base.extend<{ features: number; machine: Machine }>({
           // off_cmd_ring; 256 records of 32 bytes
           return b.readUInt32LE(b.readUInt32LE(40) + ((b.readUInt32LE(b.readUInt32LE(12) + 248) - 1) & 255) * 32);
         },
-        stick: join(dir, 'stick.img'),
+        stick: join(shared, 'stick.img'),
         stickIn: () => {
           const b = readFileSync(twin);
           // Ad5mTwinState.inputs, AD5M_IN_USB_STICK

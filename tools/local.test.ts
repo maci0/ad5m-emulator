@@ -220,6 +220,7 @@ test('--help explains every option and goes to stdout; a missing port number is 
   expect(text).toContain(out);
   expect(await errorOf(program(out, '--port='))).toEqual([2, expect.stringMatching(/^--port: the number is missing\nUsage: /)]);
   expect(await errorOf(program(out, '--port', '1e3'))).toEqual([2, expect.stringMatching(/^--port: 1e3 is no port\n/)]);
+  expect(await errorOf(program(out, '--bogus'))).toEqual([2, expect.stringMatching(/^Unknown option '--bogus'\.?\nUsage: /)]);
 });
 
 test('a port that is taken while the files come is told like one that was taken before', async () => {
@@ -308,6 +309,15 @@ describe('the port of the browser way', () => {
       expect(await told(mute.port)).toContain('is taken by another program');
     } finally {
       mute.stop(true);
+    }
+  }, 60_000);
+
+  test('our own page is named, also if it answers late', async () => {
+    const page = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Bun.sleep(1500).then(() => new Response('globalThis.AD5M_LOCAL = {};')) });
+    try {
+      expect(await told(page.port!)).toContain('The page already runs at ');
+    } finally {
+      await page.stop(true);
     }
   });
 
@@ -477,6 +487,16 @@ test('the page of the browser way has the packs and emulators of earlier release
     expect(sha(new Uint8Array(await got.arrayBuffer()))).toBe(files.pack.pack.sha256);
   } finally {
     await page.stop(true);
+  }
+  // web/src/fetch-bytes.ts knows by this status that the file has to be downloaded first.
+  const told = spyOn(console, 'error').mockImplementation(() => {});
+  const offline = servePage(site, 0, new Map([['base.pack', () => Promise.reject(new Error('offline'))]]));
+  try {
+    expect((await fetch(`http://127.0.0.1:${offline.port}/base.pack`)).status).toBe(502);
+    expect(told).toHaveBeenCalledWith('offline');
+  } finally {
+    await offline.stop(true);
+    told.mockRestore();
   }
 });
 

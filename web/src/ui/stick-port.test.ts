@@ -283,7 +283,8 @@ describe('the port of the machine in the browser', () => {
     await back();
     expect(port.calls).toEqual(['in', 'out']);
     port.at = 1_000_000_000n;
-    await Bun.sleep(150);
+    // A busy computer needs longer than the page.
+    for (let i = 0; i < 200 && port.calls.length < 3; i++) await Bun.sleep(20);
     expect(port.calls).toEqual(['in', 'out', 'in']);
   });
 

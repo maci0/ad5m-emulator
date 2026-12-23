@@ -145,12 +145,14 @@ is still there at the next start.
   kept, it needs `--printer NAME` and deletes only that one.
 - With `--browser` the browser keeps the printers. The server has the recipes of
   earlier releases for them, 77 kB each, and gets a pack or an emulator of one
-  only when such a printer starts.
+  only when such a printer starts: the first time that needs the network.
 - `--fresh` starts from the factory state once and keeps nothing.
 - One machine at a time can use the kept disk of a version. A second start is
   refused; with `--fresh` it works.
 - Ctrl-C is a power cut for the printer. Wait until it has finished writing, for
-  example after an update. Closing the terminal counts as Ctrl-C. If QEMU itself
+  example after an update. Closing the terminal counts as Ctrl-C, unless the
+  start was `nohup bun tools/local.ts > printer.log &`: the printer then goes on,
+  the address is in `printer.log`, and `kill` ends it. If QEMU itself
   is killed, all that it has written is there. The disk goes to the medium every
   5 s, for a crash of this computer.
 - In the browser a closed or crashed page loses nothing that the printer has
@@ -160,7 +162,8 @@ is still there at the next start.
   possible. "Reset to factory state" is then the way out. After an install, wait
   some seconds before you switch the computer off.
 - With less than 300 MB of free disk space the printer waits, and the terminal
-  says so. It goes on by itself when there is more.
+  says so. It goes on by itself when there is more. A stick from the page that
+  would leave less than 500 MB is refused.
 - The flash of the two controller boards is not kept. It starts with the images
   of the factory disk each time. If the kept disk holds other images, the start
   prints a warning.
@@ -170,8 +173,8 @@ is still there at the next start.
     bun tools/local.ts --usb Adventurer5M.gcode --usb more/
     bun tools/local.ts --usb stick.img
 
-puts a stick into the port before power on: files and folders of up to 2 GB
-together, or one raw image.
+puts a stick into the port before power on: up to 10,000 files and folders with
+2 GB together, or one raw image.
 The printer gets a copy and what it writes there is lost at the end; the
 originals stay as they are. While the machine runs, "USB stick in" under
 "Controls" on the page takes this stick out. The page has a stick of its own,

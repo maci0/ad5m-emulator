@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage } from '../twin/layout.gen';
-import { longText } from './boot';
+import { longText, startingText } from './boot';
 import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, unfit } from './machine';
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
@@ -195,7 +195,9 @@ test('tells an install from a start that is stuck, until the printer starts agai
   f.run(Ad5mBootStage.AD5M_STAGE_UI, 192);
   look();
   expect(m.progress()).toMatchObject({ still: 89, installs: true });
-  expect(longText({ still: 89, installs: true, shown: true })).toBe('The printer installs the package on the stick, which takes some minutes. How far it is and what comes next stands on its display.');
+  expect(longText({ still: 1, installs: true, shown: true })).toBe('The printer found a package on the stick. An install takes some minutes. How far it is, when it is done and what to do then stands on its display.');
+  // "About two minutes" would stand right below it.
+  expect([startingText({ installs: true }), startingText({ installs: false })]).toEqual(['', expect.stringContaining('about two minutes')]);
   // At its end the stick is taken out, and the display waits for a press.
   packaged = false;
   f.run(Ad5mBootStage.AD5M_STAGE_UI, 400);
@@ -206,7 +208,9 @@ test('tells an install from a start that is stuck, until the printer starts agai
   f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 480);
   look();
   expect(m.progress()).toMatchObject({ still: 70, installs: false });
-  expect(longText({ still: 70, installs: false, shown: false })).toBe('The last step came 1:10 of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments", after "Watch it start".');
+  // The start after an update of the official firmware writes both boards in a step of this length.
+  expect(longText({ still: 70, installs: false, shown: false })).toBe('');
+  expect(longText({ still: 130, installs: false, shown: false })).toBe('The last step came 2:10 of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments", after "Watch it start".');
 });
 
 test('a package that comes after the printer has looked is not installed', async () => {
