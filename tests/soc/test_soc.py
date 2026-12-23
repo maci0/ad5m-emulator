@@ -40,7 +40,10 @@ SID = 0x03006000
 DMAC = 0x03002000
 HWLOCK = 0x03005000
 SMHC0 = 0x04020000
+TPADC = 0x02009C00
+IOMMU = 0x02010000
 EHCI1 = 0x04200010  # operational registers
+OHCI1 = 0x04200400
 RTC = 0x07090000
 UART3 = 0x02500C00
 STAGE_UBOOT = 3  # AD5M_STAGE_UBOOT
@@ -157,6 +160,61 @@ class Registers(unittest.TestCase):
                     q.step(5_000_000)
                 self.assertTrue(q.r(EHCI1 + 4) & (1 << 4), "no system error")
                 self.assertFalse(q.r(EHCI1) & 1, "still running")
+
+    def start_with_stick(self) -> Qtest:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        stick = Path(tmp.name, "stick")
+        stick.write_bytes(bytes(1 << 20))
+        return self.start("-global", f"ad5m-usb-stick.image={stick}",
+                          "-global", "ad5m-usb-stick.plugged=on")
+
+    def test_ehci_pid_of_a_data_endpoint(self) -> None:
+        """A setup or reserved pid on endpoint 1 does not end the emulator."""
+        for pid in (2, 3):
+            with self.subTest(pid=pid):
+                q = self.start_with_stick()
+                qh, td = DRAM + 0x1000, DRAM + 0x2000
+                words = [1, 1, 0x80 | 3 << 10 | pid << 8 | 8 << 16, DRAM]
+                q.write(td, b"".join(w.to_bytes(4, "little") for w in words))
+                words = [qh | 2, 512 << 16 | 1 << 15 | 2 << 12 | 1 << 8,
+                         1 << 30, 0, td, 1, 0]
+                q.write(qh, b"".join(w.to_bytes(4, "little") for w in words))
+                q.w(EHCI1 + 0x40, 1)
+                q.w(EHCI1 + 0x44, 1 << 12 | 1 << 8)
+                q.w(EHCI1 + 0x44, 1 << 12)
+                self.assertTrue(q.r(EHCI1 + 0x44) & 1 << 2)
+                q.w(EHCI1 + 0x18, qh)
+                q.w(EHCI1, 1 | 1 << 5)
+                for _ in range(4):
+                    q.step(5_000_000)
+                self.assertEqual(q.r(td + 8) >> 16, 8)  # nothing moved
+
+    def test_ohci_isochronous_endpoint_without_direction(self) -> None:
+        q = self.start_with_stick()
+        hcca, ed, td = DRAM + 0x1000, DRAM + 0x2000, DRAM + 0x3000
+        q.write(hcca, ed.to_bytes(4, "little") * 32)
+        words = [64 << 16 | 1 << 15 | 1 << 7, 0, td, 0]
+        q.write(ed, b"".join(w.to_bytes(4, "little") for w in words))
+        offsets = b"".join((0xE000 + 8 * i).to_bytes(2, "little")
+                           for i in range(8))
+        words = [7 << 24, DRAM + 0x4000, 0, DRAM + 0x4FFF]
+        q.write(td, b"".join(w.to_bytes(4, "little") for w in words) + offsets)
+        q.w(OHCI1 + 0x18, hcca)
+        q.w(OHCI1 + 0x50, 1 << 16)  # power
+        q.w(OHCI1 + 0x54, 1 << 4)   # reset, which enables the port
+        self.assertTrue(q.r(OHCI1 + 0x54) & 1 << 1)
+        q.w(OHCI1 + 0x04, 2 << 6 | 1 << 3 | 1 << 2)
+        for _ in range(4):
+            q.step(1_000_000)
+        self.assertGreater(q.r(OHCI1 + 0x3C) & 0xFFFF, 1)
+        self.assertEqual(q.r(ed + 8), td)  # still in the list
+
+    def test_iommu_counters_are_cleared_at_once(self) -> None:
+        """The driver waits for it when its counters are switched on."""
+        q = self.start()
+        q.w(IOMMU + 0x210, 1)
+        self.assertEqual(q.r(IOMMU + 0x210), 0)
 
     def test_ccu_pll_lock_follows_enable(self) -> None:
         q = self.start()
@@ -347,6 +405,31 @@ class Registers(unittest.TestCase):
             self.assertGreater(Twin(f"{tmp}/b").vtime(), 20_000_000)
             self.assertEqual(stage(f"{tmp}/b"), STAGE_UBOOT)
 
+    def test_finger_down_at_a_save_can_be_lifted(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            q = self.start("-M", f"twin={tmp}/a", "-serial", "null",
+                           "-qmp", f"unix:{tmp}/qmp,server=on,wait=off")
+            q.w(TPADC + 0x04, 1 << 5)  # MODE_EN
+            Twin(f"{tmp}/a").command("TOUCH", 100, 200, 1)
+            for _ in range(8):
+                q.step(20_000_000)
+            self.assertEqual(q.r(TPADC + 0x14) & 3, 1)  # down, not up
+            qmp(f"{tmp}/qmp", "migrate", uri=f"file:{tmp}/state")
+            until(lambda: qmp(f"{tmp}/qmp", "query-migrate")["status"]
+                  == "completed")
+            r = self.start("-M", f"twin={tmp}/b", "-serial", "null",
+                           "-qmp", f"unix:{tmp}/qmp2,server=on,wait=off",
+                           "-incoming", f"file:{tmp}/state")
+            until(lambda: qmp(f"{tmp}/qmp2", "query-migrate").get("status")
+                  == "completed")
+            for _ in range(20):  # qtest's clock starts at 0 again
+                r.step(20_000_000)
+            self.assertEqual(r.r(TPADC + 0x14) & 3, 1)
+            Twin(f"{tmp}/b").command("TOUCH", 100, 200, 0)
+            for _ in range(8):
+                r.step(20_000_000)
+            self.assertEqual(r.r(TPADC + 0x14) & 3, 3)
+
     def test_unread_uart_loses_bytes_at_line_rate(self) -> None:
         for paced, kept in (("on", False), ("off", True)):
             with self.subTest(line_rate=paced), \
@@ -437,7 +520,7 @@ class Boot(unittest.TestCase):
     def test_start_script_shows_the_console(self) -> None:
         script = ROOT / "scripts/run-native.sh"
         with child.start(
-                [script, "--headless", "--kernel", KERNEL,
+                [script, "--kernel", KERNEL,
                  "--icount", "shift=1,sleep=off"],
                 env=os.environ | {"QEMU": QEMU}, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
@@ -460,7 +543,7 @@ class Boot(unittest.TestCase):
             log.touch()
             proc = child.start(
                 [ROOT / "scripts/run-native.sh", "--kernel", KERNEL,
-                 "--disk", DISK, "--headless", "--log", log,
+                 "--disk", DISK, "--log", log,
                  "--icount", "shift=1,sleep=on,align=on"],
                 stdin=subprocess.DEVNULL, env={**os.environ, "QEMU": QEMU},
             )

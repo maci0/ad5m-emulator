@@ -49,7 +49,9 @@ const MAX_BATCH = 1 << 20;
 
 /** The browser has no room, or allows none. Nothing was lost: the write can be repeated. */
 export class StorageFull extends Error {
-  constructor(cause?: unknown) { super('The browser has no space left for the printer\'s disk.', { cause }); }
+  constructor(cause?: unknown) {
+    super('The browser has no space left for the printer\'s disk. Make room, for example by deleting files on this computer, the saved state or a printer that you no longer need, and try again.', { cause });
+  }
 }
 
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
@@ -410,7 +412,7 @@ export class DiskChanges {
   /** Drop everything that was written after this moment. */
   returnTo(m: Moment): void {
     const pin = this.pins.get(m.at);
-    if (pin?.sum !== m.sum) throw new Error('That state of the disk is not stored');
+    if (pin?.sum !== m.sum) throw new Error('The saved state cannot go on: this browser no longer has the disk as it was then. A start without it uses the disk as it is now');
     this.index.truncate(m.at);
     this.end = m.at;
     this.sum = m.sum;

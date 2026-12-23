@@ -250,6 +250,7 @@ export class SourceBar {
     this.saved = machine && new SavedView(machine, undefined, packs);
     this.disks = machine && new DisksView(machine, () => this.show(true), undefined, packs);
     if (this.disks) panel.before(this.disks.full);
+    if (this.saved) this.disks?.full.append(this.saved.drop);
     if (boot) panel.before(boot.notice);
     this.share = machine && place && new ShareView(machine, place, () => this.show(true));
     if (this.share) label.after(this.share.line);
@@ -454,6 +455,9 @@ export class SourceBar {
 
   private load(pack: KnownPack): void {
     const { picker } = this.sources!;
+    // The way to a saved state or a link may still be loading. This was chosen after it.
+    if (this.saved) this.saved.wanted = false;
+    this.share?.leave();
     void picker.download(pack.offered ? pack.version : pack, picker.stored()?.version === pack.version);
   }
 
@@ -538,6 +542,7 @@ export class SourceBar {
       about: (version) => aboutStart(version, this.disks?.of(version) ?? []),
       onRelease: () => machine.stop(),
       keeps: () => this.share?.opening !== true,
+      leaving: () => this.lost(),
     });
     this.sources = mounted;
     mounted.picker.subscribe((s) => {
@@ -573,6 +578,11 @@ export class SourceBar {
     void this.sources?.picker.change();
   }
 
+  private lost(link = false): string {
+    const disk = this.machine?.disk;
+    return leaveText(disk?.stores === true && !disk.shared, this.saved?.keep.hidden === false, link);
+  }
+
   /** Asks before a machine that runs is stopped, for the recording or for the link in the address. */
   private ask(on: boolean, link = false): void {
     if (this.quit.hidden !== on) return;
@@ -583,7 +593,7 @@ export class SourceBar {
     this.tag.setAttribute('aria-expanded', String(on));
     if (!on) return;
     this.tell(false, true);
-    const { machine, saved } = this;
+    const { saved } = this;
     const savable = saved?.keep.hidden === false;
     const stay = button('Keep it running', () => {
       this.ask(false);
@@ -599,7 +609,7 @@ export class SourceBar {
       this.going = true;
       location.reload();
     }) : button('Switch it off', () => this.leave()));
-    this.quit.replaceChildren(text(leaveText(machine?.disk?.stores === true && !machine.disk.shared, savable, link)), buttons);
+    this.quit.replaceChildren(text(this.lost(link)), buttons);
     // Not on the button that stops it.
     stay.focus();
   }

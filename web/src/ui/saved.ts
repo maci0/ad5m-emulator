@@ -7,7 +7,7 @@ import type { Picker } from '../disk/source-state';
 import { storedDisks, writtenAfter } from '../vm/disk-store';
 import { dropState, keptState, StateFull, stateKey, StorageRefused } from '../vm/state-store';
 import { button, clock, sentence } from './controls';
-import { dateText, megabytes } from './disks';
+import { dateText, megabytes, UPDATED } from './disks';
 import type { BrowserMachine } from './machine';
 import { dropPlastic } from './plastic-store';
 import { type Base, isPack, PackFinder } from './printers';
@@ -85,11 +85,15 @@ export class SavedView {
   readonly offer = document.createElement('section');
   /** Below the start: saves the machine that runs. */
   readonly keep = document.createElement('section');
+  /** For the notice that the browser is full. */
+  readonly drop = button('Delete the saved state', () => void this.forget());
   /** The next disk is for the saved machine. */
   wanted = false;
   private saved: Saved | null;
   /** This site no longer has the emulator that the saved machine ran in. */
   private outdated = false;
+  /** Because the page is older than the site. */
+  private updated = false;
   /** Directory of that emulator if it is not the one of the page. */
   emulator: string | null = null;
   /** What its disk was made from. */
@@ -191,7 +195,9 @@ export class SavedView {
     const { saved } = this;
     if (!saved || await this.machine.build() === saved.build) return;
     const dir = await emulatorOf(saved.build);
+    const updated = dir === null && await this.packs.updated();
     if (this.saved !== saved) return;
+    this.updated = updated;
     this.emulator = dir;
     this.outdated = dir === null;
     this.update();
@@ -202,7 +208,8 @@ export class SavedView {
     this.offer.hidden = s === null || this.picker?.state().phase !== 'choose';
     if (s) {
       const offered = this.offered(s);
-      const why = this.outdated
+      const why = (this.outdated && this.updated) || this.base === 'later' ? ` This page cannot go on with it. ${UPDATED}`
+        : this.outdated
         ? ' It cannot go on: a saved state only runs in the emulator that saved it, and that one is no longer here. The disk of the printer does not need it, see below.'
         : this.base === 'gone' ? ' It cannot go on: the files that its disk was made with are no longer here. It stays in this browser until you delete it.'
         : offered ? '' : ' The page is still looking for the files that it was made with. If this stays, reload the page.';
@@ -210,6 +217,7 @@ export class SavedView {
       this.go.hidden = s.version === null || !offered;
       this.again.hidden = s.version !== null || !offered;
     }
+    this.drop.hidden = s === null;
     const p = this.machine.progress();
     this.keep.hidden = !this.machine.shown || this.machine.earlier || p?.done !== true || p.ended !== null;
     this.save.setAttribute('aria-disabled', String(this.busy));
@@ -246,6 +254,7 @@ export class SavedView {
   private async forget(): Promise<void> {
     this.write(null);
     await Promise.all([dropState(), dropPlastic()]);
+    this.machine.dropSaved();
   }
 
   private write(s: Saved | null): void {
@@ -256,7 +265,7 @@ export class SavedView {
 
   private show(s: Saved | null): void {
     this.saved = s;
-    this.outdated = this.later = false;
+    this.outdated = this.updated = this.later = false;
     this.emulator = null;
     this.base = 'unread';
     this.update();

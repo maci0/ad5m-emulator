@@ -132,7 +132,24 @@ test('a full browser keeps the machine saved before, and says why in plain words
   expect(await kept(page)).toBe(1);
   await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
   expect(await page.evaluate((id) => window.stores.disk.noteDisk(id, '5.2.0', null, null).then(() => null, (e: Error) => e.message), DISK))
-    .toBe('The browser has no space left for the printer\'s disk.');
+    .toContain('no space left for the printer\'s disk. Make room');
+});
+
+test('the notice of a full browser can delete the saved state while a printer runs', async ({ context }) => {
+  const page = await tab(context);
+  expect(await save(page, 1)).toBeNull();
+  await page.evaluate(async (module) => {
+    const { SavedView } = await import(module) as typeof import('../../../web/src/ui/saved.ts');
+    localStorage.setItem('ad5m-emulator-saved', '{"version":"5.2.0","at":1,"own":1,"bytes":1,"build":"b","recipe":null}');
+    const machine = { shown: false, earlier: false, progress: () => null, build: async () => 'b', dropSaved: () => { document.body.dataset.dropped = '1'; } };
+    document.body.append(new SavedView(machine as unknown as ConstructorParameters<typeof SavedView>[0]).drop);
+  }, new URL('/' + PICKER.base.split('/')[1] + '/@fs' + fileURLToPath(new URL('../../../web/src/ui/saved.ts', import.meta.url)), PICKER.url).href);
+  const button = page.getByRole('button', { name: 'Delete the saved state' });
+  await button.click();
+  // The disk that waits for room is told after the state is gone.
+  await expect(page.locator('body')).toHaveAttribute('data-dropped', '1');
+  expect(await kept(page)).toBeNull();
+  await expect(button).toBeHidden();
 });
 
 test('the stick of a full browser stays as it was, and that of a deleted store asks for a reload', async ({ context, browserName }) => {
@@ -179,9 +196,13 @@ test('a disk that was deleted while its printer runs is not taken for a full bro
   }, [DISK, n, new URL('/' + PICKER.base.split('/')[1] + '/@fs' + fileURLToPath(new URL('../../../web/src/vm/disk-store.ts', import.meta.url)), PICKER.url).href] as const);
   expect(await write(1)).toBe(1);
   await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
-  expect(await write(200)).toBe('The browser has no space left for the printer\'s disk.');
+  expect(await write(200)).toContain('no space left for the printer\'s disk. Make room');
   await session.send('Storage.overrideQuotaForOrigin', { origin });
+  const check = () => page.evaluate((id) => window.stores.disk.checkDisk(id).then(() => null, (e: Error) => e.message), DISK);
+  expect(await check()).toBeNull();
   await session.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' });
+  // Before a save, which may have nothing to write.
+  expect(await check()).toContain('this browser has deleted what the page had stored');
   expect(await write(2)).toContain('this browser has deleted what the page had stored');
 });
 

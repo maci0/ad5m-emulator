@@ -72,7 +72,7 @@ export interface OtaReaderOptions {
 export class OtaUnavailableError extends Error {
   constructor(readonly refused: OtaRefusal[]) {
     const why = refused.map((r) => `${r.source.label}: ${r.reason}`).join("; ");
-    super(`No source for the firmware package. ${why || "The recipe lists none; pick a local file."}`);
+    super(`The firmware package could not be downloaded. ${why || "The recipe lists none; pick a local file."}`);
     this.name = "OtaUnavailableError";
   }
 }
@@ -167,7 +167,7 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
         } catch (err) {
           stop?.throwIfAborted();
           // Browsers report a CORS refusal only as a failed fetch.
-          const text = err instanceof DownloadError && err.kind === "broken" ? "not readable from this page (blocked by CORS or offline)" : message(err);
+          const text = err instanceof DownloadError && err.kind === "broken" ? "the server could not be reached, or it lets no other page read the file" : message(err);
           refuse(source, text);
           continue;
         }

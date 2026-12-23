@@ -3,6 +3,7 @@
 // wants to see the start.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { Moment } from '../disk/changes';
 import { recipeAt } from '../disk/published';
 import { type PickedDisk, recipeId } from '../disk/recipe-disk';
 import { impatient, Patience, type Trouble } from '../fetch-bytes';
@@ -51,6 +52,8 @@ export interface Machine extends Omit<TwinBackend, 'dispose'>, Omit<UsbPort, 'sn
   dispose(): Promise<void>;
   /** After DiskUse.full. */
   retryDisk(): void;
+  /** Its disk keeps the state of this moment for a saved machine, or of none. */
+  releaseDisk(kept: Moment | null): void;
 }
 
 /** The disk of a running machine. */
@@ -61,7 +64,7 @@ export interface DiskUse {
   recipe: string | null;
   /** What the printer writes is kept in this browser. */
   stores: boolean;
-  /** Instead, the window could, but the machine of a link leaves the visitor's printers alone. */
+  /** Instead, this is the machine of a link, or was saved from one, and leaves the visitor's printers alone. */
   shared: boolean;
   /** The stock software has run on it before; null: not known. */
   startedOnce: boolean | null;
@@ -147,6 +150,8 @@ interface Attempt {
   seen: number[];
   /** The printer's clock when the last of STEPS was seen. */
   boards: bigint;
+  /** As in Progress. */
+  installs: boolean;
   doing: string;
   /** Ends the downloads of the start. */
   abort: AbortController;
@@ -177,6 +182,8 @@ export interface Progress {
   shown: boolean;
   /** The printer's own seconds since the last step, or null before it runs and once it is ready. */
   still: number | null;
+  /** A package was on the stick when this start came to look for one: the printer installs it. */
+  installs: boolean;
   /** The printer is ready. */
   done: boolean;
   /** Whether it goes on from the saved state; null if that was not asked for. */
@@ -198,6 +205,8 @@ export class BrowserMachine {
   addOns = false;
   /** Whether Forge-X on it can read a USB stick: a recipe that says so. An own image is not known, and counts as yes. */
   forgeXReads = false;
+  /** Whether a package is on the stick in the port. */
+  packaged: () => boolean = () => false;
   /** Why the last start failed, or null. */
   failure: string | null = null;
   /** A machine was shown on this page. OpeningView cannot leave it: another one needs a new page. */
@@ -225,6 +234,7 @@ export class BrowserMachine {
       steps: [...STEPS.map(([, name]) => name), READY].map((name, i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
       own: told && { time: Number(told.atNs / 1_000_000n) / 1000, speed: told.x },
       still: s && !finished(a) ? Number((s.vtimeNs - a.boards) / 1_000_000n) / 1000 : null,
+      installs: a.installs,
       shown: a.shown,
       done: finished(a),
       restored: a.wanted && a.made ? a.made.restored : null,
@@ -265,7 +275,10 @@ export class BrowserMachine {
   async save(stored: (as: { bytes: number; own: number }) => void = () => {}): Promise<{ bytes: number; own: number }> {
     const a = this.attempt;
     if (!a?.made) throw new Error('No printer is running.');
-    const { machine, read, keep } = a.made;
+    const { machine, read, keep, disk } = a.made;
+    // The emulator would wait for its disk before it writes anything.
+    if (disk.full) throw new Error('it stands still, because this browser has no room for its disk. Make room first');
+    if (a.trouble) throw new Error('it stands still until a part of its disk has come');
     try {
       const as = (bytes: number) => ({ bytes, own: Number((machine.snapshot()?.vtimeNs ?? 0n) / 1_000_000n) / 1000 });
       return as(await keep(await read(), (bytes) => stored(as(bytes))));
@@ -277,7 +290,7 @@ export class BrowserMachine {
   /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. `emulator` as in Maker.make(). */
   async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null, emulator: string | null = null): Promise<void> {
     await this.stop();
-    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, ended: null };
+    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, installs: false, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, ended: null };
     this.attempt = mine;
     this.failure = null;
     this.own = disk.kind === 'blob';
@@ -379,6 +392,12 @@ export class BrowserMachine {
     this.attempt?.machine?.retryDisk();
   }
 
+  /** The saved machine was deleted. What its disk kept for that one is free, and a write that found no room is tried again. */
+  dropSaved(): void {
+    this.attempt?.machine?.releaseDisk(null);
+    this.retryDisk();
+  }
+
   /** Settles when nothing reads the disk any more. */
   async stop(): Promise<void> {
     const a = this.attempt;
@@ -406,7 +425,7 @@ export class BrowserMachine {
     const s = st.phase === 'loading' ? null : machine.snapshot();
     const stage = s?.bootStage ?? 0;
     // The printer restarted: its start is followed from the beginning.
-    if (mine.seen.length > 0 && stage < STEPS[Math.min(mine.seen.length, STEPS.length) - 1]![0]) Object.assign(mine, { seen: [], since: this.now(), wanted: false, boards: s!.vtimeNs });
+    if (mine.seen.length > 0 && stage < STEPS[Math.min(mine.seen.length, STEPS.length) - 1]![0]) Object.assign(mine, { seen: [], installs: false, since: this.now(), wanted: false, boards: s!.vtimeNs });
     if (finished(mine)) {
       const { repeats } = mine;
       mine.repeats = typeof mine.made?.run.history() !== 'string';
@@ -418,6 +437,8 @@ export class BrowserMachine {
     for (let i = mine.seen.length; i < STEPS.length && STEPS[i]![0] <= stage; i++) {
       mine.seen.push(this.now());
       mine.boards = s!.vtimeNs;
+      // The system looks at the stick before it draws anything.
+      if (STEPS[i]![0] < Stage.AD5M_STAGE_UI) mine.installs ||= this.packaged();
     }
     if (mine.seen.length === STEPS.length) {
       const goesOn = mine.wanted && mine.made?.restored === true;
@@ -506,7 +527,7 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
         on: { signal: on.signal, onDiskLoaded, onTrouble: on.onTrouble.bind(on) },
         ...(shared && { repeat: { startTime: shared.startTime, replay: { inputs: shared.inputs, until: shared.until } } }) });
       const use: DiskUse = {
-        id, recipe, stores: lasting.stores, shared: shared !== null, startedOnce: lasting.startedOnce,
+        id, recipe, stores: lasting.stores, shared: shared !== null || lasting.apart, startedOnce: lasting.startedOnce,
         get forgeX() { return lasting.forgeX; }, bytes: 0, full: false, onChange: null,
       };
       const machine: WasmBackend = new WasmBackend({

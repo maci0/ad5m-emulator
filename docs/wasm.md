@@ -122,7 +122,8 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
   `web/src/vm/state-store.ts` keeps it in OPFS, compressed, and `resumeFrom`
   starts from it. It belongs to one build and one state of one disk, and the page
   starts that build again if the site still has it. It is refused while a stick
-  is plugged.
+  is plugged. Saves, digests and changes of the port come one after another; a
+  stick that is moved during a save waits for `resume()`.
 - `storedMachine()` in `web/src/vm/stored-machine.ts` puts all of this together
   for a disk that lasts.
 - `dispose()` settles when the disk is no longer read.
@@ -188,7 +189,7 @@ counts its uses. The changes do not depend on the QEMU build.
 - Saving a machine pins the state of the disk. Slots of a pinned state are not
   written again. "Continue" drops everything after the pin; a normal start uses
   the newest state and leaves the pin alone. A saved machine whose pin is gone
-  is refused.
+  is refused, and none is saved after the browser deleted the disk.
 - A Web Lock lets one tab use a disk. Without room the worker does not answer,
   the machine stands still, and the page offers to try again.
 - After a reset the page reads kernel and controller firmware from the changed

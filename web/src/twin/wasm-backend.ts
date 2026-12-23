@@ -95,7 +95,9 @@ export class WasmBackend implements TwinBackend {
   /** Known after the first stick. */
   private storable = true;
   private freeStick = () => {};
-  private usbQueue: Promise<void> = Promise.resolve();
+  private turns: Promise<void> = Promise.resolve();
+  /** Ends the wait after a save. */
+  private goOn = (): void => {};
   private obstacle: Obstacle | null;
   private vm: Vm | null = null;
   private reader: TwinReader | null = null;
@@ -303,7 +305,11 @@ export class WasmBackend implements TwinBackend {
   history(): readonly Input[] | Obstacle { return this.obstacle ?? this.inputs(); }
 
   /** Digest of the state at the next tick. The machine goes on after it. */
-  async digest(): Promise<StateDigest> {
+  digest(): Promise<StateDigest> {
+    return this.inTurn(() => this.takeDigest());
+  }
+
+  private async takeDigest(): Promise<StateDigest> {
     const vm = this.vm;
     if (!vm || this.replaying || this.holding) throw new Error('The printer is not ready');
     const { bridge } = vm;
@@ -387,33 +393,49 @@ export class WasmBackend implements TwinBackend {
       if (s.phase === 'loading') return;
       off();
       // The visitor may have taken it out during the restart.
-      if (s.phase === 'running') void this.usbTurn(async () => { if (this.stick === stick) await this.insert(stick.image, stick.writes); })
+      if (s.phase === 'running') void this.inTurn(async () => { if (this.stick === stick) await this.insert(stick.image, stick.writes); })
         .catch((e: unknown) => console.warn('The USB stick is out after the restart:', e));
     });
   }
 
   pause(): void { this.vm?.bridge.pause(); }
-  resume(): void { this.vm?.bridge.resume(); }
-  /** The paused machine, for the resumeFrom option of a later start. */
-  async saveState(): Promise<SavedState> {
-    if (!this.vm) throw new Error('The printer is not running');
-    return this.vm.saveState();
+  resume(): void {
+    this.vm?.bridge.resume();
+    this.goOn();
+  }
+  /**
+   * The paused machine, for the resumeFrom option of a later start. A stick on its way into the port or out of it comes
+   * first, and one that is moved after this waits for resume(), which has to follow also when this rejects.
+   */
+  saveState(): Promise<SavedState> {
+    return new Promise((saved, failed) => {
+      this.inTurn(async () => {
+        if (!this.vm) throw new Error('The printer is not running');
+        const resumed = new Promise<void>((r) => { this.goOn = r; });
+        await this.vm.saveState().then(saved, failed);
+        await resumed;
+        await until(() => {
+          this.pump();
+          return this.st.phase !== 'paused';
+        }, USB_LIMIT_MS, PUMP_MS);
+      }).catch(failed);
+    });
   }
   /** See the methods of Vm. */
   releaseDisk(kept: Moment | null): void { this.vm?.releaseDisk(kept); }
   retryDisk(): void { this.vm?.retryDisk(); }
   /** Plug in a USB stick with this image. Rejects if the printer does not take it. Waits while the printer restarts. */
   plugUsb(image: UsbImage | Blob, mark: string = crypto.randomUUID()): Promise<void> {
-    return this.usbTurn(() => this.insert(image instanceof Blob ? { blob: image, size: image.size } : image, mark, true));
+    return this.inTurn(() => this.insert(image instanceof Blob ? { blob: image, size: image.size } : image, mark, true));
   }
 
-  /** Changes of the port come one after another. */
-  private usbTurn(work: () => Promise<void>): Promise<void> {
-    const mine = this.usbQueue.then(async () => {
+  /** Changes of the port, saves and digests: each stops the machine or needs it to run. */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.turns.then(async () => {
       while (this.st.phase === 'loading') await new Promise((r) => setTimeout(r, PUMP_MS));
-      await work();
+      return work();
     });
-    this.usbQueue = mine.catch(() => {});
+    this.turns = mine.then(() => {}, () => {});
     return mine;
   }
 
@@ -451,7 +473,7 @@ export class WasmBackend implements TwinBackend {
 
   /** Settles when nothing reads the image any more. `used` gets a reader of the stick as the printer left it, if that is kept. */
   unplugUsb(used?: (read: FatRead) => Promise<void>): Promise<void> {
-    return this.usbTurn(() => this.pullOut(used));
+    return this.inTurn(() => this.pullOut(used));
   }
 
   private async pullOut(used?: (read: FatRead) => Promise<void>): Promise<void> {
@@ -513,6 +535,7 @@ export class WasmBackend implements TwinBackend {
     this.reader = null;
     this.commands = null;
     this.setStatus({ phase: 'idle' });
+    this.goOn();
     await this.starting;
     await vm?.dispose();
     this.freeStick();

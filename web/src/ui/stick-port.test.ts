@@ -77,6 +77,20 @@ const settled = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(0); }
 /** Longer than a stick stays out for a change. */
 const back = async () => { await Bun.sleep(1100); await settled(); };
 
+test('tells of a package only while it is in the port', async () => {
+  const { control, toggle } = await page(new Port(false));
+  await control.change((s) => s.add([file('part.gcode')], ''));
+  expect(control.packaged).toBe(false);
+  await control.change((s) => s.add([file('Adventurer5MPro-1.tgz')], ''));
+  expect(control.packaged).toBe(false);
+  toggle.click();
+  await back();
+  expect(control.packaged).toBe(true);
+  toggle.click();
+  await settled();
+  expect(control.packaged).toBe(false);
+});
+
 test('a restart asks first while the printer prints', async () => {
   const press = async (printing: boolean, answer?: boolean) => {
     const port = new Port(null);
@@ -102,7 +116,7 @@ test('a restart also asks while a print is paused or heats up', async () => {
   const { control } = await page(port, { warm: true });
   (control.tools[2] as unknown as Element).click();
   await settled();
-  expect(control.question?.text).toBe('The printer is still warm, so a print may be paused or about to begin. A restart ends it.');
+  expect(control.question?.text).toBe('The printer is warm or heating, so a print may be paused or about to begin. A restart ends it.');
   control.question!.answer(false);
   await settled();
   expect(port.calls).toEqual([]);

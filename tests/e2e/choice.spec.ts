@@ -7,7 +7,11 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import list from '../../web/src/disk/published-packs.json' with { type: 'json' };
+import { DiskChanges, type SyncFile } from '../../web/src/disk/changes.ts';
+import { encodeLink } from '../../web/src/twin/share-link.ts';
+import { ad5mMachine } from '../../web/src/vm/ad5m.ts';
 import { OLD, served, type Version } from './machine/recipes.ts';
+import { basePack, pack } from './picker/fixtures.ts';
 import { MACHINE, PICKER, REMOTE } from './run.ts';
 
 // Software rendering keeps a CI runner busy for 10 to 20 s per load.
@@ -378,6 +382,27 @@ test('a browser without WebGL 2 is told what helps, and is offered no dead butto
   await expect(page.getByRole('link', { name: /^Licences/ })).toBeVisible();
 });
 
+test('the names of the chapters are whole on every screen', async ({ page }) => {
+  await page.goto(PICKER.url);
+  // Labels and times of the recording that opens the page.
+  await page.evaluate(async (module) => {
+    const { TimeBar } = await import(module) as typeof import('../../web/src/ui/timebar.ts');
+    const bar = new TimeBar(() => {});
+    bar.set([['Power on', 0], ['Boot', 1.2], ['Menu', 32], ['Homing', 53], ['Heating', 71], ['Printing', 377], ['Last layer', 725], ['Done', 763]].map(([label, at]) => ({ label: String(label), at: Number(at) })), 769);
+    const foot = Object.assign(document.createElement('footer'), { className: 'foot' });
+    const transport = Object.assign(document.createElement('fieldset'), { className: 'row transport' });
+    transport.append(bar.root, bar.time);
+    foot.append(transport);
+    document.body.replaceChildren(foot);
+    await document.fonts.ready;
+  }, `${PICKER.url}@fs${fileURLToPath(new URL('../../web/src/ui/timebar.ts', import.meta.url))}`);
+  for (const [width, height] of [[1920, 1080], [1366, 768], [1024, 600], [844, 390], [390, 844], [360, 640], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    const cut = await page.locator('.chapter').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+    expect(cut, `${width}x${height}`).toEqual([]);
+  }
+});
+
 test('the question offers the simulated run when the recording does not load', async ({ page }) => {
   await page.goto(PICKER.url);
   await page.evaluate(async (module) => {
@@ -444,6 +469,156 @@ test('two printers of one firmware stand side by side, and one without its files
   await expect(rows).toHaveCount(2);
   await expect(panel).toContainText('The printer with firmware 5.2.0 is deleted.');
   await expect(rows.nth(1)).toContainText('cannot start');
+});
+
+/** The file of a kept disk, in memory. */
+function memoryFile(): SyncFile & { bytes(): Buffer } {
+  let data = Buffer.alloc(0);
+  const grow = (size: number) => { if (size > data.length) data = Buffer.concat([data, Buffer.alloc(size - data.length)]); };
+  return {
+    read: (into, { at }) => data.copy(into, 0, at),
+    write(from, { at }) { grow(at + from.length); data.set(from, at); return from.length; },
+    getSize: () => data.length,
+    truncate: (size) => { grow(size); data = data.subarray(0, size); },
+    flush() {},
+    bytes: () => data,
+  };
+}
+
+const sha = (text: string | Uint8Array) => createHash('sha256').update(text).digest('hex');
+const EMPTY = new Uint8Array();
+const EMULATOR_FILES = {
+  'qemu-system-arm.js': Buffer.from('export default () => Promise.reject(new Error("stand-in"));'),
+  'qemu-system-arm.wasm': Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
+  'eboard_iap_64k.bin': Buffer.alloc(65536),
+} as const;
+
+/** A printer with a state that was saved before the last write to its disk, as vm/stored-machine.ts leaves both. Returns the length of the index then and now. */
+async function withRealState(page: Page): Promise<{ saved: number; now: number }> {
+  const [data, index] = [memoryFile(), memoryFile()];
+  const disk = new DiskChanges(data, index, 1 << 30);
+  disk.write(0, new Uint8Array(4096).fill(1));
+  const moment = disk.pin();
+  disk.release(moment);
+  for (let n = 0; n < 9; n++) {
+    disk.write(8192 * n, new Uint8Array(4096).fill(2));
+    disk.commit();
+  }
+  // The name of the state: the emulator, the disk and QEMU's arguments.
+  const { args } = await ad5mMachine({
+    disk: { kind: 'blob', blob: new Blob() }, eboardBoot: EMULATOR_FILES['eboard_iap_64k.bin'], startTime: new Date(0),
+    boot: { kernel: EMPTY, dtb: EMPTY, logo: EMPTY, controllers: { mainboard: EMPTY, eboard: EMPTY }, forgeX: null, startedOnce: false },
+  });
+  const wasm = sha(EMULATOR_FILES['qemu-system-arm.wasm']);
+  const name = (...parts: string[]) => sha([wasm, ...parts].join('\0')).slice(0, 24);
+  await open(page);
+  await page.evaluate(async ([id, key, build, note, ...files]) => {
+    const root = await navigator.storage.getDirectory();
+    const write = async (dir: string[], name: string, content: Blob) => {
+      let d = root;
+      for (const n of dir) d = await d.getDirectoryHandle(n, { create: true });
+      await content.stream().pipeTo(await (await d.getFileHandle(name, { create: true })).createWritable());
+    };
+    const [data, index] = files.map((f) => new Blob([Uint8Array.from(atob(f!), (c) => c.charCodeAt(0))]));
+    await write(['ad5m-disks', id!], 'data', data!);
+    await write(['ad5m-disks', id!], 'index', index!);
+    await write(['ad5m-disks', id!], 'note.json', new Blob(['{"version":"5.1.9","recipe":null,"forgeX":null}']));
+    await write(['ad5m-vm'], `${key}-1.part`, await new Response(new Blob(['state']).stream().pipeThrough(new CompressionStream('gzip'))).blob());
+    await write(['ad5m-vm'], `${key}-1.ok`, new Blob([note!]));
+    localStorage.setItem('ad5m-emulator-saved', JSON.stringify({ version: '5.1.9', at: 1e12, own: 90, bytes: 1, build, recipe: null }));
+  }, [PRINTER.id, name(PRINTER.id, ...args), name(), JSON.stringify({ startTime: 1, disk: { id: PRINTER.id, moment }, history: [] }),
+    ...[data, index].map((f) => f.bytes().toString('base64'))]);
+  return { saved: moment.at, now: index.getSize() };
+}
+
+const indexSize = (page: Page) => page.evaluate(async (id) => {
+  const disk = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks')).getDirectoryHandle(id);
+  return (await (await disk.getFileHandle('index')).getFile()).size;
+}, PRINTER.id);
+
+/** Every file of a start comes, the package only after `go()`. The disk of the test has no kernel, so the start ends there. */
+async function withFiles(page: Page): Promise<{ go(): void }> {
+  const held = Promise.withResolvers<void>();
+  const part = (data: Buffer, header: string | undefined) => {
+    const [, from = '0', to = ''] = /^bytes=(\d+)-(\d*)$/.exec(header ?? '') ?? [];
+    const [a, b] = [Number(from), Math.min(to === '' ? Infinity : Number(to), data.length - 1)];
+    return { status: header ? 206 : 200, body: data.subarray(a, b + 1), headers: { 'access-control-allow-origin': '*', 'content-range': `bytes ${a}-${b}/${data.length}` } };
+  };
+  await page.route(`${REMOTE.url}archive/**`, async (route) => {
+    await held.promise;
+    await route.fulfill(part(pack('5.1.9'), route.request().headers()['range']));
+  });
+  await page.route(/\/base\.pack$/, (route) => route.fulfill(part(basePack, route.request().headers()['range'])));
+  await page.route(/\/machine-0{12}\/[\w.-]+$/, (route) => {
+    const file = new URL(route.request().url()).pathname.split('/').at(-1) as keyof typeof EMULATOR_FILES;
+    return route.fulfill({ body: EMULATOR_FILES[file], contentType: file.endsWith('.js') ? 'text/javascript' : 'application/octet-stream' });
+  });
+  return { go: held.resolve };
+}
+
+for (const [name, clicks, back] of [
+  ['the saved state', ['Continue'], true],
+  ['the printer', ['Start this printer'], false],
+  ['the printer, after the saved state', ['Continue', 'Start this printer'], false],
+] as const) {
+  test(`what was chosen last starts: ${name}`, async ({ page }) => {
+    const { saved, now } = await withRealState(page);
+    const files = await withFiles(page);
+    await page.reload();
+    await expect(card(page)).toBeVisible({ timeout: 60_000 });
+    await real(page).click();
+    const panel = page.locator('#start');
+    await expect(panel).toContainText('what was written or installed after it is lost');
+    for (const text of clicks) {
+      await panel.getByRole('button', { name: text, exact: true }).click();
+      await expect(panel).toContainText('Downloading firmware 5.1.9');
+    }
+    files.go();
+    await expect(panel.getByRole('heading', { name: 'The printer did not start' })).toBeVisible({ timeout: 40_000 });
+    // Only the way back to the saved state gives up what the printer wrote after it.
+    expect(await indexSize(page)).toBe(back ? saved + 16 : now);
+  });
+}
+
+test('what was chosen last starts: the own printer, after that of a link', async ({ page }) => {
+  await withPrinter(page);
+  const files = await withFiles(page);
+  await page.goto('about:blank');
+  await page.goto(MACHINE.url + await encodeLink({
+    machine: '0'.repeat(12), recipe: list.packs.find((p) => p.version === '5.1.9')!.recipe.sha256.slice(0, 12), version: '5.1.9',
+    startTime: 1e12, inputs: [], until: 5_000_000n, digest: 'a'.repeat(64), filament: '#ffffff',
+  }));
+  const panel = page.locator('#start');
+  await panel.getByRole('button', { name: 'Open this printer' }).click({ timeout: 60_000 });
+  await expect(panel).toContainText('Downloading firmware 5.1.9');
+  await panel.getByRole('button', { name: 'Start this printer' }).click();
+  await expect(panel).toContainText('Downloading firmware 5.1.9');
+  files.go();
+  await expect(panel.getByRole('heading', { name: 'The printer did not start' })).toBeVisible({ timeout: 40_000 });
+  await expect(panel.getByRole('button', { name: /again$/ })).toHaveText('Start firmware 5.1.9 again');
+});
+
+test('a printer that is being started is not offered for a reset', async ({ page }) => {
+  await withPrinter(page);
+  const files = await withFiles(page);
+  // The start stands still where it reads its disk.
+  await page.addInitScript(() => {
+    const own = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m: { type?: string }, more?: StructuredSerializeOptions | Transferable[]) {
+      if (m.type !== 'boot') own.call(this, m, more as StructuredSerializeOptions);
+    };
+  });
+  await page.reload();
+  await expect(card(page)).toBeVisible({ timeout: 60_000 });
+  await real(page).click();
+  const panel = page.locator('#start');
+  const reset = panel.getByRole('button', { name: 'Reset to factory state' });
+  await expect(reset).toBeVisible();
+  await panel.getByRole('button', { name: 'Start this printer' }).click();
+  files.go();
+  await expect(panel).toContainText('Reading the disk', { timeout: 40_000 });
+  await expect(panel).toContainText('The printer with firmware 5.1.9 has changes on its disk');
+  await expect(reset).toBeHidden();
 });
 
 test('a G-code file can be chosen from the card', async ({ page }) => {
@@ -535,4 +710,26 @@ test('a link in the address does not switch off a printer that runs before a yes
   await expect.poll(() => same().catch(() => true), { timeout: 60_000 }).toBe(false);
   expect(new URL(page.url()).hash).toBe(LINK);
   expect(asked).toHaveLength(1);
+});
+
+test('a page that cannot start says so', async ({ browser, page }) => {
+  const wait = page.locator('#wait');
+  // The site has changed and this page is the browser's old copy.
+  await page.route(/\/assets\/index-[^/]*\.js$/, (r) => r.fulfill({ status: 404, body: '' }));
+  await page.goto(MACHINE.url);
+  await expect(wait).toHaveText('The page did not load completely. Reload it.');
+  await expect(wait.getByRole('progressbar')).toBeHidden();
+  await page.unroute(/\/assets\/index-[^/]*\.js$/);
+
+  await page.route(/\.glb$/, (r) => r.fulfill({ status: 404, body: '' }));
+  await page.reload();
+  await expect(wait).toHaveText('The printer model did not load. Check the connection and reload the page.', { timeout: 60_000 });
+
+  const plain = await browser.newContext({ javaScriptEnabled: false });
+  const still = await plain.newPage();
+  await still.goto(MACHINE.url);
+  // Text locators pass over a noscript.
+  await expect(still.locator('#wait noscript p')).toBeVisible();
+  await expect(still.locator('#wait-text')).toBeHidden();
+  await plain.close();
 });

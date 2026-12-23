@@ -134,6 +134,14 @@ static uint32_t rom_check(const uint8_t *flash, uint32_t crc,
     return rom_crc(flash + addr - N32_FLASH_BASE, size) == crc ? OK : ERR_CRC;
 }
 
+/* Drops the code that was translated from the old contents. */
+static void rom_flash_changed(N32RomState *s, uint32_t offset, uint32_t len)
+{
+    if (len) {
+        memory_region_flush_rom_device(s->flash, offset, len);
+    }
+}
+
 static void rom_execute(N32RomState *s, uint32_t len)
 {
     uint8_t *flash = memory_region_get_ram_ptr(s->flash);
@@ -152,9 +160,16 @@ static void rom_execute(N32RomState *s, uint32_t len)
         break;
     case CMD_ERASE:
         status = rom_erase(flash, param & 0xffff, param >> 16);
+        if (status == OK) {
+            rom_flash_changed(s, (param & 0xffff) * PAGE_SIZE,
+                              (param >> 16) * PAGE_SIZE);
+        }
         break;
     case CMD_PROGRAM:
         status = rom_program(flash, param, data, len);
+        if (status == OK || status == ERR_PROGRAM) {
+            rom_flash_changed(s, param - N32_FLASH_BASE, len - DATA_SKIP - 4);
+        }
         break;
     case CMD_CHECK:
         status = rom_check(flash, param, data, len);

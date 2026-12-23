@@ -163,7 +163,9 @@ async function run(): Promise<void> {
   };
   applyQuality();
   rig.go(SHOTS[0]!, true);
-  await stage.load((f) => (bar.value = f));
+  await stage.load((f) => (bar.value = f)).catch((cause: unknown) => {
+    throw new Error('The printer model did not load. Check the connection and reload the page.', { cause });
+  });
   stage.bedSpace.add(growth.group);
   stage.onProbe = (map, gain) => growth.setEnvironment(map, gain);
   stage.renewProbe();
@@ -498,6 +500,7 @@ async function run(): Promise<void> {
   if (machine) {
     machine.onRun = (port) => stick.started(port);
     machine.onEnd = () => stick.ended();
+    machine.packaged = () => stick.packaged;
   }
   const source = new SourceBar(twin, el('source'), el('transport'), el('start'), recorded, machine, stick.choice,
     typeof MACHINE === 'string' ? { dir: MACHINE, filament: { get: () => fill, set: chooseFilament } } : null);

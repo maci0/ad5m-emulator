@@ -130,12 +130,14 @@ test('live.ts and run-native.sh start QEMU with the same clock, and --icount rep
   const common = ['--mcus', bin, '--kernel', at('uImage'), '--iap', at('iap')];
   const commands = [
     ['bun', LIVE, at('image'), ...common, '--qemu', at('qemu-system-arm'), '--site', site],
-    [join(ROOT, 'scripts/run-native.sh'), ...common, '--headless'],
+    [join(ROOT, 'scripts/run-native.sh'), ...common],
   ];
   const clock = (cmd: string[]) => {
     rmSync(seen, { force: true });
     Bun.spawnSync(cmd, { timeout: 60_000, env: { ...process.env, SEEN: seen, QEMU: at('qemu-system-arm') } });
     const args = readFileSync(seen, 'utf8').split('\n');
+    // Without it QEMU starts a VNC server, and fails for want of a keymap.
+    expect(args[args.indexOf('-display') + 1]).toBe('none');
     return ['-icount', '-global'].map((name) => args.flatMap((a, i) => (a === name && !args[i + 1]!.startsWith('ad5m-usb-stick.') ? [args[i + 1]] : [])));
   };
   for (const cmd of commands) {
@@ -256,7 +258,7 @@ test('QEMU ends with a live.ts that is killed, and nobody else writes to its kep
   const pid = readFileSync(at('pid'), 'utf8').trim();
   const second = start();
   const text = await new Response(second.stderr).text();
-  expect([await second.exited, text]).toEqual([1, expect.stringContaining(`Another QEMU still uses ${at('kept')}`)]);
+  expect([await second.exited, text]).toEqual([1, expect.stringContaining(`Another QEMU still uses ${at('kept')}. End it first: fuser "${at('kept')}" names its process.`)]);
   first.kill('SIGKILL');
   await until('the end of QEMU', () => !existsSync(`/proc/${pid}`) || readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z '));
 }, 60_000);

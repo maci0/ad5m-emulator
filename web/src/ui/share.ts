@@ -168,6 +168,11 @@ export class ShareView {
     return run;
   }
 
+  /** Another printer was chosen while the disk for the machine of the link was loading. */
+  leave(): void {
+    this.wanted = null;
+  }
+
   /** The disk that is being made, or the present one, is for the machine of the link. */
   get opening(): boolean {
     return this.wanted !== null;

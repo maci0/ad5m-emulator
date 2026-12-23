@@ -344,12 +344,24 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
           state.way === "official" ? officialOrigin(state)
           : state.way === "package" ? "Your file matches the official package."
           : "Your image stays in this browser and is not uploaded.";
-        const change = button("Stop and choose another firmware", () => void picker.change());
+        const change = button("Stop and choose another firmware", () => {
+          const lost = power === "on" ? options.leaving?.() : undefined;
+          if (lost === undefined) return void picker.change();
+          const stay = button("Keep it running", () => {
+            question.replaceWith(row);
+            change.focus();
+          });
+          const question = h("div", { className: "question" }, h("p", {}, lost), stay, button("Switch it off", () => void picker.change()));
+          row.replaceWith(question);
+          // Not on the button that stops it.
+          stay.focus();
+        });
+        const row = buttons(change);
         body.replaceChildren(
           h("p", {}, what),
           // Of a machine that runs, the page tells more about its disk.
           quiet(power === "on" || options.keeps?.() === false ? origin : `${origin} What the printer writes to its disk is kept in this browser.`),
-          buttons(change),
+          row,
         );
         say(what);
         if (hadFocus) change.focus();

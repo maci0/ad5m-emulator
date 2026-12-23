@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage } from '../twin/layout.gen';
+import { longText } from './boot';
 import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, unfit } from './machine';
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
@@ -178,6 +179,49 @@ test('tells how long no step has come, by the clock of the printer, until it is 
   f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER, 90);
   look();
   expect(m.progress()).toMatchObject({ done: true, still: null });
+});
+
+test('tells an install from a start that is stuck, until the printer starts again', async () => {
+  const f = fake();
+  const { m, look } = page(async () => f.made);
+  let packaged = true;
+  m.packaged = () => packaged;
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 47);
+  look();
+  f.run(Ad5mBootStage.AD5M_STAGE_UI, 103);
+  look();
+  f.run(Ad5mBootStage.AD5M_STAGE_UI, 192);
+  look();
+  expect(m.progress()).toMatchObject({ still: 89, installs: true });
+  expect(longText({ still: 89, installs: true, shown: true })).toBe('The printer installs the package on the stick, which takes some minutes. How far it is and what comes next stands on its display.');
+  // At its end the stick is taken out, and the display waits for a press.
+  packaged = false;
+  f.run(Ad5mBootStage.AD5M_STAGE_UI, 400);
+  look();
+  expect(m.progress()!.installs).toBe(true);
+  f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 410);
+  look();
+  f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 480);
+  look();
+  expect(m.progress()).toMatchObject({ still: 70, installs: false });
+  expect(longText({ still: 70, installs: false, shown: false })).toBe('The last step came 1:10 of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments", after "Watch it start".');
+});
+
+test('a package that comes after the printer has looked is not installed', async () => {
+  const f = fake();
+  const { m, look } = page(async () => f.made);
+  let packaged = false;
+  m.packaged = () => packaged;
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 5);
+  look();
+  packaged = true;
+  f.run(Ad5mBootStage.AD5M_STAGE_UI, 17);
+  look();
+  expect(m.progress()!.installs).toBe(false);
 });
 
 test('a stick can go in as soon as the machine runs, once', async () => {
@@ -438,4 +482,25 @@ test('a browser that gives too little memory is named before anything is downloa
   expect(obstacle(() => null, () => false)).toContain('2 GB of memory in one piece');
   // The feature first: without isolation there is no shared memory either.
   expect(obstacle(() => 'WebAssembly tail calls', () => false)).toBe(unfit('WebAssembly tail calls'));
+});
+
+test('a printer that waits for its disk is not saved, and says why', async () => {
+  const f = fake();
+  let trouble: Loading['onTrouble'] = () => {};
+  const { m, look } = page(async (_disk, _restore, _version, _shared, on) => {
+    trouble = on.onTrouble;
+    return f.made;
+  });
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
+  look();
+  f.made.disk.full = true;
+  await expect(m.save()).rejects.toThrow('no room for its disk. Make room first');
+  f.made.disk.full = false;
+  trouble({ text: 'no data came', state: 'stopped' }, () => {});
+  await expect(m.save()).rejects.toThrow('until a part of its disk has come');
+  trouble(null, () => {});
+  expect(f.calls).toEqual([]);
+  expect((await m.save()).bytes).toBe(61);
 });

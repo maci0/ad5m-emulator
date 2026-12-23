@@ -165,16 +165,18 @@ export class DiskDeleted extends Error {
   constructor() { super('this browser has deleted what the page had stored, and the disk of the printer with it. The next start makes a new one'); }
 }
 
-/** For a failed write or pin: what is really wrong if it is not the lack of room that the browser's answer looks like. */
-export async function whyFailed(id: string, e: unknown): Promise<unknown> {
-  if (!(e instanceof StorageFull)) return e;
+/** Rejects with DiskDeleted then. The files that are open go on taking writes until the page closes. */
+export async function checkDisk(id: string): Promise<void> {
   try {
     await (await (await root(false)).getDirectoryHandle(id)).getFileHandle(INDEX);
-    return e;
-  } catch (gone) {
-    return gone instanceof DOMException && gone.name === 'NotFoundError' ? new DiskDeleted() : e;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'NotFoundError') throw new DiskDeleted();
   }
 }
+
+/** For a failed write or pin: what is really wrong if it is not the lack of room that the browser's answer looks like. */
+export const whyFailed = (id: string, e: unknown): Promise<unknown> =>
+  e instanceof StorageFull ? checkDisk(id).then(() => e, (gone: unknown) => gone) : Promise.resolve(e);
 
 /** Back to the factory state. No machine may run on it: hold its lock. */
 export async function resetDisk(id: string): Promise<void> {

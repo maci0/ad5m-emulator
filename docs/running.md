@@ -21,7 +21,7 @@ Ctrl-C ends it. The next start shows the same printers, if you use the
 The last command gets what it needs, writes the disk, starts the official
 firmware in the native QEMU and prints the address of the page that shows it.
 Ctrl-C ends all of it. `bun tools/local.ts 5.1.9` starts that firmware instead of
-5.2.0.
+5.2.0. QEMU cannot be built in a directory whose path has a space or a colon.
 
 `bun tools/local.ts --browser` needs no `build-native.sh`: it serves the page of
 the public site from this computer, and QEMU runs as WebAssembly in the browser.
@@ -77,14 +77,19 @@ In OrcaSlicer, the Wi-Fi symbol beside the printer opens "Physical Printer":
 |---|---|
 | Host Type | `Flashforge`. The profile starts with `Octo/Klipper` |
 | Hostname, IP or URL | `127.0.0.1`, without a port |
-| "Serial Number", and "API Key / Password" for the check code | both empty, or both filled in |
+| "Serial Number", and "API Key / Password" for the check code | both filled in, or both empty |
 
-- Both empty: OrcaSlicer sends to port 8899.
-- Both filled in: it uses the newer interface at port 8898. The check code is the
-  "Printer ID" on the display: gear, second tab, "Network Mode". The display does
-  not show the serial number; the answer of
+- Both filled in: OrcaSlicer uses the newer interface at port 8898 and waits
+  until the printer has the file. The check code is the "Printer ID" on the
+  display: gear, second tab, "Network Mode". The display does not show the serial
+  number; the answer of
   `printf '~M115\r\n' | timeout 3 nc 127.0.0.1 8899` has it as `SN`. A printer
   from the published disks has `AD5MTWIN0001` and `00000000`.
+- Both empty: it sends to port 8899, only good for small files here. By its
+  source it lets the printer close the file 3 s after sending the last part. The
+  machine took 0.3 to 1.3 MB per second on a computer with other work, so the end
+  of a 3 MB file came too late: it was cut off or missing, and the display said
+  "File does not exist".
 - "Upload" puts the file into the printer's own memory, the first tab behind the
   printing symbol. "Upload and Print" starts it too. A list that is open on the
   display does not show new files: leave it and come back.
@@ -165,7 +170,8 @@ is still there at the next start.
     bun tools/local.ts --usb Adventurer5M.gcode --usb more/
     bun tools/local.ts --usb stick.img
 
-puts a stick into the port before power on: files and folders, or one raw image.
+puts a stick into the port before power on: files and folders of up to 2 GB
+together, or one raw image.
 The printer gets a copy and what it writes there is lost at the end; the
 originals stay as they are. While the machine runs, "USB stick in" under
 "Controls" on the page takes this stick out. The page has a stick of its own,

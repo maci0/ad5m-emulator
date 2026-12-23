@@ -4,7 +4,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { BridgeWord as W, VmBridge } from '../vm/bridge';
 import { Vm, type VmOptions } from '../vm/machine';
-import { AD5M_TWIN_ABI, AD5M_TWIN_MAGIC, Ad5mTwinHeaderLayout as Header, Ad5mTwinStateLayout as State } from './layout.gen';
+import { AD5M_TWIN_ABI, AD5M_TWIN_MAGIC, Ad5mInput, Ad5mTwinHeaderLayout as Header, Ad5mTwinStateLayout as State } from './layout.gen';
 import { WasmBackend, type WasmBackendOptions } from './wasm-backend';
 
 const BRIDGE = 1024;
@@ -24,6 +24,10 @@ class Machine {
   readonly words = new Uint32Array(this.memory, BRIDGE, 54);
   readonly clocks = new BigUint64Array(this.memory, BRIDGE, 27);
   readonly bridge: VmBridge;
+  /** What was begun, in order. */
+  readonly steps: string[] = [];
+  /** Ends the save that runs. */
+  saved = () => {};
   constructor() {
     const { words } = this;
     words[W.magic] = 0x31524257;
@@ -39,6 +43,11 @@ class Machine {
     region.setUint32(Header.magic, AD5M_TWIN_MAGIC, true);
   }
   set running(on: boolean) { this.words[W.running] = on ? 1 : 0; }
+  save(): Promise<{ data: Uint8Array; moment: null }> {
+    this.steps.push('save');
+    this.running = false;
+    return new Promise((r) => { this.saved = () => r({ data: JPEG, moment: null }); });
+  }
   /** The guest reads the camera. */
   ask(): void { this.words[W.camera] = WANTED; }
   get answered(): boolean { return this.words[W.camera] === READY; }
@@ -68,7 +77,10 @@ async function start(options: Partial<WasmBackendOptions>) {
     o.prepare?.(m.bridge);
     m.running = true;
     started.push(m);
-    return { bridge: m.bridge, twinAddress: () => REGION, dispose: async () => {} } as unknown as Vm;
+    return {
+      bridge: m.bridge, twinAddress: () => REGION, dispose: async () => {}, saveState: () => m.save(), setUsbImage: () => m.steps.push('stick'),
+      clearUsbImage: async () => {},
+    } as unknown as Vm;
   }));
   const backend = new WasmBackend({ moduleUrl: 'none', args: [], ...options });
   backends.push(backend);
@@ -184,4 +196,31 @@ test('without a finger on the display nothing enters a loaded machine', async ()
   const { backend } = await start({ resumeFrom: new Uint8Array(1), before: 'disk', finger: null });
   await until(() => backend.status().phase === 'running');
   expect(backend.inputs()).toEqual([]);
+});
+
+test('a save, a stick and a digest wait for each other', async () => {
+  const { backend, machine } = await start({});
+  await until(() => backend.status().phase === 'running');
+  const first = backend.digest();
+  const save = backend.saveState();
+  const stick = backend.plugUsb(new Blob());
+  await rounds();
+  // Its end lets the machine run, which would spoil the state.
+  expect(machine.steps).toEqual([]);
+  machine.reach(5_000_000n);
+  await first;
+  await until(() => machine.steps.length === 1);
+  machine.saved();
+  expect((await save).data).toBe(JPEG);
+  await rounds();
+  // The page stores the state, and the machine stands still until resume().
+  expect(machine.steps).toEqual(['save']);
+  backend.resume();
+  machine.running = true;
+  await until(() => machine.steps.length === 2);
+  expect(machine.steps).toEqual(['save', 'stick']);
+  // Stands in for QEMU, which has the stick in the port then.
+  new Uint32Array(machine.memory, REGION + STATE + State.inputs, 1)[0] = Ad5mInput.AD5M_IN_USB_STICK;
+  machine.words[W.usbAddr] = 1;
+  await stick;
 });

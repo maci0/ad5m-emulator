@@ -26,6 +26,8 @@ const LOOK_MS = 2000;
 const STOP_MS = 60_000;
 /** For a QEMU that hangs; one that ends is noticed at once. A busy computer needs more than 10 s. */
 const START_MS = 120_000;
+/** To copy a disk of 210 MB, on a busy computer too. */
+const TOOL_MS = 600_000;
 const STICK_FILE = 'stick.img';
 /** Of the path of a UNIX socket in Linux, without the zero at its end: sun_path in unix(7). */
 const SOCKET_BYTES = 107;
@@ -91,8 +93,8 @@ const alone = (disk: string, command: string[]): string[] => ['flock', '--exclus
 const quote = (path: string) => path.replaceAll(',', ',,');
 
 function tool(cmd: string[]): void {
-  const r = Bun.spawnSync(cmd, { timeout: 60_000 });
-  if (!r.success) throw new Error(`${cmd[0]}: ${r.stderr.toString().trim() || `exit code ${r.exitCode}`}`);
+  const r = Bun.spawnSync(cmd, { timeout: TOOL_MS });
+  if (!r.success) throw new Error(`${cmd[0]}: ${r.stderr.toString().trim() || (r.exitedDueToTimeout ? `it took more than ${TOOL_MS / 1000} s` : r.signalCode ?? `exit code ${r.exitCode}`)}`);
 }
 
 function need(path: string, what: string): string {
@@ -273,7 +275,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
     for (const end = Date.now() + START_MS; !([qmp, con].every((f) => existsSync(f)) && hasTwinHeader(at('twin.bin'))); await Bun.sleep(50)) {
       if (qemu.exitCode !== null) {
         await Promise.race([reading, Bun.sleep(10_000)]);
-        if (o.keep && qemu.exitCode === TAKEN) throw new Error(`Another QEMU still uses ${resolve(o.keep)}. End it first: fuser ${resolve(o.keep)} names its process.`);
+        if (o.keep && qemu.exitCode === TAKEN) throw new Error(`Another QEMU still uses ${resolve(o.keep)}. End it first: fuser "${resolve(o.keep)}" names its process.`);
         throw new Error(`QEMU exited with ${qemu.exitCode}: ${errors()}`);
       }
       if (Date.now() > end) throw new Error(`QEMU did not start within ${START_MS / 1000} s`);
@@ -292,6 +294,10 @@ function powerOn(path: string): Promise<void> {
     let text = '';
     const timer = setTimeout(() => fail(new Error(`QEMU did not answer within ${START_MS / 1000} s`)), START_MS);
     sock.on('error', fail);
+    sock.on('close', () => {
+      clearTimeout(timer);
+      fail(new Error('QEMU ended before the machine had power'));
+    });
     sock.on('connect', () => sock.write('{"execute":"qmp_capabilities"}\n{"execute":"cont"}\n'));
     sock.on('data', (d: Buffer) => {
       text += d.toString();

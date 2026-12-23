@@ -78,6 +78,19 @@ double tmc2209_current(const Tmc2209 *t, bool standstill)
     return (cs + 1) / 32.0 * vfs / (P_SENSE_OHM + P_SENSE_EXTRA_OHM) / M_SQRT2;
 }
 
+/*
+ * The internal sine table, 248 * sin - 1. Real drivers read 3, 6 and 12 at
+ * MSCNT 2, 4 and 8, with 247 in the other phase: DUMP_TMC in issue 1916 of
+ * Klipper and in topic 15395 of its forum. The negative half is taken to
+ * mirror the positive one.
+ */
+static int microstep_current(double wave)
+{
+    int v = lrint(248 * fabs(wave) - 1);
+
+    return wave < 0 ? -v : v;
+}
+
 void tmc2209_live(Tmc2209 *t, const PlantMotor *m, double unit_mm,
                   int64_t now)
 {
@@ -85,7 +98,8 @@ void tmc2209_live(Tmc2209 *t, const PlantMotor *m, double unit_mm,
     unsigned cs = (t->reg[IHOLD_IRUN] >> (still ? 0 : 8)) & 0x1f;
     double units_s = fabs(m->vel) / unit_mm;    /* 1/256 steps per second */
     double phase = (t->mscnt + 0.5) * 2 * M_PI / ELEC_CYCLE;
-    int cur_a = lrint(247 * sin(phase)), cur_b = lrint(247 * cos(phase));
+    int cur_a = microstep_current(sin(phase));
+    int cur_b = microstep_current(cos(phase));
 
     t->reg[IOIN] = TMC_VERSION | (m->pin_en ? 0 : 1) | (1u << 6) |
                    (m->step ? 1u << 7 : 0) | (m->dir ? 1u << 9 : 0);

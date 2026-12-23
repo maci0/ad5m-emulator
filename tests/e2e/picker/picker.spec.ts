@@ -79,6 +79,32 @@ test('only one of several versions is called the newest', async ({ page }) => {
   await expect(page.locator('.source-picker')).not.toContainText('newest');
 });
 
+test('asks before it stops a printer that runs, and not one that only starts', async ({ page }) => {
+  const power = (now: 'starting' | 'on') => page.evaluate((n) => (window as unknown as Hooked).hooks.power(n), now);
+  const released = () => page.evaluate(() => (window as unknown as Hooked).hooks.released);
+  await open(page, 'ok', '&leaving');
+  await start(page).click();
+  await ready(page);
+  await power('on');
+  await stopped(page).press('Enter');
+  const stay = page.getByRole('button', { name: 'Keep it running' });
+  await expect(page.getByText('This switches the printer off.')).toBeVisible();
+  await expect(stay).toBeFocused();
+  await stay.press('Enter');
+  await expect(stopped(page)).toBeFocused();
+  expect(await released()).toBe(0);
+  await stopped(page).click();
+  await page.getByRole('button', { name: 'Switch it off' }).click();
+  await expect(start(page)).toBeVisible();
+  expect(await released()).toBe(1);
+  await start(page).click();
+  await ready(page);
+  await power('starting');
+  await stopped(page).click();
+  await expect(start(page)).toBeVisible();
+  expect(await released()).toBe(2);
+});
+
 test('says that the firmware is ready only until the power is on', async ({ page }) => {
   const power = (now: 'starting' | 'on') => page.evaluate((n) => (window as unknown as Hooked).hooks.power(n), now);
   const line = page.locator('.source-picker .sp-view p').first();

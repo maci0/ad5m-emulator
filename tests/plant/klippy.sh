@@ -6,7 +6,6 @@
 # copy and this script builds one for the host. KLIPPY_PYTHON needs cffi,
 # pyserial, greenlet, jinja2<3.1 and markupsafe<2.1.
 # home, print and probe run in guest_motion.py: a busy host cannot delay Klipper.
-# They still work here by name, but sometimes fail with "Communication timeout".
 # See klippy_e2e.py for the inputs; the defaults are the ones in docs/PLAN.md.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)

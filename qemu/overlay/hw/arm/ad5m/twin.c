@@ -446,19 +446,18 @@ void ad5m_twin_add_command_notifier(Notifier *n)
     notifier_list_add(&command_notifiers, n);
 }
 
-/* QEMU's input layer drops events while the VM is stopped. */
+/*
+ * QEMU's input layer drops events while the VM is stopped. A button state that
+ * repeats goes through: the panel ignores it, and after a load only the panel
+ * knows whether it is pressed.
+ */
 static void twin_touch(uint32_t x, uint32_t y, bool down)
 {
-    static bool was_down;
-
     qemu_input_queue_abs(NULL, INPUT_AXIS_X, MIN(x, AD5M_FB_WIDTH - 1),
                          0, AD5M_FB_WIDTH);
     qemu_input_queue_abs(NULL, INPUT_AXIS_Y, MIN(y, AD5M_FB_HEIGHT - 1),
                          0, AD5M_FB_HEIGHT);
-    if (down != was_down) {
-        qemu_input_queue_btn(NULL, INPUT_BUTTON_LEFT, down);
-        was_down = down;
-    }
+    qemu_input_queue_btn(NULL, INPUT_BUTTON_LEFT, down);
     qemu_input_event_sync();
 }
 

@@ -522,7 +522,8 @@ async function feedCamera(req: Request, origin: string | null): Promise<Response
     cameraFails = false;
     return say(204, null);
   } catch (e) {
-    if (!cameraFails) console.error(`[bridge] camera: ${e instanceof Error ? e.message : String(e)}. It is tried again.`);
+    // The end of the machine is told by its starter.
+    if (!cameraFails && !camera?.ended) console.error(`[bridge] The chamber camera gets no picture now: ${e instanceof Error ? e.message : String(e)}. It is tried again.`);
     cameraFails = true;
     return say(500, 'The camera did not take the picture');
   }

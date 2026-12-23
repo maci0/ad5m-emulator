@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC } from './layout.ts';
 import { type MachineOptions, startMachine, waitForSpace } from './machine.ts';
 import { announce, pickPorts } from './net.ts';
 import { until } from './roundtrip.ts';
+import { checkStick, makeStick } from './stick.ts';
 
 const SCRATCH = resolve(import.meta.dir, '../../.scratch');
 
@@ -120,6 +121,30 @@ test('the stick has the files, or is a copy of an image of the user', async () =
   await expect(start({ usb: [at('mine.img'), at('two.gx')] })).rejects.toThrow('nothing beside it');
   await expect(start({ usb: [at('none')] })).rejects.toThrow('not found');
 }, 60_000);
+
+test('a stick that cannot be made is told by the name of the file or folder', async () => {
+  const prints = at('prints');
+  mkdirSync(join(prints, 'old'), { recursive: true });
+  expect(() => checkStick([prints])).toThrow(`--usb: no files in ${prints}`);
+  for (let n = 10; n < 30; n++) writeFileSync(join(prints, 'old', `${n}.gcode`), 'G28\n');
+  symlinkSync(prints, join(prints, 'old/self'));
+  symlinkSync('nowhere', join(prints, 'gone.gcode'));
+  symlinkSync(join(prints, 'old/10.gcode'), join(prints, 'link.gcode'));
+  expect(checkStick([prints])).toBe(21 * 4);
+  const said = await makeStick([prints], at('stick.img'));
+  expect(said).toBe(`link.gcode, ${[10, 11, 12, 13, 14, 15, 16, 17, 18].map((n) => `old/${n}.gcode`).join(', ')} and 11 more files`);
+
+  expect(Bun.spawnSync(['mkfifo', at('pipe')]).exitCode).toBe(0);
+  expect(() => checkStick([at('pipe')])).toThrow(`--usb: ${at('pipe')} is neither a file nor a folder`);
+  // A file with a hole takes no room.
+  writeFileSync(join(prints, 'film.avi'), '');
+  truncateSync(join(prints, 'film.avi'), 5e9);
+  expect(() => checkStick([prints])).toThrow('up to 2 GB together, and these have 5.0 GB');
+  rmSync(join(prints, 'film.avi'));
+  if (process.getuid?.() === 0) return;
+  chmodSync(join(prints, 'old/12.gcode'), 0);
+  expect(() => checkStick([prints])).toThrow(`--usb: ${join(prints, 'old/12.gcode')} cannot be read: EACCES`);
+});
 
 test('the network has no way out, and its ports are those of 127.0.0.1', async () => {
   const net = await pickPorts();

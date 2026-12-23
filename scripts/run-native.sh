@@ -23,7 +23,6 @@ Usage: scripts/run-native.sh --kernel FILE [options] [-- QEMU arguments]
                   "off" follows the wall clock, and any host stall then
                   shuts the controller boards down
   --gdb           wait for gdb on 127.0.0.1:1234
-  --headless      no display window
   --log FILE      write the console to FILE instead of stdio
   --twin FILE     back the twin region with FILE
   --net           user-mode network on eth0 without a route out
@@ -37,7 +36,7 @@ EOF
 die() { echo "run-native.sh: $*" >&2; exit 2; }
 
 qemu=${QEMU:-$root/build/native/qemu-system-arm}
-kernel='' dtb='' disk='' log='' machine=ad5m snapshot=on net=0 headless=0 mcus=''
+kernel='' dtb='' disk='' log='' machine=ad5m snapshot=on net=0 mcus=''
 iap=$root/build/iap/eboard_iap_64k.bin
 icount=shift=0,sleep=on,align=on
 args=()
@@ -61,7 +60,6 @@ while (($#)); do
         ;;
     --write) snapshot=off ;;
     --gdb) args+=(-S -gdb tcp:127.0.0.1:1234) ;;
-    --headless) headless=1 ;;
     --net) net=1 ;;
     -h | --help) usage; exit 0 ;;
     --) shift; break ;;
@@ -100,7 +98,9 @@ if ((net)); then
 else
     args+=(-nic none)
 fi
-((headless)) && args+=(-display none)
+# This QEMU has no window. Its default is a VNC server, which needs keymaps
+# that build-native.sh does not make.
+args+=(-display none)
 if [[ -n $log ]]; then
     args+=(-serial "file:${log//,/,,}" -monitor none)
 else

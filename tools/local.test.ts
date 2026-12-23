@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
@@ -123,7 +123,7 @@ for (const file of [`recipe-${VERSION}.json`, `base-${VERSION}.pack`, 'eboard_ia
     const wrong = served.get(file)!.slice();
     wrong[wrong.length - 1]! ^= 1;
     served.set(file, wrong);
-    await expect(start()).rejects.toThrow(/SHA-256|No source/);
+    await expect(start()).rejects.toThrow(/SHA-256|The official package could not be downloaded.*checksum/s);
     expect(readdirSync(out).filter((f) => f === file || (file === OTA && f.startsWith('ota')) || f.endsWith('.part') || f.startsWith('disk'))).toEqual([]);
     // The package is asked for five times, 15 s in all.
   }, 60_000);
@@ -175,6 +175,82 @@ test('an empty list, a missing version and a release without QEMU say what is wr
   const { qemu: _, ...list } = source.list;
   await expect(getMachine({ ...source, list }, ['bootloader'], out)).rejects.toThrow('no QEMU build');
 });
+
+test('a damaged list names its file', () => {
+  const file = join(dir, 'published-packs.json');
+  for (const text of [readFileSync(file, 'utf8').slice(0, 90), '[]', '{"release":"x"}', '']) {
+    writeFileSync(file, text);
+    expect(() => openSource(dir)).toThrow(`${file} is damaged: `);
+  }
+});
+
+test('a package that no server has says what to do, without words for a page', async () => {
+  served.delete(OTA);
+  const failed = await getFiles(source, VERSION, out).then(() => '', (e: Error) => e.message);
+  expect(failed).toMatch(/^The official package could not be downloaded\.\n {2}Archive: .+\nIs this computer online\? .*--ota FILE$/);
+});
+
+/** Runs the program with a place of its own, as the executable does. */
+const program = (at: string, ...args: string[]) => {
+  const site = join(dir, 'site');
+  mkdirSync(site, { recursive: true });
+  writeFileSync(join(site, 'index.html'), '');
+  const place = { command: 'ad5m-emulator', dir: at, list: join(dir, 'published-packs.json'), site };
+  const code = `const { run } = await import(${JSON.stringify(resolve(import.meta.dir, 'local.ts'))}); process.argv = ['', '', ...${JSON.stringify(args)}]; await run(${JSON.stringify(place)});`;
+  return Bun.spawn(['bun', '-e', code], { stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
+};
+const errorOf = async (p: ReturnType<typeof program>) => [await p.exited, await new Response(p.stderr).text()];
+
+test.skipIf(process.getuid?.() === 0)('a directory that cannot be written is no fault of the network', async () => {
+  mkdirSync(out);
+  chmodSync(out, 0o500);
+  try {
+    expect(await errorOf(program(out))).toEqual([1, `Nothing can be written to ${out}: EACCES. XDG_CACHE_HOME=DIR before the command names another place.\n`]);
+  } finally {
+    chmodSync(out, 0o700);
+  }
+});
+
+test('--help explains every option and goes to stdout; a missing port number is none', async () => {
+  const p = program(out, '--help');
+  expect(await errorOf(p)).toEqual([0, '']);
+  const text = await new Response(p.stdout).text();
+  const [first, ...rest] = text.split('\n');
+  for (const option of first!.match(/--[a-z]+/g)!) expect(rest.some((line) => line.startsWith(`  ${option} `))).toBe(true);
+  expect(text).toContain(out);
+  expect(await errorOf(program(out, '--port='))).toEqual([2, expect.stringMatching(/^--port: the number is missing\nUsage: /)]);
+  expect(await errorOf(program(out, '--port', '1e3'))).toEqual([2, expect.stringMatching(/^--port: 1e3 is no port\n/)]);
+});
+
+test('a port that is taken while the files come is told like one that was taken before', async () => {
+  const other = createServer((s) => s.end());
+  const port = await new Promise<number>((done) => other.listen(0, '127.0.0.1', () => done((other.address() as { port: number }).port)));
+  await new Promise((done) => other.close(done));
+  for (const [file, data] of served) writeFileSync(join(dir, file), data);
+  const p = await alone(out, async () => {
+    const started = program(out, '--release', dir, '--ota', join(dir, OTA), '--port', String(port));
+    // It has looked at the port and waits for the files.
+    for await (const _ of started.stdout) break;
+    await new Promise<void>((done) => other.listen(port, '127.0.0.1', done));
+    return started;
+  });
+  try {
+    expect(await errorOf(p)).toEqual([1, expect.stringContaining(`Port ${port} of 127.0.0.1 is taken by another program.`)]);
+  } finally {
+    other.close();
+  }
+}, 60_000);
+
+test('two starts at once can both build the page, and take away what a killed one left', async () => {
+  mkdirSync(join(out, 'site-999999999-old'), { recursive: true });
+  const code = `const { buildSite } = await import(${JSON.stringify(resolve(import.meta.dir, 'bridge/live.ts'))}); console.log(buildSite(${JSON.stringify(out)}));`;
+  const both = [0, 1].map(() => Bun.spawn(['bun', '-e', code], { stdout: 'pipe', stderr: 'pipe', timeout: 170_000 }));
+  for (const p of both) {
+    expect(await errorOf(p)).toEqual([0, '']);
+    expect(existsSync(join((await new Response(p.stdout).text()).trim(), 'index.html'))).toBe(true);
+  }
+  expect(readdirSync(out)).toHaveLength(2);
+}, 180_000);
 
 test('a release directory is read without a server', async () => {
   for (const [file, data] of served) writeFileSync(join(dir, file), data);
@@ -266,6 +342,18 @@ describe('the port of the browser way', () => {
     } finally {
       holder.close();
     }
+  }, 60_000);
+
+  test('an option of the native machine is named when the page cannot have it', async () => {
+    const says = async (...args: string[]) => {
+      const p = Bun.spawn(['bun', join(import.meta.dir, 'local.ts'), '--browser', ...args], { stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
+      expect(await p.exited).toBe(1);
+      return new Response(p.stderr).text();
+    };
+    const [net, usb, reset] = await Promise.all([says('--net'), says('--usb', '/a.gcode'), says('--reset', '--port', '1')]);
+    expect(net.trim()).toBe('--net is for the native machine, without --browser.');
+    expect(usb).toContain('--usb is for the native machine, without --browser. On the page the stick is under "Controls".');
+    expect(reset).toContain('--reset is for the native machine');
   }, 60_000);
 
   test('a wrong --usb, --ota or --port of the native way is told before any work', async () => {

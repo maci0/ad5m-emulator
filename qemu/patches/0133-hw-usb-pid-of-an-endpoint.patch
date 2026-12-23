@@ -1,0 +1,44 @@
+Subject: hw/usb: refuse a setup token on an endpoint above 0
+
+usb_ep_get() asserts IN or OUT there. A transfer descriptor of the guest with
+another pid ended QEMU: in the EHCI with a setup or reserved pid, in the OHCI
+with an isochronous endpoint whose direction is 0.
+
+--- a/hw/usb/hcd-ehci.c
++++ b/hw/usb/hcd-ehci.c
+@@ -1418,12 +1418,19 @@
+         return -1;
+     }
+ 
++    /* usb_ep_get() takes only IN and OUT for these. */
++    endp = get_field(p->queue->qh.epchar, QH_EPCHAR_EP);
++    if (endp && get_field(p->qtd.token, QTD_TOKEN_PID) > 1) {
++        ehci_trace_guest_bug(p->queue->ehci,
++                             "setup or reserved pid on an endpoint above 0");
++        return -1;
++    }
++
+     if (!ehci_verify_pid(p->queue, &p->qtd)) {
+         ehci_queue_stopped(p->queue); /* Mark the ep in the prev dir stopped */
+     }
+     p->pid = ehci_get_pid(&p->qtd);
+     p->queue->last_pid = p->pid;
+-    endp = get_field(p->queue->qh.epchar, QH_EPCHAR_EP);
+     ep = usb_ep_get(p->queue->dev, p->pid, endp);
+ 
+     if (p->async == EHCI_ASYNC_NONE) {
+--- a/hw/usb/hcd-ohci.c
++++ b/hw/usb/hcd-ohci.c
+@@ -668,11 +668,7 @@
+         str = "out";
+         pid = USB_TOKEN_OUT;
+         break;
+-    case OHCI_TD_DIR_SETUP:
+-        str = "setup";
+-        pid = USB_TOKEN_SETUP;
+-        break;
+-    default:
++    default: /* An isochronous TD has no direction that ED_D could defer to. */
+         trace_usb_ohci_iso_td_bad_direction(dir);
+         return 1;
+     }

@@ -175,6 +175,16 @@ static void test_tmc(void)
     tmc2209_live(&w.t, &motor, 0.001, SEC);
     CHECK(w.t.reg[0x12] == 468, "TSTEP %u", w.t.reg[0x12]);
     CHECK((w.t.reg[0x6b] & 0x1ff) == 247, "MSCURACT %x", w.t.reg[0x6b]);
+    /* Read from real drivers, sources at microstep_current(). */
+    w.t.mscnt = 8;
+    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    CHECK(w.t.reg[0x6b] == (247 << 16 | 12), "MSCURACT %x", w.t.reg[0x6b]);
+    w.t.mscnt = 4;
+    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    CHECK((w.t.reg[0x6b] & 0x1ff) == 6, "MSCURACT %x", w.t.reg[0x6b]);
+    w.t.mscnt = 2;
+    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    CHECK(w.t.reg[0x6b] == (247 << 16 | 3), "MSCURACT %x", w.t.reg[0x6b]);
     motor.vel = 0;
     tmc2209_live(&w.t, &motor, 0.001, SEC);
     CHECK(w.t.reg[0x12] == 0xfffff, "TSTEP %u", w.t.reg[0x12]);

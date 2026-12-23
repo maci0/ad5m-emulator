@@ -57,6 +57,19 @@ test('console input stops at a full ring and wakes QEMU', () => {
   expect(new Uint32Array(memory, POLL, 1)[0]).toBe(2);
 });
 
+test('the outcome of an earlier save does not count for the next one', () => {
+  const { w, b } = bridge();
+  const [RUNNING, DONE] = [1, 2];
+  b.save();
+  // QEMU first waits for the disk, for as long as a part of it is on its way.
+  expect(b.saveProgress).toBe('running');
+  w[W.save] = RUNNING;
+  w[W.save] = DONE;
+  expect(b.saveProgress).toBe('done');
+  b.save();
+  expect(b.saveProgress).toBe('running');
+});
+
 test('a picture is handed over once it is wanted', () => {
   const { w, b, heap } = bridge();
   w[W.cameraAddr] = 12288;

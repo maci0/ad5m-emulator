@@ -359,8 +359,6 @@ export class Vm {
     const { bridge, module } = this;
     if (bridge.usbOpen) throw new Error('Take the USB stick out before you save the printer');
     bridge.save();
-    // The first look can still see the outcome of an earlier call.
-    await new Promise((r) => setTimeout(r, 150));
     if (!await until(() => bridge.saveProgress !== 'running', limitMs, 150)) throw new Error('It took too long');
     if (bridge.saveProgress !== 'done') throw new Error('QEMU could not write its state');
     const data = module.FS.readFile(STATE_FILE);

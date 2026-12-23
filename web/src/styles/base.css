@@ -929,15 +929,14 @@ button[aria-disabled="true"]:hover {
 .start .source-picker:has(.sp-ways) + .stick {
   margin-top: -10px;
 }
-:is(.usb, .stick) > :is(legend, p, .why) {
+:is(.usb, .stick) > :is(h3, p, .why) {
   grid-column: 1 / -1;
   flex: 1 0 100%;
   min-width: 0;
 }
-/* Floated, it stands inside the border and not on it. */
-.stick > legend {
-  float: left;
-  padding: 0;
+.stick > h3 {
+  margin: 0;
+  font-size: inherit;
   font-weight: 600;
 }
 .stick > p {
@@ -1238,6 +1237,10 @@ button.way:active {
 }
 .ended > p {
   margin-bottom: 8px;
+}
+/* The second button. */
+.ended > :nth-child(3) {
+  margin-left: 6px;
 }
 /* The start panel tells the end of the machine itself. */
 .stopped:has(~ .start:not([hidden])) {
@@ -1704,6 +1707,14 @@ button.way:active {
     min-width: 24px;
     padding-inline: 2px 4px;
   }
+  @media (max-width: 340px) {
+    .timebar {
+      gap: 1px;
+    }
+    .chapter {
+      padding-inline: 0 2px;
+    }
+  }
   .shots {
     order: 1;
     flex: 1 0 100%;
@@ -1802,5 +1813,34 @@ button.way:active {
   }
   .read div {
     gap: 3px;
+  }
+}
+
+/* The colours of the visitor leave no background of ours, and that is how these show what is chosen or how far it is. */
+@media (forced-colors: active) {
+  button:is([aria-pressed="true"], [aria-selected="true"]):not(:has(.pic)):not(:is(.tools, .switches, .usb, .stick, .usb-files) *) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+  :is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed="true"]::before,
+  .legend i,
+  .mm-legend i,
+  #dock canvas {
+    forced-color-adjust: none;
+  }
+  /* Drawn in our inks. */
+  #dock canvas {
+    background: var(--surface);
+  }
+  .part-time::before {
+    background: GrayText;
+  }
+  .part-time > i:not(.head-mark) {
+    background: Highlight;
+  }
+  .head-mark {
+    background: CanvasText;
   }
 }

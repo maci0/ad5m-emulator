@@ -161,14 +161,16 @@ export class StickControl {
     this.tools = [beside.toggle, files(), this.restart, beside.text, beside.question, print()];
     this.choice = document.createElement('fieldset');
     this.choice.className = 'stick';
-    const legend = document.createElement('legend');
-    legend.textContent = 'USB stick';
+    // No legend: WebKit draws the line above the fieldset through it.
+    const title = document.createElement('h3');
+    title.textContent = 'USB stick';
+    this.choice.setAttribute('aria-label', title.textContent);
     const note = document.createElement('p');
     note.append(
       'Your own stick for the printer\'s USB port, with files to print or an update package. The printer looks for updates only while it starts. Another firmware: ',
       Object.assign(document.createElement('a'), { href: FORGE_X, target: '_blank', rel: 'noreferrer', textContent: 'releases of Forge-X' }), '.',
     );
-    this.choice.append(legend, note, print(), before.toggle, files(), before.text, before.question);
+    this.choice.append(title, note, print(), before.toggle, files(), before.text, before.question);
     this.opened = open();
     void this.opened.then((s) => {
       this.store = s;
@@ -191,6 +193,11 @@ export class StickControl {
   /** Whether a stick is in the port, or will be in that of the next machine. */
   get plugged(): boolean {
     return this.foreign !== null || this.store?.plugged === true;
+  }
+
+  /** A package is on it, and it is in the port or will be. */
+  get packaged(): boolean {
+    return this.foreign === null && this.store?.plugged === true && describe(this.store, this.rules()).update;
   }
 
   /** What to know about the stick now. */
@@ -463,7 +470,7 @@ export class StickControl {
   }
 
   private doing(): string {
-    return this.rules().printing ? 'The printer is printing' : 'The printer is still warm, so a print may be paused or about to begin';
+    return this.rules().printing ? 'The printer is printing' : 'The printer is warm or heating, so a print may be paused or about to begin';
   }
 
   private pullForeign(): Promise<unknown> {

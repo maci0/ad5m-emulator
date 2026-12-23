@@ -66,8 +66,10 @@ export function buildSite(parent: string, config?: string): string {
   const web = join(ROOT, 'web');
   if (!existsSync(join(web, 'node_modules'))) throw new Error('The page needs its packages once: bun install --frozen-lockfile --cwd web');
   mkdirSync(parent, { recursive: true });
-  const out = mkdtempSync(join(resolve(parent), 'site-'));
-  const r = Bun.spawnSync([process.execPath, 'x', 'vite', 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'error', ...(config ? ['--config', config] : [])],
+  clearDead(parent, 'site');
+  const out = mkdtempSync(join(resolve(parent), `site-${process.pid}-`));
+  // Vite refuses a second build beside the first; ours write to directories of their own.
+  const r = Bun.spawnSync([process.execPath, 'x', 'vite', 'build', '--bypass-lock', '--outDir', out, '--emptyOutDir', '--logLevel', 'error', ...(config ? ['--config', config] : [])],
     { cwd: web, timeout: BUILD_MS, stdout: 'ignore', stderr: 'pipe' });
   if (!r.success) {
     rmSync(out, { recursive: true, force: true });
@@ -127,11 +129,11 @@ async function startBridge(twin: string, console: string | undefined, machine: P
   throw new Error('The bridge did not start');
 }
 
-/** Deletes the directories of starts that were killed. */
-function clearDead(scratch: string): void {
-  for (const name of readdirSync(scratch)) {
-    const pid = /^live-(\d+)-/.exec(name)?.[1];
-    if (pid !== undefined && !alive(Number(pid))) rmSync(join(scratch, name), { recursive: true, force: true });
+/** Deletes the directories `KIND-PID-...` of starts that were killed. */
+function clearDead(parent: string, kind: 'live' | 'site'): void {
+  for (const name of readdirSync(parent)) {
+    const [, of, pid] = /^([a-z]+)-(\d+)-/.exec(name) ?? [];
+    if (of === kind && !alive(Number(pid))) rmSync(join(parent, name), { recursive: true, force: true });
   }
 }
 
@@ -143,6 +145,9 @@ function alive(pid: number): boolean {
     return (e as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
+
+/** The port that `text` names, or null. An empty text is none: 0 would mean any. */
+export const portOf = (text: string): number | null => (/^\d{1,5}$/.test(text) && Number(text) <= 65535 ? Number(text) : null);
 
 const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net] [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
 
@@ -172,10 +177,10 @@ export async function main(argv: string[]): Promise<number> {
       site: { type: 'string' },
     },
   });
-  const port = Number(v.port);
+  const port = portOf(v.port);
   const starts = [v.area !== undefined, v['flash-boot'], v.direct || v.kernel !== undefined].filter(Boolean).length;
   const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 || v.keep !== undefined || v.usb !== undefined || v.net || v['no-add-ons'] || v['no-forge-x-usb'] : positionals.length !== 1 || !v.mcus || starts > 1;
-  if (wrong || !Number.isInteger(port) || port < 0 || port > 65535) {
+  if (wrong || port === null) {
     console.error(USAGE);
     return 2;
   }
@@ -189,7 +194,7 @@ export async function main(argv: string[]): Promise<number> {
   const wasStopped = async () => await Promise.race([signalled, Bun.sleep(SIGNAL_MS)]) === 'signal';
 
   mkdirSync(join(ROOT, '.scratch'), { recursive: true });
-  clearDead(join(ROOT, '.scratch'));
+  clearDead(join(ROOT, '.scratch'), 'live');
   const dir = mkdtempSync(join(ROOT, `.scratch/live-${process.pid}-`));
   let machine: Machine | null = null;
   let page: ReturnType<typeof servePage> | null = null;
@@ -198,6 +203,9 @@ export async function main(argv: string[]): Promise<number> {
   try {
     if (!v.site) console.log('Building the page');
     const site = v.site ? resolve(v.site) : buildSite(dir);
+    // Before the ports of the network are chosen: --port can name one of them.
+    page = servePage(site, port);
+    if (!v.site) rmSync(site, { recursive: true });
     const net = v.net ? await pickPorts() : undefined;
     if (v.attach === undefined) {
       console.log('Starting the machine');
@@ -206,8 +214,6 @@ export async function main(argv: string[]): Promise<number> {
         boot: v.direct || v.kernel ? { kernel: v.kernel, dtb: v.dtb } : v['flash-boot'] ? 'flash' : { area: v.area ?? join(ROOT, 'build/bootchain-own') },
       });
     }
-    page = servePage(site, port);
-    if (!v.site) rmSync(site, { recursive: true });
     bridge = await startBridge(machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine, page.port!);
     await machine?.powerOn();
     if (machine?.stick) console.log(`On the USB stick: ${machine.stick}`);

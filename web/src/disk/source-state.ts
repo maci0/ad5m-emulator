@@ -69,6 +69,8 @@ export interface PickerOptions {
   about?: (version: string) => string | null;
   /** Whether what this machine writes to its disk outlasts the page. It does without an answer. */
   keeps?: () => boolean;
+  /** What is lost with the machine that runs. The visitor is asked with it before a stop, and without it is not asked. */
+  leaving?: () => string;
 }
 
 /** Replaced in tests. */

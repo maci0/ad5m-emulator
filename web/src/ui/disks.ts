@@ -7,7 +7,7 @@ import { type StoredDisk, storedDisks } from '../vm/disk-store';
 import { keptState } from '../vm/state-store';
 import { resetToBase } from '../vm/stored-machine';
 import { button } from './controls';
-import type { BrowserMachine } from './machine';
+import type { BrowserMachine, DiskUse } from './machine';
 import { type Base, isPack, lastUsed, PackFinder, type Printer, withBase } from './printers';
 
 export const megabytes = (bytes: number): string => (bytes < 1e6 ? 'less than 1\u00a0MB' : `${Math.round(bytes / 1e6)}\u00a0MB`);
@@ -16,10 +16,14 @@ export const dateText = (ms: number): string => new Date(ms).toLocaleString('en-
 
 export const printerName = (version: string | null): string => (version === null ? 'The printer with your own image' : `The printer with firmware ${version}`);
 
+/** What helps a page that is older than what it finds here. */
+export const UPDATED = 'The site was updated after the page was opened. Reload the page.';
+
 /** What a new release means for this printer. */
 function baseText(base: Base): string {
   if (base === null) return 'It starts with them when you choose the same image again.';
   if (base === 'unread') return 'The page cannot start it yet: it is still looking for the files that this printer was made with. If this stays, reload the page.';
+  if (base === 'later') return `It cannot start on this page, which does not know the files that it was made with. ${UPDATED}`;
   if (base === 'gone') return 'It cannot start: the files that it was made with are no longer here, and others would damage its disk. The disk stays in this browser until you delete it.';
   return base.old ? `It was made with an earlier release of this page (${base.release}) and goes on with the files of that one. A new printer gets the present ones.` : 'It starts with them.';
 }
@@ -34,6 +38,15 @@ const outdated = (base: Base): boolean => base === 'gone' || (isPack(base) && ba
 export const resetText = (d: Printer, withSaved: boolean, ran: boolean): string =>
   `Delete everything that ${printerName(d.version).replace('The', 'the')} has written to its disk since ${d.version === null ? 'its first start here' : 'it was new'}${ran ? '' : `, ${megabytes(d.bytes)}, last used on ${dateText(d.used)}`}?` +
   `${withSaved ? ' The saved state needs this disk and is deleted too.' : ''} This cannot be undone.`;
+
+/** What becomes of what a running printer writes. `safe`: the browser does not delete it on its own. */
+export const aboutDisk = (d: Pick<DiskUse, 'shared' | 'stores' | 'bytes'>, safe: boolean): string => d.shared
+  ? 'This printer came from a link. What it writes to its disk is gone when the page is closed, unless you save the printer. Your own printers are not touched.'
+  : !d.stores
+  ? 'This window does not let the page store anything. What the printer writes to its disk is gone when it is switched off or the page is closed.'
+  : `What the printer writes to its disk is kept in this browser by itself, ${d.bytes < 1e5 ? 'nothing yet' : `${megabytes(d.bytes)} so far`}. ` +
+    'Closing the page is like pulling the plug: the next start takes up the disk as it was. A private window forgets it when it closes.' +
+    `${safe ? '' : ' The browser may delete it when the computer runs out of space.'}`;
 
 /** An own image is not the factory's: the reset leads back to the image. */
 export const doneText = (d: Printer): string => outdated(d.base) ? `${printerName(d.version)} is deleted.` : `${printerName(d.version)} is ${d.version === null ? 'back to that image' : 'as it came from the factory'}.`;
@@ -156,13 +169,7 @@ export class DisksView {
     }
     this.draw();
     if (!d) return;
-    this.about.textContent = d.shared
-      ? 'This printer came from a link. What it writes to its disk is gone when the page is closed. Your own printers are not touched.'
-      : !d.stores
-      ? 'This window does not let the page store anything. What the printer writes to its disk is gone when it is switched off or the page is closed.'
-      : `What the printer writes to its disk is kept in this browser by itself, ${d.bytes < 1e5 ? 'nothing yet' : `${megabytes(d.bytes)} so far`}. ` +
-        'Closing the page is like pulling the plug: the next start takes up the disk as it was. A private window forgets it when it closes.' +
-        `${this.safe ? '' : ' The browser may delete it when the computer runs out of space.'}`;
+    this.about.textContent = aboutDisk(d, this.safe);
   }
 
   private draw(): void {
@@ -171,7 +178,9 @@ export class DisksView {
     this.list.hidden = rows.length === 0 && this.said.textContent === '';
     // New rows would take away a question that was asked while the disks were read again.
     const idle = this.machine.progress() === null;
-    const drawn = JSON.stringify([idle, rows]);
+    // Which of them is being started is known once its machine is made. None can be deleted under it before that.
+    const starts = !idle && this.machine.disk === null;
+    const drawn = JSON.stringify([idle, starts, rows]);
     if (drawn === this.drawn) return;
     this.drawn = drawn;
     this.rows.replaceChildren(...rows.map((d) => {
@@ -181,7 +190,7 @@ export class DisksView {
       const buttons = document.createElement('div');
       buttons.className = 'buttons';
       if (idle && isPack(d.base)) buttons.append(button('Start this printer', () => this.onStart?.(d)));
-      buttons.append(button(outdated(d.base) ? 'Delete this printer' : 'Reset to factory state', (b) => void this.ask(d, buttons, b, this.said, false)));
+      if (!starts) buttons.append(button(outdated(d.base) ? 'Delete this printer' : 'Reset to factory state', (b) => void this.ask(d, buttons, b, this.said, false)));
       row.append(text, buttons);
       return row;
     }));

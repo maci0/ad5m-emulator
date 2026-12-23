@@ -153,7 +153,7 @@ test('a pinned moment comes back whatever was written later', async () => {
   const before = disk.stored;
   for (let i = 0; i < 20; i++) { some(20); const m = disk.pin(); disk.release(m); }
   expect(disk.stored).toBeLessThan(Math.max(before, 3 * SIZE + 65536));
-  expect(() => disk.returnTo(first)).toThrow('not stored');
+  expect(() => disk.returnTo(first)).toThrow('no longer has the disk as it was then');
 });
 
 test('a full storage loses nothing and goes on when there is room', async () => {

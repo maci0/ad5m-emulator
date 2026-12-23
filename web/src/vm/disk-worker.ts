@@ -7,7 +7,7 @@ import { type BootFiles, readBootFiles } from './boot-files';
 import { BridgeWord } from './bridge';
 import { type DiskRead, type DiskWrite, serveDisk } from './disk-ring';
 import { type DiskSource, openDisk } from './disk-source';
-import { DiskDeleted, openChanges, whyFailed } from './disk-store';
+import { checkDisk, DiskDeleted, openChanges, whyFailed } from './disk-store';
 
 export interface StoreStart {
   /** Name of the disk in disk-store.ts. The page holds its lock. */
@@ -251,6 +251,8 @@ self.onmessage = async (ev: MessageEvent<DiskWorkerRequest>) => {
       break;
     case 'pin':
       try {
+        // A saved machine needs its disk on the next visit.
+        if (changes) await checkDisk(stored);
         post({ type: 'pinned', moment: changes?.pin() ?? null });
       } catch (e) {
         const why = await whyFailed(stored, e);

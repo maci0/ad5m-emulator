@@ -68,6 +68,22 @@ for (const path of ['./panels.html', './licences.html']) {
   });
 }
 
+test('a contrast theme shows what is chosen', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  const back = (l: Locator, part?: string) => l.evaluate((e, p) => getComputedStyle(e, p).backgroundColor, part);
+  const views = page.getByRole('group', { name: 'Camera views' });
+  expect(await back(views.getByRole('button', { pressed: true }))).not.toBe(await back(views.getByRole('button', { pressed: false }).first()));
+  expect(await back(page.getByRole('tab', { selected: true }))).not.toBe(await back(page.getByRole('tab', { selected: false }).first()));
+  await page.getByRole('button', { name: 'Controls' }).click();
+  const lights = page.getByRole('button', { name: 'Room lights' });
+  const on = await back(lights, '::before');
+  await lights.click();
+  expect(await back(lights, '::before')).not.toBe(on);
+});
+
 test('synthetic backend advances the clock', async ({ page }) => {
   await openIsolated(page, './panels.html');
   const vitals = page.getByRole('region', { name: 'Emulator vitals and boot timeline' });

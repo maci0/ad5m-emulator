@@ -6,6 +6,19 @@
     <title>AD5M digital twin</title>
     <meta name="description" content="A 3D model of the FlashForge Adventurer 5M Pro and an emulator of its computer that runs in the browser. Independent project, not affiliated with FlashForge." />
     <link rel="icon" href="data:," />
+    <script>
+      // A script of the page did not arrive, for example because the site has changed since the browser kept this file. Nothing else can say so.
+      addEventListener('error', (e) => {
+        if (!(e.target instanceof HTMLScriptElement)) return;
+        const say = () => {
+          document.getElementById('wait-text').textContent = 'The page did not load completely. Reload it.';
+          document.getElementById('wait-bar').hidden = true;
+        };
+        if (document.readyState === 'loading') addEventListener('DOMContentLoaded', say);
+        else say();
+      }, true);
+    </script>
+    <noscript><style>#wait-text, #wait-bar { display: none; }</style></noscript>
     <link rel="stylesheet" href="/src/styles/tokens.css" />
     <link rel="stylesheet" href="/src/styles/base.css" />
   </head>
@@ -22,6 +35,7 @@
         <div class="wait" id="wait">
           <p id="wait-text">Loading the printer model</p>
           <progress id="wait-bar" max="1" value="0" aria-labelledby="wait-text"></progress>
+          <noscript><p>This page needs JavaScript.</p></noscript>
         </div>
         <div class="legend" id="legend" hidden></div>
         <p class="hint" id="hint" hidden></p>

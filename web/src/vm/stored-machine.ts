@@ -42,6 +42,8 @@ export interface StoredMachine {
   restored: boolean;
   /** What the guest writes outlives the machine. */
   stores: boolean;
+  /** Instead, the window could store it, but this machine was saved with its written disk in itself, as one of a link is. */
+  apart: boolean;
   /**
    * Keep this machine instead of an earlier one, and return its size. `release` is Vm.releaseDisk: the disk then only
    * keeps the state that belongs to it.
@@ -111,7 +113,8 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     // Without a store the written disk is in the machine and ends with it.
     if (!store || !boot) return null;
     const now = await vm.readBoot();
-    await noteDisk(o.id, o.version, o.recipe ?? null, now.forgeX);
+    // A restart needs no room where nothing has changed.
+    if (now.forgeX !== boot.forgeX) await noteDisk(o.id, o.version, o.recipe ?? null, now.forgeX);
     if (sameBoot(boot, now)) return null;
     boot = now;
     startTime += ranMs;
@@ -126,6 +129,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     get forgeX() { return boot?.forgeX; },
     restored: saved !== null,
     stores,
+    apart: canStore && !stores,
     async keep({ data, moment: at }, history, finger, release) {
       const bytes = await storeState(key, data, { startTime, disk: at && { id: o.id, moment: at }, history, finger });
       release(at);
