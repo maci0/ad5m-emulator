@@ -173,7 +173,8 @@ the bar at the bottom while real firmware runs, else under "Controls", in the
 start panel and in the card that opens with the page. A file dropped on the page does the same. It goes
 to the top of the page's stick, beside what is there, and the stick into the
 port. If no real firmware runs, the file waits on the stick and the page offers
-the start. The page then shows the display and names the way:
+the start. When QEMU runs in the browser, reloading or closing the page ends the
+printer; the browser asks first. The page then shows the display and names the way:
 
 - Official firmware: the printing symbol on the left, the tab with the USB
   stick, the file, the green button.
@@ -185,6 +186,8 @@ The way disappears when the print starts or the stick comes out.
 - Refused, with the reason: models such as `.stl`, a `.3mf` that is not sliced,
   binary G-code, empty files, and what does not fit on the stick.
 - Sliced for another printer or another bed: a warning, the file is added.
+- While Forge-X runs: a file that moves the print head before `START_PRINT` or
+  `G28` gets a note that Forge-X stops it, in the place of the way.
 - Emoji, and scripts that the display of 5.2.0 does not draw, for example Hebrew,
   Arabic, Thai and Devanagari, are taken out of the name.
 

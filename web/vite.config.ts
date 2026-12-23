@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import { bundledParts, licencePage } from './src/licences/render.ts';
 
@@ -38,6 +39,8 @@ const inlineDiskWorker: Plugin = {
 // Relative base, so the build works at /ad5m-emulator/ on Pages and at /.
 export default defineConfig({
   base: './',
+  // The server may pack the model, then its Content-Length is not what the page counts.
+  define: { 'import.meta.env.MODEL_BYTES': String(statSync(new URL('./src/scene/model/printer.glb', import.meta.url)).size) },
   plugins: [isolationScript, inlineDiskWorker, licencePage(import.meta.dirname), bundledParts(import.meta.dirname)],
   build: {
     outDir: '../dist',

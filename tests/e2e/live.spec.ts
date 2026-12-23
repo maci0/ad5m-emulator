@@ -58,7 +58,8 @@ const test = base.extend<{ features: number; machine: Machine }>({
     const writer = spawn(fake, ['--twin', twin, '--features', String(features)], { stdio: 'ignore' });
     const procs = [writer];
     try {
-      await expect.poll(() => existsSync(twin) && statSync(twin).size > 0 && readFileSync(twin).readUInt32LE(0) !== 0).toBe(true);
+      // A busy host has taken more than 5 s to run it.
+      await expect.poll(() => writer.exitCode !== null ? 'ended' : existsSync(twin) && statSync(twin).size > 0 && readFileSync(twin).readUInt32LE(0) !== 0, { timeout: 20_000 }).toBe(true);
       const serve = async (...more: string[]) => {
         const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(dir, 'stick.img'), '--origin', new URL(SITE.url).origin, ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
         procs.push(bridge);
@@ -312,7 +313,7 @@ test('keeps a stick with files that goes in and out', async ({ page, machine }) 
   await expect(rows.locator('b, img')).toHaveCount(0);
   await expect(plugged).toHaveAttribute('aria-pressed', 'false');
   await plugged.click();
-  await expect.poll(() => machine.commands()).toBeGreaterThan(0);
+  await expect.poll(() => machine.commands(), PORT).toBeGreaterThan(0);
   await expect(plugged).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => machine.stickIn(), PORT).toBe(true);
   expect(statSync(machine.stick).size).toBe(8_004_304_896);

@@ -92,8 +92,8 @@ export class Choice {
     this.about.textContent = about;
   }
 
-  /** `real`: the way to the real firmware, or why this browser has none. `more` leads to all other ways, `print` asks for a file and leaves the card open. */
-  show(real: Real | string, run: () => void, more: () => void, print: () => void): void {
+  /** `real`: the way to the real firmware, or why this browser has none. `more` leads to all other ways, `print` asks for a file and leaves the card open. `open`: tell() may follow, so there is room for its text. */
+  show(real: Real | string, run: () => void, more: () => void, print: () => void, open = false): void {
     const way = (kind: 'other' | 'real' | 'none', title: HTMLElement, text: HTMLElement, act?: () => void) => {
       const e = act ? button('', act) : document.createElement('div');
       e.className = 'way';
@@ -102,7 +102,7 @@ export class Choice {
       return e;
     };
     const words = (title: string, text: string) => [
-      Object.assign(document.createElement('strong'), { textContent: title }), Object.assign(document.createElement('span'), { textContent: text }),
+      Object.assign(document.createElement('strong'), { textContent: title }), Object.assign(document.createElement('span'), { className: 'way-text', textContent: text }),
     ] as const;
     const leave = (act: () => void) => () => {
       this.root.hidden = true;
@@ -112,6 +112,7 @@ export class Choice {
     if (typeof real === 'string') this.root.replaceChildren(other, way('none', ...words('Run the real firmware', real)));
     else {
       const go = way('real', ...words(real.title, real.text), leave(run));
+      go.toggleAttribute('data-open', open);
       const others = document.createElement('div');
       others.className = 'other-ways';
       others.append(button('Another version, a file or your own image', leave(more)), button('Print a G-code file', print));
@@ -119,6 +120,14 @@ export class Choice {
       this.root.replaceChildren(...(real.kind === 'new' ? [other, go] : [go, other]), others);
     }
     this.root.hidden = false;
+  }
+
+  /** The way to the real firmware is another one than show() said. The buttons keep their places and the focus. */
+  tell({ title, text }: Pick<Real, 'title' | 'text'>): void {
+    for (const [e, t] of [['strong', title], ['span', text]] as const) {
+      const line = this.root.querySelector(`[data-way="real"] ${e}`);
+      if (line && line.textContent !== t) line.textContent = t;
+    }
   }
 
   /** What plays goes on. */

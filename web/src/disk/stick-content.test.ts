@@ -46,6 +46,7 @@ test('a display of Forge-X that cannot read the stick is named', () => {
   expect(stickContent(['a.gcode'], rules).text).toContain('Forge-X cannot read the stick');
   expect(stickContent(['a.gcode'], { ...rules, forgeXReads: true }).text).toBe('Start the print on the display.');
   expect(stickContent(['a.gcode'], { ...rules, forgeXRuns: false }).text).toBe('Start the print on the display.');
+  expect(stickContent(['a.gcode'], { ...rules, forgeXRuns: false, off: true }).text).toBe('Start the real firmware, then the print on its display.');
   const pack = ['Adventurer5MPro-ForgeX-1.4.2.tgz'];
   expect(stickContent(pack, rules).text).toContain('cannot read a USB stick yet');
   expect(stickContent(pack, { ...rules, forgeXReads: true }).text).not.toContain('cannot read');

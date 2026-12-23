@@ -315,7 +315,7 @@ export class OpeningView implements TwinBackend {
 
   private fallBack(why: string): void {
     // Why the machine is missing matters more.
-    this.problem ??= `Recording: ${why}`;
+    this.problem ??= `Recording: ${why.replace(/\.?$/, '.')} Reload the page to try again.`;
     const sim = this.makeFallback();
     this.use(sim, 'simulated');
     void sim.start();

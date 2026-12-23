@@ -671,3 +671,23 @@ test('the licence page shows every licence text and fits a phone', async ({ page
   await page.setViewportSize({ width: 360, height: 740 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
+
+test('the bar of the loading page fills once, also when the server packs the model', async ({ page }) => {
+  await page.route('**/*.glb', async (route) => {
+    const response = await route.fetch();
+    // As with a packed file: less than the page gets out of it.
+    await route.fulfill({ response, headers: { ...response.headers(), 'content-length': '1000' } });
+  });
+  await page.addInitScript(() => {
+    const seen: number[] = [];
+    Object.assign(window, { seen });
+    new MutationObserver(() => {
+      const value = document.querySelector('#wait-bar')?.getAttribute('value');
+      if (value != null) seen.push(Number(value));
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['value'] });
+  });
+  await page.goto('./');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 25_000 });
+  const seen = await page.evaluate(() => (window as unknown as { seen: number[] }).seen);
+  expect(Math.max(...seen)).toBe(1);
+});

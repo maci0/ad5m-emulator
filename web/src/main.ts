@@ -289,11 +289,11 @@ async function run(): Promise<void> {
   }), undefined, readLeftStick);
   /** The page has seen the home screen of the official firmware since this start of the printer. */
   let stockHome = false;
-  function display(): Pick<PrinterRules, 'shows' | 'home' | 'comes' | 'forgeXRuns' | 'forgeXReads'> {
+  function display(): Pick<PrinterRules, 'shows' | 'home' | 'comes' | 'forgeXRuns' | 'forgeXReads' | 'off'> {
     const live = shown === 'live';
     const forgeX = live ? machine?.disk?.forgeX : undefined;
     const shows = !live ? null : typeof forgeX === 'string' ? 'forge-x' : (forgeX === null && !machine?.own) || stockHome ? 'official' : null;
-    return { shows, home: live && stockHome, comes: source.comes, forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
+    return { shows, home: live && stockHome, comes: source.comes, off: !source.comes && (!live || twin.state().ended), forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
   }
   const files = new StickFiles(stick);
   stick.onFiles = () => dock.reveal(files.id);
@@ -535,7 +535,9 @@ async function run(): Promise<void> {
     else usb.prepend(print);
     if (stick.usable && stick.toPrint) toDisplay();
     fbSeq = -1;
-    screenDue = sayDue = 0;
+    screenDue = 0;
+    // The first picture of a source can be older than its clock.
+    sayDue = performance.now() + 1000;
     mark();
     dock.locked = reason;
     dock.refresh();

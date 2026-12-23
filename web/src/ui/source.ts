@@ -102,8 +102,8 @@ export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progres
 }
 
 /** What leaving a machine that runs costs. `kept`: its disk stays in this browser. `savable`: with its memory too. */
-export const leaveText = (kept: boolean, savable: boolean): string =>
-  `This switches the printer off. ${kept ? 'Its disk stays in this browser. What it does at the moment, for example a print, is lost' : 'Nothing of it is kept'}${savable ? ', unless you save it first' : ''}.`;
+export const leaveText = (kept: boolean, savable: boolean, link = false): string =>
+  `${link ? 'The address now holds a link to another printer. Opening it switches this one off.' : 'This switches the printer off.'} ${kept ? 'Its disk stays in this browser. What it does at the moment, for example a print, is lost' : 'Nothing of it is kept'}${savable ? ', unless you save it first' : ''}.`;
 
 /** State of the page's history entry: open the start panel after a reload, and start this firmware with the pack of this recipe; or show the recording without asking. */
 interface Choose { choose?: true; start?: string; recipe?: string | null; watch?: true }
@@ -165,6 +165,10 @@ export class SourceBar {
   private next: (() => void) | null = null;
   /** The machine is stopped for the recording. */
   private back = false;
+  /** This page is left on purpose. */
+  private going = false;
+  /** The question is about a link in the address. */
+  private linked = false;
   /** The visitor has chosen the recording before this page was loaded again. */
   private readonly asked: boolean;
   /** What the start panel is called, once its first heading has scrolled away. */
@@ -379,10 +383,22 @@ export class SourceBar {
     this.asked = after?.watch === true;
     if (after?.start !== undefined) this.run(after.start, after.recipe ?? null);
     else if (after?.choose || this.share?.opened) this.show(true);
+    // A reload, another address or a closed tab ends the printer. The browser asks in its own words.
+    addEventListener('beforeunload', (e) => {
+      const s = this.view.state();
+      if (!this.going && s.source === 'live' && !s.ended && this.view.kind !== 'native') e.preventDefault();
+    });
     // An address typed over the one of this page can change only the fragment.
     addEventListener('hashchange', () => {
-      if (isShared(location.hash)) location.reload();
-      else if (this.view.kind !== 'native') this.follow();
+      const live = this.view.state();
+      if (!isShared(location.hash)) {
+        if (this.linked) this.ask(false);
+        if (this.view.kind !== 'native') this.follow();
+      } else if (this.view.kind === 'native' || live.source !== 'live' || live.ended) location.reload();
+      else {
+        this.ask(false);
+        this.ask(true, true);
+      }
     });
   }
 
@@ -451,16 +467,17 @@ export class SourceBar {
         done();
       });
     });
-    const known = Promise.all([list, this.disks?.refresh(), this.saved?.refresh()]).catch(() => {});
+    let open = true;
+    const parts = [list, this.disks?.refresh(), this.saved?.refresh()].map((p) => Promise.resolve(p).catch(() => {}));
+    const known = Promise.all(parts).then(() => { open = false; });
     await Promise.race([known, new Promise((r) => setTimeout(r, LOOK_MS))]);
     if (this.open.ariaExpanded === 'true' || this.machine?.progress()) return;
-    const all = picker.firmware();
-    const printer = this.disks?.last() ?? null;
-    const way = (load: Parameters<typeof realWay>[1]) => realWay(all[0]?.version ?? '', load, this.saved?.next ?? null, printer);
-    const { version, kind } = way(null);
-    const firmware = all.find((f) => f.version === version);
-    const real: Real = way(firmware ? loadOf(firmware, picker.storedBytes(firmware.version), machineBytes(),
-      kind === 'printer' && printer && isPack(printer.base) ? printer.base.bytes : undefined) : null);
+    let { real, printer } = this.way(picker);
+    // On a slow network or computer the sizes, the printers and the saved one come after the question.
+    if (open) for (const p of parts) void p.then(() => {
+      ({ real, printer } = this.way(picker));
+      this.choice.tell(real);
+    });
     this.choice.show(real, () => {
       // The panel says why there is none, or takes the image.
       if (real.version === null || real.version === '') return this.show(true);
@@ -468,7 +485,18 @@ export class SourceBar {
       this.show(true);
       if (real.kind === 'saved') this.saved?.resume();
       else if (printer) this.goOn(printer);
-    }, () => this.show(true), () => this.onPrint?.());
+    }, () => this.show(true), () => this.onPrint?.(), open);
+  }
+
+  /** The way that suits this visitor, as far as it is known. */
+  private way(picker: SourcePicker['picker']): { real: Real; printer: Printer | null } {
+    const all = picker.firmware();
+    const printer = this.disks?.last() ?? null;
+    const way = (load: Parameters<typeof realWay>[1]) => realWay(all[0]?.version ?? '', load, this.saved?.next ?? null, printer);
+    const { version, kind } = way(null);
+    const firmware = all.find((f) => f.version === version);
+    return { printer, real: way(firmware ? loadOf(firmware, picker.storedBytes(firmware.version), machineBytes(),
+      kind === 'printer' && printer && isPack(printer.base) ? printer.base.bytes : undefined) : null) };
   }
 
   /** Whether the firmware on offer can take Forge-X, before a machine is started from it. */
@@ -527,6 +555,7 @@ export class SourceBar {
 
   /** Another source needs a new page. The address of a link or of a start is left behind. */
   private reload(state: Choose): void {
+    this.going = true;
     history.replaceState(state, '', location.pathname + location.search);
     location.reload();
   }
@@ -544,10 +573,13 @@ export class SourceBar {
     void this.sources?.picker.change();
   }
 
-  /** Asks before a machine that runs is stopped. */
-  private ask(on: boolean): void {
+  /** Asks before a machine that runs is stopped, for the recording or for the link in the address. */
+  private ask(on: boolean, link = false): void {
     if (this.quit.hidden !== on) return;
     this.quit.hidden = !on;
+    // Unanswered, a reload would open it without a question.
+    if (!on && this.linked && isShared(location.hash)) history.replaceState(history.state, '', location.pathname + location.search);
+    this.linked = on && link;
     this.tag.setAttribute('aria-expanded', String(on));
     if (!on) return;
     this.tell(false, true);
@@ -563,8 +595,11 @@ export class SourceBar {
     });
     const buttons = document.createElement('div');
     buttons.className = 'buttons';
-    buttons.append(stay, ...(savable ? [save] : []), button('Switch it off', () => this.leave()));
-    this.quit.replaceChildren(text(leaveText(machine?.disk?.stores === true && !machine.disk.shared, savable)), buttons);
+    buttons.append(stay, ...(savable ? [save] : []), link ? button('Open the link', () => {
+      this.going = true;
+      location.reload();
+    }) : button('Switch it off', () => this.leave()));
+    this.quit.replaceChildren(text(leaveText(machine?.disk?.stores === true && !machine.disk.shared, savable, link)), buttons);
     // Not on the button that stops it.
     stay.focus();
   }

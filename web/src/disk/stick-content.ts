@@ -30,6 +30,8 @@ export interface StickRules {
   forgeXReads: boolean;
   /** Forge-X runs now. */
   forgeXRuns: boolean;
+  /** No printer runs or starts, so its display does nothing. */
+  off?: boolean;
 }
 
 /** `paths` as on the stick, newest file first where the order matters. */
@@ -55,7 +57,7 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
   }
   const inside = paths.find((p) => p.includes('/') && (PACKAGE.test(base(p)) || base(p) === SCRIPT));
   if (inside) return no(`${inside} lies in a folder. The printer only looks at the top of the stick. Put it there without the folder.`);
-  if (root.some((n) => PRINT.test(n))) return no(rules.forgeXRuns && !rules.forgeXReads ? CANNOT : 'Start the print on the display.');
+  if (root.some((n) => PRINT.test(n))) return no(rules.forgeXRuns && !rules.forgeXReads ? CANNOT : rules.off ? 'Start the real firmware, then the print on its display.' : 'Start the print on the display.');
   return no('Nothing on it starts by itself.');
 }
 

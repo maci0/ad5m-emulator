@@ -316,6 +316,16 @@ describe('a G-code file', () => {
     expect(p.control.wayNow(idle)).toBeNull();
   });
 
+  test('says that Forge-X will not print a file that does not home', async () => {
+    const p = await page(new Quiet(), { shows: 'forge-x' });
+    await p.control.bring([{ name: 'a.gcode', data: new Blob(['G90\nG1 X1 Y1\n']) }]);
+    await settled();
+    expect(p.control.wayNow({ ...idle, vtimeNs: 200_000_000_000n })).toStartWith('Forge-X will stop a.gcode');
+    await p.control.bring([{ name: 'b.gcode', data: new Blob(['G28\nG1 X1 Y1\n']) }]);
+    await settled();
+    expect(p.control.wayNow({ ...idle, vtimeNs: 300_000_000_000n })).toStartWith('On the display: MENU');
+  });
+
   test('waits on the stick for the real firmware', async () => {
     const p = await page(null);
     await p.control.bring([file('a.gx'), file('b.gx')]);

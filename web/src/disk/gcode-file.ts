@@ -40,6 +40,17 @@ export async function examine({ name, data }: StickFile): Promise<Verdict> {
   return { refused: null, warning: otherPrinter(name, `${head}\n${data.size > LOOK ? await text(Math.max(LOOK, data.size - LOOK), data.size) : ''}`) };
 }
 
+/**
+ * Whether a file moves the print head before it is homed. Klipper stops such a
+ * print with "Must home axis first" (klippy/toolhead.py). The official firmware
+ * homes by itself, Forge-X in its START_PRINT.
+ */
+export async function movesUnhomed({ name, data }: StickFile): Promise<boolean> {
+  if (!/\.(gcode|g)$/i.test(name)) return false;
+  const first = /^[ \t]*(?:(?:N\d+ *)?G0*[0-3][ \t]+[^;\n]*[XYZ]|G28\b|START_PRINT\b)/im.exec(await data.slice(0, LOOK).text())?.[0];
+  return first !== undefined && !/G28|START_PRINT/i.test(first);
+}
+
 const binary = (name: string) => `${name} is binary G-code, which the printer does not read. Switch that off in the slicer and export again.`;
 
 function otherPrinter(name: string, text: string): string | null {
@@ -87,11 +98,15 @@ export function readable(name: string, taken: ReadonlySet<string>): string {
 /** Whose display the printer shows. */
 export type Shown = 'official' | 'forge-x' | null;
 
-/** The way to the print on the display. `file`: its name, or null for several. */
-export function wayText(file: string | null, shown: Shown, forgeXReads: boolean): string {
+/** The way to the print on the display. `file`: its name, or null for several. `unhomed`: those that Forge-X will not print. */
+export function wayText(file: string | null, shown: Shown, forgeXReads: boolean, unhomed: readonly string[] = []): string {
   const it = file ?? 'the file';
   const official = `the printing symbol on the left, the tab with the USB stick, ${it}, the green button`;
   const forgeX = `MENU, PRINT FILES, USB, ${it}, START PRINT`;
+  if (shown === 'forge-x' && unhomed.length > 0 && forgeXReads) {
+    const names = unhomed.slice(0, 3).join(', ') + (unhomed.length > 3 ? ` and ${unhomed.length - 3} more` : '');
+    return `Forge-X will stop ${names} with "Must home axis first". Put START_PRINT into the start G-code of the slicer and slice again.${file === null ? ` For any other: ${forgeX}.` : ''}`;
+  }
   if (shown === 'forge-x') return forgeXReads ? `On the display: ${forgeX}.` : CANNOT;
   return `On the display: ${official}.${shown === null ? ` With Forge-X: ${forgeXReads ? forgeX : 'its display cannot read the stick'}.` : ''}`;
 }

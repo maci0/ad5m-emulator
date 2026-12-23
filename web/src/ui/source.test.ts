@@ -36,4 +36,5 @@ test('the switch tells how far the real firmware is', () => {
 test('the question before the recording says what is lost', () => {
   expect(leaveText(true, true)).toBe('This switches the printer off. Its disk stays in this browser. What it does at the moment, for example a print, is lost, unless you save it first.');
   expect(leaveText(false, false)).toBe('This switches the printer off. Nothing of it is kept.');
+  expect(leaveText(true, false, true)).toStartWith('The address now holds a link to another printer. Opening it switches this one off. Its disk stays');
 });

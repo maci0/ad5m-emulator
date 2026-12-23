@@ -72,7 +72,7 @@ export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Textu
     return t;
   };
   const [gltf, body, sky, tool, bed, elec] = await Promise.all([
-    loader.loadAsync(modelUrl, (e) => onProgress(e.total ? e.loaded / e.total : 0)),
+    loader.loadAsync(modelUrl, (e) => onProgress(e.loaded / Number(import.meta.env['MODEL_BYTES']))),
     loadAo(aoBody),
     loadAo(aoSky),
     loadAo(aoTool),

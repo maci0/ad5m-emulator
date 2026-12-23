@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { describe, expect, test } from 'bun:test';
-import { examine, readable, wayText } from './gcode-file';
+import { examine, movesUnhomed, readable, wayText } from './gcode-file';
 
 const look = (name: string, ...parts: (string | Uint8Array<ArrayBuffer>)[]) => examine({ name, data: new Blob(parts) });
 const GOOD = { refused: null, warning: null };
@@ -58,9 +58,27 @@ test('names that the display cannot show', () => {
   expect(readable('\u{1f600}.gx', new Set(['PRINT.GX', 'PRINT 2.GX']))).toBe('print 3.gx');
 });
 
+test('a file that Forge-X stops because nothing homes the printer', async () => {
+  const unhomed = (text: string, name = 'a.gcode') => movesUnhomed({ name, data: new Blob([text]) });
+  // As OrcaSlicer's own profile for this printer begins.
+  const own = 'M190 S55\nM109 S210\nG90\nM83\nG1 Z5 F6000\nG1 E-0.2 F800\nG1 X110 Y-110 F6000\n';
+  expect(await unhomed(own)).toBe(true);
+  expect(await unhomed(`${own}G28\n`)).toBe(true);
+  for (const home of ['G28', '  g28 X Y', 'START_PRINT EXTRUDER_TEMP=210 BED_TEMP=55']) expect(await unhomed(`${home}\n${own}`)).toBe(false);
+  // Only a comment names it.
+  expect(await unhomed(`; machine_start_gcode = G28\n;G28\n${own}`)).toBe(true);
+  expect(await unhomed('G1 E-2 F800 ; X\nG28\nG1 X1\n')).toBe(false);
+  // No move in it, or not text for Klipper.
+  expect(await unhomed('M104 S0\n')).toBe(false);
+  expect(await unhomed(own, 'a.gx')).toBe(false);
+});
+
 test('the way on the display', () => {
   expect(wayText('a.gx', 'official', false)).not.toContain('Forge-X');
   expect(wayText('a.gcode', 'forge-x', true)).toBe('On the display: MENU, PRINT FILES, USB, a.gcode, START PRINT.');
   expect(wayText('a.gcode', 'forge-x', false)).toBe('Forge-X cannot read the stick. Print with the official firmware instead.');
+  expect(wayText('a.gcode', 'forge-x', true, ['a.gcode'])).toBe('Forge-X will stop a.gcode with "Must home axis first". Put START_PRINT into the start G-code of the slicer and slice again.');
+  expect(wayText(null, 'forge-x', true, ['a', 'b', 'c', 'd'])).toMatch(/stop a, b, c and 1 more with .* For any other: MENU, PRINT FILES, USB, the file, START PRINT\.$/);
+  for (const shown of ['official', null] as const) expect(wayText('a.gcode', shown, true, ['a.gcode'])).not.toContain('Must home');
   expect(wayText(null, null, false)).toContain('With Forge-X: its display cannot read the stick.');
 });

@@ -7,7 +7,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { FatError, type FatRead, readFat32 } from '../disk/fat32';
-import { examine, isPrint, readable, type Shown, wayText } from '../disk/gcode-file';
+import { examine, isPrint, movesUnhomed, readable, type Shown, wayText } from '../disk/gcode-file';
 import { stickContent, type StickContent, type StickRules } from '../disk/stick-content';
 import { type Changed, StickStore } from '../disk/stick-store';
 import { STICK_BYTES, type StickFile, stickName, type UsbImage } from '../disk/usb-stick';
@@ -92,6 +92,8 @@ export class StickControl {
   said = '';
   /** Names of the files whose way to the print is shown: until a print begins or the stick is out. */
   private way: readonly string[] | null = null;
+  /** Those of them that move the print head before they home it. */
+  private unhomed: readonly string[] = [];
   private readonly prints = document.createElement('input');
   /** Something has changed that a view of the stick shows. */
   onChange: (() => void) | null = null;
@@ -316,6 +318,7 @@ export class StickControl {
     const said: string[] = [];
     const good: StickFile[] = [];
     const prints: string[] = [];
+    const unhomed: string[] = [];
     for (const f of unpacked(files)) {
       // What lies in a folder is the visitor's own order.
       if (f.name.includes('/') || !isPrint(f.name)) {
@@ -332,6 +335,7 @@ export class StickControl {
         if (warning !== null) said.push(warning);
         good.push({ ...f, name });
         prints.push(name);
+        if (await movesUnhomed(f)) unhomed.push(name);
       }
     }
     this.said = said.join(' ');
@@ -340,6 +344,7 @@ export class StickControl {
     await this.plug();
     if (prints.length === 0 || !this.plugged) return;
     this.way = prints;
+    this.unhomed = unhomed;
     this.onPrint?.();
   }
 
@@ -365,7 +370,7 @@ export class StickControl {
     else if (this.klipper === null || !(this.rules().home || s.vtimeNs - this.klipper >= MENU_NS)) {
       return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.shown || this.port ? 'The printer is starting.' : this.rules().comes ? 'The real firmware is on its way.' : 'Start the real firmware to print.'}`;
     }
-    else return wayText(only, this.rules().shows, this.rules().forgeXReads);
+    else return wayText(only, this.rules().shows, this.rules().forgeXReads, this.unhomed);
     return null;
   }
 

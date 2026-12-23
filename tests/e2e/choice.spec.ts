@@ -27,6 +27,8 @@ async function open(page: Page, hash = ''): Promise<{ parts: number }> {
 }
 
 const card = (page: Page) => page.getByRole('region', { name: 'What this page shows' });
+/** The way to the real firmware on it. It stands first only if the printers were read before the question. */
+const mine = (page: Page) => card(page).locator('[data-way="real"]');
 const both = (page: Page) => page.getByRole('group', { name: 'What this page shows' });
 const real = (page: Page) => both(page).getByRole('button', { name: /^Real firmware/ });
 
@@ -34,7 +36,8 @@ test('the page asks what to show, and plays on meanwhile', async ({ page }) => {
   const asked = await open(page);
   await expect(card(page).getByRole('button')).toHaveText([/^Watch the simulated run/, /^Run the real firmware/, 'Another version, a file or your own image', 'Print a G-code file']);
   // 6.5 MiB of the package, a small pack, and the pinned emulator.
-  await expect(card(page)).toContainText(/runs in this browser\. The first start downloads up to 1[23]\sMB, then takes about two minutes/);
+  // The question comes after 3 s, and the sizes when the recipes and the storage have been read.
+  await expect(card(page)).toContainText(/runs in this browser\. The first start downloads up to 1[23]\sMB, then takes about two minutes/, { timeout: 20_000 });
   await expect(both(page).getByRole('button')).toHaveText(['Simulated run, no firmware', 'Real firmware']);
   await expect(both(page).getByRole('button', { name: 'Simulated run' })).toHaveAttribute('aria-pressed', 'true');
 
@@ -192,10 +195,38 @@ async function withPrinter(page: Page, ...printers: { id: string; note: object }
 
 test('a printer from an earlier visit comes first', async ({ page }) => {
   await withPrinter(page);
-  await expect(card(page).getByRole('button').first()).toHaveText(/^Go on with your printer, firmware 5\.1\.9.*with Forge-X 1\.4\.2 and the disk as you left it/, { timeout: 60_000 });
-  await card(page).getByRole('button').first().click();
+  await expect(mine(page)).toHaveText(/^Go on with your printer, firmware 5\.1\.9.*with Forge-X 1\.4\.2 and the disk as you left it/, { timeout: 60_000 });
+  await mine(page).click();
   await expect(page.locator('#start')).toContainText('Downloading firmware 5.1.9');
 });
+
+for (const width of [900, 390]) {
+  test(`a printer that is read only after the question takes the place of a new one, ${width} px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('hold') === null) return;
+      const own = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
+      const held = new Promise<void>((go) => addEventListener('release', () => go(), { once: true }));
+      FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function (name, options) {
+        if (name === 'ad5m-disks') await held;
+        return own.call(this, name, options);
+      };
+    });
+    await withPrinter(page);
+    await page.evaluate(() => sessionStorage.setItem('hold', '1'));
+    await page.reload();
+    await expect(mine(page)).toHaveText(/^Run the real firmware/, { timeout: 60_000 });
+    const places = () => card(page).getByRole('button').evaluateAll((all) => all.map((b) => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }));
+    const before = await places();
+    await mine(page).focus();
+    await page.evaluate(() => { dispatchEvent(new Event('release')); });
+    await expect(mine(page)).toHaveText(/^Go on with your printer, firmware 5\.1\.9.*with Forge-X 1\.4\.2 and the disk as you left it/);
+    await expect(mine(page)).toBeFocused();
+    expect(await places()).toEqual(before);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#start')).toContainText('Downloading firmware 5.1.9');
+  });
+}
 
 test('a question about a stored printer stays while the disks are read again', async ({ page }) => {
   await withPrinter(page);
@@ -282,7 +313,7 @@ test('a printer of an earlier release goes on with its own pack, beside a new on
   page.on('request', (r) => { const m = /\/firmware\/([^/]+)\/recipe/.exec(r.url()); if (m) names.push(m[1]!); });
   // As a page before this release left it: without a note of the recipe.
   await withPrinter(page, { id: diskOf('5.2.0', true), note: { version: '5.2.0', forgeX: '1.4.2' } });
-  await expect(card(page).getByRole('button').first()).toHaveText(/^Go on with your printer, firmware 5\.2\.0.*Forge-X 1\.4\.2/, { timeout: 60_000 });
+  await expect(mine(page)).toHaveText(/^Go on with your printer, firmware 5\.2\.0.*Forge-X 1\.4\.2/, { timeout: 60_000 });
   await real(page).click();
   const panel = page.locator('#start');
   const row = panel.locator('.disks > div');
@@ -381,4 +412,42 @@ test('a G-code file waits on the stick and leads to the start of the real firmwa
   await page.locator('#view').dispatchEvent('drop', { dataTransfer: list });
   await expect(panel).toContainText('dropped.gx');
   await expect(panel).toBeVisible();
+});
+
+test('a link in the address does not switch off a printer that runs before a yes', async ({ page }) => {
+  const LINK = '#state=AAAA';
+  await open(page);
+  await page.keyboard.press('Escape');
+  // The demo in the place of the emulator.
+  await page.evaluate(() => {
+    const { twin } = window as unknown as { twin: { makeFallback(): object; attachLive(live: object): void } };
+    twin.attachLive(twin.makeFallback());
+    Object.assign(window, { same: true });
+  });
+  await expect(real(page)).toHaveAttribute('aria-pressed', 'true');
+  const follow = () => page.evaluate((hash) => { location.hash = hash; }, LINK);
+  const same = () => page.evaluate(() => 'same' in window);
+  const question = page.getByText('The address now holds a link to another printer.');
+
+  await follow();
+  await expect(question).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keep it running' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(question).toBeHidden();
+  expect(new URL(page.url()).hash).toBe('');
+  expect(await same()).toBe(true);
+
+  // The browser asks before a reload, and not after the page has.
+  const asked: string[] = [];
+  page.on('dialog', (d) => { asked.push(d.type()); void d.dismiss(); });
+  await page.evaluate(() => { location.reload(); });
+  await expect.poll(() => asked).toEqual(['beforeunload']);
+  expect(await same()).toBe(true);
+
+  await follow();
+  await expect(question).toBeVisible();
+  await page.getByRole('button', { name: 'Open the link' }).click();
+  await expect.poll(() => same().catch(() => true), { timeout: 60_000 }).toBe(false);
+  expect(new URL(page.url()).hash).toBe(LINK);
+  expect(asked).toHaveLength(1);
 });

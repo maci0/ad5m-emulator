@@ -1048,6 +1048,10 @@ button[aria-disabled="true"]:hover {
   background: var(--live);
   color: #fff;
 }
+/* Room for the longest text that can still come, so that no button moves under a finger. */
+.way[data-open] > .way-text {
+  min-height: 4lh;
+}
 button.way:active {
   filter: brightness(0.9);
 }
