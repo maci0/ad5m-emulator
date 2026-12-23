@@ -15,6 +15,7 @@ import sys
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -553,11 +554,13 @@ for f in fas.data.polygons:
         f.material_index = len(fas.data.materials) - 1
 box("strip", (0, -1.6, -0.2), (2 * FP - 2, 3.4, 6.4), "strip", 0.6, 2, HEAD)
 prism("bezel", rrect(99, 61, 2, 5, sx, sz), 1, "black", "XZ", -0.4, parent=HEAD)
-prism("screen_glass", rrect(98, 59.8, 1.6, 4, sx, sz), 0.4, "screenglass", "XZ", -0.5, parent=HEAD)
+# How deep the glass lies is not known. Its edge meets the slope: a wall there
+# would be a line thinner than a pixel, drawn in one place and missing in the next.
+prism("screen_glass", rrect(98, 59.8, 1.6, 4, sx, sz), 0.85, "screenglass", "XZ", -0.95, parent=HEAD)
 lcd = bpy.data.meshes.new("lcd")
 w2, h2 = D["screen"]["w"] / 2, D["screen"]["h"] / 2
-lcd.from_pydata([(sx - w2, -0.58, sz - h2), (sx + w2, -0.58, sz - h2),
-                 (sx + w2, -0.58, sz + h2), (sx - w2, -0.58, sz + h2)], [], [(0, 1, 2, 3)])
+lcd.from_pydata([(sx - w2, -1.03, sz - h2), (sx + w2, -1.03, sz - h2),
+                 (sx + w2, -1.03, sz + h2), (sx - w2, -1.03, sz + h2)], [], [(0, 1, 2, 3)])
 uv = lcd.uv_layers.new(name="UVMap")
 for i, c in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
     uv.data[i].uv = c
@@ -1450,17 +1453,34 @@ merge(lk, "link")
 
 # ---------------------------------------------------------------- finish
 
+def tidy(me):
+    """Cuts next to bevels leave strips 0.03 mm wide and up to 380 mm long. Drawn
+    by software, single pixels of them come out at a wrong depth, in front of
+    everything."""
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=0.06)
+    bm.to_mesh(me)
+    bm.free()
+
+
 bpy.context.view_layer.update()
 for o in list(bpy.data.objects):
     if o.type != "MESH":
         continue
     me = o.data
+    tidy(me)
     for p in me.polygons:
         p.use_smooth = True
     me.set_sharp_from_angle(angle=math.radians(38))
     mod = o.modifiers.new("n", "WEIGHTED_NORMAL")
     mod.keep_sharp = True
     mod.weight = 80
+    # After the normals, which go by the size of a face.
+    mod = o.modifiers.new("t", "TRIANGULATE")
+    mod.min_vertices = 5
+    mod.ngon_method = "BEAUTY"
+    mod.keep_custom_normals = True
 tris = 0
 for o in bpy.data.objects:
     if o.type == "MESH":
@@ -1481,15 +1501,70 @@ def under(o, names):
     return False
 
 
+# Roots, size of the map, and the space between two faces in it. The bed is one
+# large light face among dark ones, and is seen from afar.
 GROUPS = {
-    "tool": ({"toolhead"}, 1024),
-    "bed": ({"bed"}, 1024),
-    "elec": ({"electronics"}, 1024),
-    "body": ({"printer"}, 2048),
+    "tool": ({"toolhead"}, 1024, 0.0015),
+    "bed": ({"bed"}, 1024, 0.004),
+    "elec": ({"electronics"}, 1024, 0.0015),
+    "body": ({"printer"}, 2048, 0.0015),
 }
 
 
-def prepare_uv(objs):
+# Turns with the drag chain, so it may not leave its shade on the head.
+TURNING = {"strap"}
+# Baked at twice the size with a quarter of the rays: faces narrower than a texel get a value of their own.
+FINER = 2
+
+
+def bake_ao(img, objs):
+    """Occlusion of `objs` as rows of RGBA, at the size of the map. Alpha is 1 where a face lies.
+
+    Blender bakes object by object, and its own margin would lie over the faces
+    of the objects before."""
+    turning = [o for o in objs if o.name.split(".")[0] in TURNING]
+    for batch in ([o for o in objs if o not in turning], turning):
+        if not batch:
+            continue
+        for o in objs:
+            o.hide_render = o not in batch
+            o.select_set(o in batch)
+        bpy.context.view_layer.objects.active = batch[0]
+        bpy.ops.object.bake(type="AO", margin=0, use_clear=False)
+    for o in objs:
+        o.hide_render = False
+    w, h = (n // FINER for n in img.size)
+    px = np.empty(img.size[0] * img.size[1] * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(h, FINER, w, FINER, 4)
+    have = px[..., 3:] > 0.5
+    n = have.sum((1, 3))
+    out = ((px * have).sum((1, 3)) / np.maximum(n, 1)).astype(np.float32)
+    out[..., 3:] = n > 0
+    return out
+
+
+def fill_margin(px, reach=16):
+    """Continue the faces into the free space around them, half way to the next one. The rest is white."""
+    have = np.pad(px[..., 3] > 0.5, 1)
+    c = np.pad(px[..., :3], ((1, 1), (1, 1), (0, 0))) * have[..., None]
+    for _ in range(reach):
+        n = np.zeros(have.shape, dtype=np.float32)
+        near = np.zeros_like(c)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                n += np.roll(have, (dy, dx), (0, 1))
+                near += np.roll(c, (dy, dx), (0, 1))
+        new = ~have & (n > 0)
+        new[0] = new[-1] = new[:, 0] = new[:, -1] = False
+        c[new] = near[new] / n[new][:, None]
+        have |= new
+    c[~have] = 1
+    px[..., :3] = c[1:-1, 1:-1]
+    px[..., 3] = 1
+
+
+def prepare_uv(objs, margin):
     for o in bpy.data.objects:
         o.select_set(False)
     for o in objs:
@@ -1506,7 +1581,7 @@ def prepare_uv(objs):
     bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0, area_weight=0.6,
                              correct_aspect=True, scale_to_bounds=False)
     bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.pack_islands(margin=0.0015, rotate=True, shape_method="AABB")
+    bpy.ops.uv.pack_islands(margin=margin, rotate=True, shape_method="AABB")
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
@@ -1514,27 +1589,26 @@ if BAKE:
     for m in bpy.data.materials:
         m.use_nodes = True
     SCENE.render.engine = "CYCLES"
-    SCENE.cycles.samples = 48
+    SCENE.cycles.samples = 48 // FINER ** 2
     SCENE.cycles.device = "CPU"
     SCENE.render.threads_mode = "FIXED"
     SCENE.render.threads = 4
     if SCENE.world is None:
         SCENE.world = bpy.data.worlds.new("w")
     SCENE.world.light_settings.distance = 90
-    SCENE.render.bake.margin = 6
     SCENE.render.bake.use_clear = False
     taken = set()
     glassy = [o for o in bpy.data.objects if o.name in {"door_glass", "lid_glass", "door_band", "link"}]
     for o in glassy:
         o.hide_render = True
-    for g, (roots, size) in GROUPS.items():
+    for g, (roots, size, margin) in GROUPS.items():
         objs = [o for o in bpy.data.objects if o.type == "MESH" and o not in taken
                 and under(o, roots) and o.name.split(".")[0] not in NO_AO and not o.name.endswith("_top")]
         taken.update(objs)
-        prepare_uv(objs)
-        img = bpy.data.images.new("ao-" + g, size, size, alpha=False)
+        prepare_uv(objs, margin)
+        img = bpy.data.images.new("bake-" + g, size * FINER, size * FINER, alpha=True)
         img.colorspace_settings.name = "Non-Color"
-        img.generated_color = (1, 1, 1, 1)
+        img.generated_color = (1, 1, 1, 0)
         for m in bpy.data.materials:
             nt = m.node_tree
             t = nt.nodes.get("AOT") or nt.nodes.new("ShaderNodeTexImage")
@@ -1547,9 +1621,6 @@ if BAKE:
             if o.type == "MESH" and o not in objs and not o.hide_render:
                 o.hide_render = True
                 hidden.append(o)
-        for o in bpy.data.objects:
-            o.select_set(o in objs)
-        bpy.context.view_layer.objects.active = objs[0]
         reuse = os.path.join(OUT, f"ao-{g}.png")
         if REUSE and os.path.exists(reuse):
             # UV layout is deterministic, so an earlier bake still fits.
@@ -1558,20 +1629,17 @@ if BAKE:
             for o in objs:
                 o["ao"] = g
             continue
-        bpy.ops.object.bake(type="AO", margin=6, use_clear=False)
+        px = bake_ao(img, objs)
         if g == "body":
             # Green: how much of the room a point sees. The chamber sees little.
-            import numpy as np
-            near = np.empty(size * size * 4, dtype=np.float32)
-            img.pixels.foreach_get(near)
             SCENE.world.light_settings.distance = 4000
-            bpy.ops.object.bake(type="AO", margin=6, use_clear=False)
+            px[..., 1] = bake_ao(img, objs)[..., 0]
             SCENE.world.light_settings.distance = 90
-            far = np.empty(size * size * 4, dtype=np.float32)
-            img.pixels.foreach_get(far)
-            near[1::4] = far[0::4]
-            near[2::4] = 0
-            img.pixels.foreach_set(near)
+            px[..., 2] = 0
+        fill_margin(px)
+        img = bpy.data.images.new("ao-" + g, size, size, alpha=False)
+        img.colorspace_settings.name = "Non-Color"
+        img.pixels.foreach_set(px.ravel())
         for o in hidden:
             o.hide_render = False
         img.filepath_raw = os.path.join(OUT, f"ao-{g}.png")

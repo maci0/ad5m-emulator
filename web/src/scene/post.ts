@@ -107,7 +107,7 @@ vec3 smoothed(vec3 c){
   float v=abs(viewZ(texture2D(tDepth,vUv+y).r)+viewZ(texture2D(tDepth,vUv-y).r)-2.*z);
   float h=abs(viewZ(texture2D(tDepth,vUv+x).r)+viewZ(texture2D(tDepth,vUv-x).r)-2.*z);
   if(max(v,h)<z*.0006) return c;
-  vec3 t=vec3(1.);
+  vec3 t=max(c,1.); // a neighbour in full light must not swallow the edge, one as bright as this pixel changes nothing
   vec3 n=min(texture2D(tMap,vUv+y).rgb,t), s=min(texture2D(tMap,vUv-y).rgb,t);
   vec3 e=min(texture2D(tMap,vUv+x).rgb,t), w=min(texture2D(tMap,vUv-x).rgb,t);
   float m=level(c), N=level(n), S=level(s), E=level(e), W=level(w);

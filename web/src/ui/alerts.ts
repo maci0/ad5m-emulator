@@ -36,6 +36,28 @@ export function alertsOf(s: TwinSnapshot, simulated: boolean): string[] {
   return out;
 }
 
+/**
+ * When the hidden status line is renewed: at once for a change of the faults,
+ * a second after the last new step (a drag along the time bar crosses many),
+ * otherwise every 30 s.
+ */
+export class Telling {
+  private at = 0;
+  private step: string | null = null;
+  private faults = 0;
+
+  /** `now` in milliseconds. True when the line is to be written now. */
+  due(now: number, step: string, faults: number): boolean {
+    if (step !== this.step) this.at = now + 1000;
+    if (faults !== this.faults) this.at = now;
+    this.step = step;
+    this.faults = faults;
+    if (now < this.at) return false;
+    this.at = now + 30_000;
+    return true;
+  }
+}
+
 /** A line above the faults, with a button when the visitor can close it. */
 export interface Note {
   text: string;

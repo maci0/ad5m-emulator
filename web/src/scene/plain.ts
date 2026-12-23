@@ -224,8 +224,7 @@ void main() {
 	q += d * ( e - 0.5 ) * r * ( joined ? 0.9 : 1.4 );
 	vAge = max( 0., uNow - mix( t0, t1, f ) );
 	vBead = vec4( w, h, core, r ); vInfo = vec4( m0.z, m0.w, m1.y, m1.z );
-	// The outermost part of the round side faces away from the light and from
-	// the view. A single pixel of it between two beads would be a dark dot.
+	// The outermost part of the round side is left out, as in the full shader.
 	vSide = s; vUpV = u; vEdge = es; vAcross = across * ( sup - r * 0.35 );
 	vWP = ( modelMatrix * vec4( q, 1. ) ).xyz; vHigh = q.y;
 	gl_Position = ( uNow <= t0 || ( flags & 1 ) == 0 ) ? vec4( 2., 2., 2., 1. ) : projectionMatrix * viewMatrix * vec4( vWP, 1. );
@@ -251,7 +250,7 @@ void main() {
 	float tB = beadTemp(), melt = smoothstep( 95., 205., tB );
 	if ( uThermal > 0.5 ) { gl_FragColor = vec4( tB / 300., 0., 0., 1. ); return; }
 	vec4 vImp = vec4( vAcross, vEdge, vBead.z ), diffuseColor = vec4( diffuse, 1. );
-	vec3 normal, toCam = cameraPosition - vWP; float beadY = vHigh, viewDepth = length( toCam ), roughnessFactor = roughness, band = 0.;
+	vec3 normal, toCam = cameraPosition - vWP; float beadY = vHigh, viewDepth = length( toCam ), lateral, roughnessFactor = roughness, band = 0.;
 	${colour}
 	${profile}
 	vec3 c = lit( normal, toCam / viewDepth, vWP, diffuseColor.rgb, roughnessFactor, 0., 1., 1., 1. );

@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import type { TwinSnapshot } from '../twin/backend';
 import { Ad5mFault, Ad5mInput } from '../twin/layout.gen';
-import { alertsOf } from './alerts';
+import { alertsOf, Telling } from './alerts';
 
 const state = (faults: number, hotend = 200, inputs: number = Ad5mInput.AD5M_IN_FILAMENT) =>
   ({ faults, inputs, motorStalled: 0, temp: { hotend, bed: 60, chamber: 30, ambient: 22 } }) as unknown as TwinSnapshot;
@@ -28,4 +28,12 @@ test('a simulated print does not stop for a clog or missing filament, and the pa
 test('a loose sensor gives the real temperature, which the firmware does not see', () => {
   expect(alertsOf(state(1 << 11, 410), false)[0]).toContain('the nozzle is at 410 °C');
   expect(alertsOf(state(1 << 12), false)[0]).toContain('the bed is at 60 °C');
+});
+
+test('the status line follows a new step and a fault, not each step of a drag', () => {
+  const line = new Telling();
+  const told: number[] = [];
+  const step = (now: number) => (now < 5000 ? 'Power on' : now < 6000 ? `drag ${now}` : 'Done');
+  for (let now = 0; now <= 50_000; now += 250) if (line.due(now, step(now), now < 12_000 ? 0 : 1)) told.push(now);
+  expect(told).toEqual([1000, 7000, 12_000, 42_000]);
 });

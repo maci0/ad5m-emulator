@@ -147,7 +147,7 @@ export class StickControl {
     });
     const print = () => button('Print a G-code file', () => this.choosePrints());
     const files = () => button('Files on the stick', () => this.onFiles?.());
-    this.restart = button('Restart the printer', () => this.shown?.send({ op: 'reset' }));
+    this.restart = button('Restart the printer', () => void this.startAgain());
     this.tools = [beside.toggle, files(), this.restart, beside.text, beside.question, print()];
     this.choice = document.createElement('fieldset');
     this.choice.className = 'stick';
@@ -434,6 +434,12 @@ export class StickControl {
       this.draw();
       this.onQuestion?.();
     });
+  }
+
+  private async startAgain(): Promise<void> {
+    const printer = this.shown;
+    if (this.rules().printing && !await this.ask('The printer is printing. A restart ends the print.', 'Restart it', 'Let it print', true)) return;
+    if (this.shown === printer) printer?.send({ op: 'reset' });
   }
 
   private printsFrom(): boolean {

@@ -55,7 +55,7 @@ export const uartKlipperPanel: Panel = {
         row.append(make('b', '', f.name), `${' '.repeat(Math.max(1, 20 - f.name.length))}${params}${params && ' '}`, make('i', '', hex));
         frag.append(row);
       }
-      if (frames.length === 0) frag.append(make('p', '', 'No frames yet.'));
+      if (frames.length === 0) frag.append(make('p', '', 'No messages yet.'));
       list.replaceChildren(frag);
     }, 250);
 

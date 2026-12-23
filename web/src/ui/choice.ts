@@ -69,6 +69,8 @@ export class Choice {
   readonly root = document.createElement('section');
   private readonly title = document.createElement('strong');
   private readonly about = document.createElement('span');
+  /** Leads to a saved state that is not the way on offer. */
+  private back: HTMLButtonElement | null = null;
 
   /** `closed`: gets the focus if the card had it. */
   constructor(plays: keyof typeof OTHER, private readonly closed: () => void) {
@@ -92,8 +94,12 @@ export class Choice {
     this.about.textContent = about;
   }
 
-  /** `real`: the way to the real firmware, or why this browser has none. `more` leads to all other ways, `print` asks for a file and leaves the card open. `open`: tell() may follow, so there is room for its text. */
-  show(real: Real | string, run: () => void, more: () => void, print: () => void, open = false): void {
+  /**
+   * `real`: the way to the real firmware, or why this browser has none. `more` leads to all other ways, `print` asks for a file and leaves the card open.
+   * `open`: tell() may follow, so there is room for what it can bring. `saved`: the saved state of this browser, if any.
+   * `behind`: it goes on only at the cost of what its printer wrote later, which `more` explains.
+   */
+  show(real: Real | string, run: () => void, more: () => void, print: () => void, open = false, saved: Saved | null = null, behind = false): void {
     const way = (kind: 'other' | 'real' | 'none', title: HTMLElement, text: HTMLElement, act?: () => void) => {
       const e = act ? button('', act) : document.createElement('div');
       e.className = 'way';
@@ -115,6 +121,9 @@ export class Choice {
       go.toggleAttribute('data-open', open);
       const others = document.createElement('div');
       others.className = 'other-ways';
+      this.back = saved && (open || behind) ? button(`Go back to the state saved on ${dateText(saved.at)}`, leave(more)) : null;
+      if (this.back) others.append(this.back);
+      this.reach(behind);
       others.append(button('Another version, a file or your own image', leave(more)), button('Print a G-code file', print));
       for (const b of others.children) b.className = 'other-way';
       this.root.replaceChildren(...(real.kind === 'new' ? [other, go] : [go, other]), others);
@@ -122,8 +131,13 @@ export class Choice {
     this.root.hidden = false;
   }
 
-  /** The way to the real firmware is another one than show() said. The buttons keep their places and the focus. */
-  tell({ title, text }: Pick<Real, 'title' | 'text'>): void {
+  private reach(behind: boolean): void {
+    if (this.back) this.back.style.visibility = behind ? '' : 'hidden';
+  }
+
+  /** More is known than show() said. The buttons keep their places and the focus. */
+  tell({ title, text }: Pick<Real, 'title' | 'text'>, behind = false): void {
+    this.reach(behind);
     for (const [e, t] of [['strong', title], ['span', text]] as const) {
       const line = this.root.querySelector(`[data-way="real"] ${e}`);
       if (line && line.textContent !== t) line.textContent = t;

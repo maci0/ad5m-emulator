@@ -60,7 +60,7 @@ class Port implements UsbPort {
     if (this.plugged !== false) this.calls.push('out');
     this.tell(false);
   }
-  send() {}
+  send(c: { op: string }) { this.calls.push(c.op); }
 }
 
 const file = (name: string): StickFile => ({ name, data: new Blob(['x']), modified: new Date(2026, 1, 1) });
@@ -76,6 +76,26 @@ async function page(port: UsbPort | null, more: Partial<PrinterRules> = {}, stor
 const settled = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(0); };
 /** Longer than a stick stays out for a change. */
 const back = async () => { await Bun.sleep(1100); await settled(); };
+
+test('a restart asks first while the printer prints', async () => {
+  const press = async (printing: boolean, answer?: boolean) => {
+    const port = new Port(null);
+    const { control } = await page(port, { printing });
+    (control.tools[2] as unknown as Element).click();
+    await settled();
+    if (answer !== undefined) {
+      expect(control.question?.text).toBe('The printer is printing. A restart ends the print.');
+      expect(port.calls).toEqual([]);
+      control.question!.answer(answer);
+      await settled();
+    }
+    expect(control.question).toBeNull();
+    return port.calls;
+  };
+  expect(await press(false)).toEqual(['reset']);
+  expect(await press(true, false)).toEqual([]);
+  expect(await press(true, true)).toEqual(['reset']);
+});
 
 describe('a port that others use too', () => {
   test('a stick from the start of the program is ticked, and a click takes it out', async () => {

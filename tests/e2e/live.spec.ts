@@ -197,6 +197,10 @@ test('restarts the printer', async ({ page, machine }) => {
   const before = machine.commands();
   await page.locator('button.more').click();
   await page.getByRole('button', RESTART).click();
+  // The printer of this test prints.
+  await expect(page.getByText('The printer is printing. A restart ends the print.')).toBeVisible();
+  expect(machine.commands()).toBe(before);
+  await page.getByRole('button', { name: 'Restart it', exact: true }).click();
   await expect.poll(() => machine.commands()).toBe(before + 1);
   // AD5M_CMD_RESET
   expect(machine.lastCommand()).toBe(7);

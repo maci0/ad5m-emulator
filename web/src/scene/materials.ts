@@ -255,6 +255,8 @@ const FRAG_AO = /* glsl */ `
 // In the thermal view the colour target carries degrees Celsius / 300 in red.
 const FRAG_OUT = /* glsl */ `
 #ifdef GLASS
+// A rounded edge thinner than a pixel would flash in every tenth pixel along it.
+totalSpecular *= 1.0 - smoothstep( 0.3, 1.0, length( fwidth( vNormal ) ) );
 gl_FragColor = vec4( totalDiffuse * diffuseColor.a + totalSpecular + totalEmissiveRadiance, clamp( diffuseColor.a + 0.6 * dot( totalSpecular, vec3( 0.3333 ) ), 0.0, 1.0 ) );
 #else
 gl_FragColor = vec4( outgoingLight, 1.0 );

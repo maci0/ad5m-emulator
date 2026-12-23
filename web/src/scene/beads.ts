@@ -167,7 +167,7 @@ const VERT = /* glsl */ `
 attribute vec4 pA, pB, pC, pD; attribute vec4 m0; attribute vec4 m1;
 uniform float uNow, uThin;
 ${VERT_LOOSE}
-varying vec4 vBead; varying vec4 vInfo; varying vec3 vSide; varying vec3 vUpV; varying vec4 vImp; varying float vAge; varying vec3 vWP;
+varying vec4 vBead; varying vec4 vInfo; varying vec3 vSide; varying vec3 vUpV; centroid varying vec4 vImp; varying float vAge; varying vec3 vWP;
 vec3 dirOf( vec3 a, vec3 b, vec3 f ) { vec3 d = b - a; float l = length( d ); return l > 1e-4 ? d / l : f; }
 void beadVertex( out vec3 P, out vec3 N, out bool dead ) {
 	float now = uNow;
@@ -200,7 +200,9 @@ void beadVertex( out vec3 P, out vec3 N, out bool dead ) {
 		// Extend free ends so the round cap is not lost.
 		if ( e < 0.5 && ! js ) P -= d * r * 0.7; if ( e > 0.5 && ! je ) P += d * r * 0.7;
 		N = s * vs.x + u * vs.y;
-		vImp = vec4( position.y * sup, es, core ); 
+		// The outermost part of the round side faces away from the light and from
+		// the view. A single pixel of it between two beads would be a dark dot.
+		vImp = vec4( position.y * ( sup - r * 0.35 ), es, core );
 		vSide = normalize( normalMatrix * s ); vUpV = normalize( normalMatrix * u );
 	#else
 		float e = clamp( position.x, 0., 1. );
@@ -213,6 +215,7 @@ void beadVertex( out vec3 P, out vec3 N, out bool dead ) {
 		bool cap = over > 0.; bool open = atStart ? ! js : ! je;
 		float th = over * 1.5708; float k = cap ? cos( th ) : 1.;
 		float along = cap ? sin( th ) * ( core * 0.55 + r ) : 0.;
+		vImp.x = position.z * core + r * ca;
 		vec3 q = mix( b, c, e );
 		vec3 dirOut = atStart ? - d : d;
 		if ( cap && ! open ) { k = 1.; along = 0.; }
@@ -223,7 +226,7 @@ void beadVertex( out vec3 P, out vec3 N, out bool dead ) {
 }
 `;
 
-const FRAG_VARYINGS = 'varying vec4 vBead; varying vec4 vInfo; varying vec3 vSide; varying vec3 vUpV; varying vec4 vImp; varying float vAge; varying vec3 vWP; uniform sampler2D uSmudge;';
+const FRAG_VARYINGS = 'varying vec4 vBead; varying vec4 vInfo; varying vec3 vSide; varying vec3 vUpV; centroid varying vec4 vImp; varying float vAge; varying vec3 vWP; uniform sampler2D uSmudge;';
 const FRAG_PARS = /* glsl */ `
 uniform float uMode, uThermal, uAmbient, uChamber; uniform vec2 uRange; uniform float uTopY, uPx;
 vec3 ramp( float t ) {
@@ -248,15 +251,16 @@ const FRAG_COLOUR = /* glsl */ `
 		roughnessFactor = mix( roughnessFactor + band * 0.12, 0.16, melt );
 	}`;
 
-/** The exact normal of the cross-section on a camera-facing strip. */
+/** The exact normal of the cross-section on a camera-facing strip, and how far beside the bead's axis the point lies. */
 const FRAG_PROFILE = /* glsl */ `
 {
 	vec2 es = vImp.yz; vec2 vs = vec2( es.y, - es.x ); float c = vImp.w * abs( es.x ), r = vBead.w, o = vImp.x;
 	float mid = r * es.y * sign( vs.y + 1e-5 );
 	vec2 nn;
-	if ( o > mid + c ) { float x = clamp( ( o - c ) / r, -1., 1. ); nn = es * x + vs * sqrt( max( 0., 1. - x * x ) ); }
-	else if ( o < mid - c ) { float x = clamp( ( o + c ) / r, -1., 1. ); nn = es * x + vs * sqrt( max( 0., 1. - x * x ) ); }
-	else nn = vec2( 0., sign( vs.y + 1e-5 ) );
+	float end = es.x < 0. ? - vImp.w : vImp.w;
+	if ( o > mid + c ) { float x = clamp( ( o - c ) / r, -1., 1. ); nn = es * x + vs * sqrt( max( 0., 1. - x * x ) ); lateral = end + r * nn.x; }
+	else if ( o < mid - c ) { float x = clamp( ( o + c ) / r, -1., 1. ); nn = es * x + vs * sqrt( max( 0., 1. - x * x ) ); lateral = r * nn.x - end; }
+	else { nn = vec2( 0., sign( vs.y + 1e-5 ) ); lateral = ( o - mid ) * end; }
 	normal = normalize( vSide * nn.x + vUpV * nn.y );
 }`;
 
@@ -271,9 +275,12 @@ const FRAG_WAVE = /* glsl */ `
 const FRAG_FINE = /* glsl */ `
 {
 	// Beads thinner than a few pixels would beat against the pixel grid, so
-	// their profile fades into the wall or the top face they form.
+	// their profile fades into the wall or the top face they form. A wall shows the
+	// side towards the eye. Seen edge-on it may lean, and then still shows the outer
+	// half of each bead.
 	float fine = smoothstep( 1.2, 3.8, 2. * vBead.w * uPx / viewDepth );
-	vec3 wall = vSide * ( dot( normal, vSide ) < 0. ? -1. : 1. );
+	vec2 eye = vec2( dot( toCam, vSide ), dot( toCam, vUpV ) );
+	vec3 wall = vSide * ( ( abs( eye.x ) > 0.4 * length( eye ) ? eye.x : lateral ) < 0. ? -1. : 1. );
 	normal = normalize( mix( beadY > uTopY - vBead.w ? vUpV : wall, normal, max( fine, 0.1 ) ) );
 }
 `;
@@ -378,7 +385,7 @@ export class PrintGrowth {
 	float band = texture2D( uSmudge, vec2( vWP.y * 0.09, 0.37 ) ).r - 0.5;
 	${FRAG_COLOUR}`,
         )
-        .replace('#include <normal_fragment_maps>', `float beadY = vWP.y, viewDepth = vViewPosition.z;
+        .replace('#include <normal_fragment_maps>', `float beadY = vWP.y, viewDepth = vViewPosition.z, lateral = vImp.x; vec3 toCam = vViewPosition;
 #ifdef IMPOSTOR${FRAG_PROFILE}
 #endif${FRAG_WAVE}${FRAG_FINE}`)
         .replace(

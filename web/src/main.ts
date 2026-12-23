@@ -19,7 +19,7 @@ import { isHome } from './twin/chapters';
 import { Ad5mBootStage, Ad5mFault, Ad5mInput } from './twin/layout.gen';
 import { openSource } from './twin/native-page';
 import { OpeningView } from './twin/opening';
-import { Alerts, alertsOf } from './ui/alerts';
+import { Alerts, Telling, alertsOf } from './ui/alerts';
 import { Callouts, PartNote } from './ui/callouts';
 import { button, FILAMENTS, inkOn, select, showLegend, VIEW_OPTIONS } from './ui/controls';
 import { Demo, DemoScreen, layerOf } from './ui/demo';
@@ -536,8 +536,6 @@ async function run(): Promise<void> {
     if (stick.usable && stick.toPrint) toDisplay();
     fbSeq = -1;
     screenDue = 0;
-    // The first picture of a source can be older than its clock.
-    sayDue = performance.now() + 1000;
     mark();
     dock.locked = reason;
     dock.refresh();
@@ -578,7 +576,7 @@ async function run(): Promise<void> {
   const S = stage.state;
   let last = performance.now();
   let readDue = 0;
-  let sayDue = 0;
+  const telling = new Telling();
   let frames = 0;
   /** Wall time since the last picture, s, and the machine time it showed. */
   let since = 0;
@@ -589,7 +587,6 @@ async function run(): Promise<void> {
   const nozzle: [number, number, number] = [0, 0, 0];
   let heard = NaN;
   let quiet = 0;
-  let faults = 0;
   /** Bring the scene's state up to the machine's, `dt` seconds after the last call. */
   const catchUp = (dt: number): TwinSnapshot | null => {
     line.tick(dt);
@@ -663,8 +660,6 @@ async function run(): Promise<void> {
           ...(way === null ? [] : [{ text: way }]),
           ...(look === null ? [] : [{ text: `Showing layer ${look + 1}. The printer goes on at layer ${top + 1}.` }]),
         ]);
-        if (s.faults !== faults) sayDue = 0;
-        faults = s.faults;
         view.dataset['x'] = S.pos[0].toFixed(2);
         view.dataset['camera'] = rig.where();
         view.dataset['beads'] = String(growth.records);
@@ -681,11 +676,11 @@ async function run(): Promise<void> {
         rows.forEach((r, i) => (r.textContent = text[i]!));
         door.setAttribute('aria-pressed', String(!S.doorClosed));
         lid.setAttribute('aria-pressed', String(!S.lidClosed));
-      }
-      if (now >= sayDue) {
-        sayDue = now + 30000;
-        const what = shown === 'simulated' ? `layer ${layerOf(s.pos[2])} of ${DEMO.layers}` : `stage ${stageOf(s.bootStage)}`;
-        live.textContent = `${twin.state().label}: ${what}, nozzle ${s.temp.hotend.toFixed(0)} degrees. ${alertsOf(s, shown === 'simulated').join(' ')}`;
+        const step = stageOf(s.bootStage);
+        if (telling.due(now, `${shown} ${step}`, s.faults)) {
+          const what = shown === 'simulated' ? `layer ${layerOf(s.pos[2])} of ${DEMO.layers}` : `stage ${step}`;
+          live.textContent = `${twin.state().label}: ${what}, nozzle ${s.temp.hotend.toFixed(0)} degrees. ${alertsOf(s, shown === 'simulated').join(' ')}`;
+        }
       }
     }
     if (Math.abs(explodeTo - stage.explode) > 0.001) {

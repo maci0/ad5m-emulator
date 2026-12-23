@@ -89,7 +89,10 @@ export class DisksView {
       h.textContent = text;
       return h;
     };
-    for (const p of [this.said, this.saidRunning]) p.setAttribute('role', 'status');
+    for (const p of [this.said, this.saidRunning]) {
+      p.setAttribute('role', 'status');
+      p.tabIndex = -1;
+    }
     this.rows.className = 'disks';
     this.list.append(title('Your printers'), this.rows, this.said);
     this.actions.className = 'buttons';
@@ -211,6 +214,8 @@ export class DisksView {
     const go = button(outdated(d.base) ? 'Delete the printer' : 'Delete the changes', () => void (async () => {
       close();
       said.textContent = 'Deleting.';
+      // The button that had it is gone.
+      said.focus();
       try {
         if (ran) await this.machine.stop();
         await this.store.reset(d.id);

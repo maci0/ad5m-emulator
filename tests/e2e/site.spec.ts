@@ -71,7 +71,7 @@ for (const path of ['./panels.html', './licences.html']) {
 test('synthetic backend advances the clock', async ({ page }) => {
   await openIsolated(page, './panels.html');
   const vitals = page.getByRole('region', { name: 'Emulator vitals and boot timeline' });
-  const seconds = async () => Number(/Virtual time\s+([\d.]+) s/.exec(await vitals.innerText())?.[1] ?? NaN);
+  const seconds = async () => Number(/Printer time\s+([\d.]+) s/.exec(await vitals.innerText())?.[1] ?? NaN);
   await expect.poll(seconds).toBeGreaterThan(0);
   const before = await seconds();
   await expect.poll(seconds).toBeGreaterThan(before + 1);
@@ -514,6 +514,11 @@ test('the controls of the memory map take two rows on a small phone', async ({ p
   await expect(page.getByRole('button', { name: 'Zoom in' })).toBeVisible();
   const rows = await page.locator('.mm-bar :is(button, select)').evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().top)));
   expect(new Set(rows).size).toBe(2);
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  const ranges = page.locator('.mm-set').filter({ hasText: 'Peripherals' });
+  await expect(ranges).toBeVisible();
+  expect(await ranges.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
 });
 
 test('an earlier layer can be looked at, and sound starts and stops', async ({ page, baseURL }) => {
@@ -599,6 +604,16 @@ test('mouse and keyboard touch the display in panel pixels', async ({ page }) =>
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+
+  test('a tapped switch looks like its neighbours', async ({ page }) => {
+    test.setTimeout(SCENE_TIMEOUT);
+    await openIsolated(page, './');
+    await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+    const border = (name: string) => page.getByRole('button', { name, exact: true }).evaluate((e) => getComputedStyle(e).borderTopColor);
+    await page.getByRole('button', { name: 'Room lights', exact: true }).tap();
+    await expect(page.getByRole('button', { name: 'Room lights', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(async () => (await border('Room lights')) === (await border('Sound'))).toBe(true);
+  });
 
   test('one finger turns the view, two fingers zoom and move it, a tap picks a part', async ({ page }) => {
     test.setTimeout(SCENE_TIMEOUT);

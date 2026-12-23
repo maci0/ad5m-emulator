@@ -14,7 +14,7 @@ export const vitalsPanel: Panel = {
   mount(host: HTMLElement, twin: TwinBackend): () => void {
     const badge = make('span', 'inst-tag');
     const root = section('Emulator vitals and boot timeline', 'Vitals', badge);
-    const { root: numbers, values } = facts(['Virtual time'], ['Speed'], ['Display frames'], ['Lost records']);
+    const { root: numbers, values } = facts(['Printer time'], ['Speed'], ['Display frames'], ['Beads missing']);
     const [time, speed, frames, lost] = values as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
     const stages = STAGES.map((s) => make('li', '', s));
     root.append(numbers, make('ol', 'inst-stages', ...stages));

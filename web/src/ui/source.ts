@@ -476,7 +476,7 @@ export class SourceBar {
     // On a slow network or computer the sizes, the printers and the saved one come after the question.
     if (open) for (const p of parts) void p.then(() => {
       ({ real, printer } = this.way(picker));
-      this.choice.tell(real);
+      this.choice.tell(real, this.saved?.behind);
     });
     this.choice.show(real, () => {
       // The panel says why there is none, or takes the image.
@@ -485,7 +485,7 @@ export class SourceBar {
       this.show(true);
       if (real.kind === 'saved') this.saved?.resume();
       else if (printer) this.goOn(printer);
-    }, () => this.show(true), () => this.onPrint?.(), open);
+    }, () => this.show(true), () => this.onPrint?.(), open, this.saved?.kept, this.saved?.behind);
   }
 
   /** The way that suits this visitor, as far as it is known. */

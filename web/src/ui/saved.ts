@@ -76,7 +76,7 @@ export function readSaved(store: Store = pageStore()): Saved | null {
 const what = (s: Saved) => (s.version === null ? 'a printer with your own image' : `a printer with firmware ${s.version}`);
 
 /** Only one is kept. */
-export const replacesText = (s: Saved): string => ` It takes the place of the one saved on ${dateText(s.at)}, ${what(s)}, ${clock(s.own)} after its power came on.`;
+export const replacesText = (s: Saved): string => ` A new save replaces the one of ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.`;
 
 const LATER = ' The printer has run since and changed its disk. To continue here takes the disk back to the moment of the save: what was written or installed after it is lost. To keep that, start the printer below instead.';
 
@@ -145,6 +145,16 @@ export class SavedView {
   get next(): Saved | null {
     const s = this.saved;
     return s && !this.later && this.offered(s) ? s : null;
+  }
+
+  /** The saved machine, whether or not it can go on. Known at once. */
+  get kept(): Saved | null {
+    return this.saved;
+  }
+
+  /** The saved machine can go on, but its printer wrote to the disk since. It does so all the time. */
+  get behind(): boolean {
+    return this.saved !== null && this.later && this.offered(this.saved);
   }
 
   private offered(s: Saved): boolean {

@@ -45,7 +45,7 @@ test('a full browser says what became of the machine that was saved before', () 
 });
 
 test('the visitor reads which saved machine the next one replaces', () => {
-  expect(replacesText({ ...SAVED, at: new Date(2026, 0, 2, 3, 4).getTime() })).toBe(' It takes the place of the one saved on 2\u00a0January 2026 at 03:04, a printer with firmware 5.2.0, 1:30 after its power came on.');
+  expect(replacesText({ ...SAVED, at: new Date(2026, 0, 2, 3, 4).getTime() })).toBe(' A new save replaces the one of 2\u00a0January 2026 at 03:04: a printer with firmware 5.2.0, 1:30 after its power came on.');
 });
 
 test('a browser that does not hand out its storage has no saved machine', () => {

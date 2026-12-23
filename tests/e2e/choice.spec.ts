@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
+import list from '../../web/src/disk/published-packs.json' with { type: 'json' };
 import { OLD, served, type Version } from './machine/recipes.ts';
 import { MACHINE, PICKER, REMOTE } from './run.ts';
 
@@ -200,18 +201,84 @@ test('a printer from an earlier visit comes first', async ({ page }) => {
   await expect(page.locator('#start')).toContainText('Downloading firmware 5.1.9');
 });
 
+/** As the page names the emulator that a state was saved in. */
+const EMULATOR = createHash('sha256').update(list.qemu.wasm.sha256).digest('hex').slice(0, 24);
+
+/** A state of the printer, saved before the disk got its last entries. */
+async function withSaved(page: Page): Promise<void> {
+  await withPrinter(page);
+  await page.evaluate(async ([id, build]) => {
+    const root = await navigator.storage.getDirectory();
+    const write = async (dir: string[], name: string, text: string) => {
+      let d = root;
+      for (const n of dir) d = await d.getDirectoryHandle(n, { create: true });
+      const out = await (await d.getFileHandle(name, { create: true })).createWritable();
+      await out.write(text);
+      await out.close();
+    };
+    // The disk was one entry long at the save.
+    await write(['ad5m-disks', id], 'index', 'x'.repeat(4096));
+    await write(['ad5m-vm'], 'abc-1.part', 'x');
+    await write(['ad5m-vm'], 'abc-1.ok', JSON.stringify({ startTime: 1, disk: { id, moment: { at: 40, sum: 1 } }, history: [] }));
+    localStorage.setItem('ad5m-emulator-saved', JSON.stringify({ version: '5.1.9', at: new Date(2026, 11, 23, 23, 6).getTime(), own: 1445, bytes: 1, build, recipe: null }));
+  }, [PRINTER.id, EMULATOR] as const);
+}
+
+/** From the next load on, the page gets no answer about the printers until `release`. */
+async function holdPrinters(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('hold') === null) return;
+    const own = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
+    const held = new Promise<void>((go) => addEventListener('release', () => go(), { once: true }));
+    FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function (name, options) {
+      if (name === 'ad5m-disks') await held;
+      return own.call(this, name, options);
+    };
+  });
+}
+
+test('a saved state stays in reach when its printer ran on after the save', async ({ page }) => {
+  await withSaved(page);
+  await page.reload();
+  await expect(card(page).getByRole('button')).toHaveText([
+    /^Go on with your printer, firmware 5\.1\.9/, /^Watch the simulated run/, /^Go back to the state saved on 23\sDecember 2026 at 23:06$/, 'Another version, a file or your own image', 'Print a G-code file',
+  ], { timeout: 60_000 });
+  // With one more link the card is taller: its first line stays below the header, its last one can be reached.
+  // 320x400 leaves the view as low as a phone of 320x568 does with the time bar of a recording and buttons for fingers.
+  for (const [width, height] of [[1366, 768], [844, 390], [390, 844], [320, 400]] as const) {
+    await page.setViewportSize({ width, height });
+    const at = `${width}x${height}`;
+    await expect.poll(async () => (await card(page).boundingBox())!.y - (await page.locator('#view').boundingBox())!.y, at).toBeGreaterThanOrEqual(0);
+    await expect(card(page).getByRole('button').first(), at).toBeInViewport({ ratio: 0.99 });
+    await card(page).getByRole('button', { name: 'Print a G-code file' }).click({ trial: true, timeout: 5000 });
+  }
+  await card(page).getByRole('button', { name: 'Go back to the state' }).click();
+  await expect(card(page)).toBeHidden();
+  await expect(page.locator('#start')).toContainText('what was written or installed after it is lost');
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeInViewport();
+});
+
+test('a saved state that is read only after the question gets its link without a move of the buttons', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await holdPrinters(page);
+  await withSaved(page);
+  await page.evaluate(() => sessionStorage.setItem('hold', '1'));
+  await page.reload();
+  await expect(mine(page)).toHaveText(/^Run the real firmware/, { timeout: 60_000 });
+  const back = card(page).getByRole('button', { name: 'Go back to the state' });
+  await expect(back).toHaveCount(0);
+  const places = () => card(page).locator('button').evaluateAll((all) => all.map((b) => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }));
+  const before = await places();
+  await page.evaluate(() => { dispatchEvent(new Event('release')); });
+  await expect(back).toBeVisible({ timeout: 30_000 });
+  await expect(mine(page)).toHaveText(/^Go on with your printer, firmware 5\.1\.9/);
+  expect(await places()).toEqual(before);
+});
+
 for (const width of [900, 390]) {
   test(`a printer that is read only after the question takes the place of a new one, ${width} px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await page.addInitScript(() => {
-      if (sessionStorage.getItem('hold') === null) return;
-      const own = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
-      const held = new Promise<void>((go) => addEventListener('release', () => go(), { once: true }));
-      FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function (name, options) {
-        if (name === 'ad5m-disks') await held;
-        return own.call(this, name, options);
-      };
-    });
+    await holdPrinters(page);
     await withPrinter(page);
     await page.evaluate(() => sessionStorage.setItem('hold', '1'));
     await page.reload();
@@ -249,6 +316,13 @@ test('a question about a stored printer stays while the disks are read again', a
   await page.evaluate(() => dispatchEvent(new Event('release')));
   await expect(page.locator('body')).toHaveAttribute('data-read', '1');
   await expect(panel.locator('.saved .question')).toBeVisible();
+  // By keyboard: the question begins on the button that keeps it, and what was done has the focus after it.
+  await expect(panel.getByRole('button', { name: 'Keep them' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  const done = panel.getByText('The printer with firmware 5.1.9 is as it came from the factory.');
+  await expect(done).toBeVisible({ timeout: 15_000 });
+  await expect(done).toBeFocused();
 });
 
 test('a link to a state is opened as before, without a choice', async ({ page }) => {

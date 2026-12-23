@@ -183,9 +183,6 @@ button:active {
 .usb button[aria-pressed] {
   margin-left: -8px;
 }
-:is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]:hover {
-  border-color: transparent;
-}
 :is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]::before {
   content: "";
   width: 13px;
@@ -198,6 +195,9 @@ button:active {
   outline-offset: -2px;
 }
 @media (hover: hover) {
+  :is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]:hover {
+    border-color: transparent;
+  }
   :is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]:hover::before {
     border-color: var(--text);
   }
@@ -1015,6 +1015,9 @@ button[aria-disabled="true"]:hover {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   width: min(640px, calc(100% - 24px));
+  /* Its last links scroll on a phone that is too small for all of them. */
+  max-height: calc(100% - 40px);
+  overflow-y: auto;
   padding: 8px;
   transform: translateX(-50%);
   background: var(--over);
@@ -1443,6 +1446,11 @@ button.way:active {
     width: var(--tap);
     padding: 0;
     border-color: var(--line);
+  }
+  @media (hover: hover) {
+    .tools button[aria-pressed]:hover {
+      border-color: var(--text);
+    }
   }
   .tools button .words {
     position: absolute;

@@ -46,9 +46,11 @@
   margin-left: -1px;
   border-radius: 0;
 }
-.memmap button:hover,
-.mm-bar select:hover {
-  border-color: var(--text);
+@media (hover: hover) {
+  .memmap button:hover,
+  .mm-bar select:hover {
+    border-color: var(--text);
+  }
 }
 .memmap button[aria-pressed="true"] {
   background: var(--text);
@@ -349,7 +351,7 @@
 /* 320 px, or 400 percent zoom: the blocks have a row of their own. */
 @container (max-width: 300px) {
   .mm-bar .mm-set:nth-child(-n + 2) button {
-    padding: 0 3px;
+    padding: 0 1px;
   }
   .mm-bar select {
     order: 1;
