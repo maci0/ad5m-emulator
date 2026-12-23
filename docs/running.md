@@ -226,6 +226,18 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
   empty: it asks port 80 for the picture, not 8080. The screen is also at
   `http://127.0.0.1:8080/screen/`.
 
+- On a disk whose `recipe.json` has `"forge_x_usb": true`, the display lists the
+  G-code files of a USB stick with FAT or ext2 to ext4. As far as we know this
+  does not work on a real printer with Forge-X 1.4.2: it asks a program,
+  `lsblk`, that neither the printer nor Forge-X has, and our base adds it. We
+  have not tried it on a printer. On other disks no stick is found.
+- Forge-X needs its own start and end in a G-code file, `START_PRINT` and
+  `END_PRINT`, see [its text on slicing](https://github.com/DrA1ex/ff5m/blob/main/docs/SLICING.md).
+  A file sliced with OrcaSlicer's own profile for this printer does not home the
+  axes: the stock software does that before it prints, Forge-X heats up and then
+  says "PRINT FAILED".
+- Forge-X leaves the camera off after an install.
+
 ### As one executable
 
     scripts/build-local.sh

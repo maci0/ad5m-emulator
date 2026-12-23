@@ -48,7 +48,6 @@ usr/lib/libatomic.so.1	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-excepti
 usr/lib/libstdc++.so.6*	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH GCC-exception-3.1	https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz
 bin/arch	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/ash	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-bin/base32	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/base64	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/busybox	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/cat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -82,6 +81,7 @@ bin/ln	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downl
 bin/login	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/ls	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/lsattr	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+bin/lsblk	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 bin/mkdir	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/mknod	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/mktemp	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -119,7 +119,6 @@ bin/umount	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/d
 bin/uname	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/usleep	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/vi	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-bin/vmstat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/watch	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 bin/zcat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 dev/fd	buildroot	2026.08.2	GPL-2.0-or-later	https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz
@@ -416,12 +415,16 @@ lib/libc.so.6	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https:/
 lib/libcrypt.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libdl.so.2	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libm.so.6	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libmount.so.1	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+lib/libmount.so.1.1.0	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 lib/libnsl.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libnss_dns.so.2	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libnss_files.so.2	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libpthread.so.0	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/libresolv.so.2	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 lib/librt.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
+lib/libsmartcols.so.1	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
+lib/libsmartcols.so.1.1.0	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 lib/libudev.so.1	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
 lib/libudev.so.1.6.3	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
 lib/libutil.so.1	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
@@ -524,6 +527,7 @@ sbin/route	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/d
 sbin/run-init	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 sbin/runlevel	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 sbin/setconsole	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+sbin/ss	iproute2	7.1.0	GPL-2.0-or-later	https://cdn.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.1.0.tar.xz
 sbin/start-stop-daemon	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 sbin/sulogin	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 sbin/swapoff	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -541,10 +545,8 @@ sbin/watchdog	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.ne
 usr/bin/[	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/[[	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/ar	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/ascii	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/awk	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/basename	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/bc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/bunzip2	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/bzcat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/chrt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -552,7 +554,6 @@ usr/bin/chvt	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net
 usr/bin/cksum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/clear	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/cmp	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/crc32	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/crontab	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/cut	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/dc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -571,7 +572,6 @@ usr/bin/flock	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.ne
 usr/bin/fold	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/free	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/fuser	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/getfattr	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/head	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/hexdump	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/hexedit	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -587,7 +587,6 @@ usr/bin/ldd	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://g
 usr/bin/less	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/logger	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/logname	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/lsblk	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/lsof	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/lspci	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/lsscsi	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -621,12 +620,11 @@ usr/bin/setkeycodes	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busy
 usr/bin/setsid	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/sha1sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/sha256sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/sha384sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/sha3sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/sha512sum	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/shred	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/sort	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/ssl_server	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/bin/sqlite3	sqlite	3.53.4	blessing	https://www.sqlite.org/2026/sqlite-autoconf-3530400.tar.gz
 usr/bin/strings	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/svc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/svok	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -643,10 +641,7 @@ usr/bin/tinyplay	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyals
 usr/bin/top	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/tr	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/traceroute	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/tree	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/truncate	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/ts	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/tsort	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/tty	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/udevadm	eudev	3.2.14	GPL-2.0-or-later AND LGPL-2.1-or-later	https://github.com/eudev-project/eudev/releases/download/v3.2.14/eudev-3.2.14.tar.gz
 usr/bin/uniq	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -659,7 +654,6 @@ usr/bin/unzip	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.ne
 usr/bin/uptime	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/uudecode	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/uuencode	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/bin/uuidgen	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/vlock	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/w	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/bin/wc	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -687,6 +681,7 @@ usr/lib/libext2fs.so.2.4	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advert
 usr/lib/libkmod.so	kmod	34.2	LGPL-2.1-or-later	https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz
 usr/lib/libkmod.so.2	kmod	34.2	LGPL-2.1-or-later	https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz
 usr/lib/libkmod.so.2.5.1	kmod	34.2	LGPL-2.1-or-later	https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz
+usr/lib/libmount.so	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 usr/lib/libnl-3.so	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
 usr/lib/libnl-3.so.200	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
 usr/lib/libnl-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
@@ -705,6 +700,7 @@ usr/lib/libnl-route-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.
 usr/lib/libnl-xfrm-3.so	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
 usr/lib/libnl-xfrm-3.so.200	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
 usr/lib/libnl-xfrm-3.so.200.26.0	libnl	3.12.0	LGPL-2.1-or-later	https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz
+usr/lib/libsmartcols.so	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 usr/lib/libss.so	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
 usr/lib/libss.so.2	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
 usr/lib/libss.so.2.0	e2fsprogs	1.47.4	GPL-2.0-only AND LicenseRef-MIT-advertising	https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
@@ -738,12 +734,9 @@ usr/sbin/i2cdetect	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busyb
 usr/sbin/i2cdump	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/i2cget	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/i2cset	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/sbin/i2ctransfer	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/inetd	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/killall5	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/loadfont	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/sbin/mim	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
-usr/sbin/nologin	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/partprobe	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/rdate	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/readprofile	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -898,6 +891,7 @@ usr/share/licenses/gcc-runtime/*	gcc-runtime	4.9-2017.01	GPL-3.0-or-later WITH G
 usr/share/licenses/glibc/*	glibc	2.25-a0408ec5	LGPL-2.1-or-later AND GPL-2.0-or-later	https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz
 usr/share/licenses/greenlet/*	greenlet	1.1.2	MIT AND Python-2.0	https://files.pythonhosted.org/packages/0c/10/754e21b5bea89d0e73f99d60c83754df7cc64db74f47d98ab187669ce341/greenlet-1.1.2.tar.gz
 usr/share/licenses/hostapd/*	hostapd	2.12	BSD-3-Clause	http://w1.fi/releases/hostapd-2.12.tar.gz
+usr/share/licenses/iproute2/*	iproute2	7.1.0	GPL-2.0-or-later	https://cdn.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.1.0.tar.xz
 usr/share/licenses/jinja2/*	jinja2	3.1.2	BSD-3-Clause	https://files.pythonhosted.org/packages/7a/ff/75c28576a1d900e87eb6335b063fab47a8ef3c8b4d88524c4bf78f670cce/Jinja2-3.1.2.tar.gz
 usr/share/licenses/klipper/*	klipper	0.11.0	GPL-3.0-or-later	https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz
 usr/share/licenses/kmod/*	kmod	34.2	LGPL-2.1-or-later	https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz
@@ -916,6 +910,7 @@ usr/share/licenses/python/*	python	3.7.11	Python-2.0	https://www.python.org/ftp/
 usr/share/licenses/qt/*	qt	4.8.6	LGPL-2.1-only	https://download.qt.io/archive/qt/4.8/4.8.6/qt-everywhere-opensource-src-4.8.6.tar.gz
 usr/share/licenses/rapidjson/*	rapidjson	a36110e11874	MIT	https://github.com/Tencent/rapidjson/archive/a36110e11874bcf35af854940e0ce910c19a8b49.tar.gz
 usr/share/licenses/socketio/*	socketio	1.6.1	MIT	https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz
+usr/share/licenses/sqlite/*	sqlite	3.53.4	blessing	https://www.sqlite.org/2026/sqlite-autoconf-3530400.tar.gz
 usr/share/licenses/tinyalsa/*	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
 usr/share/licenses/tslib/*	tslib	1.12	LGPL-2.1-or-later	https://github.com/libts/tslib/releases/download/1.12/tslib-1.12.tar.xz
 usr/share/licenses/tzdata/*	tzdata	2026e	LicenseRef-public-domain	https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz

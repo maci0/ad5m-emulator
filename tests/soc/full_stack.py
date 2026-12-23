@@ -102,6 +102,15 @@ def save_deposits(twin: Twin, out: pathlib.Path) -> list[str]:
         if head > DEP_LEN else []
 
 
+def unfinished(virt: float, until: float, code: int | None) -> list[str]:
+    """Reasons why the machine did not run until its end, --until."""
+    if code is not None:
+        return [f"QEMU ended by itself at {virt:.1f} s, exit {code}"]
+    if virt < until:
+        return [f"cut off by --limit at {virt:.1f} of {until:.1f} s"]
+    return []
+
+
 def verdict(log: str, console: str, asked: bool,
             heaters_off: bool = True) -> list[str]:
     """Reasons why the run does not count, from klippy's log and answers."""
@@ -206,7 +215,7 @@ def main() -> int:
             serial.connect(str(con))
             serial.settimeout(0.2)
             twin = Twin(str(twin_file))
-            next_row = 0.0
+            next_row = virt = 0.0
             while q.poll() is None:
                 try:
                     data = serial.recv(65536)
@@ -244,6 +253,7 @@ def main() -> int:
                   f"{state['insns_total'] / max(virt, 1e-9) / 1e6:.1f} "
                   "M insns/s, "
                   f"exit {q.poll()}")
+            faults = unfinished(virt, o.until, q.poll())
         finally:
             child.stop(q, 20)
     lines = ""
@@ -251,7 +261,7 @@ def main() -> int:
     disk.unlink()
     if log.exists():
         lines = log.read_text(errors="replace")
-    faults = verdict(lines, (o.out / "console.log").read_text(
+    faults += verdict(lines, (o.out / "console.log").read_text(
         errors="replace"), o.query > 0, not o.tap)
     faults += save_deposits(twin, o.out)
     print("\n".join(faults) if faults else "PASS")

@@ -107,6 +107,13 @@ class Staging:
             raise ValueError(f"Path leaves the staging tree: {rel}")
         return parent / path.name
 
+    def source(self, rel: str) -> Path | None:
+        """The regular file at rel, or None. A link may lead to one inside the tree only."""
+        path = self.root / rel
+        if not path.resolve().is_relative_to(self.root.resolve()):
+            raise ValueError(f"Link leaves the staging tree: {rel}")
+        return path if path.is_file() else None
+
     def drop_tree(self, rel: str) -> None:
         path = self.target(rel)
         if path.exists():
@@ -132,6 +139,7 @@ class Staging:
         path.write_bytes(data)
         path.chmod(mode | 0o600)
         self.meta[rel] = (mode, 0, 0)
+        self.special.pop(rel, None)
 
     def write_tar(self, out: Path) -> None:
         """Write the tree as a sorted tar with fixed times for mke2fs -d."""
@@ -194,10 +202,12 @@ def _extract_tar(
         target = st.target(rel)
         mode = member.mode & 0o7777
         owner = (member.uid, member.gid) if keep_owner else (0, 0)
+        st.special.pop(rel, None)
         if member.isdir():
-            if not target.is_dir():
-                target.mkdir(parents=True)
-            target.resolve().chmod(mode | 0o700)
+            if target.is_symlink():
+                target.unlink()  # its target may be outside
+            target.mkdir(parents=True, exist_ok=True)
+            target.chmod(mode | 0o700)
             st.meta[rel] = (mode, *owner)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -319,8 +329,8 @@ def _ensure_mount_points(st: Staging) -> None:
             st.meta[rel] = (mode, 0, 0)
 
     wanted = set(REQUIRED_DIRS)
-    fstab = st.target("etc/fstab")
-    if fstab.is_file():
+    fstab = st.source("etc/fstab")
+    if fstab is not None:
         for line in fstab.read_text(encoding="utf-8").splitlines():
             fields = line.split("#", 1)[0].split()
             if len(fields) >= 2 and fields[1].startswith("/"):
@@ -357,8 +367,8 @@ def _apply_neutral_identity(st: Staging) -> None:
         st.meta.pop(rel, None)
 
     for cfg_name in ("Adventurer5M.json", "Adventurer5MPro.json"):
-        cfg_path = st.target(f"opt/config/{cfg_name}")
-        if cfg_path.is_file():
+        cfg_path = st.source(f"opt/config/{cfg_name}")
+        if cfg_path is not None:
             _patch_printer_config(cfg_path)
 
 
@@ -429,8 +439,10 @@ def _apply_ota(ota_path: Path, st: Staging, p1_staging: Path, udisk: Staging) ->
 
             # Delete old component versions as flashforge_init.sh does.
             st.drop_tree(f"opt/PROGRAM/{prefix}")
+            if "/" in comp_name:
+                raise ValueError(f"OTA member is not a component name: {comp_name}")
             comp_rel = f"opt/PROGRAM/{prefix}/{comp_ver}"
-            comp_dir = st.root / comp_rel
+            comp_dir = st.target(comp_rel)
             comp_dir.mkdir(parents=True)
             with tarfile.open(fileobj=io.BytesIO(read(comp_name)[0]), mode="r:") as sub:
                 _extract_tar(sub, st, comp_rel)
@@ -441,8 +453,9 @@ def _apply_ota(ota_path: Path, st: Staging, p1_staging: Path, udisk: Staging) ->
                 (comp_dir / "Update").unlink(missing_ok=True)
             elif prefix == "kernel":
                 for fname in ("uImage", "sunxi.dtb", "bootlogo.bmp", "fastbootlogo.bmp"):
-                    if (comp_dir / fname).is_file():
-                        shutil.copyfile(comp_dir / fname, p1_staging / fname)
+                    boot_file = st.source(f"{comp_rel}/{fname}")
+                    if boot_file is not None:
+                        shutil.copyfile(boot_file, p1_staging / fname)
                 copies = (
                     ("8821cu.ko", st, "lib/modules/8821cu.ko"),
                     ("rcS", st, "etc/init.d/rcS"),
@@ -467,13 +480,13 @@ def _apply_ota(ota_path: Path, st: Staging, p1_staging: Path, udisk: Staging) ->
                     # factory copy has the same bytes and mode 0755.
                     ("ffstartup-arm", st, "opt/PROGRAM/ffstartup-arm"),
                 )
-                nim_tar = comp_dir / "nim.tar"
-                if nim_tar.is_file():
+                nim_tar = st.source(f"{comp_rel}/nim.tar")
+                if nim_tar is not None:
                     with tarfile.open(nim_tar, "r:") as ntf:
                         _extract_tar(ntf, st, "opt")
             for name, tree, rel in copies:
-                src = comp_dir / name
-                if src.is_file():
+                src = st.source(f"{comp_rel}/{name}")
+                if src is not None:
                     # run.sh marks what it copies executable.
                     tree.install(src.read_bytes(), rel, src.stat().st_mode & 0o777 | 0o111)
 

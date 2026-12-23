@@ -8,3 +8,23 @@ CONFIG_UDHCPD=y
 # Longest line typed on the console. The factory's shell accepts more than the
 # default of 1024, and tests/soc/full_stack.py --query types a longer line.
 CONFIG_FEATURE_EDITING_MAX_LEN=4096
+#
+# Applets that the BusyBox 1.29.3 of the factory does not have. A program that
+# looks for a command must not find another one of the same name here. seedrng
+# stays, S01seedrng of Buildroot runs it.
+# CONFIG_ASCII is not set
+# CONFIG_BASE32 is not set
+# CONFIG_BC is not set
+# CONFIG_CRC32 is not set
+# CONFIG_GETFATTR is not set
+# CONFIG_I2CTRANSFER is not set
+# CONFIG_LSBLK is not set
+# CONFIG_MIM is not set
+# CONFIG_NOLOGIN is not set
+# CONFIG_SHA384SUM is not set
+# CONFIG_SSL_SERVER is not set
+# CONFIG_TREE is not set
+# CONFIG_TS is not set
+# CONFIG_TSORT is not set
+# CONFIG_UUIDGEN is not set
+# CONFIG_VMSTAT is not set

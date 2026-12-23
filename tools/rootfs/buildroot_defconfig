@@ -26,6 +26,7 @@ BR2_REPRODUCIBLE=y
 BR2_JLEVEL=2
 # One directory per package name.
 BR2_GLOBAL_PATCH_DIR="/tools/patches"
+BR2_PACKAGE_OVERRIDE_FILE="/tools/buildroot.mk"
 
 BR2_TARGET_GENERIC_HOSTNAME="ad5m-twin"
 BR2_TARGET_GENERIC_ISSUE="AD5M twin, open base system"
@@ -66,5 +67,14 @@ BR2_PACKAGE_LIBOPENSSL=y
 # firmwareExe calls the openssl and curl commands from /opt.
 # BR2_PACKAGE_LIBOPENSSL_BIN is not set
 BR2_PACKAGE_CA_CERTIFICATES=y
+# Forge-X runs these on the base system: lsblk for the file system of a USB
+# stick, sqlite3 at every start, ss to see if the camera's port is taken. The
+# factory has all but lsblk. buildroot.mk keeps the packages to these programs;
+# lsblk needs the two libraries.
+BR2_PACKAGE_UTIL_LINUX=y
+BR2_PACKAGE_UTIL_LINUX_LIBMOUNT=y
+BR2_PACKAGE_UTIL_LINUX_LIBSMARTCOLS=y
+BR2_PACKAGE_SQLITE=y
+BR2_PACKAGE_IPROUTE2=y
 
 BR2_TARGET_ROOTFS_TAR=y

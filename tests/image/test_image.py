@@ -116,6 +116,72 @@ def inode(disk: Path, path: str) -> tuple[str, int, int, int]:
     return value["Type:"], int(value["Mode:"], 8), int(value["User:"]), int(value["Group:"])
 
 
+def typed_tar(entries: list[tuple[str, bytes, bytes | str]]) -> bytes:
+    """A tar of (name, tar type, content or link target)."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tf:
+        for name, kind, value in entries:
+            info = tarfile.TarInfo(name)
+            info.type, info.mode = kind, 0o777 if kind == tarfile.DIRTYPE else 0o644
+            if isinstance(value, str):
+                info.linkname = value
+                tf.addfile(info)
+            else:
+                info.size = len(value)
+                tf.addfile(info, io.BytesIO(value))
+    return out.getvalue()
+
+
+class TestHostileArchives(unittest.TestCase):
+    """No archive reads or changes anything beside the staging tree."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name in ("rootfs", "host", "p1", "udisk"):
+            (self.root / name).mkdir()
+        self.host = self.root / "host"
+        self.host.chmod(0o700)
+        self.secret = self.host / "secret"
+        self.secret.write_text('{"mine": 1}', encoding="utf-8")
+        self.st = build_disk.Staging(self.root / "rootfs")
+
+    def extract(self, entries: list[tuple[str, bytes, bytes | str]]) -> None:
+        with tarfile.open(fileobj=io.BytesIO(typed_tar(entries))) as tf:
+            build_disk._extract_tar(tf, self.st)
+
+    def apply(self, component: str, entries: list[tuple[str, bytes, bytes | str]]) -> None:
+        ota = self.root / "ota"
+        ota.write_bytes(typed_tar([(component, tarfile.REGTYPE, typed_tar(entries))]))
+        build_disk._apply_ota(ota, self.st, self.root / "p1", build_disk.Staging(self.root / "udisk"))
+
+    def test_directory_replaces_a_link(self) -> None:
+        self.extract([("x", tarfile.SYMTYPE, str(self.host)), ("x", tarfile.DIRTYPE, b"")])
+        self.assertEqual(self.host.stat().st_mode & 0o777, 0o700)
+        self.assertFalse((self.st.root / "x").is_symlink())
+
+    def test_component_name_with_dots(self) -> None:
+        with self.assertRaisesRegex(ValueError, "not a component name"):
+            self.apply("control-/../../../../host/made.tar.xz", [])
+        self.assertEqual([p.name for p in self.host.iterdir()], ["secret"])
+
+    def test_files_of_the_host_are_not_copied(self) -> None:
+        for component, name in (("kernel", "uImage"), ("kernel", "rcS"), ("software", "zip"), ("library", "nim.tar")):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "Link leaves"):
+                self.apply(f"{component}-1.tar.xz", [(name, tarfile.SYMTYPE, str(self.secret))])
+
+    def test_settings_of_the_host_are_not_written(self) -> None:
+        self.extract([("etc", tarfile.DIRTYPE, b""), ("opt/config/Adventurer5M.json", tarfile.SYMTYPE, str(self.secret))])
+        with self.assertRaisesRegex(ValueError, "Link leaves"):
+            build_disk._apply_neutral_identity(self.st)
+        self.assertEqual(self.secret.read_text(encoding="utf-8"), '{"mine": 1}')
+
+    def test_file_replaces_a_device(self) -> None:
+        self.extract([("dev/a", tarfile.CHRTYPE, b""), ("dev/a", tarfile.REGTYPE, b"x")])
+        self.assertEqual((self.st.special, (self.st.root / "dev/a").read_bytes()), ({}, b"x"))
+
+
 class TestGeometry(unittest.TestCase):
     def test_partition_bounds_and_gpt_crc(self) -> None:
         self.assertEqual(geo.DISK_TOTAL_SIZE, 7818182656)
@@ -169,8 +235,21 @@ class TestAddOns(unittest.TestCase):
         links = {"usr/bin/a": "../lib/b", "usr/lib/b": "/bin/c", "x": "x", "y": "none"}
         fs = add_ons.fsmap.FsMap(links=links)
         files = {"bin/c": add_ons.fsmap.FileMap(["bin/c"], 0)}
-        found = {path: add_ons._exists(fs, files, path) for path in ("bin/c", "usr/bin/a", "x", "y", "z")}
-        self.assertEqual(found, {"bin/c": True, "usr/bin/a": True, "x": False, "y": False, "z": False})
+        found = {path: add_ons._resolve(fs, files, path) for path in ("bin/c", "usr/bin/a", "x", "y", "z")}
+        self.assertEqual(found, {"bin/c": "bin/c", "usr/bin/a": "bin/c", "x": None, "y": None, "z": None})
+
+    def test_lsblk_of_busybox_reads_no_stick(self) -> None:
+        def reads(links: dict[str, str], *files: list[str]) -> bool:
+            maps = [add_ons.fsmap.FileMap(paths, 0) for paths in files]
+            named = {path: item for item in maps for path in item.paths}
+            return add_ons._reads_sticks(add_ons.fsmap.FsMap(links=links), named)
+
+        self.assertFalse(reads({}))
+        self.assertFalse(reads({"bin/lsblk": "busybox"}, ["bin/busybox"]))
+        self.assertFalse(reads({}, ["bin/busybox", "bin/lsblk"]))
+        self.assertFalse(reads({"sbin/lsblk": "../bin/busybox"}, ["bin/busybox"], ["bin/lsblk"]))
+        self.assertTrue(reads({}, ["bin/busybox"], ["bin/lsblk"]))
+        self.assertTrue(reads({"usr/bin/lsblk": "../../bin/busybox"}, ["bin/busybox"], ["bin/lsblk"]))
 
 
 class TestLicenceData(unittest.TestCase):
@@ -392,6 +471,7 @@ class TestFinishedImage(unittest.TestCase):
             newer,
             extra={
                 "bin/bash": b"bash",
+                "bin/lsblk": b"lsblk",
                 "lib/libc-2.25.so": b"libc",
                 "usr/bin/python3.7": b"python",
                 "opt/klipper/start.sh": b"#!/bin/sh\npython klippy.py &\n",
@@ -551,17 +631,20 @@ class TestFinishedImage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "recipe"
             summary = make_recipe.make_recipe(self.newer, self.ota, out, manifests=(self.manifest,))
-            self.assertEqual(summary["add_ons_need"], [])
+            self.assertEqual((summary["add_ons_need"], summary["forge_x_usb"]), ([], True))
+            self.assertIs(self.summary["forge_x_usb"], False)
             for disk, made, want in ((self.disk, self.out, None), (self.newer, out, True)):
                 recipe = json.loads((made / "recipe.json").read_text(encoding="utf-8"))
                 self.assertEqual((recipe["version"], recipe.get("add_ons")), (2, want))
+                self.assertIs(recipe.get("forge_x_usb"), want)
                 _, bad, _ = verify_recipe.verify(disk, made, self.ota, jobs=2)
                 self.assertEqual(sum(bad.values()), 0)
                 wrong = Path(tmp) / f"wrong-{want}"
                 shutil.copytree(made, wrong)
-                (wrong / "recipe.json").write_text(json.dumps({**recipe, "add_ons": not want}), encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "add_ons differs"):
-                    verify_recipe.verify(disk, wrong, self.ota, jobs=2)
+                for field in ("add_ons", "forge_x_usb"):
+                    (wrong / "recipe.json").write_text(json.dumps({**recipe, field: not want}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"{field} differs"):
+                        verify_recipe.verify(disk, wrong, self.ota, jobs=2)
 
     def test_second_build_is_identical(self) -> None:
         with ThreadPoolExecutor(2) as pool:

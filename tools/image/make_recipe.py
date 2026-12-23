@@ -513,7 +513,7 @@ def make_recipe(
         if not allow_local and any(kind not in PUBLISHABLE for kind, *_ in rows):
             raise NotPublishable(refusal_table(rows))
         extents, chunks, pack_size = write_pack(fh, planned, pack_path, chunk_bytes)
-        lacks = add_ons.missing(fh, disk_size)
+        lacks, reads_sticks = add_ons.inspect(fh, disk_size)
 
     sectors = dict.fromkeys(("zero", "base", "ota"), 0)
     for _, count, src, _ in extents:
@@ -529,8 +529,9 @@ def make_recipe(
         "sector_size": SECTOR,
         "disk_size": disk_size,
         "local_only": allow_local,
-        # Left out if false, as in every recipe before it existed.
+        # Left out if false, as in every recipe before they existed.
         **({} if lacks else {"add_ons": True}),
+        **({"forge_x_usb": True} if reads_sticks else {}),
         "ota": {
             "size": ota_size,
             "sha256": ota_sha256,
@@ -551,6 +552,7 @@ def make_recipe(
         "disk_size": disk_size,
         "local_only": allow_local,
         "add_ons_need": lacks,
+        "forge_x_usb": reads_sticks,
         "extent_count": len(extents),
         "sectors": sectors,
         "base_pack_size": pack_size,

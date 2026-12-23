@@ -62,6 +62,11 @@ step_glibc() {
 step_bash() {
     unpack bash-5.2.37.tar.gz bash
     cd "$b/bash"
+    # psize.sh measures a pipe of the build host, which is smaller when the
+    # user has many open. 65536 is the size on the printer's kernel.
+    # shellcheck disable=SC2016 # text of psize.sh
+    sed -i 's/^\.\/psize\.aux .*/echo 65536 > "$TMPFILE"/' builtins/psize.sh
+    grep -q '^echo 65536' builtins/psize.sh
     # As in Buildroot's bash.mk: tests that cannot run when cross compiling.
     bash_cv_getcwd_malloc=yes bash_cv_job_control_missing=present \
         bash_cv_sys_named_pipes=present bash_cv_func_sigsetjmp=present \

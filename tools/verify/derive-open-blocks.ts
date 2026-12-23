@@ -230,7 +230,7 @@ export async function deriveOpenList(vendor: HashIndex): Promise<string> {
     try {
       let input = work;
       if (c.built) input = builtFile(c, c.built);
-      else execFileSync('tar', ['-xf', await archive(c), '-C', work], { timeout: 60_000 });
+      else execFileSync('tar', ['-xf', await archive(c), '-C', work], { timeout: 300_000 });
       const { derive, built: _, ...evidence } = c;
       for (const bytes of derive(input, work)) {
         vendor.scan(bytes, ({ sha }) => {

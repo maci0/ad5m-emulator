@@ -44,6 +44,7 @@ Decisions:
 | `version`, `sector_size`, `disk_size` | 2, 512, bytes |
 | `local_only` | true if `base.pack` holds files without publishing evidence; never deploy it |
 | `add_ons` | true if the root file system can take add-ons such as Forge-X; missing means false. Optional, so the version stays 2 |
+| `forge_x_usb` | true if Forge-X 1.4.2 can also read a USB stick on it, which needs an `lsblk` with options; missing means false. Optional |
 | `ota.size`, `ota.sha256`, `ota.chunk_bytes`, `ota.chunks` | the package and the SHA-256 of each 1 MiB chunk |
 | `ota.sources` | ordered `{id, label, url, kind}`, kind `vendor` or `archive` |
 | `base.chunk_bytes`, `base.pack_size`, `base.chunks` | raw chunk size and, per gzip member, `{id, off, comp_len, raw_len, raw_sha256, comp_sha256}` |

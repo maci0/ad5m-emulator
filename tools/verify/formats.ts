@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { join } from 'node:path';
-import { brotliDecompressSync, inflateRawSync, inflateSync } from 'node:zlib';
+import { brotliDecompressSync, crc32, inflateRawSync, inflateSync } from 'node:zlib';
 import { decodeRect, TRACE_TAG, type TraceRecord, traceRecords } from '../../web/src/twin/trace-records.ts';
 
 export const MAX_OUTPUT = 1 << 30;
@@ -375,9 +375,72 @@ export async function* decodeFormats(d: Buffer, failed: (detail: string) => void
   if (head === 'glTF') yield* await attempt('glb', () => decodeGlb(d));
 }
 
-/** Decodes base64 runs long enough to hold a 4 KiB block. */
-export function* decodeBase64(text: string): Generator<Part> {
-  for (const m of text.matchAll(/[A-Za-z0-9+/]{5461,}|[A-Za-z0-9_-]{5461,}/g)) {
-    yield { label: `base64@${m.index}`, data: Buffer.from(m[0], 'base64') };
+const CODE = { other: 0, base64: 1, gap: 2, escape: 3 } as const;
+/** What each byte is in base64 text that may be broken into lines or strings. */
+const BASE64_CODE = Uint8Array.from({ length: 256 }, (_, c) => {
+  const char = String.fromCharCode(c);
+  if (/[A-Za-z0-9+/_-]/.test(char)) return CODE.base64;
+  if (/[\s"'`,;]/.test(char)) return CODE.gap;
+  return char === '\\' ? CODE.escape : CODE.other;
+});
+/** base64 of a 4 KiB block. */
+const MIN_BASE64 = 5461;
+/** Shorter lines are taken for prose or code. */
+const MIN_LINE = 40;
+
+/**
+ * Decodes base64 long enough to hold a 4 KiB block, at any offset of any data.
+ * Lines and strings of MIN_LINE characters or more are joined over line breaks,
+ * their escapes, quotes, commas and plus signs. A letter before the text can
+ * belong to it or not, so all four alignments are decoded.
+ */
+export function* decodeBase64(d: Buffer): Generator<Part> {
+  let lines: Buffer[] = [];
+  let size = 0;
+  let first = 0;
+  function* finish(): Generator<Part> {
+    if (size >= MIN_BASE64) {
+      const text = Buffer.concat(lines).toString('latin1');
+      for (let shift = 0; shift < 4; shift++) yield { label: `base64@${first}${shift ? `+${shift}` : ''}`, data: Buffer.from(text.slice(shift), 'base64') };
+    }
+    lines = [];
+    size = 0;
+  }
+  let p = 0;
+  while (p < d.length) {
+    const code = BASE64_CODE[d[p]!]!;
+    if (code === CODE.base64) {
+      const start = p;
+      while (p < d.length && BASE64_CODE[d[p]!] === CODE.base64) p++;
+      const line = d.subarray(start, p);
+      if (line.length >= MIN_LINE) {
+        if (size === 0) first = start;
+        lines.push(line);
+        size += line.length;
+      } else if (size > 0 && !(line.length === 1 && line[0] === 0x2b)) {
+        lines.push(line); // a short last line
+        size += line.length;
+        yield* finish();
+      }
+    } else {
+      if (code === CODE.other && size > 0) yield* finish();
+      p += code === CODE.escape ? 2 : 1; // the letter after a backslash is no text
+    }
+  }
+  yield* finish();
+}
+
+const XZ_MAGIC = Buffer.from('fd377a585a00', 'hex');
+// "BZh", the block size, and the number that starts a block.
+const BZIP2_BLOCK = Buffer.from('314159265359', 'hex');
+
+/** Compressed streams in d that no decoder here reads. */
+export function* undecodable(d: Buffer): Generator<string> {
+  // The stream flags have a CRC32 of their own; programs hold the bare magic.
+  for (const pos of occurrences(d, XZ_MAGIC)) {
+    if (pos + 12 <= d.length && crc32(d.subarray(pos + 6, pos + 8)) === d.readUInt32LE(pos + 8)) yield `xz@${pos}`;
+  }
+  for (const pos of occurrences(d, BZIP2_BLOCK)) {
+    if (pos >= 4 && /^BZh[1-9]$/.test(ascii(d, pos - 4, pos))) yield `bzip2@${pos - 4}`;
   }
 }

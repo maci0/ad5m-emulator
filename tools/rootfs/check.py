@@ -410,6 +410,7 @@ def step_commands(args: argparse.Namespace, ota: Path) -> bool:
     # Not part of the root filesystem at any time.
     expected = {
         "/etc/preinit": "absent in the factory image as well, BusyBox init logs it",
+        "fsck.vfat": "absent in the factory image as well",
         "./run.sh": "script of the OTA's control package, run in its directory",
         "/data/update/flashforge_init.sh": "script of an update package",
         "/mnt/flashforge_init.sh": "script of an update package",

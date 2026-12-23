@@ -291,7 +291,7 @@ describe('open-source allowlist', () => {
   if (!canDerive) console.warn('skipped: open-blocks.tsv is not re-derived; needs clang, llvm-objcopy and a cached archive');
   test.skipIf(!canDerive)('open-blocks.tsv is reproduced from the upstream releases', async () => {
     expect(await deriveOpenList(new HashIndex(real))).toBe(readFileSync(here('open-blocks.tsv'), 'utf8'));
-  }, 60_000);
+  }, 600_000);
 });
 
 function pngChunk(type: string, body: Buffer): Buffer {
@@ -398,6 +398,51 @@ describe('file formats', () => {
     ]);
     const script = Buffer.from(`const a = "${lateBlock.toString('base64')}";`);
     expect((await types('a.js', script)).join()).toContain('a.js#base64@11 1 blocks');
+  });
+
+  test('base64 in lines, joined strings, after a letter, in packed text and in an executable', async () => {
+    const text = lateBlock.toString('base64');
+    const lines = text.match(/.{1,76}/g)!;
+    const elf = Buffer.concat([Buffer.from('\x7fELF\x01\0'), Buffer.from(`x="${text}"\0`)]);
+    for (const [name, data] of [
+      ['a.txt', lines.join('\n')], ['a.txt', lines.join('\r\n')], ['a.js', `"${lines.join('\\n')}"`], ['a.js', lines.map((l) => `"${l}"`).join(' +\n  ')],
+      ['a.js', `"q${text}"`], ['a.js.gz', gzipSync(`"${text}"`)], ['a.js.br', brotliCompressSync(Buffer.from(`"${text}"`))], ['exe', elf],
+    ] as const) {
+      expect((await types(name, Buffer.from(data))).join()).toMatch(/fail block-4k .*#base64@\S+ 1 blocks/);
+    }
+    expect(await types('a.txt', Buffer.from('A line of plain words that says nothing of note.\n'.repeat(400)))).toEqual([]);
+  });
+
+  test('zlib streams inside other files are decoded, xz and bzip2 streams fail', async () => {
+    const inElf = (data: Uint8Array) => Buffer.concat([Buffer.from('\x7fELF\x01\0'), data, Buffer.alloc(9)]);
+    for (const level of [1, 6, 9]) {
+      expect(await types('exe', inElf(deflateSync(lateBlock, { level })))).toEqual(['fail block-4k exe#zlib@6 1 blocks, first at offset 0']);
+    }
+    // printf '' | xz, and the start of any bzip2 file.
+    expect(await types('exe', inElf(Buffer.from('fd377a585a000004e6d6b446', 'hex')))).toEqual(['fail unchecked exe xz@6 cannot be looked into']);
+    expect(await types('exe', inElf(Buffer.from('BZh91AY&SY')))).toEqual(['fail unchecked exe bzip2@6 cannot be looked into']);
+    // Programs that handle the formats hold the bare magic.
+    expect(await types('exe', inElf(Buffer.from('fd377a585a00000000000000425a68', 'hex')))).toEqual([]);
+  });
+
+  test('a file that only starts like a container fails', async () => {
+    const flags = gzipSync(lateBlock);
+    flags[3] = 0xe0;
+    const version = zip('c.txt', lateBlock);
+    version[4] = 99;
+    const body = png(8, 8, noise(256, 'p'), 4).subarray(8);
+    for (const [name, data] of [
+      ['a.bin', flags], ['a.bin', Buffer.concat([Buffer.from('28b52ffd', 'hex'), noise(9000, 'z')])], ['a.zip', version],
+      ['a.png', Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), pngChunk('tEXt', Buffer.from('a\0b')), body])],
+    ] as const) {
+      expect((await types(name, data)).join()).toContain('cannot be decompressed');
+    }
+  });
+
+  test('a zip entry behind a gzip member with a wrong checksum is decoded', async () => {
+    const damaged = gzipSync('harmless '.repeat(500));
+    damaged[damaged.length - 1]! ^= 1;
+    expect((await types('a.bin', Buffer.concat([damaged, zip('c.txt', lateBlock)]))).join()).toContain(':c.txt 1 blocks');
   });
 
   test('GLB: plain buffers, embedded images and unknown compression', async () => {

@@ -3,11 +3,12 @@
 //   - whole vendor files;
 //   - any 4 KiB vendor block, at any byte offset, so any 8,191 consecutive
 //     bytes of a listed file are found;
-//   - the same inside gzip members, zstd frames, PNG pictures, zip entries and
-//     long base64 runs wherever they start, and in .br, WOFF2 and GLB files,
-//     nested up to MAX_DEPTH;
+//   - the same inside gzip members, zlib streams, zstd frames, PNG pictures,
+//     zip entries and long base64 text wherever they start, and in .br, WOFF2
+//     and GLB files, nested up to MAX_DEPTH;
 //   - private keys and Wi-Fi credentials.
 // A file it cannot look into fails, unless reviewed-files.tsv lists its hash.
+// So does an xz or bzip2 stream inside a file.
 // Blocks of upstream open source (open-blocks.tsv) give a NOTICE. So do blocks
 // of stock start screens, but only in the screen records of a trace chunk that
 // approved-recordings.tsv lists; other chunks with screen records fail. So does
@@ -23,11 +24,11 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
-import { brotliDecompressSync, constants, crc32, gunzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib';
+import { brotliDecompressSync, constants, crc32, gunzipSync, inflateRawSync, inflateSync, zstdDecompressSync } from 'node:zlib';
 import { decodeDepositions, depositionRecords } from '../../web/src/twin/deposition-file.ts';
 import { DEPOSITION_FILE, parseManifest } from '../../web/src/twin/trace-records.ts';
-import { decodeBase64, decodeFormats, decodeTrace, fileType, MAX_OUTPUT } from './formats.ts';
-import { HashIndex, parseOpenList, type Severity } from './hash-list.ts';
+import { decodeBase64, decodeFormats, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
+import { BLOCK_SIZE, HashIndex, parseOpenList, type Severity } from './hash-list.ts';
 
 const MAX_DEPTH = 4;
 const TEXT_WINDOW = 1 << 20;
@@ -206,6 +207,14 @@ function* streams(path: string, data: Buffer, failed: (detail: string) => void):
       pos = data.indexOf(magic, Math.max(end, start + 1));
     }
   }
+  // Chance matches fail at the checksum. RFC 1950: the header is a multiple of 31.
+  for (let pos = data.indexOf(0x78); pos >= 0; pos = data.indexOf(0x78, pos + 1)) {
+    const flags = data[pos + 1];
+    if (flags === undefined || flags & 0x20 || (0x7800 + flags) % 31 !== 0) continue;
+    const out = attempt(`zlib@${pos}`, () => inflateSync(data.subarray(pos), { maxOutputLength: MAX_OUTPUT }));
+    // Too short for a block, and the raw bytes are searched anyway.
+    if (out && out.length >= BLOCK_SIZE) yield { label: `zlib@${pos}`, start: pos, end: -1, data: Buffer.from(out) };
+  }
   if (/\.br$/i.test(path)) {
     const out = attempt('brotli', () => brotliDecompressSync(data, { maxOutputLength: MAX_OUTPUT }));
     if (out) yield { label: 'brotli', start: 0, end: data.length, data: Buffer.from(out) };
@@ -310,15 +319,24 @@ export async function scanDirectory(
       }
     }
 
-    const unchecked = (detail: string) => add('unchecked', 'fail', detail);
+    let reported = false;
+    const unchecked = (detail: string) => {
+      reported = true;
+      add('unchecked', 'fail', detail);
+    };
     const tooDeep = () => {
       if (depth < MAX_DEPTH) return false;
       unchecked(`content nested deeper than ${MAX_DEPTH}`);
       return true;
     };
+    /** Bytes at the start that are one intact stream. */
     let covered = 0;
+    let decoded = false;
     for (const stream of streams(path, data, unchecked)) {
-      if (stream.start === 0) covered = stream.end < 0 ? data.length : stream.end;
+      if (stream.start === 0) {
+        covered = Math.max(0, stream.end);
+        decoded = true;
+      }
       if (tooDeep()) return;
       const inner = `${path}#${stream.label}`;
       // Only a file that is one gzip stream from end to end can be a chunk.
@@ -335,7 +353,7 @@ export async function scanDirectory(
       await scanBuffer(inner, trace.rest, depth + 1, false);
       for (const part of trace.payloads) await scanBuffer(`${inner}:${part.label}`, part.data, depth + 1, false);
     }
-    if (depth === 0 && !covered && /\.(gz|br|zst)$/i.test(path)) unchecked('cannot be decompressed');
+    for (const label of undecodable(data)) unchecked(`${label} cannot be looked into`);
 
     // Pictures and archives in compressed bytes are fragments of the content
     // decoded above.
@@ -343,14 +361,17 @@ export async function scanDirectory(
       const archive = whole && ['zip', 'GLB'].includes(fileType(path, data).name);
       for await (const part of decodeFormats(data, unchecked)) {
         if (tooDeep()) return;
+        if (/^(png@0|zip@0|woff2|glb):/.test(part.label)) decoded = true;
         await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, archive && part.whole === true);
       }
     }
-    if (whole && fileType(path, data).name === 'text') {
-      for (const part of decodeBase64(data.toString('latin1'))) {
-        if (tooDeep()) return;
-        await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, false);
-      }
+    // A header alone does not make a container.
+    if (whole && !decoded && !reported && (fileType(path, data).type === 'container' || (depth === 0 && /\.(gz|br|zst)$/i.test(path)))) {
+      unchecked('cannot be decompressed');
+    }
+    for (const part of decodeBase64(data)) {
+      if (tooDeep()) return;
+      await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, false);
     }
   };
 

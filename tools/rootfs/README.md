@@ -20,7 +20,7 @@ Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Resul
 - `build.sh`: commit of Buildroot, which downloads the archives of its packages itself.
 - `stage-opt.sh`: builds `/opt` except Python and Klipper. `stage-python.sh` builds those.
 - `stage-base.sh`: builds the C library and bash.
-- `buildroot_defconfig`, `busybox.fragment`: configuration of the system part.
+- `buildroot_defconfig`, `busybox.fragment`: configuration of the system part. `buildroot.mk` limits four of Buildroot's packages to one program each.
 - `patches/`: changes to Klipper, BusyBox and Qt, with reasons.
 - `overlay/`: our own configuration files.
 - `manifest.tsv`: path globs with component, version, licence and source. The build fails on a file without a row and on a row without a file.
@@ -46,6 +46,8 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 - `/usr/lib/libpython3.7m.so.1.0` is a link to the one in `/opt`. The factory has a second libpython there, so `python3.7` starts in a shell without `LD_LIBRARY_PATH`.
 - BusyBox is 1.38.0 with one change, `patches/busybox/0001-touch-carry-seconds-over.patch`. firmwareExe orders its file lists by modification time and counts the seconds of `touch -d 202001010101.N` up without a carry. The factory's 1.29.3 carries them over; 1.38.0 refuses everything above 60, so from the 60th call on a file would no longer move to the top. No other call of the stock software gives a different result with 1.38.0. `check.py runs` tests the times.
 - The root password is empty (`BR2_TARGET_GENERIC_ROOT_PASSWD=""`). The OTA contains an `/etc/shadow` with the vendor's password; an image that installs it has that password instead.
+- `sqlite3` and `ss` are there because the factory has them and Forge-X uses them, see [Commands of add-ons](#commands-of-add-ons). `lsblk` is there although the factory has none, see the same place.
+- BusyBox applets that the factory's 1.29.3 lacks are off, so that a script finds the same commands as on a printer. `seedrng` is the exception: our start runs it.
 - `/init` is a link to BusyBox: the stock U-Boot environment passes `init=/init`.
 - `opt/tslib-1.12/etc/pointercal` is computed for the emulated panel, not taken from a printer. `t113-tpadc.c` delivers about 270 (left) to 3690 (right) and 3410 (top) to 630 (bottom), the means of the corner values. tslib computes `x = (a0 X + a1 Y + a2) / a6` and `y = (a3 X + a4 Y + a5) / a6`, so with a6 = 65536:
   - `a0 = 65536 * 799 / (3690 - 270) = 15311`, `a2 = -a0 * 270`, `a1 = 0`
@@ -57,6 +59,40 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 - Qt is built without a mouse cursor (`-no-feature-CURSOR`) and with the generic depth, like the factory build: the exported symbols of QtCore, QtGui and QtNetwork are the same.
 - No `/etc/hostapd.conf`: firmwareExe writes and reads `/etc/rtl_hostapd_2G.conf` only.
 - `/dev/console` and `/dev/null` are in the tar, because the kernel does not mount devtmpfs itself.
+
+## Commands of add-ons
+
+Every external command in the scripts and programs of Forge-X 1.4.2 that run on the base system, and of the stock software, was compared with this system: present, options known, same output where it is read. `tests/usb/test_commands.py` runs the forms that matter.
+
+**`lsblk` is a deliberate difference from the printer.** Forge-X's `.shell/boot/usb_storage.sh` asks `lsblk -dnro FSTYPE DEVICE` for the file system of a stick and refuses the stick if the answer is empty. Neither the factory system nor Forge-X brings an `lsblk`, so its display should see no stick on a printer either. This is an error of Forge-X. We add the program of util-linux 2.41.5, whose archive and licence texts are here already for libblkid.
+
+- Shown: the program is absent on a printer with Forge-X 1.4.1 and in the factory image, the script of 1.4.2 has no other way, and in the emulator it finds no stick when `lsblk` is absent or is BusyBox's.
+- Not shown: nobody has tried a stick with Forge-X 1.4.2 on a printer.
+- BusyBox's `blkid` could answer too, but only with an option that changes its output from the factory's.
+- It is built without udev. With udev it reports the type that udev stored, and udev stores none here.
+
+| Added | Used by | Without it |
+|---|---|---|
+| `lsblk` | `usb_storage.sh`, `zusb_mount.sh`, `zusb.sh` | No stick on the display |
+| `sqlite3` | `migrate_db.sh`, at every start | Moonraker starts one time more, and its database is never migrated |
+| `ss` | `zchanges.sh` | A taken port 8080 is not noticed |
+
+`sqlite3` takes `"text"` as a string, as it did before 3.41: six of the nine migrations of Forge-X write strings that way.
+
+Left as they are:
+
+| Command | Reason |
+|---|---|
+| `xxd -u` in `boot_mcu.sh` | BusyBox has no `-u`. Only a line in the log |
+| `xz --robot --list` in `install-image.sh` | BusyBox lacks it; the script then unpacks and counts |
+| `v4l2-ctl` in `boot.sh` | The factory has it. It should switch the camera on at the first start, but Forge-X appends `camera=1` to a file without a final newline, so the setting is lost and the camera stays off with or without the program |
+| `iw` in the network scripts | Power saving of Wi-Fi; the emulator has no Wi-Fi |
+| `gdb`, `curl` | Come from Entware in `/opt/bin` and from the stock software in `/opt/cloud` |
+| `fsck.vfat` | The factory has none |
+| `telnetd`, `tc` | In the factory image; neither Forge-X nor the stock software calls them |
+| `chsh`, `useradd`, `docker` | In scripts for another computer |
+
+Forge-X mounts FAT and ext2, ext3 and ext4. It refuses exFAT itself.
 
 ## Factory Klipper
 

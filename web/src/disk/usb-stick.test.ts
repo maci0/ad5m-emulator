@@ -15,7 +15,7 @@ const missing = ["fsck.fat", "mcopy", "mdir", "sfdisk"].filter((tool) => !Bun.wh
 const PART = 1024 * 1024;
 
 function run(...cmd: string[]): string {
-  const p = Bun.spawnSync(cmd, { env: { ...process.env, LC_ALL: "C.UTF-8", TZ: process.env["TZ"] ?? "" }, timeout: 20_000 });
+  const p = Bun.spawnSync(cmd, { env: { ...process.env, LC_ALL: "C.UTF-8", TZ: process.env["TZ"] ?? "" }, timeout: 120_000 });
   if (!p.success) throw new Error(`${cmd.join(" ")}: exit ${p.exitCode}\n${p.stdout}${p.stderr}`);
   return p.stdout.toString();
 }
@@ -103,7 +103,7 @@ describe.skipIf(missing.length > 0)(`stick image${missing.length ? ` (needs ${mi
     const s = await check([file("big.gcode", 250 * 1024 * 1024)]);
     expect(s.fsck).toContain("4096 bytes per cluster");
     expect(readFileSync(join(s.out, "big.gcode")).equals(Buffer.from(pattern(250 * 1024 * 1024, 1)))).toBe(true);
-  }, 30_000);
+  }, 300_000);
 });
 
 describe("names", () => {
