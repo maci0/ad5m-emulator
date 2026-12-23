@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DIMS } from './dims';
+import { throughLens } from './chamber';
 import { travel } from './explode';
 import { across, distanceFor, fitOutline, type Inset, LOW, type Notes, type taken, VIEWS } from './framing';
 import OUTLINE from './model/outline.json';
@@ -31,6 +32,8 @@ export interface Shot {
   read?: boolean;
   /** The outline of the machine gives target and distance; the values above serve until the picture is known. */
   whole?: boolean;
+  /** Through the camera in the chamber, which has a place of its own: the values above are not used, and nothing turns it. */
+  eye?: boolean;
 }
 
 const KY = -DIMS.klipperY0;
@@ -44,6 +47,7 @@ const FAR = 9000;
 export const SHOTS: readonly Shot[] = [
   { id: 'printer', label: 'Printer', target: [0, 212, 0], az: -24, el: 9, w: 560, h: 600, whole: true },
   { id: 'print', label: 'Print', target: [0, 281, KY], az: -20, el: 12, w: 150, h: 112, through: 'door', follows: true },
+  { id: 'camera', label: 'Camera', target: [0, 0, 0], az: 0, el: 0, w: 0, h: 0, eye: true },
   { id: 'screen', label: 'Screen', target: [79, 402, 196], az: 0, el: 12, w: 118, h: 80, read: true },
   { id: 'gantry', label: 'Gantry', target: [0, 360, 0], az: -14, el: 58, w: 400, h: 330, through: 'lid' },
   { id: 'boards', label: 'Electronics', target: [-2, 196, -170], az: 187, el: 7, w: 420, h: 345, bay: true },
@@ -72,6 +76,8 @@ export class CameraRig {
   private from = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private to = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private k = 1;
+  /** Angle of the free camera, degrees, while the view is through the one in the chamber. */
+  private fov: number | null = null;
   current: Shot | null = null;
   onFree: (() => void) | null = null;
   /** The picture the machine goes into: what is taken at its edges, and with the names of the parts; `beside`, px, is the width of open controls. */
@@ -107,6 +113,7 @@ export class CameraRig {
   }
 
   private key(e: KeyboardEvent): void {
+    if (this.current?.eye) return;
     const s = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target));
     const step = 0.09;
     if (e.shiftKey && e.key.startsWith('Arrow')) {
@@ -169,12 +176,23 @@ export class CameraRig {
     pos.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(d).add(target);
   }
 
+  /** To and from the camera in the chamber there is no way to fly: walls are between. */
   go(s: Shot, instant = false): void {
+    const wasEye = this.fov !== null;
     this.current = s;
+    this.controls.enabled = !s.eye;
+    if (s.eye) {
+      this.fov ??= this.camera.fov;
+      this.k = 1;
+      throughLens(this.camera);
+      return;
+    }
+    if (this.fov !== null) this.camera.fov = this.fov;
+    this.fov = null;
     this.from.pos.copy(this.camera.position);
     this.from.target.copy(this.controls.target);
     this.pose(this.live?.(s, Infinity) ?? s, this.to.pos, this.to.target);
-    this.k = instant || this.still() ? 1 : 0;
+    this.k = instant || wasEye || this.still() ? 1 : 0;
     if (this.k === 1) this.place(1);
   }
 
@@ -186,7 +204,7 @@ export class CameraRig {
 
   /** Keep an authored view framed when the window changes shape. */
   reframe(): void {
-    if (!this.current) return;
+    if (!this.current || this.current.eye) return;
     this.pose(this.live?.(this.current, 0) ?? this.current, this.to.pos, this.to.target);
     if (this.k >= 1) this.place(1);
   }
@@ -210,8 +228,9 @@ export class CameraRig {
     this.camera.lookAt(t);
   }
 
-  /** Turn and height in degrees, distance and target in mm. */
+  /** Turn and height in degrees, distance and target in mm; "chamber" through the camera there. */
   where(): string {
+    if (this.current?.eye) return 'chamber';
     const { target } = this.controls;
     // The angles of the controls stand still while a view has the camera.
     const at = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(target));
@@ -220,6 +239,7 @@ export class CameraRig {
   }
 
   update(dt: number): void {
+    if (this.current?.eye) return;
     if (this.current && this.live) {
       this.pose(this.live(this.current, dt), this.to.pos, this.to.target);
       if (this.k >= 1) this.place(1);

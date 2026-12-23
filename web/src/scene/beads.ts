@@ -442,6 +442,33 @@ export class PrintGrowth {
     return b.x1 >= b.x0 ? { ...b, top: this.uniforms.uTopY.value } : null;
   }
 
+  /** Machine time at which plastic was last laid, s. */
+  private laid = -Infinity;
+  /** Machine time since then, s. */
+  idle(now: number): number {
+    return now - this.laid;
+  }
+
+  /** The part where it lies on the plate, also after it came loose; null while there is only the purge line. */
+  lies(): Extent | null {
+    const { x0, x1, y0, y1 } = this.tall;
+    if (x1 < x0) return null;
+    const { uLoose, uNow, uShift, uPivot, uTopY } = this.uniforms;
+    const top = uTopY.value;
+    if (uNow.value <= uLoose.value.x) return { x0, x1, y0, y1, top };
+    // As the shader moves it; the beads lie with -y as their z.
+    const [s, p] = [uShift.value, uPivot.value];
+    const out = nothing();
+    for (const x of [x0, x1]) {
+      for (const y of [y0, y1]) {
+        const [dx, dz] = [x - p.x, -y - p.y];
+        const to = [p.x + s.x + dx * s.z - dz * s.w, -(p.y + s.y + dx * s.w + dz * s.z)] as const;
+        grow(out, ...to, ...to);
+      }
+    }
+    return { ...out, top };
+  }
+
   /** Set while plastic does not stick to the plate. */
   private loose: { reach: number; yaw: number; last: [number, number] } | null = null;
 
@@ -518,6 +545,7 @@ export class PrintGrowth {
   clear(): void {
     this.source = [];
     this.loose = null;
+    this.laid = -Infinity;
     this.uniforms.uLoose.value.x = 1e9;
     for (const c of this.chunks) {
       this.group.remove(c.mesh);
@@ -608,6 +636,12 @@ export class PrintGrowth {
     this.flush();
   }
 
+  /** The way lies outside of everything that was laid so far. */
+  private beside(px: number, py: number, x: number, y: number): boolean {
+    const [b, by] = [this.all, 3];
+    return Math.min(px, x) > b.x1 + by || Math.max(px, x) < b.x0 - by || Math.min(py, y) > b.y1 + by || Math.max(py, y) < b.y0 - by;
+  }
+
   private record(x: number, y: number, z: number, e: number, dt: number, temp: number, flags: number, fan: number, t: number): void {
     if (!this.has) this.base = t;
     // Plastic at first-layer height under a finished part: the plate was
@@ -657,12 +691,17 @@ export class PrintGrowth {
       this.field.add(qx + nx * w * 0.36, qy + ny * w * 0.36, z);
       this.field.add(qx - nx * w * 0.36, qy - ny * w * 0.36, z);
     }
+    this.laid = t;
+    const purged = this.beside(px, py, x, y);
     const v = dt > 0 ? len / dt : 0;
     const flow = dt > 0 ? (e * FILAMENT_AREA) / dt : 0;
     grow(this.all, px, py, x, y);
     if (z > OFF_PLATE) grow(this.tall, px, py, x, y);
     const L = this.layers[this.layers.length - 1];
-    if (!L || z > L.z + 0.02) this.layers.push({ z, tEnd: t, first: this.records });
+    // A purge line can be two beads high. The part then begins lower, and beside
+    // it: a seam that begins below its layer does so inside the part.
+    if (L && L.z < 1 && z < L.z - 0.02 && purged) this.layers.length = 0;
+    if (!L || purged && this.layers.length === 0 || z > L.z + 0.02) this.layers.push({ z, tEnd: t, first: this.records });
     else if (z > L.z - 0.02) L.tEnd = t;
     const dx = (x - px) / len;
     const dy = (y - py) / len;

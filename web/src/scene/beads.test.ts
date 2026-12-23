@@ -73,6 +73,56 @@ describe('PrintGrowth', () => {
     expect(new PrintGrowth().pose(1, at)).toBe(false);
   });
 
+  /** Lays beads one after the other, each 1 s long: from, to, height. */
+  const lay = (g: PrintGrowth, t: number, ...beads: [number, number, number, number, number][]) => {
+    for (const [ax, ay, x, y, z] of beads) {
+      g.add({ count: 2, f32: new Float32Array([ax, ay, z, 0, 1, 200, x, y, z, 1.4, 1, 200]), meta: new Uint32Array([0, 1]), tEnd: new Float64Array([t + 1, t + 2]) });
+      t += 2;
+    }
+    return t;
+  };
+  const heights = (g: PrintGrowth) => g.layers.map((l) => +l.z.toFixed(2));
+
+  test('the purge line is no layer of the part, also when it is two beads high', () => {
+    const g = new PrintGrowth();
+    // As a file for this printer begins: 0.25 and 0.45 mm at the front edge, then the part.
+    lay(g, 0, [55, -110, -55, -110, 0.25], [-55, -110, 55, -110, 0.45], [-9, -9, 9, -9, 0.2], [9, -9, 9, 9, 0.2], [-9, -9, 9, -9, 0.4], [-9, -9, 9, -9, 0.6]);
+    expect(heights(g)).toEqual([0.2, 0.4, 0.6]);
+    // The plastic of the line stays.
+    expect(g.records).toBe(6);
+    // One bead at 0.25 mm.
+    const one = new PrintGrowth();
+    lay(one, 0, [-80, 90, 80, 90, 0.25], [-9, -9, 9, -9, 0.2], [-9, -9, 9, -9, 0.4]);
+    expect(heights(one)).toEqual([0.2, 0.4]);
+  });
+
+  test('plastic below the layer inside the part begins no new count', () => {
+    const g = new PrintGrowth();
+    lay(g, 0, [-9, -9, 9, -9, 0.2], [9, -9, 9, 9, 0.2], [-9, -9, 9, -9, 0.4], [-9, 0, 9, 0, 0.3], [-9, 5, 9, 5, 0.2], [-9, -9, 9, -9, 0.6]);
+    expect(heights(g)).toEqual([0.2, 0.4, 0.6]);
+  });
+
+  test('tells where the part lies and how long nothing was laid', () => {
+    const { g, end } = squares(5);
+    g.update(end, 30, camera, 500, [0, 0, 2]);
+    const e = g.lies()!;
+    expect([e.x0, e.x1, e.y0, e.y1, +e.top.toFixed(2)]).toEqual([-10, 10, -10, 10, 2]);
+    expect(g.idle(end + 5)).toBeCloseTo(5, 6);
+    // Loose, it is where the head has pushed it: the middle of its corners moves along.
+    g.setLoose(true);
+    g.update(end + 1, 30, camera, 500, [0, 0, 2]);
+    g.update(end + 1, 30, camera, 500, [8, -4, 2]);
+    const [s, p] = [shift(g).uShift.value, (shift(g) as unknown as { uPivot: { value: THREE.Vector2 } }).uPivot.value];
+    expect(Math.hypot(s.x, s.y)).toBeGreaterThan(1);
+    const l = g.lies()!;
+    const to = [p.x + s.x + (0 - p.x) * s.z - (0 - p.y) * s.w, -(p.y + s.y + (0 - p.x) * s.w + (0 - p.y) * s.z)];
+    expect((l.x0 + l.x1) / 2).toBeCloseTo(to[0]!, 4);
+    expect((l.y0 + l.y1) / 2).toBeCloseTo(to[1]!, 4);
+    g.clear();
+    expect(g.lies()).toBeNull();
+    expect(g.idle(end)).toBe(Infinity);
+  });
+
   test('a loose print is pushed only while the nozzle is over it', () => {
     const { g, end } = squares(5);
     g.update(end, 30, camera, 500, [0, 0, 2]);

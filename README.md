@@ -42,6 +42,7 @@ The native machine keeps what it writes to its disk until `--reset`, takes files
 These work on the public page and in ways 2 and 3:
 
 - **"Recording" or "Real firmware":** the switch in the header shows which one is on. A printer that you have in this browser is offered first when the page opens. Going back to the recording switches the printer off, after a question.
+- **The view "Camera"** looks through the printer's own chamber camera, from its place and with its lens. Known fault: in the browser the printer's software gets no picture from the camera.
 - **"Print a G-code file":** puts your own sliced file on the USB stick of the printer and shows the way to it on the display. Dropping the file on the page does the same. See [print a G-code file](docs/running.md#print-a-g-code-file-from-the-page).
 - **USB stick:** a stick of your own with a file browser, kept in the browser. It goes in and out of the printer's USB port while the printer runs, with files to print, an update package or [Forge-X](docs/running.md#forge-x). See [the stick of the page](docs/running.md#the-stick-of-the-page).
 - **The disk is kept** in your browser, so an installed update or Forge-X is there at the next visit. "Reset to factory state" deletes the changes.

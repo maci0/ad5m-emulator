@@ -1,5 +1,5 @@
 {
-  "comment": "Millimetres. X right, Y to the rear, Z up from the table; origin at the frame centre. Frame, rod, lead screw and Z motor positions are measured from the open frame STEP that FlashForge publishes for the Adventurer 5M; enclosure size is the 380 x 400 x 453 mm of the Pro data sheet; the rest is estimated from photographs.",
+  "comment": "Millimetres. X right, Y to the rear, Z up from the table; origin at the frame centre. Frame, rod, lead screw and Z motor positions are measured from the open frame STEP that FlashForge publishes for the Adventurer 5M; enclosure size is the 380 x 400 x 453 mm of the Pro data sheet; the rest is estimated from photographs. chamberCamera: the pillar and the height of the screw hole are from FlashForge's guides and that STEP; the exact place in front of the pillar and the direction, diagonally to the bed and 22 degrees down, are read off the housing in the guides; 60 degrees is what FlashForge names for the lens of the same camera as a kit, taken as the angle across the picture.",
   "klipperY0": -21,
   "nozzleZ": 300,
   "floorZ": 50,
@@ -14,6 +14,7 @@
   "belt": { "zA": 361, "zB": 344, "width": 6, "pitch": 2, "r": 6.366, "inner": 151, "front": -155, "rear": 156.4, "clamp": 24 },
   "screen": { "x": 79, "w": 94.2, "h": 56.5 },
   "door": { "hingeX": -176, "hingeY": -201 },
+  "chamberCamera": { "lens": [138, -168, 345], "aim": [0, -21, 263], "across": 60 },
   "spool": { "x": 128, "y": 232, "z": 268, "r": 100, "wind": 88, "width": 62 },
   "chain": {
     "anchor": [33.2, 137.5, 429], "anchorTurn": 13, "pitch": 13.5, "links": 28, "halfWidth": 6, "halfHeight": 7.5, "bendLimit": 30,

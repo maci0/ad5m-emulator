@@ -1,7 +1,8 @@
 // The site as it is with a machine, for ../choice.spec.ts. There is no emulator
 // behind it: a start gets as far as its download. This server isolates the page
 // itself, so that a test can answer the page's requests in place of a service
-// worker.
+// worker. DEV puts the scene and the picture for the printer on `window`, for
+// ../camera.spec.ts.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
@@ -29,6 +30,7 @@ const invented: Plugin = {
 export default {
   ...site,
   plugins: [invented, ...(site.plugins ?? [])],
+  define: { ...site.define, 'import.meta.env.DEV': 'true' },
   root: fileURLToPath(new URL('../../../web', import.meta.url)),
   build: { ...site.build, outDir: MACHINE_DIR },
   preview: { headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } },

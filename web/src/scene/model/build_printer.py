@@ -582,11 +582,19 @@ fr.parent = PFRONT
 ledbar = [box("led_house", (0, -176, 354), (236, 13, 9), "liner", 1.2, 2, PFRONT)]
 merge(ledbar)
 box("led_bar", (0, -174.5, 349.1), (220, 7, 1.4), "led", 0.5, 2, PFRONT)
-# The place of the chamber camera is a guess: no photograph shows it, so it
-# sits where the matched views do not see it, behind the header edge.
-cam = [cyl("camera", (-128, -178, 354), 7.5, 10, "black", "Y", 32, 1, parent=PFRONT),
-       cyl("c", (-128, -172.6, 354), 4.2, 1.6, "screenglass", "Y", 24, 0.4)]
-merge(cam)
+# FlashForge's guides "Replace the camera" and "Add a camera to your Adventurer
+# 5M" show the camera inside the front right pillar, below the gantry corner. Its
+# screw hole there is 335 mm above the table in the open frame STEP. The lens is
+# at the origin of these parts and looks to the rear.
+cam = [box("camera", (0, -11, 0), (30, 20, 26), "black", 4, 3),
+       cyl("c", (0, -0.6, 0), 7.2, 2.4, "black", "Y", 32, 0.6),
+       cyl("c", (0, 0.3, 0), 4.2, 1.2, "screenglass", "Y", 24, 0.3)]
+cam = merge(cam)
+lens, aim = (Vector(D["chamberCamera"][k]) for k in ("lens", "aim"))
+bpy.context.view_layer.update()
+cam.parent = PFRONT
+cam.matrix_basis = (PFRONT.matrix_world.inverted() @ Matrix.Translation(lens)
+                    @ (aim - lens).to_track_quat("Y", "Z").to_matrix().to_4x4() @ Matrix.Translation((0, -11, 0)))
 
 dx, dy = D["door"]["hingeX"], D["door"]["hingeY"]
 DOOR = node("door", ROOT, (dx, dy, 0))

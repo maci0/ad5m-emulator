@@ -91,8 +91,15 @@ h3 {
 #stage:active {
   cursor: grabbing;
 }
+/* The picture of the chamber camera: 4:3 on a ground that is none of it, and nothing to turn. */
+#view[data-eye] {
+  background: #0c1011;
+}
 #stage:focus-visible {
   outline-offset: -3px;
+}
+#view[data-eye] #stage {
+  cursor: default;
 }
 
 /* What is pressed: a plain button, a switch with a box as in the instruments, one of a set. */
@@ -510,6 +517,16 @@ button[aria-disabled="true"]:hover {
 .hint {
   bottom: 34px;
   left: 12px;
+}
+/* Right below the picture of the chamber camera. */
+#view[data-eye] .hint {
+  top: calc(var(--box-bottom) + 4px);
+  right: 12px;
+  bottom: auto;
+  left: max(5px, var(--box-left) - 7px);
+  max-width: none;
+  background: none;
+  color: #d5dcda;
 }
 .note {
   left: 12px;
@@ -1505,7 +1522,7 @@ button.way:active {
     align-items: stretch;
   }
   .shots button {
-    min-height: min(var(--tap), (100dvh - 110px) / 6);
+    min-height: min(var(--tap), (100dvh - 110px) / 7);
     margin: -1px 0 0;
   }
   .shots button:first-child {
@@ -1547,6 +1564,10 @@ button.way:active {
   .hint {
     top: 8px;
     bottom: auto;
+  }
+  #view[data-eye] .hint {
+    top: var(--box-top);
+    left: calc(var(--box-right) + 5px);
   }
   #app:has(#legend:not([hidden]), .alerts > li) .hint {
     display: none;
@@ -1706,8 +1727,12 @@ button.way:active {
     column-gap: 4px;
   }
   /* Below alerts the display takes its place. */
-  #app:has(.alerts > li) .hint {
+  #app:has(.alerts > li) #view:not([data-eye]) .hint {
     display: none;
+  }
+  .shots button {
+    padding: 0 1px;
+    font-size: var(--small);
   }
   #dock-toggle {
     padding: 0 4px;

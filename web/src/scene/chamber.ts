@@ -1,12 +1,40 @@
-// What the camera in the chamber sees, as the JPEG file that the emulated USB
-// camera takes (usb-camera.h): 640x480, at most 614400 bytes, upright.
-// The place of the camera is the guess of the model; its lens is one too.
+// The camera in the chamber: its place and lens, for the view "Camera" and for
+// the JPEG file that the emulated USB camera takes (usb-camera.h): 640x480, at
+// most 614400 bytes, upright. model/dims.json says where the numbers are from
+// and which of them are guessed.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
-import { Post } from './post';
+import { DIMS } from './dims';
+import { Post, type PostSettings } from './post';
 
 export const PICTURE = { width: 640, height: 480, maxBytes: 614_400 } as const;
+
+const LENS = DIMS.chamberCamera;
+
+/** Gives a camera the place, the direction, the angle and the shape of the picture of the one in the chamber. */
+export function throughLens(c: THREE.PerspectiveCamera): void {
+  const [x, y, z] = LENS.lens as [number, number, number];
+  const [ax, ay, az] = LENS.aim as [number, number, number];
+  c.aspect = PICTURE.width / PICTURE.height;
+  c.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(LENS.across) / 2) / c.aspect));
+  c.near = 8;
+  c.far = 6000;
+  c.position.set(x, z, -y);
+  c.lookAt(ax, az, -ay);
+  c.updateProjectionMatrix();
+  c.updateMatrixWorld();
+}
+
+/** The camera adds nothing to the picture that belongs to the look of the page. */
+export const PLAIN_LOOK = { ao: false, bloom: false, dof: false } as const satisfies Partial<PostSettings>;
+
+/**
+ * The line below the view "Camera". `reads`: the software of the printer was seen to take a picture just now.
+ * That it takes none is not known: the machine may not ask the page, see setLivePictures() in ../vm/bridge.ts.
+ */
+export const cameraHint = (reads: boolean): string =>
+  `Chamber camera, ${PICTURE.width}\u00a0×\u00a0${PICTURE.height}. This view does not turn.${reads ? " The printer's software reads it now." : ''}`;
 
 /** Rows of WebGL run from the bottom up, rows of a picture from the top down. */
 export function topDown(px: Uint8Array, width: number, height: number): Uint8ClampedArray<ArrayBuffer> {
@@ -17,7 +45,7 @@ export function topDown(px: Uint8Array, width: number, height: number): Uint8Cla
 }
 
 export class ChamberCamera {
-  readonly camera = new THREE.PerspectiveCamera(56, PICTURE.width / PICTURE.height, 8, 6000);
+  readonly camera = new THREE.PerspectiveCamera();
   private readonly post: Post;
   private readonly out = new THREE.WebGLRenderTarget(PICTURE.width, PICTURE.height, { depthBuffer: false });
   private readonly canvas = new OffscreenCanvas(PICTURE.width, PICTURE.height);
@@ -25,12 +53,9 @@ export class ChamberCamera {
   private readonly px = new Uint8Array(PICTURE.width * PICTURE.height * 4);
 
   constructor(private readonly gl: THREE.WebGLRenderer) {
-    // In front of the lens of the model, turned to where the nozzle prints.
-    this.camera.position.set(-126, 350, 166);
-    this.camera.lookAt(4, 282, 10);
-    this.camera.updateMatrixWorld();
+    throughLens(this.camera);
     this.post = new Post(gl);
-    this.post.configure({ samples: 4, ao: false, bloom: false, dof: false });
+    this.post.configure({ samples: 4, ...PLAIN_LOOK });
     this.post.resize(PICTURE.width, PICTURE.height);
   }
 

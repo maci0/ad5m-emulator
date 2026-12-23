@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import groundUrl from './model/ao-ground.png?url';
 import { APART, apartBy, LIFT, travel } from './explode';
 import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, serviceLabel, supplyLabel } from './decals';
-import { ChamberCamera, PICTURE } from './chamber';
+import { ChamberCamera, PICTURE, PLAIN_LOOK } from './chamber';
 import { DIMS, FAN_RPM, GLOW_FROM, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
 import { makeEnvironment, type RoomLight } from './env';
 import { PartMarks } from './marks';
@@ -453,6 +453,8 @@ void main(){
   pick(ndcX: number, ndcY: number, names: ReadonlySet<string>): string | null {
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    // What the picture cuts off is not there: the camera in the chamber stands in its own housing.
+    ray.near = this.camera.near / ray.ray.direction.dot(this.camera.getWorldDirection(new THREE.Vector3()));
     for (const hit of ray.intersectObject(this.model.root, true)) {
       const m = hit.object as THREE.Mesh;
       if (m.name === 'decal' || (m.material as Partial<Surface>).spec?.glass) continue;
@@ -837,7 +839,17 @@ void main(){
 
   configure(p: PostSettings): void {
     this.stale = true;
-    this.post.configure(p);
+    this.look = p;
+    this.post.configure(this.eye ? { ...p, ...PLAIN_LOOK } : p);
+  }
+  private look: PostSettings | null = null;
+  private eye = false;
+
+  /** The view is the picture of the camera in the chamber. */
+  asChamber(on: boolean): void {
+    if (this.eye === on) return;
+    this.eye = on;
+    if (this.look) this.configure(this.look);
   }
 
   /** The canvas takes its size with the next picture, see settle(). */

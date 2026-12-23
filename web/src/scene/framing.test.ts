@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { describe, expect, test } from 'bun:test';
 import { Vector3 } from 'three';
-import { type Extent, fitOutline, follow, frameOf, hasNames, inBands, taken } from './framing';
+import { boxOf, type Extent, fitOutline, follow, frameOf, frameOfPart, hasLeft, hasNames, inBands, taken } from './framing';
 
 const AZ = -20;
 /** Place of a point in the picture, -1 to 1 across and up. */
@@ -42,6 +42,37 @@ test('the hot end stays in view above the nozzle, and the picture grows with the
 test('without plastic it looks at the nozzle', () => {
   const f = frameOf(null, [-37, 21, 83], 1.8, AZ);
   expect([f.x, f.y]).toEqual([-37, 21]);
+});
+
+test('the head has left the part at the end of a print, and not between two beads', () => {
+  // Over the part, lifted for a move, on the way to a second part, and still laying a skirt.
+  expect(hasLeft(cube, [0, 0, 10.4], 60)).toBe(false);
+  expect(hasLeft(cube, [80, 80, 10.4], 3)).toBe(false);
+  expect(hasLeft(cube, [80, 80, 10], 0)).toBe(false);
+  // The bed goes down at once; a head that only drives away takes a little longer to tell.
+  expect(hasLeft(cube, [0, 0, 100], 2)).toBe(true);
+  expect(hasLeft(cube, [110, 20, 10], 5)).toBe(true);
+});
+
+test('the part that is left stands whole in the middle of the picture', () => {
+  for (const aspect of [0.8, 1.2, 1.8, 2.3, 3.5]) {
+    for (const [top, z] of [[0.6, 100], [19, 100], [10, 10], [180, 200]] as const) {
+      const part = { x0: 20, x1: 90, y0: -70, y1: 0, top };
+      const f = frameOfPart(part, z);
+      for (const x of [part.x0, part.x1]) for (const y of [part.y0, part.y1]) for (const up of [-z, top - z]) {
+        const [u, v] = seen(f, aspect, x, y, up);
+        expect(Math.abs(u)).toBeLessThan(1);
+        expect(Math.abs(v)).toBeLessThan(0.9);
+      }
+    }
+  }
+});
+
+test('the picture of the camera is the largest of its shape in what is free', () => {
+  expect(boxOf(4 / 3, 1366, 768, { left: 0, right: 0, top: 34, bottom: 64 })).toEqual({ x: 237, y: 34, w: 893, h: 670 });
+  expect(boxOf(4 / 3, 390, 500, { left: 0, right: 0, top: 20, bottom: 64 })).toEqual({ x: 0, y: 82, w: 390, h: 293 });
+  // Never without a size, however little is left.
+  expect(boxOf(4 / 3, 60, 40, { left: 40, right: 40, top: 30, bottom: 30 }).w).toBeGreaterThan(0);
 });
 
 test('follows smoothly, or at once', () => {

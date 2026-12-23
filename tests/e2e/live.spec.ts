@@ -57,7 +57,7 @@ const test = base.extend<{ features: number; machine: Machine }>({
     const writer = spawn(fake, ['--twin', twin, '--features', String(features)], { stdio: 'ignore' });
     const procs = [writer];
     try {
-      await expect.poll(() => existsSync(twin) && readFileSync(twin).readUInt32LE(0) !== 0).toBe(true);
+      await expect.poll(() => existsSync(twin) && statSync(twin).size > 0 && readFileSync(twin).readUInt32LE(0) !== 0).toBe(true);
       const serve = async (...more: string[]) => {
         const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(dir, 'stick.img'), '--origin', new URL(SITE.url).origin, ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
         procs.push(bridge);
@@ -170,13 +170,7 @@ test('the button for a G-code file stands once, in a bar that keeps its rows', a
   await expect(print).toHaveCount(1);
   await page.locator('button.more').click();
   await expect(page.locator('#tools').getByRole('button', { name: 'Print a G-code file', exact: true })).toBeVisible();
-  // Room for one more view than there is.
-  await page.evaluate(() => {
-    const last = document.querySelector('#shots button:last-child')!;
-    const more = last.cloneNode() as HTMLElement;
-    more.textContent = 'Camera';
-    last.before(more);
-  });
+  await expect(page.locator('#shots button')).toHaveCount(7);
   for (const [width, height, rows] of [[1366, 768, 1], [1024, 700, 1], [900, 640, 1], [768, 1024, 1], [620, 700, 1], [844, 390, 1], [390, 844, 2], [360, 740, 2]] as const) {
     await page.setViewportSize({ width, height });
     const at = `${width}x${height}`;

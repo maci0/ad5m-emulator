@@ -5,8 +5,9 @@
 import * as THREE from 'three';
 import { Sound } from './audio/sound';
 import { BEAD_VIEWS, PrintGrowth } from './scene/beads';
+import { cameraHint, PICTURE } from './scene/chamber';
 import { DEMO } from './scene/demo-gcode';
-import { apartFrom, follow, type Frame, frameOf, type Inset, nameRoom, taken, throughDoor } from './scene/framing';
+import { apartFrom, boxOf, follow, type Frame, frameOf, frameOfPart, hasLeft, type Inset, LOW, nameRoom, taken, throughDoor } from './scene/framing';
 import { LEVELS, Pacer, QualityControl, startLevel } from './scene/quality';
 import { apartShot, CameraRig, SHOTS, type Shot } from './scene/rig';
 import { STAGES } from './panels/stages';
@@ -59,6 +60,9 @@ const waitText = el('wait-text');
 const read = el('read');
 const live = el('live');
 const legend = el('legend');
+/** How long after a request the software counts as reading the camera, s of the printer's time: it takes one picture a second. */
+const READS = 5;
+const TURNS = '3D view of the printer. Arrow keys turn the view, Shift and arrow keys move it, plus and minus zoom.';
 const word = (text: string) => Object.assign(document.createElement('span'), { textContent: text });
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** Whether one lies over the other, as far as both are shown. */
@@ -83,7 +87,7 @@ async function run(): Promise<void> {
   const canvas = document.createElement('canvas');
   canvas.id = 'stage';
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', '3D view of the printer. Arrow keys turn the view, Shift and arrow keys move it, plus and minus zoom.');
+  canvas.setAttribute('aria-label', TURNS);
   view.prepend(canvas);
   let stage: Stage;
   try {
@@ -98,12 +102,15 @@ async function run(): Promise<void> {
   const rig = new CameraRig(stage.camera, canvas, still);
   stage.camera.fov = 26;
   let framed: Frame | null = null;
+  /** The head has left the part. */
+  let alone = false;
   rig.live = (s, dt) => {
     if (!s.follows) {
       framed = null;
       return s;
     }
-    const want = frameOf(growth.extent(), stage.state.pos, stage.camera.aspect, s.az);
+    const part = alone ? growth.lies() : null;
+    const want = part ? frameOfPart(part, stage.state.pos[2]) : frameOf(growth.extent(), stage.state.pos, stage.camera.aspect, s.az);
     // With reduced motion the picture stands still until it has to move.
     if (!still()) framed = follow(framed, want, dt);
     else if (!framed || dt === Infinity || apartFrom(framed, want) > 15) framed = want;
@@ -132,12 +139,25 @@ async function run(): Promise<void> {
     const { right, bottom } = taken(w, h, covered);
     return { top: Math.max(10, h * 0.04), right: Math.max(side, right + 8), bottom: Math.max(el('note').offsetHeight + 16, bottom + 8), left: over ? s.right - box.left + 10 : side };
   };
+  /** The view "Camera" is on. Its picture has the shape of the camera's, in the middle of a dark ground. */
+  let eye = false;
+  /** The canvas in the view, px. */
+  let box = { x: 0, y: 0, w: 1, h: 1 };
   const fit = () => {
     const w = Math.max(1, view.clientWidth);
     const h = Math.max(1, view.clientHeight);
     rig.picture = { w, h, inset: inset(w, h), names: nameRoom(w, h, covered), taken: taken(w, h, covered), beside: covered.beside, notes: { w: covered.left && covered.left + 8, h: covered.above + 8, keeps: 0.8 } };
     const q = LEVELS[quality.level]!;
-    stage.resize(w, h, q.dpr < 1 ? q.dpr : Math.min(devicePixelRatio, q.dpr));
+    if (eye) {
+      const { top, right, bottom, left } = inset(w, h);
+      const shape = PICTURE.width / PICTURE.height;
+      // Its line stands below it, above the note about the project; in a low picture between the views and the right edge there is room beside it.
+      if (h < LOW && w > h) box = { ...boxOf(shape, w, h, { top: 6, right: taken(w, h, covered).right && right, bottom: 34, left }), x: Math.round(left) };
+      else box = boxOf(shape, w, h, { top, right: 0, bottom: Math.max(bottom, 64), left: 0 });
+    } else box = { x: 0, y: 0, w, h };
+    Object.assign(canvas.style, eye ? { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` } : { left: '', top: '', width: '', height: '' });
+    for (const [name, px] of [['left', box.x], ['top', box.y], ['right', box.x + box.w], ['bottom', box.y + box.h]] as const) view.style.setProperty(`--box-${name}`, `${px}px`);
+    stage.resize(box.w, box.h, q.dpr < 1 ? q.dpr : Math.min(devicePixelRatio, q.dpr));
     rig.reframe();
   };
   applyQuality();
@@ -162,8 +182,11 @@ async function run(): Promise<void> {
   line.onRecords = (r) => growth.add(r);
   /** Index into growth.layers while an earlier layer is shown, else null. */
   let look: number | null = null;
+  /** When the machine on this page last asked for a picture of its camera, s of its time. */
+  let pictureAsked = -Infinity;
   line.onReset = () => {
     growth.clear();
+    pictureAsked = -Infinity;
     look = null;
     stage.stale = true;
   };
@@ -192,10 +215,17 @@ async function run(): Promise<void> {
   };
   const isClosed = (bit: number) => ((twin.snapshot()?.inputs ?? bit) & bit) !== 0;
   const go = (s: Shot, instant = false) => {
+    if (eye !== (s.eye === true)) {
+      eye = s.eye === true;
+      stage.asChamber(eye);
+      view.toggleAttribute('data-eye', eye);
+      canvas.setAttribute('aria-label', eye ? 'What the camera in the chamber sees. This view does not turn.' : TURNS);
+      fit();
+    }
     rig.go(s, instant);
     explodeTo = s.explode ?? 0;
     slider.value = String(explodeTo);
-    if (instant) stage.explode = explodeTo;
+    if (instant || eye) stage.explode = explodeTo;
     stage.openBay(s.bay === true);
     stage.seeThrough = s.through ?? null;
     mark();
@@ -227,8 +257,16 @@ async function run(): Promise<void> {
   });
   const mark = () => {
     SHOTS.forEach((s, i) => shotButtons[i]!.setAttribute('aria-pressed', String(s.id === rig.current?.id)));
-    hint.textContent = touchHint(twin.state(), matchMedia('(pointer: coarse)').matches);
-    hint.hidden = rig.current?.id !== 'screen';
+    sayHint();
+  };
+  const sayHint = () => {
+    hint.hidden = !eye && rig.current?.id !== 'screen';
+    if (hint.hidden) return;
+    const s = twin.state();
+    // Only the machine on this page tells when it wants a picture.
+    const reads = s.source === 'live' && !s.ended && line.now - pictureAsked < READS;
+    const words = eye ? cameraHint(reads) : touchHint(s, matchMedia('(pointer: coarse)').matches);
+    if (hint.textContent !== words) hint.textContent = words;
   };
   rig.onFree = mark;
   rig.swung = () => stage.swung();
@@ -436,7 +474,10 @@ async function run(): Promise<void> {
     else if (link.current) link.select(null);
   });
   const alerts = new Alerts(view);
-  const machine = typeof MACHINE === 'string' && MACHINE !== '' ? new BrowserMachine(twin, machineMaker(MACHINE, () => chamberPicture(), () => growth.kept())) : null;
+  const machine = typeof MACHINE === 'string' && MACHINE !== '' ? new BrowserMachine(twin, machineMaker(MACHINE, () => {
+    pictureAsked = line.now;
+    return chamberPicture();
+  }, () => growth.kept())) : null;
   if (machine) {
     machine.onRun = (port) => stick.started(port);
     machine.onEnd = () => stick.ended();
@@ -617,6 +658,7 @@ async function run(): Promise<void> {
         rows[0]!.toggleAttribute('data-short', layers !== null && shown !== 'simulated');
         const text = [layers ?? stageOf(s.bootStage), `${s.temp.hotend.toFixed(0)} °C`, `${s.temp.bed.toFixed(0)} °C`, `${fmtFixed(s.pos[2], 2)} mm`];
         if (stage.thermal && stage.post.range.join() !== heat) updateLegend();
+        if (eye) sayHint();
         source.move();
         rows.forEach((r, i) => (r.textContent = text[i]!));
         door.setAttribute('aria-pressed', String(!S.doorClosed));
@@ -631,6 +673,13 @@ async function run(): Promise<void> {
     if (Math.abs(explodeTo - stage.explode) > 0.001) {
       stage.explode = still() ? explodeTo : stage.explode + (explodeTo - stage.explode) * (1 - Math.exp(-dt * 4));
     } else stage.explode = explodeTo;
+    const part = look === null ? growth.lies() : null;
+    const left = part !== null && hasLeft(part, S.pos, growth.idle(showing));
+    if (left !== alone) {
+      alone = left;
+      // The same calm way as to another view.
+      if (rig.current?.follows) rig.go(rig.current);
+    }
     rig.update(dt);
     since += dt;
     const free = pacer.free(now);
@@ -647,7 +696,10 @@ async function run(): Promise<void> {
       view.toggleAttribute('data-apart', stage.explode > 0.5);
       touch.update(rig.current?.id === 'screen');
       const part = link.current?.parts[0];
-      if (part) partNote.update(stage.spot(part));
+      if (part) {
+        const at = stage.spot(part);
+        partNote.update(at && { x: (box.x + at.x * box.w) / view.clientWidth, y: (box.y + at.y * box.h) / view.clientHeight });
+      }
     }
     frames++;
     // Only frames in a row, or one measured to its end, say what drawing costs.

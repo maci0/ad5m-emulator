@@ -5,7 +5,8 @@ import { beforeAll, expect, test } from 'bun:test';
 import * as THREE from 'three';
 import { KY, NOZZLE_Y } from './dims';
 import { APART } from './explode';
-import { distanceFor, type Extent, frameOf, throughDoor } from './framing';
+import { PICTURE, throughLens } from './chamber';
+import { distanceFor, type Extent, frameOf, frameOfPart, throughDoor } from './framing';
 import { cameraOf, explodedCamera, FOV, HEIGHTS, loadPacked, outline, type Packed, pageMatrix, PICTURES, pose } from './model/packed';
 import PINS from './model/pins.json';
 import { SHOTS } from './rig';
@@ -44,6 +45,47 @@ test('nothing stands between the camera of the view "Print" and the nozzle or th
     }
   }
   expect(hidden).toEqual([]);
+});
+
+test('nothing stands between the camera of the view "Print" and a part that the head has left', () => {
+  const hidden: string[] = [];
+  // Where the bed and the head go after the end: down to 100 mm, or the head only drives away.
+  for (const [top, nozzle] of [[10, [110, 20, 10]], [19, [50, 50, 100]], [0.8, [-110, 110, 100]], [150, [50, 50, 200]]] as const) {
+    pose(model, [...nozzle], 0);
+    for (const [x, y] of [[0, 0], [-80, 80], [80, -80]] as const) {
+      const f = frameOfPart({ x0: x - 12, x1: x + 12, y0: y - 12, y1: y + 12, top }, nozzle[2]);
+      for (const aspect of ASPECTS) {
+        const s = throughDoor(f, PRINT.az, PRINT.el, FOV, aspect);
+        const camera = cameraOf(s.target, s.az, s.el, distanceFor(f.w, f.h, FOV, aspect));
+        for (const up of [0.5, top]) {
+          const to = new THREE.Vector3(x, NOZZLE_Y - nozzle[2] + up, -KY - y + 12);
+          const hit = model.meets(camera, to);
+          if (hit && camera.distanceTo(hit.at) < camera.distanceTo(to) - 3) hidden.push(`part at ${x},${y}, ${top} high, nozzle ${nozzle.join()}, shape ${aspect}: ${hit.part} before it`);
+        }
+      }
+    }
+  }
+  expect(hidden).toEqual([]);
+});
+
+test('the camera in the chamber sees the bed at every height, past its own housing', () => {
+  const c = new THREE.PerspectiveCamera();
+  throughLens(c);
+  const wrong: string[] = [];
+  for (const z of [0.2, 60, 180]) {
+    pose(model, [-100, 100, z], 0);
+    for (const [x, y] of [[0, 0], [-60, 60], [60, 60], [-60, -60]] as const) {
+      const to = new THREE.Vector3(x, NOZZLE_Y - z, -KY - y);
+      // The picture begins at the near plane, in front of the ring around the lens.
+      const from = c.position.clone().lerp(to, c.near / c.position.distanceTo(to));
+      const hit = model.meets(from, to);
+      if (hit && c.position.distanceTo(hit.at) < c.position.distanceTo(to) - 3) wrong.push(`${hit.part} before ${x},${y} at Z ${z}`);
+      const p = to.clone().project(c);
+      if (z < 100 && (Math.abs(p.x) > 1 || Math.abs(p.y) > 1)) wrong.push(`${x},${y} at Z ${z} is outside of the picture`);
+    }
+  }
+  expect(wrong).toEqual([]);
+  expect(c.aspect).toBe(PICTURE.width / PICTURE.height);
 });
 
 test('every line of the exploded view ends on a visible surface of its own part', () => {

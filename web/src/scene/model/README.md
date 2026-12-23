@@ -25,15 +25,15 @@ cd web && src/scene/model/pack.sh ../.scratch/model
 ```
 
 `--no-bake` skips the occlusion maps for a quick look at the geometry.
-`--reuse-ao` keeps every `ao-*.png` already in the output directory; delete the
-ones whose parts changed.
+`--reuse-ao` keeps every `ao-*.png` already in the output directory. Delete the
+ones whose parts changed since that bake: an old map does not fit a new shape.
 
 Then run `bun src/scene/model/pins.ts` in `web/` (4 seconds). It searches the
 packed model for a visible point of every labelled part of the exploded view and
 writes `pins.json`. `../sight.test.ts` checks the result.
 
 Shapes and positions follow the measurements and public photos of the printer.
-The place of the camera is a guess: no source shows it.
+`dims.json` says from where the place of the camera is and what of it is assumed.
 
 `printer.ts` addresses the parts by the names the script marks with `n`.
 `../explode.ts` lists where each one goes in the exploded view, and its label.

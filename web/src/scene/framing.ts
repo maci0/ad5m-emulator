@@ -1,7 +1,7 @@
 // Where the views stand. "Print" keeps the nozzle and the layer it lays in the
 // picture: the nozzle stays at one height in the machine and the part grows down
-// from it. "Printer" and "Exploded" fit the outline of the machine into the free
-// part of the picture.
+// from it. When the head has left the part, it keeps the part instead. "Printer"
+// and "Exploded" fit the outline of the machine into the free part of the picture.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { Vector3 } from 'three';
@@ -51,6 +51,22 @@ export function frameOf(e: Extent | null, nozzle: readonly [number, number, numb
   x += over * rx;
   y += over * ry;
   return { x, y, up: (ABOVE - down) / 2, w, h };
+}
+
+/**
+ * Whether the head has left the part, and not for one move between two beads:
+ * the view "Print" then shows the part. `idle` is the machine time since the
+ * last plastic, s. No move over a part lifts the nozzle by 5 mm.
+ */
+export function hasLeft(e: Extent, nozzle: readonly [number, number, number], idle: number): boolean {
+  const beside = Math.max(e.x0 - nozzle[0], nozzle[0] - e.x1, e.y0 - nozzle[1], nozzle[1] - e.y1);
+  return (idle > 1 && nozzle[2] - e.top > 5) || (idle > 4 && beside > 40);
+}
+
+/** The picture of the whole part on the plate, which is `z` below the nozzle. */
+export function frameOfPart(e: Extent, z: number): Frame {
+  const wide = Math.max(e.x1 - e.x0, (e.y1 - e.y0) * 0.6);
+  return { x: (e.x0 + e.x1) / 2, y: (e.y0 + e.y1) / 2, up: e.top / 2 - z, w: Math.max(96, wide * 1.35), h: Math.max(72, e.top * 1.3 + 24) };
 }
 
 /** The largest difference between two frames, mm. */
@@ -131,6 +147,14 @@ const ENOUGH = 160;
 export function taken(w: number, h: number, c: Covered): { right: number; bottom: number } {
   if (c.middle ? h >= LOW || w < 480 : c.beside > w * 0.9) return { right: 0, bottom: h - c.below > ENOUGH ? c.below : 0 };
   return { right: h < LOW && w - c.beside - VIEWS > ENOUGH ? c.beside : 0, bottom: 0 };
+}
+
+/** The largest picture of the shape `aspect` in the middle of what `inset` leaves of `w` x `h`, whole px. */
+export function boxOf(aspect: number, w: number, h: number, inset: Inset): { x: number; y: number; w: number; h: number } {
+  const [free, high] = [Math.max(1, w - inset.left - inset.right), Math.max(1, h - inset.top - inset.bottom)];
+  const width = Math.floor(Math.min(free, high * aspect));
+  const height = Math.round(width / aspect);
+  return { x: Math.round(inset.left + (free - width) / 2), y: Math.round(inset.top + (high - height) / 2), w: width, h: height };
 }
 
 /** Whether the picture has room for names at all. Not in the rest that `taken` leaves. */
