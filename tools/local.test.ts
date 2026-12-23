@@ -12,6 +12,8 @@ import { servePage } from './bridge/live.ts';
 import { alone, BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
 
 const VERSION = '5.2.0';
+/** As in the archive: the end of the address names the version. */
+const OTA = `Adventurer5MPro-${VERSION}.tgz`;
 const SECTOR = 512;
 const CHUNK = 4096;
 const SCRATCH = resolve(import.meta.dir, '../.scratch');
@@ -59,7 +61,7 @@ beforeEach(() => {
     version: 2, local_only: false, sector_size: SECTOR, disk_size: 100 * SECTOR,
     ota: {
       size: ota.length, sha256: sha(ota), chunk_bytes: CHUNK, chunks: [0, 1, 2].map((i) => sha(ota.slice(i * CHUNK, (i + 1) * CHUNK))),
-      sources: [{ id: 'archive', label: 'Archive', url: `${server.url.href}ota.tgz`, kind: 'archive' }],
+      sources: [{ id: 'archive', label: 'Archive', url: `${server.url.href}${OTA}`, kind: 'archive' }],
     },
     base: { chunk_bytes: CHUNK, pack_size: pack.length, chunks: listed },
     extents: [
@@ -71,7 +73,7 @@ beforeEach(() => {
   };
   const text = Buffer.from(JSON.stringify(recipe));
   const parts = { js: bytes(50, 3), wasm: bytes(60, 4), bootloader: bytes(70, 5) };
-  for (const [name, data] of [[`recipe-${VERSION}.json`, text], [`base-${VERSION}.pack`, pack], ['ota.tgz', ota],
+  for (const [name, data] of [[`recipe-${VERSION}.json`, text], [`base-${VERSION}.pack`, pack], [OTA, ota],
     ['qemu-system-arm.js', parts.js], ['qemu-system-arm.wasm', parts.wasm], ['eboard_iap_64k.bin', parts.bootloader]] as const) served.set(name, data);
   const list = {
     release: 'test', packs: [{ version: VERSION, recipe: pin(text), pack: pin(pack) }], sources: [{ name: 'source.tar', ...pin(bytes(9, 9)) }],
@@ -116,13 +118,13 @@ test('the second start asks for nothing and writes nothing', async () => {
   expect(times()).toEqual(before);
 });
 
-for (const file of [`recipe-${VERSION}.json`, `base-${VERSION}.pack`, 'eboard_iap_64k.bin', 'ota.tgz']) {
+for (const file of [`recipe-${VERSION}.json`, `base-${VERSION}.pack`, 'eboard_iap_64k.bin', OTA]) {
   test(`a download with another hash is refused and not kept: ${file}`, async () => {
     const wrong = served.get(file)!.slice();
     wrong[wrong.length - 1]! ^= 1;
     served.set(file, wrong);
     await expect(start()).rejects.toThrow(/SHA-256|No source/);
-    expect(readdirSync(out).filter((f) => f === file || (file === 'ota.tgz' && f.startsWith('ota')) || f.endsWith('.part') || f.startsWith('disk'))).toEqual([]);
+    expect(readdirSync(out).filter((f) => f === file || (file === OTA && f.startsWith('ota')) || f.endsWith('.part') || f.startsWith('disk'))).toEqual([]);
     // The package is asked for five times, 15 s in all.
   }, 60_000);
 }
@@ -146,7 +148,7 @@ test('a half-written or damaged disk is written again, from the files that are t
 
 test('a damaged download is fetched again, and only that one', async () => {
   await start();
-  for (const [file, asked] of [[`base-${VERSION}.pack`, `base-${VERSION}.pack`], [`ota-${VERSION}.tgz`, 'ota.tgz']] as const) {
+  for (const [file, asked] of [[`base-${VERSION}.pack`, `base-${VERSION}.pack`], [`ota-${VERSION}.tgz`, OTA]] as const) {
     damage(name(file), 100);
     writeFileSync(name(`${file}.part`), 'half');
     requests = [];
@@ -159,7 +161,7 @@ test('--ota takes the official package and refuses another file', async () => {
   const own = join(dir, 'own.tgz');
   writeFileSync(own, ota);
   await start(own);
-  expect(requests).not.toContain('ota.tgz');
+  expect(requests).not.toContain(OTA);
   damage(own, 5);
   await expect(start(own)).rejects.toThrow('is not the official package 5.2.0');
 });
@@ -176,7 +178,7 @@ test('an empty list, a missing version and a release without QEMU say what is wr
 
 test('a release directory is read without a server', async () => {
   for (const [file, data] of served) writeFileSync(join(dir, file), data);
-  await getFiles(openSource(dir), VERSION, out, join(dir, 'ota.tgz'));
+  await getFiles(openSource(dir), VERSION, out, join(dir, OTA));
   expect(requests).toEqual([]);
 });
 
@@ -417,7 +419,7 @@ const EXECUTABLE = process.env['EXECUTABLE'];
 
 describe.skipIf(!EXECUTABLE)('the executable', () => {
   const release = () => join(dir, 'release');
-  const exe = (...args: string[]) => Bun.spawn([resolve(EXECUTABLE!), '--ota', join(release(), 'ota.tgz'), '--release', release(), '--port', '0', ...args], {
+  const exe = (...args: string[]) => Bun.spawn([resolve(EXECUTABLE!), '--ota', join(release(), OTA), '--release', release(), '--port', '0', ...args], {
     env: { HOME: dir }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000,
   });
   const kept = () => join(dir, '.cache/ad5m-emulator/local');
@@ -456,7 +458,7 @@ describe.skipIf(!EXECUTABLE)('the executable', () => {
     await address(first);
     first.kill('SIGINT');
     await first.exited;
-    for (const file of served.keys()) if (file !== 'ota.tgz') rmSync(join(release(), file));
+    for (const file of served.keys()) if (file !== OTA) rmSync(join(release(), file));
     const p = exe();
     await address(p);
     p.kill('SIGINT');

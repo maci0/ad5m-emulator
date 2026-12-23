@@ -45,6 +45,9 @@ to choose, output directories have to be new. The commands are for bash.
        uv run tools/image/licence_data.py --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --collect SRC --check
 
    If `--check` finds a difference, run it without `--check` and commit the result.
+   The licence page describes the published base, so a component that is new in the
+   base comes onto it with the release and not before: iproute2 and sqlite with the
+   third one.
 5. Commit the snapshot of the repository in a clone of the public one, with the old
    list, and push it as a tag only. `main` follows in step 10: a site built in
    between would have the new page with the machine of the previous release, and
@@ -88,7 +91,9 @@ to choose, output directories have to be new. The commands are for bash.
 
        cp OUT/published-packs.json web/src/disk/
        bun tools/verify/packs.ts machine     # VITE_MACHINE=machine-.../
-       env $(bun tools/verify/packs.ts machine) bun run --cwd web build
+       env $(bun tools/verify/packs.ts machine) VITE_OPENING=opening/ bun run --cwd web build
+       # opening.tar: address and SHA-256 are in .github/workflows/pages.yml
+       mkdir dist/opening && tar -xf opening.tar -C dist/opening
        bun tools/verify/packs.ts fetch dist
        bun tools/verify/site-files.ts write dist
        bun tools/verify/scan-artifact.ts dist
@@ -104,8 +109,7 @@ to choose, output directories have to be new. The commands are for bash.
 
     The last one has to say 206, `content-range: bytes 100-611/SIZE` with the size
     of the pack, and no `content-encoding`. Then start the real firmware in a
-    browser until Klipper is ready, once per version, and look at the points in
-    "Only on the public site".
+    browser until Klipper is ready, once per version.
 
 To take it back, revert both commits on `main`. The list alone would leave the new
 page with the machine of the previous release.
@@ -275,8 +279,8 @@ Read on 2026-12-23.
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 42 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
 | "Published GitHub Pages sites may be no larger than 1 GB" | 112 MB with both packs, the QEMU build and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,800 starts of the machine: 34 MB of the pack until 20 s after Klipper is ready, and 2 MB for QEMU | same page |
-| Deployment stops after 10 minutes | today 8 s for 12 MB; with the packs the artifact has about 102 MB, not measured | same page |
-| The artifact has to be "under 10GB", 1 GB recommended, without links | about 102 MB with gzip, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
+| Deployment stops after 10 minutes | 14 s with 112 MB | same page |
+| The artifact has to be "under 10GB", 1 GB recommended, without links | about 112 MB, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
 
 ### How Pages delivers the files
 
@@ -300,11 +304,16 @@ Measured on the live site on 2026-12-23, with files that are there today:
 
 ### Only on the public site
 
-- Type, compression and ranges of a `.pack` file. If Pages compressed a range in
-  spite of `identity`, the machine would stop with a hash error.
-- Speed of about 190 range requests per start, and whether Pages limits them.
-- Duration of upload and deployment with 102 MB.
-- What an open page shows during a deployment.
+Measured there on 2026-12-23 with `machine-2`:
+
+- A range of a `.pack` with `identity` gives 206, the size of the file and no
+  `content-encoding`; the type is `application/octet-stream`. With `gzip` the
+  range counts compressed bytes, as for a `.glb`.
+- With 112 MB the workflow took 53 s for build, scan and upload, and 19 s for the
+  deployment.
+
+Not known: whether Pages limits the about 190 range requests of a start. A
+publication gives every file a new ETag, see "Cache" and the ledger.
 
 ## What has to go with it
 

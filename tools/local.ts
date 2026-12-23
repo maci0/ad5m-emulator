@@ -220,7 +220,7 @@ export async function getFiles(source: Source, version: string, dir: string, ota
   const recipePath = await getAsset(base, recipeAsset(version), pack.recipe, dir);
   const basePack = await getAsset(base, packAsset(version), pack.pack, dir);
   const text = readFileSync(recipePath);
-  checkPair(text, readFileSync(basePack));
+  checkPair(version, text, readFileSync(basePack));
   const recipe = JSON.parse(text.toString()) as DiskRecipe;
   const want = { size: recipe.ota.size, sha256: recipe.ota.sha256 };
   if (ota !== undefined && !(await matches(ota, want))) throw new Error(`${ota} is not the official package ${version}: its size or SHA-256 differs.`);

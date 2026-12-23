@@ -17,7 +17,7 @@ let list: PublishedPacks;
 let requests: string[] = [];
 const at = (...p: string[]) => join(dir, ...p);
 
-function writePack(name: string, change: object = {}): string {
+function writePack(name: string, change: object = {}, version = '5.2.0'): string {
   const chunks = ['one', 'two'].map((t) => gzipSync(`${name} ${t}`));
   let off = 0;
   const table = chunks.map((c) => {
@@ -27,7 +27,7 @@ function writePack(name: string, change: object = {}): string {
   });
   mkdirSync(at(name));
   writeFileSync(at(name, 'base.pack'), Buffer.concat(chunks));
-  writeFileSync(at(name, 'recipe.json'), JSON.stringify({ version: 2, local_only: false, base: { pack_size: off, chunks: table }, ...change }));
+  writeFileSync(at(name, 'recipe.json'), JSON.stringify({ version: 2, local_only: false, ota: { sources: [{ url: `https://example.org/Adventurer5MPro-${version}.tgz` }] }, base: { pack_size: off, chunks: table }, ...change }));
   return at(name);
 }
 
@@ -66,7 +66,7 @@ beforeEach(() => {
     commit: commit('public', { ...SOURCES, 'README.md': 'a snapshot' }),
   };
   publish(build.commit);
-  list = stagePacks('packs-1', at('release'), at('src'), [['5.2.0', writePack('a')], ['5.1.9', writePack('b')]], build);
+  list = stagePacks('packs-1', at('release'), at('src'), [['5.2.0', writePack('a')], ['5.1.9', writePack('b', {}, '5.1.9')]], build);
   requests = [];
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
@@ -289,6 +289,7 @@ describe('packs', () => {
     const mixed = writePack('mixed');
     writeFileSync(join(mixed, 'base.pack'), readFileSync(at('a', 'base.pack')));
     expect(stage(mixed)).toThrow('differs from its recipe');
+    expect(stage(at('b'))).toThrow('recipe is not for firmware 5.2.0');
   });
 
   test('the list needs a release and sources for every pack', () => {

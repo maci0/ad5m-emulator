@@ -59,10 +59,11 @@ Extents count sectors, not 4 KiB disk blocks, for two reasons: p2 to p7 start 2 
 | Option | Meaning |
 |---|---|
 | `machineAvailable` | false: a "not available yet" notice, no controls and no requests |
-| `firmware` | `{ version, recipeUrl }`, first one preselected; `base.pack` lies next to the recipe. An empty list, or only missing or `local_only` recipes: the visitor's own image is offered alone |
+| `firmware` | `{ version, recipeUrl, recipe? }`, first one preselected; `recipe` is size and SHA-256 of the file; `base.pack` lies next to the recipe. An empty list, or only missing or `local_only` recipes: the visitor's own image is offered alone |
 | `allowLocalOnly` | accepts `local_only` recipes; for development, never in a public build |
 | `onDisk(disk)` | the source is complete and checked: start the machine |
 | `onRelease()` | stop the machine; an unpacked image is deleted after the returned promise settles |
+| `machineBytes`, `about(version)`, `keeps()` | texts beside the choice: size of the emulator, what a start means for the visitor's printers, whether the disk is kept |
 
 `disk` is `{ kind: 'blob', blob }` for a visitor's own image, or `{ kind: 'recipe', recipe, packUrl, ota }`. The VM disk worker opens both with `openPickedDisk(disk)` from `web/src/disk/recipe-disk.ts`; `read` has the `DiskRead` signature and `size` is where the data ends. The whole package is downloaded and checked first; the base pack is read by ranges while the machine runs.
 
@@ -76,7 +77,7 @@ FlashForge's server gets 1.5 s to answer, then the archive is used. The test pag
 
 - Accepted: a raw image of 7,818,182,656 bytes, one that ends anywhere after the last partition, and either as a single-stream `.gz`. Chromium 161 and Firefox 162 refuse joined gzip streams, so these are refused with that reason. The primary GPT must have valid checksums and the seven stock partition names in order. The rest of the image is not checked.
 - A raw file is read by ranges. A `.gz` is unpacked into the origin private file system, which needs its full unpacked size in site quota even though empty ranges are not written.
-- Guest writes stay in QEMU's memory (`ad5m-chunk`, at most 512 MiB) and are lost with the page. The chosen file is never written.
+- The chosen file is never written. What the printer writes is kept in the browser (`web/src/vm/disk-store.ts`), else in memory until the page closes; the visitor has to choose the file again.
 - The unpacked copy holds the visitor's private data. `close()` deletes it; `removeStaleCopies()` deletes those of closed or crashed pages. Opening a `.gz` does that too; the page should also do it at start.
 
 ## Verified starting facts (2026-12-22)
@@ -174,8 +175,6 @@ The leak scanner (`tools/verify/scan-artifact*`, `gen-vendor-hashes.ts`, the has
 
 The 3D printer must look like the real Adventurer 5M Pro: same parts, lights, materials and wear, driven by twin state. Acceptance is a side-by-side of reference photos and renders from matched cameras. Reference photos and third-party CAD stay out of the repo.
 
-Second wave, after the gates below: local snapshot resume, virtual webcam fed from the scene.
-
 ## Gates
 
 | Gate | Evidence |
@@ -206,6 +205,6 @@ A gate passes only with a saved log or image and the command that produced it. R
 | JIT patches do not port cleanly to 11.2.0 | ship TCI first, keep the JIT as a separate patch set |
 | Pages cannot send COOP/COEP | service worker adds them; reload once |
 | DE2 driver expects U-Boot's display state | direct boot passes no boot display, the driver then programs the panel itself |
-| `auto_run.sh` tries to flash the MCUs at first boot | recipe omits the `Update` flag; real ISP flashing is second wave |
+| `auto_run.sh` tries to flash the MCUs at first boot | recipe omits the `Update` flag; real ISP flashing is not done |
 | Firmware calls vendor clouds | no route out: native user network is `restrict=on`, the browser has no network |
 | GPL duties for the published base pack | built from the pinned sources in `tools/rootfs/sources.tsv` and Buildroot; the page links them |

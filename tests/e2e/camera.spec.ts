@@ -26,7 +26,16 @@ async function open(page: Page): Promise<void> {
   await expect(question).toBeVisible({ timeout: 60_000 });
   await page.keyboard.press('Escape');
   await expect(question).toBeHidden();
-  await page.waitForTimeout(600);
+  await standsStill(page);
+}
+/** Waits until the view has not moved for a second: a slow computer needs long to give the printer its room. */
+async function standsStill(page: Page): Promise<void> {
+  let last: string | null = null;
+  await expect.poll(async () => {
+    const before = last;
+    last = await where(page);
+    return last === before;
+  }, { intervals: [1000], timeout: 15_000 }).toBe(true);
 }
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
 const where = (page: Page) => page.locator('#view').getAttribute('data-camera');

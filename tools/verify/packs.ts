@@ -119,16 +119,19 @@ export function parsePacks(text: string): PublishedPacks {
   return list;
 }
 
-/** Throws unless the recipe may be published and describes this pack. */
-export function checkPair(recipe: Uint8Array, pack: Uint8Array): void {
+/** Throws unless the recipe may be published, is for this firmware and describes this pack. */
+export function checkPair(version: string, recipe: Uint8Array, pack: Uint8Array): void {
   const r = JSON.parse(new TextDecoder().decode(recipe)) as {
     version: number; local_only: boolean; add_ons?: unknown; forge_x_usb?: unknown;
+    ota: { sources: { url: string }[] };
     base: { pack_size: number; chunks: { off: number; comp_len: number; comp_sha256: string }[] };
   };
   if (r.version !== 2) throw new Error(`recipe version ${r.version} is not supported`);
   if (r.local_only !== false) throw new Error('recipe is local_only and must not be published');
   // Left out if false. The recipe goes to the site byte for byte.
   for (const field of ['add_ons', 'forge_x_usb'] as const) if (r[field] !== undefined && typeof r[field] !== 'boolean') throw new Error(`recipe has ${field}: ${JSON.stringify(r[field])}, which is not true or false`);
+  // make_recipe.py names the package by its SHA-256, and the archive's address ends with the version.
+  if (!r.ota.sources.some(({ url }) => url.endsWith(`/Adventurer5MPro-${version}.tgz`))) throw new Error(`recipe is not for firmware ${version}`);
   let end = 0;
   for (const c of r.base.chunks) {
     if (c.off !== end || sha256(pack.subarray(c.off, c.off + c.comp_len)) !== c.comp_sha256) throw new Error(`pack differs from its recipe at byte ${end}`);
@@ -225,6 +228,8 @@ export function checkSource(list: PublishedPacks, site: string, archives: Archiv
 interface SiteFile extends PinnedFile {
   name: string;
   url: string;
+  /** Firmware of a recipe or pack. */
+  version?: string;
 }
 
 /** Files of every listed release by directory. Releases with the same files share one, and the first serves it. */
@@ -239,7 +244,8 @@ function siteFiles(all: PublishedRelease[], releases: string): Map<string, SiteF
     const from = (name: string, asset: string, { size, sha256: hash }: PinnedFile): SiteFile =>
       ({ name, url: `${releases}${release}/${asset}`, size, sha256: hash });
     for (const p of packs) {
-      add(packDir(p), [from('recipe.json', recipeAsset(p.version), p.recipe), from('base.pack', packAsset(p.version), p.pack)]);
+      const { version } = p;
+      add(packDir(p), [{ ...from('recipe.json', recipeAsset(version), p.recipe), version }, { ...from('base.pack', packAsset(version), p.pack), version }]);
     }
     if (qemu) add(machineDir(qemu), QEMU_PARTS.map((part) => from(QEMU_FILES[part], QEMU_FILES[part], qemu[part])));
   }
@@ -275,7 +281,7 @@ export async function fetchPacks(list: PublishedPacks, site: string, archives: A
   for (const [to, wanted] of dirs) {
     const data: Uint8Array[] = [];
     for (const f of wanted) data.push(await download(f.url, f));
-    if (wanted[0]!.name === 'recipe.json') checkPair(data[0]!, data[1]!);
+    if (wanted[0]!.version !== undefined) checkPair(wanted[0]!.version, data[0]!, data[1]!);
     files.push(...wanted.map((f, i): [string, string, Uint8Array] => [to, f.name, data[i]!]));
   }
   for (const [to, name, data] of files) {
@@ -354,7 +360,7 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   const packs = dirs.map(([version, dir]) => {
     const recipe = readFileSync(join(dir, 'recipe.json'));
     const pack = readFileSync(join(dir, 'base.pack'));
-    checkPair(recipe, pack);
+    checkPair(version, recipe, pack);
     writeFileSync(join(out, recipeAsset(version)), recipe);
     writeFileSync(join(out, packAsset(version)), pack);
     return { version, recipe: pin(recipe), pack: pin(pack) };

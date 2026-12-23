@@ -29,6 +29,22 @@ function ascii(d: Buffer, start: number, end: number): string {
   return d.toString('latin1', start, end);
 }
 
+/** Source text with Chinese comments: at least 80 % ASCII, no other control characters. */
+function isGbText(d: Buffer): boolean {
+  let printable = 0;
+  for (const b of d) {
+    if ((b >= 0x20 && b < 0x7f) || (b >= 9 && b <= 13)) printable++;
+    else if (b < 0x20 || b === 0x7f) return false;
+  }
+  if (printable < d.length * 0.8) return false;
+  try {
+    new TextDecoder('gb18030', { fatal: true }).decode(d);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export type FileType = 'plain' | 'container' | 'opaque' | 'unknown';
 
 /**
@@ -56,7 +72,7 @@ export function fileType(path: string, d: Buffer): { type: FileType; name: strin
     const text = new TextDecoder('utf-8', { fatal: true }).decode(d);
     if (!text.includes('\0')) return { type: 'plain', name: 'text' };
   } catch {
-    // not text
+    if (isGbText(d)) return { type: 'plain', name: 'GB18030 text' };
   }
   return { type: 'unknown', name: 'unknown file type' };
 }

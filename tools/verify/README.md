@@ -5,17 +5,18 @@ The path comparison for gate G5 is described in `docs/path-comparison.md`.
 `scan-artifact.ts DIR` proves that a directory holds no vendor bytes before it is published. It exits 0 if clean, 1 on a finding and 2 if the hash list is missing, empty or damaged, or `DIR` has no files.
 
 - It finds any listed 4 KiB block at any byte offset, so any 8,191 consecutive bytes of a listed file, and whole files from 64 bytes up. A shorter fragment can go unseen.
-- It decodes gzip members, zstd frames, PNG pictures, zip entries and long base64 runs wherever they start, and `.br`, WOFF2 and GLB files, up to four levels deep. Consecutive gzip members count as one stream, so offsets in `base.pack` are offsets in the raw base data.
+- It decodes gzip members, zlib streams, zstd frames, PNG pictures, zip entries and long base64 text wherever they start, and `.br`, WOFF2 and GLB files, up to four levels deep. Consecutive gzip members count as one stream, so offsets in `base.pack` are offsets in the raw base data.
 - PNG pictures are also compared as a bottom-up BGR bitmap and a BGRA framebuffer, the layouts of the stock boot images. A scaled, cropped or recoloured picture does not match.
 - GLB buffers with meshopt compression need `web/node_modules/three`; without it such a GLB fails.
 - It reports private keys and Wi-Fi credentials. `ssid="%s"`, exactly so, is a format string of `wpa_supplicant` and passes.
 - It reports paths below `/home/NAME/` and `/Users/NAME/`, which name the user of the build computer. Emscripten's `/home/web_user` and the examples in NumPy pass.
+- base64 is found in executables too, and over line breaks and joined strings if its lines have 40 characters or more. An xz or bzip2 stream inside a file fails. Not found: hexadecimal text, encrypted or otherwise recoded bytes, and other compression inside an unknown wrapper.
 - A link without a target fails.
 - `uImage`, `8821cu.ko` and the Klipper MCU images are GPL-derived and give a NOTICE.
 
 ## Files it cannot look into
 
-WebP, KTX2, JPEG, audio, video and unknown types fail, as do encrypted or damaged archives. Two ways out: ship a format it decodes, or add the file's SHA-256 to `reviewed-files.tsv` with its origin and licence. A row turns this one finding into a NOTICE; vendor matches in the file still fail. Any change to the file needs a new row.
+WebP, KTX2, JPEG, audio, video and unknown types fail, as do encrypted or damaged archives and files that only start like one. Two ways out: ship a format it decodes, or add the file's SHA-256 to `reviewed-files.tsv` with its origin and licence. A row turns this one finding into a NOTICE; vendor matches in the file still fail. Any change to the file needs a new row.
 
 ## Open source that vendor files contain too
 

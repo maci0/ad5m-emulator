@@ -439,6 +439,16 @@ describe('file formats', () => {
     }
   });
 
+  test('source text with comments in GB18030 is text, other bytes are not', async () => {
+    const line = Buffer.from('int a = 1; /* \xd6\xd0\xce\xc4 */\r\n', 'latin1');
+    const code = Buffer.concat(Array.from({ length: 50 }, () => line));
+    expect(await types('a.c', code)).toEqual([]);
+    expect((await types('a.c', Buffer.concat([code, lateBlock]))).join()).toContain('fail block-4k');
+    for (const extra of [Buffer.from([0]), Buffer.from([1]), Buffer.from([0xff, 0xff]), Buffer.alloc(800, line.subarray(14, 18))]) {
+      expect((await types('a.c', Buffer.concat([code, extra]))).join()).toContain('unknown file type');
+    }
+  });
+
   test('a zip entry behind a gzip member with a wrong checksum is decoded', async () => {
     const damaged = gzipSync('harmless '.repeat(500));
     damaged[damaged.length - 1]! ^= 1;
