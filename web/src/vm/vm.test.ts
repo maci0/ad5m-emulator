@@ -187,14 +187,14 @@ test('a disk request after a long idle time is served where an expired wait is f
     Atomics.store(words, 260, 1);
     Atomics.add(words, 258, 1);
     Atomics.notify(words, 258);
-    for (let t = 0; t < 100 && Atomics.load(words, 260) === 1; t++) await Bun.sleep(5);
+    for (let t = 0; t < 4000 && Atomics.load(words, 260) === 1; t++) await Bun.sleep(5);
     expect(Atomics.load(words, 260)).toBe(2);
     stop.abort();
     await served;
   } finally {
     atomics.waitAsync = real;
   }
-}, 3000);
+});
 
 test('the feature test names what the browser lacks', () => {
   const g = globalThis as { crossOriginIsolated?: boolean };

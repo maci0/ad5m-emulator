@@ -11,6 +11,7 @@
     "ffmpeg": { "copyright_from": ["fftools/ffmpeg.c", "libavcodec/utils.c", "libavformat/utils.c", "libavfilter/avfilter.c"] },
     "gcc-runtime": { "copyright_from": ["libgcc/libgcc2.c", "libstdc++-v3/libsupc++/new_op.cc", "libatomic/libatomic_i.h"] },
     "glibc": { "copyright_from": ["csu/libc-start.c"] },
+    "iproute2": { "copyright": ["Written by Alexey Kuznetsov (misc/ss.c, lib/libnetlink.c); these files name no holder"], "copyright_from": ["lib/escape.c", "lib/sha1.c"] },
     "klipper": { "copyright_from": ["klippy/klippy.py", "klippy/chelper/stepcompress.c"] },
     "kmod": { "copyright_from": ["libkmod/libkmod.c", "tools/kmod.c"] },
     "libnl": { "copyright_from": ["lib/socket.c", "lib/genl/genl.c"] },

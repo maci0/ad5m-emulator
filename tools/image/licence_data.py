@@ -217,7 +217,8 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
             lines.update(dict.fromkeys(notices(text)))
         for member in extra.get("copyright_from", []):
             lines.update(dict.fromkeys(notices(read[member], None)))
-        if not lines and "public-domain" not in entry["spdx"]:
+        # "blessing" is the SPDX name of the notice of SQLite, whose author disclaims copyright.
+        if not lines and "public-domain" not in entry["spdx"] and entry["spdx"] != "blessing":
             raise ValueError(f"{name}: no copyright line")
         row = {
             "group": group,

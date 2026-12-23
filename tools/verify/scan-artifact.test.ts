@@ -57,7 +57,7 @@ async function types(name: string, data: Uint8Array, reviewed?: Reviewed): Promi
 
 function cli(...args: string[]): number {
   const script = join(import.meta.dir, 'scan-artifact.ts');
-  return Bun.spawnSync(['bun', script, ...args], { timeout: 30_000, stderr: 'ignore' }).exitCode ?? -1; // null: timed out
+  return Bun.spawnSync(['bun', script, ...args], { timeout: 60_000, stderr: 'ignore' }).exitCode ?? -1; // null: timed out
 }
 
 describe('scan-artifact', () => {

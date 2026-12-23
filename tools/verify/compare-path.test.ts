@@ -138,7 +138,7 @@ describe('compare-path on a simulated run', () => {
     mkdirSync(trace);
     writeFileSync(join(trace, 'c.gz'), gzipSync(Buffer.concat([head, ...recs])));
     writeFileSync(join(trace, 'manifest.json'), JSON.stringify({ chunks: [{ file: 'c.gz' }] }));
-    const r = Bun.spawnSync(['bun', join(import.meta.dir, 'compare-path.ts'), '--gcode', join(dir, 'part.gcode'), '--trace', trace], { timeout: 20_000 });
+    const r = Bun.spawnSync(['bun', join(import.meta.dir, 'compare-path.ts'), '--gcode', join(dir, 'part.gcode'), '--trace', trace], { timeout: 60_000 });
     return { exit: r.exitCode, report: JSON.parse(r.stdout.toString()) as CompareReport };
   }
 

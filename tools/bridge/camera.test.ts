@@ -43,6 +43,9 @@ test('asks until a picture is wanted, hands one over and tells a refusal', async
     expect(asked).toBe(3);
     await camera.put(Buffer.from('picture'));
     await expect(camera.put(Buffer.from('other'))).rejects.toThrow('not a JPEG file');
+    // Two pages at once. The stand-in reads the file when it is asked.
+    const both = await Promise.allSettled([camera.put(Buffer.from('picture')), camera.put(Buffer.from('other'))]);
+    expect(both.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
     const late = camera.wanted(5000);
     sock!.destroy();
     asked = -1000;
@@ -52,4 +55,4 @@ test('asks until a picture is wanted, hands one over and tells a refusal', async
     camera.close();
     qemu.close();
   }
-}, 20_000);
+}, 60_000);

@@ -3,13 +3,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { Ad5mFault, Ad5mInput } from '../../web/src/twin/layout.gen.ts';
 import { ReplayBackend } from '../../web/src/twin/replay.ts';
 import { decodeTraceChunk } from '../../web/src/twin/replay-codec.ts';
 import { indexTrace } from './index-trace.ts';
+import { hasTwinHeader } from './machine.ts';
 import { decodeFrame, FrameType } from './protocol.ts';
 import { diff, fields, roundTrip, type RoundTrip, until } from './roundtrip.ts';
 
@@ -28,14 +29,12 @@ beforeAll(async () => {
   const fake = join(dir, 'fake-twin');
   const twin = join(dir, 'twin.bin');
   const cc = Bun.spawnSync(['cc', '-Wall', '-Werror', '-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`,
-    '-o', fake, join(import.meta.dir, 'fake-twin.c'), '-lm'], { timeout: 20_000 });
+    '-o', fake, join(import.meta.dir, 'fake-twin.c'), '-lm'], { timeout: 60_000 });
   if (!cc.success) throw new Error(cc.stderr.toString());
 
   const writer = Bun.spawn([fake, '--twin', twin], { timeout: 90_000, stderr: 'inherit' });
   try {
-    // The bridge parses the header at start, so wait for the first state.
-    await until('twin file', () => existsSync(twin) && Bun.file(twin).size > 0);
-    await Bun.sleep(200);
+    await until('the header of the twin file', () => hasTwinHeader(twin));
     main = await roundTrip({
       twin, trace: join(dir, 'trace'), recorderArgs: ['--chunk-s', '1', '--key-s', '100'],
       before: async (live) => {
@@ -171,7 +170,7 @@ test('a read-only bridge refuses commands', () => {
 });
 
 test('the recorder rejects unknown options', () => {
-  const r = Bun.spawnSync(['bun', join(import.meta.dir, 'record.ts'), '--url', 'ws://127.0.0.1:9', '--out', dir, '--fb-every', '2'], { timeout: 10_000 });
+  const r = Bun.spawnSync(['bun', join(import.meta.dir, 'record.ts'), '--url', 'ws://127.0.0.1:9', '--out', dir, '--fb-every', '2'], { timeout: 60_000 });
   expect(r.exitCode).toBe(2);
 });
 

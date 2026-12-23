@@ -59,7 +59,8 @@ export function load(dir: string, root: string): { data: LicenceData; texts: Map
     const name = `${c.group} ${c.name}`;
     if (!TITLES[c.group]) problems.push(`${name}: unknown group`);
     if (!c.version || !c.licence) problems.push(`${name}: no version or licence`);
-    if (c.copyright.length === 0 && !c.licence.includes("public-domain")) problems.push(`${name}: no copyright line`);
+    // "blessing": the notice of SQLite, whose author disclaims copyright.
+    if (c.copyright.length === 0 && !c.licence.includes("public-domain") && c.licence !== "blessing") problems.push(`${name}: no copyright line`);
     if (!/^https?:\/\//.test(c.source.url)) problems.push(`${name}: no source address`);
     if (c.texts.length === 0) problems.push(`${name}: no licence text`);
     for (const t of c.texts) {

@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { knownPacks, type PinnedFile, type PublishedPacks } from '../web/src/disk/published.ts';
 import { servePage } from './bridge/live.ts';
-import { BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
+import { alone, BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
 
 const VERSION = '5.2.0';
 const SECTOR = 512;
@@ -124,7 +124,7 @@ for (const file of [`recipe-${VERSION}.json`, `base-${VERSION}.pack`, 'eboard_ia
     await expect(start()).rejects.toThrow(/SHA-256|No source/);
     expect(readdirSync(out).filter((f) => f === file || (file === 'ota.tgz' && f.startsWith('ota')) || f.endsWith('.part') || f.startsWith('disk'))).toEqual([]);
     // The package is asked for five times, 15 s in all.
-  }, 40_000);
+  }, 60_000);
 }
 
 test('a half-written or damaged disk is written again, from the files that are there', async () => {
@@ -257,14 +257,50 @@ describe('the port of the browser way', () => {
     // If another program has the port already, that serves as well.
     if (failed && failed.code !== 'EADDRINUSE') throw failed;
     try {
-      const p = Bun.spawn(['bun', join(import.meta.dir, 'local.ts'), '--browser'], { stdout: 'pipe', stderr: 'pipe', timeout: 10_000 });
+      const p = Bun.spawn(['bun', join(import.meta.dir, 'local.ts'), '--browser'], { stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
       expect(await p.exited).toBe(1);
       expect(await new Response(p.stderr).text()).toContain(String(BROWSER_PORT));
       expect(await new Response(p.stdout).text()).toBe('');
     } finally {
       holder.close();
     }
-  }, 15_000);
+  }, 60_000);
+
+  test('a wrong --usb, --ota or --port of the native way is told before any work', async () => {
+    const says = async (...args: string[]) => {
+      const p = Bun.spawn(['bun', join(import.meta.dir, 'local.ts'), ...args], { stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
+      expect(await p.exited).toBe(1);
+      expect(await new Response(p.stdout).text()).toBe('');
+      return new Response(p.stderr).text();
+    };
+    expect(await says('--usb', join(dir, 'none'))).toBe(`--usb: ${join(dir, 'none')} not found\n`);
+    const odd = join(dir, 'odd.img');
+    writeFileSync(odd, 'x');
+    expect(await says('--usb', odd)).toContain('is not a raw image');
+    expect(await says('--ota', join(dir, 'none'))).toBe(`--ota: ${join(dir, 'none')} not found\n`);
+    const taken = await says('--port', String(server.port));
+    expect(taken).toContain(`Port ${server.port} of 127.0.0.1 is taken.`);
+    expect(taken).not.toContain('The browser keeps');
+  });
+});
+
+test('two starts at once get their files one after another', async () => {
+  const order: string[] = [];
+  const work = (name: string) => () => {
+    order.push(`${name} begins`);
+    return Bun.sleep(50).then(() => void order.push(`${name} ends`));
+  };
+  const said = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await Promise.all([alone(dir, work('a')), alone(dir, work('b'))]);
+    expect(said).toHaveBeenCalledTimes(1);
+  } finally {
+    said.mockRestore();
+  }
+  expect([order[0]!.slice(2), order[1]!.slice(2), order[0]![0] === order[1]![0]]).toEqual(['begins', 'ends', true]);
+  // Also after a failure.
+  await expect(alone(dir, () => Promise.reject(new Error('broken')))).rejects.toThrow('broken');
+  await alone(dir, () => Promise.resolve());
 });
 
 test('the executable keeps its files in the cache directory of the user', () => {
@@ -367,7 +403,7 @@ test('a second start with the same kept disk is refused, another version or dire
   const first = await hold(out, VERSION);
   // From another process, as for the user. It ends without releasing.
   const code = (at: string, version: string) => `const { hold } = await import(${JSON.stringify(resolve(import.meta.dir, 'local.ts'))}); try { await hold(${JSON.stringify(at)}, '${version}'); console.log('has it'); process.exit(0); } catch (e) { console.log(e.message); }`;
-  const second = (at = out, version = VERSION) => Bun.spawnSync(['bun', '-e', code(at, version)], { timeout: 10_000 }).stdout.toString();
+  const second = (at = out, version = VERSION) => Bun.spawnSync(['bun', '-e', code(at, version)], { timeout: 60_000 }).stdout.toString();
   expect(second()).toContain(`Firmware ${VERSION} runs already with the kept disk in ${out}. End that one first, or add --fresh`);
   expect(second(out, '5.1.9')).toBe('has it\n');
   expect(second(join(dir, 'other'))).toBe('has it\n');
@@ -382,7 +418,7 @@ const EXECUTABLE = process.env['EXECUTABLE'];
 describe.skipIf(!EXECUTABLE)('the executable', () => {
   const release = () => join(dir, 'release');
   const exe = (...args: string[]) => Bun.spawn([resolve(EXECUTABLE!), '--ota', join(release(), 'ota.tgz'), '--release', release(), '--port', '0', ...args], {
-    env: { HOME: dir }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 20_000,
+    env: { HOME: dir }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000,
   });
   const kept = () => join(dir, '.cache/ad5m-emulator/local');
   const address = async (p: ReturnType<typeof exe>) => {

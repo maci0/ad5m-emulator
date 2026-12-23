@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Run the ad5m machine natively. The UART3 console is on stdio; Ctrl-A X quits.
+# Run the ad5m machine natively. The UART3 console is on stdio; Ctrl-C quits.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 usage() {
     cat <<'EOF'
-Usage: scripts/run-native.sh [options] [-- QEMU arguments]
+Usage: scripts/run-native.sh --kernel FILE [options] [-- QEMU arguments]
 
-  --kernel FILE   uImage (default: .scratch/ota519/x-kernel-2.1.6/uImage)
+  --kernel FILE   uImage from the kernel package of an OTA
   --dtb FILE      device tree (default: sunxi.dtb next to the kernel)
                   bootlogo.bmp next to the kernel is the boot logo
   --disk FILE     raw eMMC image; without it the kernel finds no root
@@ -37,8 +37,7 @@ EOF
 die() { echo "run-native.sh: $*" >&2; exit 2; }
 
 qemu=${QEMU:-$root/build/native/qemu-system-arm}
-kernel=$root/.scratch/ota519/x-kernel-2.1.6/uImage
-dtb='' disk='' log='' machine=ad5m snapshot=on net=0 headless=0 mcus=''
+kernel='' dtb='' disk='' log='' machine=ad5m snapshot=on net=0 headless=0 mcus=''
 iap=$root/build/iap/eboard_iap_64k.bin
 icount=shift=0,sleep=on,align=on
 args=()
@@ -72,6 +71,7 @@ while (($#)); do
 done
 
 [[ $icount == off ]] || args+=(-icount "$icount")
+[[ -n $kernel ]] || die "--kernel FILE is needed (see --help)"
 dtb=${dtb:-$(dirname "$kernel")/sunxi.dtb}
 [[ -x $qemu ]] || die "$qemu not found: run scripts/build-native.sh"
 [[ -r $kernel ]] || die "kernel $kernel not readable"

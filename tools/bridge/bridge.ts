@@ -351,9 +351,53 @@ class TwinReader {
 
 const opts = parseArgs(process.argv.slice(2));
 const reader = new TwinReader(opts.twinPath, opts.readOnly);
-const clients = new Set<ServerWebSocket<unknown>>();
+const clients = new Set<Client>();
 let consoleSock: Socket | null = null;
 let forceFb = false;
+
+/** Bytes that may wait in the socket. Bun drops frames without a word above 16 MB. */
+const MAX_WAITING = 4 << 20;
+
+/**
+ * A page that reads slower than the machine writes. Its plastic and console
+ * text wait here in order; states, pictures and counts are left out until it
+ * has caught up.
+ */
+class Client {
+  private readonly queue: Uint8Array[] = [];
+  private bytes = 0;
+
+  constructor(private readonly ws: ServerWebSocket<unknown>) {}
+
+  private get behind(): boolean {
+    return this.queue.length > 0 || this.ws.getBufferedAmount() > MAX_WAITING;
+  }
+
+  /** `must`: the page cannot do without it. */
+  send(frame: Uint8Array, must: boolean): void {
+    if (!this.behind) this.ws.sendBinary(frame);
+    else if (must) {
+      this.queue.push(frame);
+      this.bytes += frame.byteLength;
+      if (this.bytes > MAX_QUEUE) this.ws.close(1013, 'The page does not keep up');
+    }
+  }
+
+  /** The socket has room again. */
+  drain(): void {
+    while (this.queue.length > 0 && this.ws.getBufferedAmount() <= MAX_WAITING) {
+      const frame = this.queue.shift()!;
+      this.bytes -= frame.byteLength;
+      this.ws.sendBinary(frame);
+    }
+    // Parts of the picture may be missing.
+    if (!this.behind) forceFb = true;
+  }
+
+  close(code: number, why: string): void {
+    this.ws.close(code, why);
+  }
+}
 
 /** Data kept for clients that join late, the oldest dropped above `max` bytes. */
 class History {
@@ -379,33 +423,33 @@ const deposited = new History(64 << 20);
 const said = new History(1 << 20);
 /** More than a full stick of the page. */
 const MAX_STICK_BYTES = 8.1e9;
+/** The whole history, and as much that came since. */
+const MAX_QUEUE = 130 << 20;
 /** Records per frame, 2 MB. */
 const DEP_BATCH = 65536 * DEP_RECORD_SIZE;
 
-function sendHistory(ws: ServerWebSocket<unknown>): void {
+function sendHistory(client: Client): void {
   const records = deposited.all();
   for (let at = 0; at < records.byteLength; at += DEP_BATCH) {
     const part = records.subarray(at, at + DEP_BATCH);
     const payload = new Uint8Array(8 + part.byteLength);
     new DataView(payload.buffer).setUint32(4, part.byteLength / DEP_RECORD_SIZE, true);
     payload.set(part, 8);
-    ws.sendBinary(encodeFrame(FrameType.DEP_RECORDS, payload));
+    client.send(encodeFrame(FrameType.DEP_RECORDS, payload), true);
   }
   const text = said.all();
-  if (text.byteLength > 0) ws.sendBinary(encodeFrame(FrameType.CONSOLE_OUT, text));
+  if (text.byteLength > 0) client.send(encodeFrame(FrameType.CONSOLE_OUT, text), true);
 }
 
-function broadcast(frame: Uint8Array): void {
-  for (const ws of clients) {
-    ws.sendBinary(frame);
-  }
+function broadcast(frame: Uint8Array, must = false): void {
+  for (const client of clients) client.send(frame, must);
 }
 
 if (opts.consoleSocket) {
   consoleSock = connect(opts.consoleSocket);
   consoleSock.on('data', (chunk: Buffer) => {
     said.add(chunk);
-    broadcast(encodeFrame(FrameType.CONSOLE_OUT, chunk));
+    broadcast(encodeFrame(FrameType.CONSOLE_OUT, chunk), true);
   });
   consoleSock.on('error', (err) => {
     console.error(`[bridge] console socket error: ${err.message}`);
@@ -461,6 +505,8 @@ const MAX_PICTURE_BYTES = 640 * 480 * 2;
 const CAMERA_WAIT_MS = 20_000;
 /** Connected at the first question: until power on the machine's owner has the socket. */
 let camera: ChamberCamera | null = null;
+/** The present outage has been told: a slow machine can fail many times in a row. */
+let cameraFails = false;
 
 async function feedCamera(req: Request, origin: string | null): Promise<Response> {
   const say = (status: number, text: string | null) => new Response(text, { status, headers: cors(origin) });
@@ -473,12 +519,16 @@ async function feedCamera(req: Request, origin: string | null): Promise<Response
     const jpeg = new Uint8Array(await req.arrayBuffer());
     if (jpeg.length > MAX_PICTURE_BYTES) return say(413, 'The picture is too large');
     await camera.put(jpeg);
+    cameraFails = false;
     return say(204, null);
   } catch (e) {
-    console.error(`[bridge] camera: ${e instanceof Error ? e.message : String(e)}`);
+    if (!cameraFails) console.error(`[bridge] camera: ${e instanceof Error ? e.message : String(e)}. It is tried again.`);
+    cameraFails = true;
     return say(500, 'The camera did not take the picture');
   }
 }
+
+const byWs = new WeakMap<ServerWebSocket<unknown>, Client>();
 
 const server = Bun.serve({
   hostname: '127.0.0.1',
@@ -506,13 +556,19 @@ const server = Bun.serve({
   },
   websocket: {
     open(ws) {
-      clients.add(ws);
-      sendHistory(ws);
-      ws.sendBinary(encodeFrame(FrameType.MMIO_DESC, reader.readMmioDesc()));
+      const client = new Client(ws);
+      byWs.set(ws, client);
+      clients.add(client);
+      sendHistory(client);
+      client.send(encodeFrame(FrameType.MMIO_DESC, reader.readMmioDesc()), true);
       forceFb = true;
     },
+    drain(ws) {
+      byWs.get(ws)?.drain();
+    },
     close(ws) {
-      clients.delete(ws);
+      const client = byWs.get(ws);
+      if (client) clients.delete(client);
     },
     message(ws, message) {
       if (typeof message === 'string') return;
@@ -560,7 +616,7 @@ const timer = setInterval(() => {
   const dep = reader.drainDep(depHead);
   if (dep) {
     deposited.add(dep.payload.subarray(8));
-    broadcast(encodeFrame(FrameType.DEP_RECORDS, dep.payload));
+    broadcast(encodeFrame(FrameType.DEP_RECORDS, dep.payload), true);
   }
 
   const uartHead = snap.dv.getUint32(STATE_OFF.uart_head, true);
@@ -589,10 +645,11 @@ function shutdown(): void {
   ending = true;
   clearInterval(timer);
   consoleSock?.destroy();
-  for (const ws of clients) ws.close(CLOSE_ENDED, 'The machine has ended');
+  for (const client of clients) client.close(CLOSE_ENDED, 'The machine has ended');
   reader.close();
   // The close frames need a moment to leave.
   setTimeout(() => process.exit(0), 100);
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+process.on('SIGHUP', shutdown);

@@ -23,7 +23,7 @@ test('commands wait for a line "ok", data follows the last one as it is', async 
     const data = new Uint8Array(10_000).fill(65);
     const said = await talk('127.0.0.1', (printer.address() as AddressInfo).port, ['~M601 S1\r\n', '~M28 10000 0:/user/a.gcode'], data);
     expect(said).toBe('CMD M601 Received.\r\nnot ok\r\nok\r\nok\r\n');
-    for (const end = Date.now() + 2000; got.join('').length < 10_000 + 39 && Date.now() < end;) await Bun.sleep(5);
+    for (const end = Date.now() + 30_000; got.join('').length < 10_000 + 39 && Date.now() < end;) await Bun.sleep(5);
     expect(got.slice(0, 2)).toEqual(['~M601 S1\r\n\n', '~M28 10000 0:/user/a.gcode\n']);
     expect(got.slice(2).join('')).toBe('A'.repeat(10_000));
   } finally {

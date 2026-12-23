@@ -40,5 +40,5 @@ jobs:
       # tools/local-site.config.ts builds on the configuration of the site.
       - run: bun install --frozen-lockfile --cwd web
       - run: bun run --cwd tools typecheck
-      - run: bun test tools/verify tools/bridge tools/local.test.ts
+      - run: bun run --cwd tools test
       - run: shellcheck tools/verify/gates.sh scripts/*.sh

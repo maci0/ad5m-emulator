@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync, writeSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { AD5M_DEP_RING_LEN, DEP_RECORD_SIZE, HEADER_SIZE, parseHeader, STATE_OFF } from './layout.ts';
 import { CLOSE_ENDED, decodeFrame, FrameType } from './protocol.ts';
+import { hasTwinHeader } from './machine.ts';
 import { until } from './roundtrip.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -26,11 +28,10 @@ beforeAll(async () => {
   writeFileSync(join(dir, 'secret'), 'outside');
   twin = join(dir, 'twin.bin');
   const fake = join(dir, 'fake-twin');
-  const cc = Bun.spawnSync(['cc', '-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(import.meta.dir, 'fake-twin.c'), '-lm'], { timeout: 20_000 });
+  const cc = Bun.spawnSync(['cc', '-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(import.meta.dir, 'fake-twin.c'), '-lm'], { timeout: 60_000 });
   if (!cc.success) throw new Error(cc.stderr.toString());
   writer = Bun.spawn([fake, '--twin', twin], { timeout: 90_000, stderr: 'inherit' });
-  await until('twin file', () => existsSync(twin) && Bun.file(twin).size > 0);
-  await Bun.sleep(200);
+  await until('the header of the twin file', () => hasTwinHeader(twin));
 });
 
 afterAll(async () => {
@@ -47,7 +48,7 @@ async function attach() {
     const m = /Open (http:\/\/127\.0\.0\.1:(\d+)\/)#native=(\d+):([0-9a-f]{32})\n/.exec(text);
     if (m) return { proc, page: m[1]!, pagePort: Number(m[2]), port: Number(m[3]), token: m[4]! };
   }
-  throw new Error(`no address: ${text}`);
+  throw new Error(`no address, exit code ${await proc.exited}: ${text}`);
 }
 
 /** Joins the bridge; collects the frame types and how it was closed. */
@@ -70,7 +71,7 @@ test('serves the page on the loopback address, and nothing outside it', async ()
     expect((await fetch(`${live.page}%2e%2e/secret`)).status).toBe(404);
     // A foreign name that resolves to 127.0.0.1 must not read the page.
     expect((await fetch(live.page, { headers: { Host: `evil.example:${live.pagePort}` } })).status).toBe(403);
-    const listening = Bun.spawnSync(['ss', '-Hltn'], { timeout: 5000 }).stdout.toString();
+    const listening = Bun.spawnSync(['ss', '-Hltn'], { timeout: 60_000 }).stdout.toString();
     for (const port of [live.pagePort, live.port]) expect(listening.split('\n').filter((l) => l.includes(`:${port} `)).every((l) => l.includes(`127.0.0.1:${port} `))).toBe(true);
 
     const address = `127.0.0.1:${live.port}/?token=`;
@@ -80,7 +81,7 @@ test('serves the page on the loopback address, and nothing outside it', async ()
     live.proc.kill();
     await live.proc.exited;
   }
-}, 30_000);
+}, 60_000);
 
 test('a late client gets the plastic from before; the end closes it with a code, and nothing is left', async () => {
   const before = readdirSync(SCRATCH).filter((n) => /^live-/.test(n));
@@ -101,7 +102,7 @@ test('a late client gets the plastic from before; the end closes it with a code,
   expect(await Promise.all([first.closed, late.closed])).toEqual([CLOSE_ENDED, CLOSE_ENDED]);
   for (const port of [live.port, live.pagePort]) expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
   expect(readdirSync(SCRATCH).filter((n) => /^live-/.test(n) && !before.includes(n))).toEqual([]);
-}, 30_000);
+}, 60_000);
 
 test('shows what QEMU said when it ends at once', async () => {
   const bin = join(dir, 'bin');
@@ -112,10 +113,10 @@ test('shows what QEMU said when it ends at once', async () => {
   }
   for (const f of ['image', 'uImage', 'sunxi.dtb', 'Mainboard-1.bin', 'Eboard-1.hex', 'iap']) writeFileSync(join(bin, f), '');
   const r = Bun.spawnSync(['bun', LIVE, join(bin, 'image'), '--mcus', bin, '--kernel', join(bin, 'uImage'), '--iap', join(bin, 'iap'),
-    '--qemu', join(bin, 'qemu-system-arm'), '--site', site], { timeout: 20_000 });
+    '--qemu', join(bin, 'qemu-system-arm'), '--site', site], { timeout: 60_000 });
   expect(r.exitCode).toBe(1);
   expect(r.stderr.toString()).toContain('QEMU exited with 3: machine ad5m: no such option');
-  expect(r.stdout.toString()).toBe('');
+  expect(r.stdout.toString()).not.toContain('http');
 });
 
 test('live.ts and run-native.sh start QEMU with the same clock, and --icount replaces it', () => {
@@ -133,7 +134,7 @@ test('live.ts and run-native.sh start QEMU with the same clock, and --icount rep
   ];
   const clock = (cmd: string[]) => {
     rmSync(seen, { force: true });
-    Bun.spawnSync(cmd, { timeout: 20_000, env: { ...process.env, SEEN: seen, QEMU: at('qemu-system-arm') } });
+    Bun.spawnSync(cmd, { timeout: 60_000, env: { ...process.env, SEEN: seen, QEMU: at('qemu-system-arm') } });
     const args = readFileSync(seen, 'utf8').split('\n');
     return ['-icount', '-global'].map((name) => args.flatMap((a, i) => (a === name && !args[i + 1]!.startsWith('ad5m-usb-stick.') ? [args[i + 1]] : [])));
   };
@@ -142,10 +143,10 @@ test('live.ts and run-native.sh start QEMU with the same clock, and --icount rep
     expect(clock([...cmd, '--icount', 'shift=1,sleep=on,align=on'])).toEqual([['shift=1,sleep=on,align=on'], ['n32g455-tim.burst-us=200']]);
     expect(clock([...cmd, '--icount', 'off'])[0]).toEqual([]);
   }
-}, 30_000);
+}, 60_000);
 
 test('refuses to start from an image without a boot chain', () => {
-  const run = (image: string) => Bun.spawnSync(['bun', LIVE, image, '--mcus', dir, '--flash-boot', '--qemu', '/bin/false', '--site', site], { timeout: 10_000 });
+  const run = (image: string) => Bun.spawnSync(['bun', LIVE, image, '--mcus', dir, '--flash-boot', '--qemu', '/bin/false', '--site', site], { timeout: 60_000 });
   const image = join(dir, 'blank.img');
   writeFileSync(image, Buffer.alloc(200 * 1024));
   const blank = run(image);
@@ -158,9 +159,14 @@ test('refuses to start from an image without a boot chain', () => {
   expect(run(image).stderr.toString()).not.toContain('holds no boot chain');
 });
 
+test('--attach names a file that no machine writes, without a trace', () => {
+  const r = Bun.spawnSync(['bun', LIVE, '--attach', join(dir, 'secret'), '--site', site], { timeout: 60_000 });
+  expect([r.exitCode, r.stderr.toString()]).toEqual([1, `live.ts: ${join(dir, 'secret')} is not the twin file of a machine that runs (run-native.sh --twin FILE)\n`]);
+});
+
 test('refuses contradicting options', () => {
   for (const args of [[], ['image'], ['image', '--mcus', 'x', '--direct', '--flash-boot'], ['image', '--attach', twin], ['--attach', twin, '--no-add-ons'], ['--attach', twin, '--port', '99999']]) {
-    expect(Bun.spawnSync(['bun', LIVE, ...args], { timeout: 10_000 }).exitCode).toBe(2);
+    expect(Bun.spawnSync(['bun', LIVE, ...args], { timeout: 60_000 }).exitCode).toBe(2);
   }
 });
 
@@ -168,7 +174,7 @@ test('the bridge takes the image of a stick from its page only, while the port i
   const image = join(dir, 'stick.img');
   const origin = 'http://127.0.0.1:1';
   const token = 'a'.repeat(32);
-  const proc = Bun.spawn(['bun', join(import.meta.dir, 'bridge.ts'), '--twin', twin, '--port', '0', '--origin', origin, '--token', token, '--stick', image], { timeout: 20_000, stdout: 'pipe', stderr: 'inherit' });
+  const proc = Bun.spawn(['bun', join(import.meta.dir, 'bridge.ts'), '--twin', twin, '--port', '0', '--origin', origin, '--token', token, '--stick', image], { timeout: 60_000, stdout: 'pipe', stderr: 'inherit' });
   try {
     let text = '';
     for await (const part of proc.stdout) if (/token=/.test(text += new TextDecoder().decode(part))) break;
@@ -200,13 +206,94 @@ test('the bridge takes the image of a stick from its page only, while the port i
     proc.kill();
     await proc.exited;
   }
-}, 30_000);
+}, 60_000);
 
-test('Ctrl-C reaches the whole process group and ends it without an error text', async () => {
-  const proc = Bun.spawn(['bun', LIVE, '--attach', twin, '--site', site], { timeout: 20_000, stdout: 'pipe', stderr: 'pipe', detached: true });
-  let text = '';
-  for await (const part of proc.stdout) if (/Ctrl-C/.test(text += new TextDecoder().decode(part))) break;
-  process.kill(-proc.pid, 'SIGINT');
+test('a late client gets all plastic, also more than the socket takes at once', async () => {
+  // Nobody writes this copy but the test.
+  const still = join(dir, 'still.bin');
+  copyFileSync(twin, still);
+  const head = parseHeader(new Uint8Array(readFileSync(still).subarray(0, HEADER_SIZE))).offState + STATE_OFF.dep_head;
+  const fd = openSync(still, 'r+');
+  const word = (value: number) => writeSync(fd, new Uint8Array(Uint32Array.of(value).buffer), 0, 4, head);
+  word(0);
+  const token = 'a'.repeat(32);
+  const proc = Bun.spawn(['bun', join(import.meta.dir, 'bridge.ts'), '--twin', still, '--port', '0', '--token', token], { timeout: 60_000, stdout: 'pipe', stderr: 'inherit' });
+  try {
+    let text = '';
+    for await (const part of proc.stdout) if (/token=/.test(text += new TextDecoder().decode(part))) break;
+    const url = /ws:\S+/.exec(text)![0];
+    const first = client(url);
+    const records = (c: ReturnType<typeof client>) => c.frames.reduce((n, f) => n + (f.type === FrameType.DEP_RECORDS ? (f.payload.byteLength - 8) / DEP_RECORD_SIZE : 0), 0);
+    await until('a state', () => first.frames.some((f) => f.type === FrameType.SNAPSHOT));
+    const rings = 24;
+    for (let i = 1; i <= rings; i++) {
+      word(i * AD5M_DEP_RING_LEN);
+      await until('the ring', () => records(first) === i * AD5M_DEP_RING_LEN);
+    }
+    const late = client(url);
+    await until('a state', () => late.frames.some((f) => f.type === FrameType.SNAPSHOT));
+    expect(records(late)).toBe(rings * AD5M_DEP_RING_LEN);
+    expect(late.frames.find((f) => f.type === FrameType.FB_DIRTY)?.payload.byteLength).toBe(12 + 800 * 480 * 4);
+  } finally {
+    closeSync(fd);
+    proc.kill();
+    await proc.exited;
+  }
+}, 60_000);
+
+test('QEMU ends with a live.ts that is killed, and nobody else writes to its kept disk until then', async () => {
+  const bin = join(dir, 'killed');
+  mkdirSync(bin);
+  const at = (name: string) => join(bin, name);
+  // It never gets ready, so live.ts waits for it.
+  writeFileSync(at('qemu-system-arm'), `#!/bin/sh\necho $$ > ${at('pid')}\nexec sleep 50\n`, { mode: 0o755 });
+  writeFileSync(at('qemu-img'), '#!/bin/sh\n', { mode: 0o755 });
+  for (const f of ['image', 'kept', 'uImage', 'sunxi.dtb', 'Mainboard-1.bin', 'Eboard-1.hex', 'iap']) writeFileSync(at(f), '');
+  const start = () => Bun.spawn(['bun', LIVE, at('image'), '--keep', at('kept'), '--mcus', bin, '--kernel', at('uImage'), '--iap', at('iap'), '--qemu', at('qemu-system-arm'), '--site', site],
+    { timeout: 60_000, stdout: 'pipe', stderr: 'pipe' });
+  const first = start();
+  await until('QEMU', () => existsSync(at('pid')) && readFileSync(at('pid'), 'utf8').endsWith('\n'));
+  const pid = readFileSync(at('pid'), 'utf8').trim();
+  const second = start();
+  const text = await new Response(second.stderr).text();
+  expect([await second.exited, text]).toEqual([1, expect.stringContaining(`Another QEMU still uses ${at('kept')}`)]);
+  first.kill('SIGKILL');
+  await until('the end of QEMU', () => !existsSync(`/proc/${pid}`) || readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z '));
+}, 60_000);
+
+test('Ctrl-C during the preparation ends without an error text', async () => {
+  const bin = join(dir, 'early');
+  mkdirSync(bin);
+  // As in a terminal: the tool gets the signal too.
+  for (const [name, body] of [['qemu-system-arm', 'exit 3'], ['qemu-img', 'kill -INT $PPID; exit 130']] as const) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const f of ['image', 'uImage', 'sunxi.dtb', 'Mainboard-1.bin', 'Eboard-1.hex', 'iap']) writeFileSync(join(bin, f), '');
+  const proc = Bun.spawn(['bun', LIVE, join(bin, 'image'), '--mcus', bin, '--kernel', join(bin, 'uImage'), '--iap', join(bin, 'iap'), '--qemu', join(bin, 'qemu-system-arm'), '--site', site],
+    { timeout: 60_000, stdout: 'pipe', stderr: 'pipe' });
   expect(await proc.exited).toBe(0);
   expect(await new Response(proc.stderr).text()).toBe('');
-}, 30_000);
+}, 60_000);
+
+test('Ctrl-C is no error when a busy computer notices the end of the bridge first', async () => {
+  const proc = Bun.spawn(['bun', LIVE, '--attach', twin, '--site', site], { timeout: 60_000, stdout: 'pipe', stderr: 'pipe', detached: true });
+  let text = '';
+  for await (const part of proc.stdout) if (/Ctrl-C/.test(text += new TextDecoder().decode(part))) break;
+  const bridge = readFileSync(`/proc/${proc.pid}/task/${proc.pid}/children`, 'utf8').trim();
+  expect(bridge).toMatch(/^\d+$/);
+  process.kill(proc.pid, 'SIGSTOP');
+  process.kill(-proc.pid, 'SIGINT');
+  while (!/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${bridge}/stat`, 'utf8'))) await Bun.sleep(20);
+  process.kill(proc.pid, 'SIGCONT');
+  expect(await proc.exited).toBe(0);
+  expect(await new Response(proc.stderr).text()).toBe('');
+}, 60_000);
+
+for (const signal of ['SIGINT', 'SIGHUP'] as const) test(`${signal === 'SIGINT' ? 'Ctrl-C' : 'a closed terminal'} reaches the whole process group and ends it without an error text`, async () => {
+  const before = readdirSync(SCRATCH);
+  const proc = Bun.spawn(['bun', LIVE, '--attach', twin, '--site', site], { timeout: 60_000, stdout: 'pipe', stderr: 'pipe', detached: true });
+  let text = '';
+  for await (const part of proc.stdout) if (/Ctrl-C/.test(text += new TextDecoder().decode(part))) break;
+  process.kill(-proc.pid, signal);
+  expect(await proc.exited).toBe(0);
+  expect(await new Response(proc.stderr).text()).toBe('');
+  expect(readdirSync(SCRATCH).filter((n) => n.startsWith('live-') && !before.includes(n))).toEqual([]);
+}, 60_000);

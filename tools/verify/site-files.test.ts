@@ -46,7 +46,7 @@ async function g8(dir: string, busy = 0): Promise<{ row: string; log: string; ex
   cleanup.push(() => void server.stop(true));
   const proc = Bun.spawn(['bash', join(ROOT, 'tools/verify/gates.sh')], {
     env: { ...process.env, AD5M_SITE_URL: `http://127.0.0.1:${server.port}/` },
-    stdout: 'pipe', stderr: 'pipe', timeout: 30_000,
+    stdout: 'pipe', stderr: 'pipe', timeout: 60_000,
   });
   const [out, log, exit] = await Promise.all([
     new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
@@ -58,21 +58,21 @@ describe('gate G8', () => {
   test('passes on a clean site and counts its files', async () => {
     const r = await g8(makeSite());
     expect(r.row).toMatch(/^G8\s+\| PASS .*2 files/);
-  }, 40_000);
+  }, 60_000);
 
   test('asks again after a server error, three times at most', async () => {
     const [passing, lasting] = await Promise.all([g8(makeSite(), 2), g8(makeSite(), 3)]);
     expect(passing.row).toMatch(/^G8\s+\| PASS .*2 files/);
     expect(lasting.row).toMatch(/^G8\s+\| FAIL/);
     expect(lasting.log).toContain('assets/chunk.js: HTTP 503');
-  }, 40_000);
+  }, 60_000);
 
   test('fails on a leak in a file other than index.html', async () => {
     const r = await g8(makeSite(`const k = "${LEAK}";`));
     expect(r.row).toMatch(/^G8\s+\| FAIL/);
     expect(r.log).toContain('assets/chunk.js');
     expect(r.exit).toBe(1);
-  }, 40_000);
+  }, 60_000);
 
   test('fails when a listed file differs', async () => {
     const dir = makeSite();
@@ -80,7 +80,7 @@ describe('gate G8', () => {
     const r = await g8(dir);
     expect(r.row).toMatch(/^G8\s+\| FAIL/);
     expect(r.log).toContain('assets/chunk.js: SHA-256 differs');
-  }, 40_000);
+  }, 60_000);
 
   test('fails when a listed file is missing', async () => {
     const dir = makeSite();
@@ -88,13 +88,13 @@ describe('gate G8', () => {
     const r = await g8(dir);
     expect(r.row).toMatch(/^G8\s+\| FAIL/);
     expect(r.log).toContain('assets/chunk.js: HTTP 404');
-  }, 40_000);
+  }, 60_000);
 
   test('fails when the site has no file list', async () => {
     const dir = makeSite();
     rmSync(join(dir, LIST_NAME));
     expect((await g8(dir)).row).toMatch(/^G8\s+\| FAIL/);
-  }, 40_000);
+  }, 60_000);
 });
 
 describe('file list', () => {

@@ -58,6 +58,8 @@ const MAX_ASSET = 2 ** 31 - 1;
  */
 export const MAX_SITE = 900e6;
 const TIMEOUT_MS = 120_000;
+/** A download that stands still this long has failed. */
+const SILENT_MS = 30_000;
 /** GitHub renames release files with other characters. */
 const NAME = /^[A-Za-z0-9][\w.-]*$/;
 
@@ -135,11 +137,29 @@ export function checkPair(recipe: Uint8Array, pack: Uint8Array): void {
   if (end !== pack.byteLength || r.base.pack_size !== end) throw new Error('pack size differs from its recipe');
 }
 
-/** The file at url. Throws if size or SHA-256 differ from the pin. */
-export async function download(url: string, want: PinnedFile, timeoutMs = TIMEOUT_MS): Promise<Uint8Array> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+/** The file at url. Throws if size or SHA-256 differ from the pin, or when no byte comes for `silentMs`. */
+export async function download(url: string, want: PinnedFile, timeoutMs = TIMEOUT_MS, silentMs = SILENT_MS): Promise<Uint8Array> {
+  const stop = new AbortController();
+  const silent = () => stop.abort(new Error(`nothing came for ${silentMs / 1000} s`));
+  let timer = setTimeout(silent, silentMs);
+  const parts: Uint8Array[] = [];
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]) });
+    if (response.ok) {
+      for await (const part of response.body ?? []) {
+        clearTimeout(timer);
+        timer = setTimeout(silent, silentMs);
+        parts.push(part);
+      }
+    }
+  } catch (e) {
+    throw new Error(`${url} could not be downloaded: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    clearTimeout(timer);
+  }
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  const data = new Uint8Array(await response.arrayBuffer());
+  const data = new Uint8Array(Buffer.concat(parts));
   if (data.byteLength !== want.size) throw new Error(`${url}: ${data.byteLength} bytes, expected ${want.size}`);
   if (sha256(data) !== want.sha256) throw new Error(`${url}: SHA-256 differs from published-packs.json`);
   return data;

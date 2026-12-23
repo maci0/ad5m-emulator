@@ -45,6 +45,7 @@ import { packDir, recipeName, type PinnedFile, type PublishedPack, type Publishe
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { type BootFiles, readBootFiles } from '../web/src/vm/boot-files.ts';
 import { buildSite, main as live, servePage } from './bridge/live.ts';
+import { checkStick } from './bridge/stick.ts';
 import { assembleDisk, dataBytes, hashDisk } from './image/assemble.ts';
 import { checkPair, download, machineDir, packAsset, parsePacks, QEMU_FILES, recipeAsset, RELEASES } from './verify/packs.ts';
 
@@ -52,6 +53,7 @@ const ROOT = resolve(import.meta.dir, '..');
 const LIST = join(ROOT, 'web/src/disk/published-packs.json');
 const DOWNLOAD_MS = 30 * 60_000;
 const PARALLEL_READS = 4;
+const LOCK_POLL_MS = 300;
 /** For what the guest writes, the built page and rounding. */
 const SPARE_BYTES = 500_000_000;
 /** For what the printer writes to a kept disk: installing Forge-X writes about 1 GB. */
@@ -79,8 +81,8 @@ export const BROWSER_PORT = 17325;
 /** How local.js begins. */
 const LOCAL_JS = 'globalThis.AD5M_LOCAL = ';
 
-/** Throws with words for the user if `port` of 127.0.0.1 is taken. */
-export async function needPort(port: number): Promise<void> {
+/** Throws with words for the user if `port` of 127.0.0.1 is taken. `keepsPrinters`: the browser has them under this port. */
+export async function needPort(port: number, keepsPrinters = true): Promise<void> {
   const probe = createServer();
   const failed = await new Promise<NodeJS.ErrnoException | null>((done) => {
     probe.once('error', done);
@@ -90,6 +92,7 @@ export async function needPort(port: number): Promise<void> {
   if (failed.code !== 'EADDRINUSE') throw new Error(`Port ${port} of 127.0.0.1 cannot be used: ${failed.code ?? failed.message}. Choose another one with --port N.`);
   const url = `http://127.0.0.1:${port}/`;
   const ours = await fetch(`${url}local.js`, { redirect: 'error', signal: AbortSignal.timeout(1000) }).then(startsLikeOurs, () => false);
+  if (!keepsPrinters) throw new Error(`Port ${port} of 127.0.0.1 is taken. End the program that has it, choose another one with --port N, or leave --port out for a free one.`);
   const why = 'The browser keeps your printers per port: under another one they are not there, so none is taken by itself.';
   throw new Error(ours
     ? `The page already runs at ${url}. Open it there, or end the other program first. For a second page: --port N.\n${why}`
@@ -190,7 +193,12 @@ export interface Files {
 const getAsset = (base: string, name: string, want: PinnedFile, dir: string): Promise<string> => keep(join(dir, name), want, async (part) => {
   needSpace(dir, want.size + SPARE_BYTES);
   console.log(`Getting ${name}, ${mb(want.size)}`);
-  writeFileSync(part, await download(base + name, want, DOWNLOAD_MS));
+  try {
+    writeFileSync(part, await download(base + name, want, DOWNLOAD_MS));
+  } catch (e) {
+    if (base.startsWith('file:')) throw e;
+    throw new Error(`${e instanceof Error ? e.message : String(e)}\nIs this computer online? Start again: what is already in ${dir} is kept.`);
+  }
 });
 
 async function getRecipe({ base }: Source, pack: PublishedPack, dir: string): Promise<DiskRecipe> {
@@ -198,10 +206,16 @@ async function getRecipe({ base }: Source, pack: PublishedPack, dir: string): Pr
   return JSON.parse(readFileSync(await getAsset(base, recipeAsset(pack.version), pack.recipe, dir), 'utf8')) as DiskRecipe;
 }
 
-/** Recipe, base pack and package of a version in `dir`, from there or downloaded. */
-export async function getFiles({ list, base }: Source, version: string, dir: string, ota?: string): Promise<Files> {
+function packOf({ list }: Source, version: string): PublishedPack {
   const pack = list.packs.find((p) => p.version === version);
   if (!pack) throw new Error(`Firmware ${version} is not in the release. It has ${list.packs.map((p) => p.version).join(' and ')}.`);
+  return pack;
+}
+
+/** Recipe, base pack and package of a version in `dir`, from there or downloaded. */
+export async function getFiles(source: Source, version: string, dir: string, ota?: string): Promise<Files> {
+  const pack = packOf(source, version);
+  const { base } = source;
   mkdirSync(dir, { recursive: true });
   const recipePath = await getAsset(base, recipeAsset(version), pack.recipe, dir);
   const basePack = await getAsset(base, packAsset(version), pack.pack, dir);
@@ -225,11 +239,7 @@ export async function getMachine({ list, base }: Source, parts: readonly (keyof 
   const got: Record<string, string> = {};
   for (const part of parts) {
     const name = QEMU_FILES[part];
-    got[name] = await keep(join(dir, name), qemu[part], async (to) => {
-      needSpace(dir, qemu[part].size + SPARE_BYTES);
-      console.log(`Getting ${name}, ${mb(qemu[part].size)}`);
-      writeFileSync(to, await download(base + name, qemu[part], DOWNLOAD_MS));
-    });
+    got[name] = await getAsset(base, name, qemu[part], dir);
   }
   return got;
 }
@@ -335,21 +345,39 @@ export async function recipeOf(path: string, { pack, recipe }: Pick<Files, 'pack
   return null;
 }
 
-/**
- * Holds `version` in `dir` until this process ends, or throws if another one
- * has it. An abstract socket: the kernel removes it with the process.
- */
-export async function hold(dir: string, version: string): Promise<{ release(): void }> {
+interface Lock { release(): void }
+
+/** Holds `what` in `dir` until this process ends, or null if another one has it. An abstract socket: the kernel removes it with the process. */
+async function take(dir: string, what: string): Promise<Lock | null> {
   mkdirSync(dir, { recursive: true });
-  const id = createHash('sha256').update(`${realpathSync(dir)}\0${version}`).digest('hex');
+  const id = createHash('sha256').update(`${realpathSync(dir)}\0${what}`).digest('hex');
   const lock = createServer((s) => s.destroy());
-  await new Promise<void>((done, fail) => {
-    lock.once('error', (e: NodeJS.ErrnoException) => fail(e.code === 'EADDRINUSE'
-      ? new Error(`Firmware ${version} runs already with the kept disk in ${dir}. End that one first, or add --fresh to start one that keeps nothing.`) : e));
-    lock.listen(`\0ad5m-emulator-${id}`, done);
+  const got = await new Promise<boolean>((done, fail) => {
+    lock.once('error', (e: NodeJS.ErrnoException) => (e.code === 'EADDRINUSE' ? done(false) : fail(e)));
+    lock.listen(`\0ad5m-emulator-${id}`, () => done(true));
   });
+  if (!got) return null;
   lock.unref();
   return { release: () => void lock.close() };
+}
+
+/** Holds the kept disks of `version`, or throws if another process has them. */
+export async function hold(dir: string, version: string): Promise<Lock> {
+  const lock = await take(dir, version);
+  if (!lock) throw new Error(`Firmware ${version} runs already with the kept disk in ${dir}. End that one first, or add --fresh to start one that keeps nothing.`);
+  return lock;
+}
+
+/** Runs `work`, which makes files in `dir`, when no other process does. */
+export async function alone<T>(dir: string, work: () => Promise<T>): Promise<T> {
+  let lock = await take(dir, 'files');
+  if (!lock) console.log('Another start is getting its files. This one goes on after it.');
+  for (; !lock; lock = await take(dir, 'files')) await Bun.sleep(LOCK_POLL_MS);
+  try {
+    return await work();
+  } finally {
+    lock.release();
+  }
 }
 
 type Controllers = NonNullable<BootFiles['controllers']>;
@@ -419,7 +447,7 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
     const local = localRecipe(p, old);
     const get = once(() => {
       const have = p.version === pack.version ? ota : undefined;
-      return getFiles(source, p.version, from.dir, have);
+      return alone(from.dir, () => getFiles(source, p.version, from.dir, have));
     });
     files.set(`${packDir(p)}recipe.json`, local.text);
     files.set(`${packDir(p)}base.pack`, async () => Bun.file((await get()).basePack));
@@ -429,7 +457,7 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
     one.packs.push(local.entry);
     earlier.set(release, one);
     if (!qemu || machineDir(qemu) === dir) continue;
-    const parts = once(() => getMachine(source, ['js', 'wasm', 'bootloader'], from.dir));
+    const parts = once(() => alone(from.dir, () => getMachine(source, ['js', 'wasm', 'bootloader'], from.dir)));
     for (const name of Object.values(QEMU_FILES)) files.set(machineDir(qemu) + name, async () => Bun.file((await parts())[name]!));
   }
   const release = JSON.stringify({ list: { ...list, packs: [own.entry], earlier: [...earlier.values()] }, machine: dir });
@@ -451,13 +479,17 @@ async function recipesOf(all: readonly Older[]): Promise<{ from: Older; recipe: 
 }
 
 async function browser(source: Source, version: string, { dir, site }: Place, port: number, ota?: string): Promise<number> {
-  const files = await getFiles(source, version, dir, ota);
-  const machine = await getMachine(source, ['js', 'wasm', 'bootloader'], dir);
-  const built = site ?? buildSite(join(dir, 'site'), join(import.meta.dir, 'local-site.config.ts'));
-  const page = servePage(built, port, siteFiles(files, machine, source.list, await recipesOf(others(source, files.pack, dir))));
+  const more = await alone(dir, async () => {
+    const files = await getFiles(source, version, dir, ota);
+    const machine = await getMachine(source, ['js', 'wasm', 'bootloader'], dir);
+    return siteFiles(files, machine, source.list, await recipesOf(others(source, files.pack, dir)));
+  });
+  const built = site ?? buildSite(dir, join(import.meta.dir, 'local-site.config.ts'));
+  const page = servePage(built, port, more);
+  if (site === undefined) rmSync(built, { recursive: true });
   const signalled = new Promise<void>((done) => {
-    process.on('SIGINT', () => done());
-    process.on('SIGTERM', () => done());
+    // SIGHUP: the terminal was closed.
+    for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(name, () => done());
   });
   const url = `http://127.0.0.1:${page.port}/`;
   console.log(`Open ${url} and choose "Run the real firmware". ${url}#run starts it at once.\nCtrl-C ends the server.`);
@@ -485,27 +517,32 @@ async function main(argv: string[], place: Place): Promise<number> {
   }
   // What the user has to do comes before any download.
   const source = openSource(v.release, place.list);
+  const pack = packOf(source, version);
   if (inBrowser && (v.fresh || v.reset || v.new || v.printer !== undefined || v.usb || v.net)) throw new Error('--fresh, --reset, --new, --printer, --usb and --net are for the native machine.');
   if (v.new && (v.printer !== undefined || v.fresh || v.reset) || v.printer !== undefined && v.fresh) throw new Error('--new, --printer and --fresh exclude each other, and a new printer needs no --reset.');
-  if (inBrowser) await needPort(port);
+  if (port !== 0) await needPort(port, inBrowser);
+  if (v.usb) checkStick(v.usb);
+  if (v.ota !== undefined && !existsSync(v.ota)) throw new Error(`--ota: ${v.ota} not found`);
   if (place.site !== undefined) return browser(source, version, place, port, v.ota);
   if (!v.browser && !existsSync(join(ROOT, 'build/native/qemu-system-arm'))) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
   if (!existsSync(join(ROOT, 'web/node_modules'))) throw new Error('The page needs its packages once:\n  bun install --frozen-lockfile --cwd web');
   const { dir } = place;
   if (v.browser) return browser(source, version, place, port, v.ota);
   if (!v.fresh || v.reset) await hold(dir, version);
-  const pack = source.list.packs.find((p) => p.version === version);
   let kept: string | null = null;
-  if (pack && (!v.fresh || v.reset)) {
+  if (!v.fresh || v.reset) {
     kept = choosePrinter(dir, pack, { printer: v.printer, anew: v.new, reset: v.reset });
     if (v.reset) {
       reset(kept, version);
       kept = choosePrinter(dir, pack, {});
     }
   }
-  const files = await getFiles(source, version, dir, v.ota);
-  const { [QEMU_FILES.bootloader]: iap } = await getMachine(source, ['bootloader'], dir);
-  const disk = await getDisk(files, dir);
+  const { files, iap, disk } = await alone(dir, async () => {
+    console.log('Checking the files');
+    const files = await getFiles(source, version, dir, v.ota);
+    const { [QEMU_FILES.bootloader]: iap } = await getMachine(source, ['bootloader'], dir);
+    return { files, iap, disk: await getDisk(files, dir) };
+  });
   const controllers = await readControllers(disk);
   const mcus = join(dir, `control-${version}`);
   rmSync(mcus, { recursive: true, force: true });

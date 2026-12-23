@@ -19,6 +19,7 @@ export class ChamberCamera {
   private text = '';
   private next = 0;
   private broken: Error | null = null;
+  private last: Promise<void> = Promise.resolve();
 
   /** `file`: where a picture lies while QEMU reads it. */
   constructor(qmp: string, private readonly file: string) {
@@ -38,9 +39,14 @@ export class ChamberCamera {
   }
 
   /** `jpeg`: 640x480. QEMU refuses anything else. */
-  async put(jpeg: Uint8Array): Promise<void> {
-    await writeFile(this.file, jpeg, { mode: 0o600 });
-    await this.ask('qom-set', { path: OBJECT, property: 'frame', value: this.file });
+  put(jpeg: Uint8Array): Promise<void> {
+    // One after another: every open page sends pictures, and they share the file.
+    const mine = this.last.then(async () => {
+      await writeFile(this.file, jpeg, { mode: 0o600 });
+      await this.ask('qom-set', { path: OBJECT, property: 'frame', value: this.file });
+    });
+    this.last = mine.catch(() => {});
+    return mine;
   }
 
   close(): void {

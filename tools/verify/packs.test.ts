@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { packDir, publishedFirmware, type PublishedPacks, publishedWasm } from '../../web/src/disk/published.ts';
-import { type Archives, type Build, checkPublicCommit, fetchPacks, MAX_SITE, machineDir, machineEnv, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
+import { type Archives, type Build, checkPublicCommit, download, fetchPacks, MAX_SITE, machineDir, machineEnv, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
 
 let dir = '';
 let server: ReturnType<typeof Bun.serve>;
@@ -387,4 +387,14 @@ describe('packs', () => {
     const committed = parsePacks(readFileSync(join(import.meta.dir, '../../web/src/disk/published-packs.json'), 'utf8'));
     if (committed.packs.length === 0) expect(await fetchPacks(committed, at('site'), archives)).toEqual([]);
   });
+});
+
+test('a download that stands still fails and says so', async () => {
+  const still = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(10)); } })) });
+  try {
+    const url = `http://127.0.0.1:${still.port}/base.pack`;
+    await expect(download(url, { size: 20, sha256: '' }, 60_000, 200)).rejects.toThrow(`${url} could not be downloaded: nothing came for 0.2 s`);
+  } finally {
+    await still.stop(true);
+  }
 });

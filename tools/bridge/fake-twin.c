@@ -108,7 +108,6 @@ int main(int argc, char **argv)
     }
 
     Ad5mTwinHeader *hdr = (Ad5mTwinHeader *)base;
-    hdr->magic = AD5M_TWIN_MAGIC;
     hdr->abi = AD5M_TWIN_ABI;
     hdr->region_size = AD5M_TWIN_REGION_SIZE;
     hdr->off_state = off_state;
@@ -120,6 +119,8 @@ int main(int argc, char **argv)
     hdr->off_mmio_ring = off_mmio_ring;
     hdr->off_cmd_ring = off_cmd_ring;
     hdr->off_fb = off_fb;
+    /* Last, as twin.c does. */
+    __atomic_store_n(&hdr->magic, AD5M_TWIN_MAGIC, __ATOMIC_RELEASE);
 
     Ad5mMmioDesc *desc = (Ad5mMmioDesc *)(base + off_mmio_desc);
     strncpy(desc[0].name, "PIO", sizeof(desc[0].name) - 1);

@@ -7,7 +7,8 @@
 
 `ad5m-emulator` is in the [release](https://github.com/maci0/ad5m-emulator/releases),
 with its SHA-256 in the notes. It runs on Linux on x86-64, needs nothing
-installed, and prints the address of the page. Choose "Run the real firmware" there.
+installed, and prints the address of the page. Choose "Run the real firmware" there;
+the program of release `machine-2` still calls it "Live machine" in the terminal.
 Ctrl-C ends it. The next start shows the same printers, if you use the
 [same port and browser](#the-port-of-the-page). More under
 [As one executable](#as-one-executable).
@@ -145,8 +146,11 @@ is still there at the next start.
 - One machine at a time can use the kept disk of a version. A second start is
   refused; with `--fresh` it works.
 - Ctrl-C is a power cut for the printer. Wait until it has finished writing, for
-  example after an update. If QEMU itself is killed, all that it has written is
-  there. The disk goes to the medium every 5 s, for a crash of this computer.
+  example after an update. Closing the terminal counts as Ctrl-C. If QEMU itself
+  is killed, all that it has written is there. The disk goes to the medium every
+  5 s, for a crash of this computer.
+- With less than 300 MB of free disk space the printer waits, and the terminal
+  says so. It goes on by itself when there is more.
 - The flash of the two controller boards is not kept. It starts with the images
   of the factory disk each time. If the kept disk holds other images, the start
   prints a warning.
@@ -357,8 +361,8 @@ distributions, other processors, macOS and Windows were not tried.
 ## With an image of your own
 
 Needed: the QEMU build (`scripts/build-native.sh`), the eboard bootloader
-(`scripts/build-iap.sh`), an eMMC image from `tools/image`, and an unpacked OTA
-package for the kernel and the controller images. No vendor file is in the
+(`scripts/build-iap.sh`), an eMMC image from `tools/image`, and the controller
+images of an [unpacked OTA package](#by-hand). No vendor file is in the
 repository. One command runs the printer and shows it in the browser: the 3D
 view, the display with touch, the instruments and the plastic.
 
@@ -391,11 +395,16 @@ the disk are discarded.
 
 ## By hand
 
-    scripts/run-native.sh --disk DISK.img --mcus CONTROL_DIR
+    mkdir -p .scratch/ota
+    tar -xf OTA.tgz -C .scratch/ota
+    for f in .scratch/ota/{control,kernel}-*.tar.xz; do tar -xf "$f" -C .scratch/ota; done
+    scripts/build-iap.sh
+    scripts/run-native.sh --kernel .scratch/ota/uImage --disk DISK.img --mcus .scratch/ota
 
-`CONTROL_DIR` is the unpacked control package with `Mainboard-*.bin` and
-`Eboard-*.hex`. The kernel, device tree and boot logo come from `--kernel` and
-the files next to it. The UART3 console is on the terminal; Ctrl-C quits.
+After `bun tools/local.ts`, `build/local/ota-5.2.0.tgz` and
+`build/local/disk-5.2.0.img` can be `OTA.tgz` and `DISK.img`. `CONTROL_DIR` in this
+document is the directory with `Mainboard-*.bin` and `Eboard-*.hex`, here
+`.scratch/ota`. The device tree and boot logo are the files next to the kernel. The UART3 console is on the terminal; Ctrl-C quits.
 Changes to the disk are discarded unless `--write` is given. Without `--mcus`
 no controller board answers. `--help` lists the other options.
 

@@ -15,13 +15,9 @@ print_row() {
 printf "%-10s | %-8s | %s\n" "CHECK" "STATUS" "EVIDENCE / REASON"
 printf "%s\n" "-----------+----------+--------------------------------------------------"
 
-print_row "G1" "NOT RUN" "requires feat/soc native kernel boot log on ttyS3"
-print_row "G2" "NOT RUN" "requires feat/display framebuffer and touch test"
-print_row "G3" "NOT RUN" "requires feat/mcu MCU identify/get_config tests"
-print_row "G4" "NOT RUN" "requires feat/soc + feat/mcu klippy ready log"
-print_row "G5" "NOT RUN" "requires Cube-PLA-Test.gx trace and compare-path.ts"
-print_row "G6" "NOT RUN" "requires feat/plant open thermistor shutdown run"
-print_row "G7" "NOT RUN" "requires feat/wasm build and headless Chromium boot"
+for gate in G1 G2 G3 G4 G5 G6 G7 G9; do
+    print_row "$gate" "NOT RUN" "needs vendor files or a long run; results are in docs/provenance.md"
+done
 
 if [ -n "${AD5M_SITE_URL:-}" ]; then
     tmp_dir="$(mktemp -d)"
@@ -38,7 +34,7 @@ if [ -n "${AD5M_SITE_URL:-}" ]; then
         print_row "G8" "PASS" "$AD5M_SITE_URL: ${fetched#\[site-files\] }, scan clean"
     fi
 else
-    print_row "G8" "NOT RUN" "AD5M_SITE_URL not set (Pages deployment not live)"
+    print_row "G8" "NOT RUN" "AD5M_SITE_URL not set"
 fi
 
 if [ -d "$ROOT/dist" ]; then

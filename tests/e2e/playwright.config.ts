@@ -18,7 +18,8 @@ export default defineConfig({
   outputDir: RESULTS_DIR,
   globalTeardown: './teardown.ts',
   timeout: 30_000,
-  globalTimeout: 240_000,
+  // The job in CI ends after 10 minutes. A busy computer needs more than 4.
+  globalTimeout: process.env.CI ? 480_000 : 1_800_000,
   fullyParallel: true,
   // A CI runner has four CPUs, and software rendering takes them all.
   workers: process.env.CI ? 2 : 4,
@@ -42,14 +43,14 @@ export default defineConfig({
             cwd: web,
             url: SITE.url,
             reuseExistingServer: false,
-            timeout: 20_000,
+            timeout: 120_000,
           },
           {
             command: 'node_modules/.bin/vite --config ../tests/e2e/picker/vite.config.ts --bypass-lock',
             cwd: web,
             url: PICKER.url,
             reuseExistingServer: false,
-            timeout: 20_000,
+            timeout: 120_000,
           },
           {
             command: `node_modules/.bin/vite build --config ../tests/e2e/machine/vite.config.ts --logLevel error --bypass-lock && node_modules/.bin/vite preview --config ../tests/e2e/machine/vite.config.ts --base ${MACHINE.base} --host 127.0.0.1 --port ${MACHINE.port} --strictPort --bypass-lock`,
@@ -57,7 +58,7 @@ export default defineConfig({
             env: { VITE_MACHINE: 'machine-000000000000/' },
             url: MACHINE.url,
             reuseExistingServer: false,
-            timeout: 60_000,
+            timeout: 120_000,
           },
         ],
       }),

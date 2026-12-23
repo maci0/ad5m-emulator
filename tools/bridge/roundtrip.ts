@@ -37,7 +37,7 @@ export function diff(a: TwinSnapshot, b: TwinSnapshot): string[] {
 }
 
 export async function until(what: string, ok: () => boolean): Promise<void> {
-  for (const end = Date.now() + 20_000; !ok(); await Bun.sleep(10)) {
+  for (const end = Date.now() + 40_000; !ok(); await Bun.sleep(10)) {
     if (Date.now() > end) throw new Error(`Timed out: ${what}`);
   }
 }

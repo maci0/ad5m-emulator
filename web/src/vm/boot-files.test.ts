@@ -12,7 +12,7 @@ const dir = mkdtempSync(join(tmpdir(), 'boot-files-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function run(...cmd: string[]): void {
-  const r = Bun.spawnSync(cmd, { timeout: 20_000 });
+  const r = Bun.spawnSync(cmd, { timeout: 120_000 });
   if (!r.success) throw new Error(`${cmd[0]}: ${r.stderr.toString()}`);
 }
 

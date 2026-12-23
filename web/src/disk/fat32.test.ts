@@ -59,7 +59,7 @@ describe("what the writer writes", () => {
 
 const missing = ["mkfs.fat", "mcopy", "mmd", "mdel", "fsck.fat"].filter((t) => !Bun.which(t));
 const run = (...cmd: string[]) => {
-  const p = Bun.spawnSync(cmd, { env: { ...process.env, LC_ALL: "C.UTF-8", MTOOLS_SKIP_CHECK: "1" }, timeout: 20_000 });
+  const p = Bun.spawnSync(cmd, { env: { ...process.env, LC_ALL: "C.UTF-8", MTOOLS_SKIP_CHECK: "1" }, timeout: 120_000 });
   if (!p.success) throw new Error(`${cmd.join(" ")}: ${p.stdout}${p.stderr}`);
 };
 
@@ -164,5 +164,5 @@ describe("damage", () => {
       }
     }
     expect(answers).toBeGreaterThan(100);
-  }, 30_000);
+  });
 });

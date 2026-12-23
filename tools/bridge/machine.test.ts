@@ -6,8 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { type AddressInfo, createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC } from './layout.ts';
-import { type MachineOptions, startMachine } from './machine.ts';
+import { type MachineOptions, startMachine, waitForSpace } from './machine.ts';
 import { announce, pickPorts } from './net.ts';
+import { until } from './roundtrip.ts';
 
 const SCRATCH = resolve(import.meta.dir, '../../.scratch');
 
@@ -43,7 +44,13 @@ test('waits for the header of the twin region, not only for its file', async () 
   } finally {
     await machine.stop();
   }
-}, 20_000);
+}, 60_000);
+
+test('a busy computer gets more than 10 s to start QEMU', async () => {
+  fake('sleep 10.5; cat header > twin.bin');
+  const m = await start();
+  await m.stop();
+});
 
 test('makes the kept disk once, whole or not at all, and gives it to QEMU again', async () => {
   const keep = at('kept.img');
@@ -65,7 +72,7 @@ test('makes the kept disk once, whole or not at all, and gives it to QEMU again'
   writeFileSync(at('qemu-img'), '#!/bin/sh\n[ $1 = create ] || exit 1\n', { mode: 0o755 });
   await expect(start({ keep })).rejects.toThrow('exit code 1');
   expect(existsSync(keep)).toBe(false);
-}, 20_000);
+}, 60_000);
 
 test('the stick has the files, or is a copy of an image of the user', async () => {
   const text = 'G28\n'.repeat(3000);
@@ -93,7 +100,7 @@ test('the stick has the files, or is a copy of an image of the user', async () =
   await expect(start({ usb: [at('odd.img')] })).rejects.toThrow('not a raw image');
   await expect(start({ usb: [at('mine.img'), at('two.gx')] })).rejects.toThrow('nothing beside it');
   await expect(start({ usb: [at('none')] })).rejects.toThrow('not found');
-}, 20_000);
+}, 60_000);
 
 test('the network has no way out, and its ports are those of 127.0.0.1', async () => {
   const net = await pickPorts();
@@ -105,7 +112,7 @@ test('the network has no way out, and its ports are those of 127.0.0.1', async (
   expect(nic.match(/hostfwd/g)).toHaveLength(5);
   await (await start()).stop();
   expect(readFileSync(at('args'), 'utf8')).toContain('-nic\nnone\n');
-}, 20_000);
+}, 60_000);
 
 test('a taken port is replaced; an address is told once, when the service answers', async () => {
   const services = (host: number) => [
@@ -135,4 +142,21 @@ test('a taken port is replaced; an address is told once, when the service answer
     web.close();
     ssh.close();
   }
-}, 20_000);
+}, 60_000);
+
+test('the machine waits while its disk file has no room, and says so once', async () => {
+  let free = 1e9;
+  const seen: string[] = [];
+  const stop = waitForSpace(() => free, (on) => seen.push(on ? 'pause' : 'go on'), (text) => seen.push(text.split(':')[0]!), 5);
+  await Bun.sleep(30);
+  expect(seen).toEqual([]);
+  free = 1e8;
+  await until('the pause', () => seen.length === 2);
+  await Bun.sleep(30);
+  free = 1e9;
+  await until('the end of the pause', () => seen.length === 4);
+  stop();
+  free = 0;
+  await Bun.sleep(30);
+  expect(seen).toEqual(['pause', 'The printer waits', 'go on', 'There is space again. The printer goes on.']);
+});
