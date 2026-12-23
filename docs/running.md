@@ -121,6 +121,14 @@ the [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases).
 - Native: `bun tools/local.ts` once until the printer is ready, Ctrl-C, then
   `bun tools/local.ts --usb PACKAGE --net`.
 
+At the end the screen shows "INSTALLATION COMPLETE" and asks for the stick to be
+removed; native this takes about 3 minutes, in the browser longer. In the
+browser press "USB stick in" again, then REBOOT on the printer's screen. Native,
+the page cannot take out a stick from `--usb`: press Ctrl-C and start
+`bun tools/local.ts --net`. With the stick still in, the printer installs again.
+The first start of Forge-X then goes on to its welcome screen, native in less
+than 2 minutes.
+
 Forge-X needs a base system with glibc 2.25: a disk whose `recipe.json` has
 `"add_ons": true`, or an image of your own printer. The disks of the first
 release, `machine-1`, do not have it; the page says so beside a Forge-X package.
@@ -136,8 +144,9 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
   Klipper, the stock start shows "E0120: Restarted" and Klipper does not run.
   Forge-X 1.4.2 has then put its settings into `printer.cfg`, and the unpatched
   Klipper refuses them. Restart the printer: Forge-X starts and patches Klipper.
-- The network is off at first. Press NETWORK, then ETHERNET on the printer's
-  screen; the choice is kept.
+- The network is off at first. On the welcome screen press I'LL SET IT UP
+  MYSELF, then SKIP SETUP; on the home screen NETWORK, then ETHERNET. The choice
+  is kept.
 - Fluidd shows the printer's screen as a camera. Mainsail's camera panel stays
   empty: it asks port 80 for the picture, not 8080. The screen is also at
   `http://127.0.0.1:8080/screen/`.
