@@ -53,12 +53,14 @@ const test = base.extend<{ features: number; machine: Machine }>({
   machine: async ({ features }, use) => {
     mkdirSync(join(ROOT, '.scratch'), { recursive: true });
     const dir = mkdtempSync(join(ROOT, '.scratch/e2e-live-'));
-    const [fake, twin] = [join(dir, 'fake-twin'), join(dir, 'twin.bin')];
+    // A file system that is busy can hold up a write to a mapped page for
+    // seconds, and the stand-in with it.
+    const shared = existsSync('/dev/shm') ? mkdtempSync('/dev/shm/ad5m-e2e-') : dir;
+    const [fake, twin] = [join(dir, 'fake-twin'), join(shared, 'twin.bin')];
     execFileSync('cc', ['-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(ROOT, 'tools/bridge/fake-twin.c'), '-lm'], { timeout: 20_000 });
     const writer = spawn(fake, ['--twin', twin, '--features', String(features)], { stdio: 'ignore' });
     const procs = [writer];
     try {
-      // A busy host has taken more than 5 s to run it.
       await expect.poll(() => writer.exitCode !== null ? 'ended' : existsSync(twin) && statSync(twin).size > 0 && readFileSync(twin).readUInt32LE(0) !== 0, { timeout: 20_000 }).toBe(true);
       const serve = async (...more: string[]) => {
         const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(dir, 'stick.img'), '--origin', new URL(SITE.url).origin, ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -108,7 +110,7 @@ const test = base.extend<{ features: number; machine: Machine }>({
     } finally {
       for (const p of procs) p.kill('SIGKILL');
       await Promise.all(procs.map(ended));
-      rmSync(dir, { recursive: true, force: true });
+      for (const d of [shared, dir]) rmSync(d, { recursive: true, force: true });
     }
   },
 });
