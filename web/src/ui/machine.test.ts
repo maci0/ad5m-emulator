@@ -161,6 +161,25 @@ test('a printer whose display is not known is ready after 15 s of its own clock'
   expect(m.progress()!.done).toBe(true);
 });
 
+test('tells how long no step has come, by the clock of the printer, until it is ready', async () => {
+  const f = fake();
+  const { m, look } = page(async () => f.made);
+  void m.start(DISK);
+  await settle();
+  expect(m.progress()!.still).toBeNull();
+  f.run(Ad5mBootStage.AD5M_STAGE_KERNEL, 2);
+  look();
+  f.run(Ad5mBootStage.AD5M_STAGE_KERNEL, 65);
+  look();
+  expect(m.progress()!.still).toBe(63);
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER, 66);
+  look();
+  expect(m.progress()!.still).toBe(0);
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER, 90);
+  look();
+  expect(m.progress()).toMatchObject({ done: true, still: null });
+});
+
 test('a stick can go in as soon as the machine runs, once', async () => {
   const f = fake();
   const { m, attached } = page(async () => f.made);

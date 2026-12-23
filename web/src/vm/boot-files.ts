@@ -4,6 +4,7 @@
 // controller boards from the root file system. Reads only.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { crc32 } from '../disk/local-image';
 import type { DiskRead } from './disk-ring';
 
 export interface BootFiles {
@@ -38,6 +39,26 @@ function join(parts: readonly Uint8Array[], size: number): Uint8Array {
 
 function checkSize(size: number): void {
   if (size > MAX_FILE) throw new Error('A boot file in the image has an impossible size');
+}
+
+/**
+ * U-Boot refuses a kernel whose checksums are wrong (include/image.h, struct image_header). QEMU starts anything, and
+ * the page would wait for it for ever.
+ */
+function checkKernel(file: Uint8Array): void {
+  const v = viewOf(file);
+  const head = file.slice(0, 64);
+  head.fill(0, 4, 8);
+  if (file.length < 64 || v.getUint32(0) !== 0x27051956 || crc32(head) !== v.getUint32(4)
+    || crc32(file.subarray(64, 64 + v.getUint32(12))) !== v.getUint32(24)) {
+    throw new Error('The kernel in the boot partition is damaged');
+  }
+}
+
+/** Devicetree Specification 0.4, 5.2. */
+function checkDeviceTree(file: Uint8Array): void {
+  const v = viewOf(file);
+  if (file.length < 40 || v.getUint32(0) !== 0xd00dfeed || v.getUint32(4) > file.length) throw new Error('The device tree in the boot partition is damaged');
 }
 
 /** Byte offsets of the GPT partitions by name. */
@@ -161,9 +182,11 @@ export class Ext4 {
   private async content({ size, extents }: Inode): Promise<Uint8Array> {
     checkSize(size);
     const out = new Uint8Array(size);
+    // Every node leads to a block of the file, so a damaged tree that repeats itself has more of them.
+    let left = Math.ceil(size / this.block) + 6;
     const walk = async (node: Uint8Array, depth: number): Promise<void> => {
       const v = viewOf(node);
-      if (v.getUint16(0, true) !== 0xf30a || v.getUint16(6, true) !== depth) throw new Error('Damaged extent in the root partition');
+      if (v.getUint16(0, true) !== 0xf30a || v.getUint16(6, true) !== depth || left-- <= 0) throw new Error('Damaged extent in the root partition');
       const count = v.getUint16(2, true);
       if (12 + count * 12 > node.length) throw new Error('Damaged extent in the root partition');
       for (let at = 12; at < 12 + count * 12; at += 12) {
@@ -257,6 +280,8 @@ export async function readBootFiles(disk: { read: DiskRead }): Promise<BootFiles
   const fat = await openFat(disk.read, boot);
   const [kernel, dtb, logo] = [await fat('UIMAGE'), await fat('SUNXI.DTB'), await fat('BOOTLOGO.BMP')];
   if (!kernel || !dtb) throw new Error('The image has no kernel or device tree in its boot partition');
+  checkKernel(kernel);
+  checkDeviceTree(dtb);
   const fs = await Ext4.open(disk.read, rootfs);
   return { kernel, dtb, logo, controllers: await controllers(fs), forgeX: await forgeX(fs), startedOnce: await fs.file('opt/config/printer.cfg') !== null };
 }

@@ -4,7 +4,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { BridgeWord as W, VmBridge } from '../vm/bridge';
 import { Vm, type VmOptions } from '../vm/machine';
-import { AD5M_TWIN_ABI, AD5M_TWIN_MAGIC, Ad5mTwinHeaderLayout as Header } from './layout.gen';
+import { AD5M_TWIN_ABI, AD5M_TWIN_MAGIC, Ad5mTwinHeaderLayout as Header, Ad5mTwinStateLayout as State } from './layout.gen';
 import { WasmBackend, type WasmBackendOptions } from './wasm-backend';
 
 const BRIDGE = 1024;
@@ -165,4 +165,23 @@ test('the run of a link is compared before the camera gets a picture', async () 
   machine.running = true;
   await until(() => machine.answered);
   expect(backend.history()).toBe('camera');
+});
+
+test('a finger that was down at the save is lifted once by inputs that a link carries', async () => {
+  const at = { x: 40, y: 176 };
+  const { backend, machine } = await start({ resumeFrom: new Uint8Array(1), before: [], finger: at });
+  await until(() => backend.status().phase === 'running');
+  expect(backend.finger).toEqual(at);
+  // Stands in for QEMU, which takes what is in the ring.
+  const word = (offset: number) => new Uint32Array(machine.memory, REGION + STATE + offset, 1);
+  await until(() => word(State.cmd_head)[0] === 2);
+  word(State.cmd_tail)[0] = 2;
+  expect(backend.finger).toBeNull();
+  expect(backend.history()).toMatchObject([{ op: 1, words: [40, 176, 1, 0, 0] }, { op: 1, words: [40, 176, 0, 0, 0] }]);
+});
+
+test('without a finger on the display nothing enters a loaded machine', async () => {
+  const { backend } = await start({ resumeFrom: new Uint8Array(1), before: 'disk', finger: null });
+  await until(() => backend.status().phase === 'running');
+  expect(backend.inputs()).toEqual([]);
 });

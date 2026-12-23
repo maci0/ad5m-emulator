@@ -15,7 +15,8 @@
 //       from. --previous is the published-packs.json before this release: its
 //       release and those in its "earlier" go into the "earlier" of the new one.
 //       stage stops if --sources lacks an archive that the licence page names
-//       for the boot area or QEMU, if the two commits differ in BUILT_FROM, or
+//       for the boot area, QEMU or a part of the packs whose licence asks for
+//       its source, if the two commits differ in BUILT_FROM, or
 //       if a build script takes files from another repository of ours, which
 //       the release would lack.
 //   packs.ts machine
@@ -172,22 +173,32 @@ export async function download(url: string, want: PinnedFile, timeoutMs = TIMEOU
 export interface Archives {
   boot: Map<string, string>;
   qemu: Map<string, string>;
+  /**
+   * Of the base packs, as far as a licence asks for the source. Only `stage` compares them: the page can name
+   * a part of the next release before that is out.
+   */
+  pack: Map<string, string>;
 }
 
+/** As SOURCE in tools/image/component_list.py. Of a choice of licences the one that asks for less is taken. */
+const asksForSource = (licence: string): boolean => licence.split(' OR ').every((one) => /\b(?:L?GPL-|MPL-2\.0|eCos-2\.0)/i.test(one));
+
 export function readArchives(data: string): Archives {
-  const { components } = JSON.parse(data) as { components: { group: string; name: string; source: { url: string; file?: string; sha256?: string } }[] };
+  const { components } = JSON.parse(data) as { components: { group: string; name: string; licence?: string; contains?: string[]; source: { url: string; file?: string; sha256?: string } }[] };
   const of = (wanted: string) => {
     const found = new Map<string, string>();
-    for (const { group, name, source } of components) {
+    for (const { group, name, licence = '', contains = [], source } of components) {
       // Our own source comes from the commit, see ownSource().
       if (group !== wanted || source.url === REPOSITORY) continue;
+      if (group === 'pack' && ![licence, ...contains].some(asksForSource)) continue;
       if (!source.sha256) throw new Error(`${name}: source archive without SHA-256`);
-      found.set(source.file ?? source.url.split('/').at(-1)!, source.sha256);
+      // component_list.py --collect writes "_" too: GitHub renames files with a "+".
+      found.set((source.file ?? source.url.split('/').at(-1)!).replaceAll('+', '_'), source.sha256);
     }
     if (found.size === 0) throw new Error(`no source archive of group ${wanted} is listed`);
     return found;
   };
-  return { boot: of('boot'), qemu: of('qemu') };
+  return { boot: of('boot'), qemu: of('qemu'), pack: of('pack') };
 }
 
 /** Loader, patches, devices and build scripts at the public commit. */
@@ -200,7 +211,7 @@ function ownGaps(list: PublishedRelease): string[] {
 }
 
 /** What keeps a release from being the complete source of its boot area and QEMU build. */
-export function sourceGaps(list: PublishedPacks, archives: Archives): string[] {
+export function sourceGaps(list: PublishedPacks, archives: Pick<Archives, 'boot' | 'qemu'>): string[] {
   if (list.packs.length === 0 && !list.qemu) return [];
   const needed = [...(list.packs.length > 0 ? archives.boot : []), ...(list.qemu ? archives.qemu : [])];
   const gaps = needed.flatMap(([name, want]) => {
@@ -389,9 +400,11 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   const earlier = build.previous && [last, ...older];
   const text = `${JSON.stringify({ release, commit, packs, sources, ...(qemu && { qemu }), ...(earlier && { earlier }) }, null, 2)}\n`;
   const list = parsePacks(text);
-  const gaps = sourceGaps(list, build.archives);
+  const { boot, qemu: emulator, pack } = build.archives;
+  const gaps = sourceGaps(list, { boot: new Map([...boot, ...pack]), qemu: emulator });
   if (gaps.length > 0) throw new Error(`the source of the release is not complete: ${gaps.join('; ')}`);
-  writeFileSync(join(out, 'published-packs.json'), text);
+  // "wx": not over a source archive of that name.
+  writeFileSync(join(out, 'published-packs.json'), text, { flag: 'wx' });
   return list;
 }
 

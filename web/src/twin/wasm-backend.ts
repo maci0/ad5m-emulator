@@ -13,7 +13,7 @@ import type {
   BackendStatus, DepositionBatch, MmioEvent, MmioRegion, TwinBackend, TwinCommand,
   TwinSnapshot, UartEvent,
 } from './backend';
-import { CommandRing, type Input, commandInput, consoleInputs } from './command-ring';
+import { CommandRing, type Input, commandInput, consoleInputs, fingerAfter, liftInputs, type Place } from './command-ring';
 import { FastStart, STAGE_KLIPPER } from './fast-start';
 import {
   AD5M_MMIO_DESC_SIZE, AD5M_MMIO_REGIONS, AD5M_TWIN_MAGIC, Ad5mFeature, Ad5mInput, Ad5mTwinStateLayout as State,
@@ -63,6 +63,8 @@ export interface WasmBackendOptions extends Omit<VmOptions, 'onProgress' | 'onEx
   replay?: Replay;
   /** With resumeFrom: what had entered the machine when it was saved, or why that is not enough to repeat it. */
   before?: readonly Input[] | Obstacle;
+  /** With resumeFrom: where a finger was on the display when it was saved. */
+  finger?: Place | null;
   /** Report the digest of each part of the machine to onLog. */
   logParts?: boolean;
   /**
@@ -236,6 +238,8 @@ export class WasmBackend implements TwinBackend {
     const h = this.reader.header;
     this.commands = new CommandRing(memory, base, h.offState, h.offCmdRing);
     if (this.options.replay) this.commands.push(...this.options.replay.inputs);
+    // That finger is long gone. As inputs, so that a link repeats them.
+    else if (this.options.finger) this.commands.push(...liftInputs(this.options.finger));
     return this.reader;
   }
 
@@ -286,6 +290,13 @@ export class WasmBackend implements TwinBackend {
     this.commands?.pump();
     const { before } = this.options;
     return [...(typeof before === 'object' ? before : []), ...(this.commands?.taken ?? [])];
+  }
+
+  /** Where a finger is on the display, or null. */
+  get finger(): Place | null {
+    this.commands?.pump();
+    const now = fingerAfter(this.commands?.taken ?? []);
+    return now === undefined ? this.options.finger ?? null : now;
   }
 
   /** What has entered the machine if an equal one can be made from that, else why not. */
@@ -365,7 +376,7 @@ export class WasmBackend implements TwinBackend {
     this.input = [];
     this.regions = [];
     this.setStatus({ phase: 'loading', label: 'The printer restarts', done: 0, total: 1 });
-    const { resumeFrom: _state, replay: _replay, before: _before, ...rest } = this.options;
+    const { resumeFrom: _state, replay: _replay, before: _before, finger: _finger, ...rest } = this.options;
     this.options = { ...rest, ...next };
     this.starting = vm.dispose().then(() => (this.disposed ? undefined : this.load()));
     await this.starting;

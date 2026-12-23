@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { Moment } from '../disk/changes';
-import type { Input } from '../twin/command-ring';
+import type { Input, Place } from '../twin/command-ring';
 import { impatient, type Patience } from '../fetch-bytes';
 import type { Obstacle } from '../twin/wasm-backend';
 import { emulatorName } from './emulator';
@@ -19,6 +19,8 @@ export interface StateNote {
   disk: { id: string; moment: Moment } | null;
   /** See WasmBackend.history(). */
   history: readonly Input[] | Obstacle;
+  /** Where a finger was on the display. Missing in the notes of earlier versions of this page. */
+  finger?: Place | null;
 }
 
 const hex = async (data: BufferSource) =>
@@ -141,19 +143,27 @@ function readHistory(v: unknown): StateNote['history'] | null {
   return out;
 }
 
+function readPlace(v: unknown): Pick<StateNote, 'finger'> {
+  if (v === null) return { finger: null };
+  const { x, y } = (v ?? {}) as { x?: unknown; y?: unknown };
+  const pixel = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 4096;
+  return pixel(x) && pixel(y) ? { finger: { x, y } } : {};
+}
+
 /** null for the note of an earlier version of this page. */
 export function readNote(text: string): StateNote | null {
   try {
-    const v = JSON.parse(text) as { startTime?: unknown; history?: unknown; disk?: { id?: unknown; moment?: { at?: unknown; sum?: unknown } } | null } | null;
+    const v = JSON.parse(text) as { startTime?: unknown; history?: unknown; finger?: unknown; disk?: { id?: unknown; moment?: { at?: unknown; sum?: unknown } } | null } | null;
     if (typeof v?.startTime !== 'number' || !Number.isFinite(v.startTime)) return null;
     const history = readHistory(v.history);
     if (!history) return null;
-    if (v.disk === null) return { startTime: v.startTime, disk: null, history };
+    const finger = readPlace(v.finger);
+    if (v.disk === null) return { startTime: v.startTime, disk: null, history, ...finger };
     const id = v.disk?.id;
     const at = v.disk?.moment?.at;
     const sum = v.disk?.moment?.sum;
     if (typeof id !== 'string' || typeof at !== 'number' || typeof sum !== 'number') return null;
-    return { startTime: v.startTime, disk: { id, moment: { at, sum } }, history };
+    return { startTime: v.startTime, disk: { id, moment: { at, sum } }, history, ...finger };
   } catch {
     return null;
   }

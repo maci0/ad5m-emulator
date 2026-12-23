@@ -1,14 +1,15 @@
 # The published base pack
 
-Published as [`machine-2`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-2)
-on 2026-12-23, from the public commit `c95551a`, and before that as
-[`machine-1`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1) from
-`11c7017`. The owner agreed on the same day to base packs, the browser build of
+Published as [`machine-3`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-3)
+on 2026-12-24, from the public commit that this tag names. Before that, on
+2026-12-23, as [`machine-2`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-2)
+from `c95551a` and [`machine-1`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1)
+from `11c7017`. The owner agreed on 2026-12-23 to base packs, the browser build of
 QEMU and their source archives, but not to the original boot loaders and the uncut
 `uboot-src.zip`. The executable for Linux goes with them, with links to the source
 of Bun and its libraries instead of copies.
-The table of components and "The C library" describe the packs of the second
-release: root file system `rootfs.tar` `730065a8`, built from `b8f16aa`, and the
+The table of components and "The C library" describe the packs of the third
+release: root file system `rootfs.tar` `cd69da36`, built from `6bc2b87`, and the
 boot area of `tools/bootchain/own` (`6772dca9`). Regenerate the table with
 `tools/image/component_list.py` when that changes.
 
@@ -124,7 +125,8 @@ page with the machine of the previous release.
    `earlier`, refuses `local_only` recipes, and
    stops if the release lacks a source file. A pack needs the U-Boot archive of
    the licence page with the same SHA-256, QEMU every archive of its group, and
-   both our own source. It also stops if the site has another `qemu*.wasm` or was
+   both our own source. The other parts of the packs are only compared by `stage`, since
+   the page can name a part of the next release. It also stops if the site has another `qemu*.wasm` or was
    built without the address of step 1. Files are written after all are checked.
 3. The file list is written and compared, and the scanner runs over the whole
    site.
@@ -167,7 +169,7 @@ source archives of an earlier release have to be in that release, but are not
 compared with the licence page, which names the current ones.
 
 `fetch` stops before any download if the site would have more than 900 MB. Pages
-allows 1 GB. A new pack pair and QEMU build take about 94 MB, so one urgent
+allows 1 GB. A new pack pair and QEMU build take about 98 MB, so one urgent
 release still fits by raising `MAX_SITE` in `packs.ts`. The lasting remedy is to
 take the oldest entry out of `earlier`. Its links then stop working, and so do
 the printers and saved machines that visitors made with its packs. Nobody can
@@ -260,6 +262,20 @@ Both pass the same two checks, and a second build gives the same bytes. Their
 source archives are those of `machine-1` with glibc 2.25 in place of 2.21, plus
 bash 5.2.37 and our patch for Qt.
 
+Those for the third release, from `rootfs.tar` `cd69da36` (built from `6bc2b87`)
+and boot area `6772dca9`, also have `forge_x_usb: true`:
+
+| | 5.2.0 | 5.1.9 |
+|---|---:|---:|
+| Raw base data | 122,881,024 | 122,881,024 |
+| `base.pack` | 45,958,962 | 45,959,050 |
+| `recipe.json` | 78,409 | 78,409 |
+| `recipe.json` with gzip | 29,118 | 29,104 |
+| SHA-256 of `base.pack` | `0896e096247e` | `5876481a6870` |
+| SHA-256 of `recipe.json` | `c5d01464aab1` | `1b1f13c290f3` |
+
+Both pass the same two checks, and builds in two worktrees gave the same bytes.
+
 Measured with the previous state of the pack in Chromium 161 and Firefox 162,
 with local files and a local server, three runs each, host load about 30:
 
@@ -326,7 +342,7 @@ A reading of the licences, not legal advice.
 - **Credits** to FreeType, the Independent JPEG Group, OpenSSL, Eric Young and
   the University of California: on the same page.
 - **Source of the pack:** the archives and patches of the components marked
-  "complete source", in the same release: 18 archives, 462,454,076 bytes. Qt
+  "complete source", in the same release: 19 archives, 463,418,776 bytes. Qt
   alone is 242 MB.
 - **Build scripts of the pack:** `tools/rootfs` of this repository, Buildroot,
   whose commit `tools/rootfs/build.sh` names.
@@ -418,11 +434,13 @@ answer of 2026-12-23.
 | wpa_supplicant | 2.12 | BSD-3-Clause | 1,994,752 | [wpa_supplicant-2.12.tar.gz](http://w1.fi/releases/wpa_supplicant-2.12.tar.gz) | 4,247,413 | licence text with copyright notices |
 | glibc | 2.25-a0408ec5 | LGPL-2.1-or-later AND GPL-2.0-or-later | 1,884,160 | [glibc-a0408ec51ea8.tar.gz](https://github.com/bminor/glibc/archive/a0408ec51ea862dda102482036c401d2e707e20b.tar.gz) | 28,193,321 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
 | openssl-1.1.1w | 1.1.1w | OpenSSL | 1,835,008 | [openssl-1.1.1w.tar.gz](https://www.openssl.org/source/old/1.1.1/openssl-1.1.1w.tar.gz) | 9,893,384 | licence text with copyright notices; acknowledgement in advertising that names its features |
+| sqlite | 3.53.4 | blessing | 1,449,984 | [sqlite-autoconf-3530400.tar.gz](https://www.sqlite.org/2026/sqlite-autoconf-3530400.tar.gz) | 3,283,177 | nothing |
+| util-linux | 2.41.5 | GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT | 1,347,584 | [util-linux-2.41.5.tar.xz](https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz) | 9,474,992 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file); acknowledgement in advertising that names its features |
 | e2fsprogs | 1.47.4 | GPL-2.0-only AND MIT-advertising | 1,241,088 | [e2fsprogs-1.47.4.tar.xz](https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz) | 7,337,236 | licence text with copyright notices; complete source with patches and build scripts; acknowledgement in advertising that names its features |
 | pycparser | 2.21 | BSD-3-Clause | 1,130,496 | [pycparser-2.21.tar.gz](https://files.pythonhosted.org/packages/5e/0b/95d387f5f4433cb0f53ff7ad859bd2c6051051cebbb564f139a999ab46de/pycparser-2.21.tar.gz) | 170,877 | licence text with copyright notices |
 | hostapd | 2.12 | BSD-3-Clause | 1,040,384 | [hostapd-2.12.tar.gz](http://w1.fi/releases/hostapd-2.12.tar.gz) | 3,037,984 | licence text with copyright notices |
 | jinja2 | 3.1.2 | BSD-3-Clause | 1,032,192 | [Jinja2-3.1.2.tar.gz](https://files.pythonhosted.org/packages/7a/ff/75c28576a1d900e87eb6335b063fab47a8ef3c8b4d88524c4bf78f670cce/Jinja2-3.1.2.tar.gz) | 268,239 | licence text with copyright notices |
-| busybox | 1.38.0 | GPL-2.0-only AND bzip2-1.0.6 | 954,368 | [busybox-1.38.0.tar.bz2](https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2) | 2,695,723 | licence text with copyright notices; complete source with patches and build scripts |
+| busybox | 1.38.0 | GPL-2.0-only AND bzip2-1.0.6 | 892,928 | [busybox-1.38.0.tar.bz2](https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2) | 2,695,723 | licence text with copyright notices; complete source with patches and build scripts |
 | libnl | 3.12.0 | LGPL-2.1-or-later | 872,448 | [libnl-3.12.0.tar.gz](https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-3.12.0.tar.gz) | 1,191,546 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
 | gcc-runtime | 4.9-2017.01 | GPL-3.0-or-later WITH GCC-exception-3.1 | 815,104 | [gcc-linaro-4.9-2017.01-0b32d70b.tar.gz](https://github.com/gcc-mirror/gcc/archive/0b32d70b0a0eb5954e6b925d2b96f68ad7e930cf.tar.gz) | 105,886,705 | licence text with copyright notices; complete source with patches and build scripts |
 | cffi | 1.15.1 | MIT | 806,912 | [cffi-1.15.1.tar.gz](https://files.pythonhosted.org/packages/2b/a8/050ab4f0c3d4c1b8aaa805f70e26e84d0e27004907c5b8ecc1d31815f92a/cffi-1.15.1.tar.gz) | 508,501 | licence text with copyright notices |
@@ -432,11 +450,11 @@ answer of 2026-12-23.
 | pyserial | 3.5 | BSD-3-Clause | 684,032 | [pyserial-3.5.tar.gz](https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz) | 159,125 | licence text with copyright notices |
 | x264 | 20170101-2245-stable | GPL-2.0-or-later | 606,208 | [x264-snapshot-20170101-2245-stable.tar.bz2](https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2) | 733,605 | licence text with copyright notices; complete source with patches and build scripts |
 | ca-certificates | 20260816+nmu1 | GPL-2.0-or-later AND MPL-2.0 | 512,000 | [ca-certificates_20260816+nmu1.tar.xz](https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz) | 271,776 | licence text with copyright notices; complete source with patches and build scripts |
-| util-linux | 2.41.5 | GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT | 499,712 | [util-linux-2.41.5.tar.xz](https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz) | 9,474,992 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file); acknowledgement in advertising that names its features |
 | greenlet | 1.1.2 | MIT AND Python-2.0 | 368,640 | [greenlet-1.1.2.tar.gz](https://files.pythonhosted.org/packages/0c/10/754e21b5bea89d0e73f99d60c83754df7cc64db74f47d98ab187669ce341/greenlet-1.1.2.tar.gz) | 91,224 | licence text with copyright notices |
 | curl | 7.55.1 | curl | 356,352 | [curl-7.55.1.tar.gz](https://curl.se/download/curl-7.55.1.tar.gz) | 3,736,406 | licence text with copyright notices |
 | tslib | 1.12 | LGPL-2.1-or-later | 311,296 | [tslib-1.12.tar.xz](https://github.com/libts/tslib/releases/download/1.12/tslib-1.12.tar.xz) | 329,120 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
 | buildroot | 2026.08.2 | GPL-2.0-or-later | 282,624 | [buildroot-2026.08.2.tar.gz](https://gitlab.com/buildroot.org/buildroot/-/archive/2026.08.2/buildroot-2026.08.2.tar.gz) | 7,296,091 | licence text with copyright notices; complete source with patches and build scripts |
+| iproute2 | 7.1.0 | GPL-2.0-or-later | 180,224 | [iproute2-7.1.0.tar.xz](https://cdn.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.1.0.tar.xz) | 964,700 | licence text with copyright notices; complete source with patches and build scripts |
 | mjpg-streamer | 310b29f4a94c | GPL-2.0-only | 122,880 | [mjpg-streamer-310b29f4a94c.tar.gz](https://github.com/jacksonliam/mjpg-streamer/archive/310b29f4a94c46652b20c4b7b6e5cf24e532af39.tar.gz) | 711,738 | licence text with copyright notices; complete source with patches and build scripts |
 | kmod | 34.2 | LGPL-2.1-or-later | 110,592 | [kmod-34.2.tar.xz](https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz) | 443,748 | licence text with copyright notices; complete source with patches and build scripts; library stays replaceable (it is a shared file) |
 | tinyalsa | 2.0.0 | BSD-3-Clause | 98,304 | [tinyalsa-2.0.0.tar.gz](https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz) | 97,553 | licence text with copyright notices |
@@ -449,7 +467,7 @@ answer of 2026-12-23.
 | websocketpp | ac5d7ea5af97 | BSD-3-Clause | 8,192 | [websocketpp-ac5d7ea5af97.tar.gz](https://github.com/zaphoyd/websocketpp/archive/ac5d7ea5af9734de965688b54a7860259887b537.tar.gz) | 643,415 | licence text with copyright notices |
 | rapidjson | a36110e11874 | MIT | 4,096 | [rapidjson-a36110e11874.tar.gz](https://github.com/Tencent/rapidjson/archive/a36110e11874bcf35af854940e0ce910c19a8b49.tar.gz) | 583,149 | licence text with copyright notices |
 | zlib | 1.3.1 | Zlib | 4,096 | [zlib-1.3.1.tar.gz](https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz) | 1,512,791 | nothing |
-| ext4 and FAT32 structures | | generated | 7,246,336 | this repository | | nothing |
+| ext4 and FAT32 structures | | generated | 7,250,432 | this repository | | nothing |
 | partition tables, environment, identity files | | generated | 25,088 | this repository | | nothing |
 
-Source archives to offer: 18 files, 462,454,076 bytes; not downloaded or without SHA-256: none.
+Source archives to offer: 19 files, 463,418,776 bytes; not downloaded or without SHA-256: none.

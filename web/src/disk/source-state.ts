@@ -399,7 +399,7 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
         const chosen = firmware.find((f) => f.recipe.ota.size === file.size);
         if (!chosen) {
           const names = firmware.map((f) => `${f.version} (${f.recipe.ota.size.toLocaleString("en")} bytes)`).join(" or ");
-          throw new Refusal(`This is not the official package ${names}. The file has ${file.size.toLocaleString("en")} bytes. It may be another version or an incomplete download.`);
+          throw new Refusal(`This is not FlashForge's package for the Adventurer 5M Pro with firmware ${names}. The file has ${file.size.toLocaleString("en")} bytes. It may be for another printer or another version, or an incomplete download.`);
         }
         const { ota } = chosen.recipe;
         for (let done = 0, i = 0; i < ota.chunks.length; i++) {

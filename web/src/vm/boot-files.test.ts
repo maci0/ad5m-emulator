@@ -3,8 +3,9 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { table } from '../disk/test-image';
-import { readBootFiles } from './boot-files';
+import { Ext4, readBootFiles } from './boot-files';
 
 const tools = ['mke2fs', 'mformat', 'mcopy'];
 const missing = tools.filter((t) => !Bun.which(t));
@@ -24,8 +25,20 @@ function pattern(length: number, seed: number): Uint8Array {
 
 const MIB = 2 ** 20;
 const START = { boot: 1 * MIB, root: 40 * MIB };
-const kernel = pattern(3_000_001, 1);
+/** With the header that mkimage writes. */
+function uImage(data: Uint8Array): Uint8Array {
+  const file = Buffer.alloc(64 + data.length);
+  file.writeUInt32BE(0x27051956, 0);
+  file.writeUInt32BE(data.length, 12);
+  file.writeUInt32BE(crc32(data), 24);
+  file.writeUInt32BE(crc32(file.subarray(0, 64)), 4);
+  file.set(data, 64);
+  return file;
+}
+const kernel = uImage(pattern(3_000_001, 1));
 const dtb = pattern(5000, 2);
+new DataView(dtb.buffer).setUint32(0, 0xd00dfeed);
+new DataView(dtb.buffer).setUint32(4, dtb.length);
 const logo = pattern(100_000, 3);
 const main = pattern(38_812, 4);
 const eboard = pattern(94_590, 5);
@@ -101,4 +114,36 @@ test.skipIf(missing.length > 0)('an image without controller firmware, and damag
   expect(await damage(START.boot, 512)).toContain('FAT');
   expect(await damage(START.boot + 512, 2048)).toMatch(/FAT|incomplete/);
   expect(await damage(2 * 512, 512)).toContain('partitions');
+  // One wrong byte in a file: U-Boot would not start the kernel, and QEMU would without a word.
+  const at = (file: Uint8Array) => Buffer.from(disk).indexOf(Buffer.from(file.subarray(0, 512)));
+  expect(await damage(at(kernel) + 300, 1)).toBe('The kernel in the boot partition is damaged');
+  expect(await damage(at(kernel) + 13, 1)).toBe('The kernel in the boot partition is damaged');
+  expect(await damage(at(dtb), 1)).toBe('The device tree in the boot partition is damaged');
+});
+
+test('an extent tree that leads back to itself ends', async () => {
+  const block = 4096;
+  const d = Buffer.alloc(block * 16);
+  for (const [at, v] of [[0, 1000], [24, 2], [40, 1000]] as const) d.writeUInt32LE(v, 1024 + at);
+  d.writeUInt16LE(0xef53, 1024 + 56);
+  d.writeUInt16LE(256, 1024 + 88);
+  d.writeUInt32LE(4, block + 8);
+  const inode = 4 * block + 256;
+  d.writeUInt16LE(0x4000, inode);
+  d.writeUInt32LE(block, inode + 4);
+  d.writeUInt32LE(0x80000, inode + 32);
+  const node = (at: number, entries: number, depth: number, child: number) => {
+    [0xf30a, entries, 0, depth].forEach((v, i) => d.writeUInt16LE(v, at + 2 * i));
+    for (let i = 0; i < entries; i++) d.writeUInt32LE(child, at + 16 + i * 12);
+  };
+  node(inode + 40, 4, 3, 10);
+  node(10 * block, 340, 2, 11);
+  node(11 * block, 340, 1, 12);
+  node(12 * block, 0, 0, 0);
+  let reads = 0;
+  const fs = await Ext4.open(async (o, l) => {
+    if (++reads > 1000) throw new Error('no end');
+    return new Uint8Array(d.subarray(o, o + l));
+  }, 0);
+  await expect(fs.list('/a')).rejects.toThrow('Damaged extent');
 });

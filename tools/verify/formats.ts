@@ -446,12 +446,34 @@ export function* decodeBase64(d: Buffer): Generator<Part> {
   yield* finish();
 }
 
-/** What a hex dump or a list of byte values consists of. "n" is for the escape "\n". */
-const NUMBER_TEXT = Uint8Array.from({ length: 256 }, (_, c) => Number(/[0-9a-fA-FxXn\s,"'\\]/.test(String.fromCharCode(c))));
+/** What hex digits or a list of byte values consist of, nested or signed too. "n" is for the escape "\n", "u" for 0x7fu. */
+const NUMBER_TEXT = Uint8Array.from({ length: 256 }, (_, c) => Number(/[0-9a-fA-FxXnuU\s,"'\\:[\]{}()-]/.test(String.fromCharCode(c))));
 /** Characters of a 4 KiB block in the shortest form, hex without gaps. */
 const MIN_NUMBER_TEXT = 8192;
 
-/** Decodes bytes that are written as hex digits or as a list of numbers up to 255, long enough to hold a 4 KiB block. */
+/**
+ * A line of a dump: an offset, bytes, and mostly the same as characters. xxd has a colon and two spaces before the
+ * characters; hexdump -C and od put them between | or > and leave a wider gap in the middle.
+ */
+const DUMP_LINE = /^[ \t]*[0-9a-f]{4,16}(?::[ \t]+((?:[0-9a-f]{2}){1,8}(?: (?:[0-9a-f]{2}){1,8})*)(?=  |[ \t]*\r?$)|[ \t]{1,2}([0-9a-f]{2}(?: {1,2}[0-9a-f]{2})*)(?=[ \t]*(?:[|>]|\r?$)))/gim;
+/** Of the text that is searched at once. */
+const DUMP_WINDOW = 1 << 28;
+
+/** Decodes dumps with offsets, as xxd, hexdump -C and od -t x1 write them. The bytes of all their lines are one part. */
+export function* decodeDumps(d: Buffer): Generator<Part> {
+  for (let start = 0; start < d.length; start += DUMP_WINDOW) {
+    const lines: string[] = [];
+    let first = -1;
+    for (const m of ascii(d, start, start + DUMP_WINDOW).matchAll(DUMP_LINE)) {
+      if (first < 0) first = start + m.index;
+      lines.push((m[1] ?? m[2]!).replaceAll(' ', ''));
+    }
+    const digits = lines.join('');
+    if (digits.length >= MIN_NUMBER_TEXT) yield { label: `dump@${first}`, data: Buffer.from(digits, 'hex') };
+  }
+}
+
+/** Decodes bytes that are written as hex digits or as a list of numbers from -128 to 255, long enough to hold a 4 KiB block. */
 export function* decodeNumbers(d: Buffer): Generator<Part> {
   for (let p = 0; p < d.length; p++) {
     const start = p;
@@ -461,7 +483,7 @@ export function* decodeNumbers(d: Buffer): Generator<Part> {
     // The first digit can belong to it or not.
     const digits = text.replace(/0x|[^0-9a-f]/gi, '');
     for (const shift of [0, 1]) yield { label: `hex@${start}${shift ? '+1' : ''}`, data: Buffer.from(digits.slice(shift, digits.length - ((digits.length - shift) & 1)), 'hex') };
-    const values = text.split(/[^0-9a-fx]+/i).filter((t) => /^(?:0x[0-9a-f]{1,2}|\d{1,3})$/i.test(t)).map(Number);
+    const values = text.split(/[^0-9a-fx-]+/i).filter((t) => /^(?:0x[0-9a-f]{1,2}|-?\d{1,3})$/i.test(t)).map(Number);
     if (values.length >= MIN_NUMBER_TEXT / 2) yield { label: `numbers@${start}`, data: Buffer.from(values) };
   }
 }

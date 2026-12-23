@@ -40,6 +40,23 @@ export function commandInput(cmd: TwinCommand): Input {
   }
 }
 
+/** A place on the display, in its pixels. */
+export interface Place { x: number; y: number }
+
+/** Where a finger is down after these inputs, null if none is. undefined: they have no touch. */
+export function fingerAfter(inputs: readonly Input[]): Place | null | undefined {
+  const last = inputs.findLast((i) => i.op === Ad5mCmdOp.AD5M_CMD_TOUCH);
+  if (!last) return undefined;
+  const [x = 0, y = 0, down] = last.words;
+  return down ? { x, y } : null;
+}
+
+/**
+ * Lifts a finger that was down when the machine was saved. The touch is repeated first, which the panel ignores:
+ * builds up to `machine-3` pass on a release only after a touch in the same process.
+ */
+export const liftInputs = (p: Place): Input[] => [true, false].map((down) => commandInput({ op: 'touch', ...p, down }));
+
 export function consoleInputs(bytes: Uint8Array): Input[] {
   const out: Input[] = [];
   for (let i = 0; i < bytes.length; i += CONSOLE_BYTES) {

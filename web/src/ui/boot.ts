@@ -11,6 +11,9 @@ export const speedText = (x: number): string => `${x.toFixed(2)} times the real 
 
 const STARTING = 'This takes about two minutes on a fast computer. Waiting times are skipped until Klipper is ready. After that this printer is never faster than a real one, and clearly slower while it prints.';
 
+/** Of the printer's own clock. The longest step of a start that goes well takes about 15 s. */
+const LONG_S = 60;
+
 /** What keeps a file from coming, and the way on. */
 class Hindrance {
   readonly root = document.createElement('div');
@@ -45,6 +48,8 @@ export class BootView {
   private readonly said = document.createElement('p');
   private readonly own = document.createElement('p');
   private readonly note = document.createElement('p');
+  /** Where to look when no step comes, as with an image that does not start. */
+  private readonly long = document.createElement('p');
   /** A download that does not go on: in the list while the machine starts out of sight, else over the picture. */
   private readonly waits: Hindrance;
   private readonly over: Hindrance;
@@ -61,7 +66,7 @@ export class BootView {
     this.waits = new Hindrance('hindrance', () => machine.retryDownload());
     this.over = new Hindrance('ended', () => machine.retryDownload());
     this.notice = this.over.root;
-    this.list.append(this.title, this.waits.root, this.steps, this.own, this.note, this.watch, this.said);
+    this.list.append(this.title, this.waits.root, this.steps, this.own, this.long, this.note, this.watch, this.said);
     this.update();
   }
 
@@ -94,6 +99,8 @@ export class BootView {
       li.toggleAttribute('data-done', at !== null);
       return li;
     }));
+    this.long.hidden = p.ended !== null || p.restored === true || p.still === null || p.still < LONG_S;
+    this.long.textContent = this.long.hidden ? '' : `The last step came ${clock(p.still!)} of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments"${p.shown ? '' : ', after "Watch it start"'}.`;
     const last = p.steps.findLast((q) => q.at !== null)?.name ?? '';
     if (this.said.textContent !== last) this.said.textContent = last;
     const other = p.restored === false ? 'The saved state cannot go on: it is damaged, or belongs to another image or to an earlier version of this page. So the printer starts from power on. ' : '';

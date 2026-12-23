@@ -25,10 +25,10 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
-import { brotliDecompressSync, constants, crc32, gunzipSync, inflateRawSync, inflateSync, zstdDecompressSync } from 'node:zlib';
+import { brotliDecompressSync, constants, crc32, gunzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib';
 import { decodeDepositions, depositionRecords } from '../../web/src/twin/deposition-file.ts';
 import { DEPOSITION_FILE, parseManifest } from '../../web/src/twin/trace-records.ts';
-import { decodeBase64, decodeFormats, decodeNumbers, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
+import { decodeBase64, decodeDumps, decodeFormats, decodeNumbers, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
 import { BLOCK_SIZE, HashIndex, parseOpenList, type Severity } from './hash-list.ts';
 
 const MAX_DEPTH = 4;
@@ -48,10 +48,10 @@ const SECRET_PATTERNS: { name: string; re: RegExp }[] = [
   { name: 'private-key', re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----/ },
   // In quotes the password, without them its 64 hex digits from wpa_passphrase.
   { name: 'wpa-psk', re: /psk\s*=\s*(?:\\*"[^"\\]{8,}\\*"|[0-9a-fA-F]{64}(?![0-9a-fA-F]))/ },
-  { name: 'wpa-passphrase', re: /wpa_passphrase\s*=\s*(?!%)[!-~]{8}/ },
+  { name: 'wpa-passphrase', re: /wpa_passphrase\s*=\s*(?!%)[!-~][ -~]{7}/ },
   { name: 'wifi-ssid', re: /ssid\s*=\s*\\*"(?!%s\\*")[^"\\]{2,}\\*"/ },
   // hostapd.conf. AD5M-Twin is the name that build_disk.py and the overlay give.
-  { name: 'wifi-ssid', re: /(?:^|\n)[ \t]*ssid=(?!AD5M-Twin\s)[^\s"'%$<,();]{2,}[ \t]*(?:\r?\n|$)/ },
+  { name: 'wifi-ssid', re: /(?:^|\n)[ \t]*ssid=(?!AD5M-Twin\s)[^\s"'%$<,();](?:[^\r\n"'%$<,();\0]*[^\s"'%$<,();\0])[ \t]*(?:\r?\n|$)/ },
   // Names the user of the computer that built the file. web_user is the home
   // directory in Emscripten's own file system; the others are the examples in
   // NumPy's lib/_datasource.py and lib/utils.py.
@@ -213,11 +213,12 @@ function* streams(path: string, data: Buffer, failed: (detail: string) => void):
       pos = data.indexOf(magic, Math.max(end, start + 1));
     }
   }
-  // Chance matches fail at the checksum. RFC 1950: the header is a multiple of 31.
-  for (let pos = data.indexOf(0x78); pos >= 0; pos = data.indexOf(0x78, pos + 1)) {
-    const flags = data[pos + 1];
-    if (flags === undefined || flags & 0x20 || (0x7800 + flags) % 31 !== 0) continue;
-    const out = attempt(`zlib@${pos}`, () => inflateSync(data.subarray(pos), { maxOutputLength: MAX_OUTPUT }));
+  // RFC 1950: method 8 with a window of up to 32 KiB, and the header is a multiple of 31. Most chance matches are no
+  // deflate data. SYNC_FLUSH as for gzip; a wrong checksum hides nothing either.
+  for (let pos = 0; pos + 2 < data.length; pos++) {
+    const [method, flags] = [data[pos]!, data[pos + 1]!];
+    if ((method & 0x8f) !== 8 || flags & 0x20 || (method * 256 + flags) % 31 !== 0) continue;
+    const out = attempt(`zlib@${pos}`, () => inflateRawSync(data.subarray(pos + 2), { maxOutputLength: MAX_OUTPUT, finishFlush: constants.Z_SYNC_FLUSH }));
     // Too short for a block, and the raw bytes are searched anyway.
     if (out && out.length >= BLOCK_SIZE) yield { label: `zlib@${pos}`, start: pos, end: -1, data: Buffer.from(out) };
   }
@@ -375,7 +376,7 @@ export async function scanDirectory(
     if (whole && !decoded && !reported && (fileType(path, data).type === 'container' || (depth === 0 && /\.(gz|br|zst)$/i.test(path)))) {
       unchecked('cannot be decompressed');
     }
-    for (const decode of [decodeBase64, decodeNumbers]) {
+    for (const decode of [decodeBase64, decodeNumbers, decodeDumps]) {
       for (const part of decode(data)) {
         if (tooDeep()) return;
         await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, false);

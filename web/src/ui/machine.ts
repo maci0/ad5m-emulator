@@ -175,6 +175,8 @@ export interface Progress {
   /** The machine's own clock and its speed against ours, once it runs. */
   own: { time: number; speed: number } | null;
   shown: boolean;
+  /** The printer's own seconds since the last step, or null before it runs and once it is ready. */
+  still: number | null;
   /** The printer is ready. */
   done: boolean;
   /** Whether it goes on from the saved state; null if that was not asked for. */
@@ -222,6 +224,7 @@ export class BrowserMachine {
       waited: ((a.ended?.at ?? this.now()) - a.since) / 1000,
       steps: [...STEPS.map(([, name]) => name), READY].map((name, i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
       own: told && { time: Number(told.atNs / 1_000_000n) / 1000, speed: told.x },
+      still: s && !finished(a) ? Number((s.vtimeNs - a.boards) / 1_000_000n) / 1000 : null,
       shown: a.shown,
       done: finished(a),
       restored: a.wanted && a.made ? a.made.restored : null,
@@ -403,7 +406,7 @@ export class BrowserMachine {
     const s = st.phase === 'loading' ? null : machine.snapshot();
     const stage = s?.bootStage ?? 0;
     // The printer restarted: its start is followed from the beginning.
-    if (mine.seen.length > 0 && stage < STEPS[Math.min(mine.seen.length, STEPS.length) - 1]![0]) Object.assign(mine, { seen: [], since: this.now(), wanted: false });
+    if (mine.seen.length > 0 && stage < STEPS[Math.min(mine.seen.length, STEPS.length) - 1]![0]) Object.assign(mine, { seen: [], since: this.now(), wanted: false, boards: s!.vtimeNs });
     if (finished(mine)) {
       const { repeats } = mine;
       mine.repeats = typeof mine.made?.run.history() !== 'string';
@@ -531,7 +534,7 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
         plastic: lasting.restored ? await loadPlastic() : null,
         read: () => machine.saveState(),
         keep: async (state, stored) => {
-          const bytes = await lasting.keep(state, machine.history(), (kept) => machine.releaseDisk(kept));
+          const bytes = await lasting.keep(state, machine.history(), machine.finger, (kept) => machine.releaseDisk(kept));
           stored(bytes);
           // The machine is saved. Without its print the bed is empty when it goes on, which is no reason to refuse it.
           return bytes + await storePlastic(plastic()).catch((e: unknown) => {

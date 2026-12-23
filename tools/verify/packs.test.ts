@@ -83,7 +83,7 @@ afterEach(async () => {
 });
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const named = (...names: string[]) => new Map(names.map((name) => [name, hash(name)]));
-const archives: Archives = { boot: named('u-boot.zip'), qemu: named('qemu-1.tar.xz', 'dtc-1.tar.gz') };
+const archives: Archives = { boot: named('u-boot.zip'), qemu: named('qemu-1.tar.xz', 'dtc-1.tar.gz'), pack: new Map([['busybox.tar.bz2', hash('source')]]) };
 const get = () => fetchPacks(list, at('site'), archives, `http://127.0.0.1:${server.port}/`);
 
 describe('packs', () => {
@@ -131,6 +131,14 @@ describe('packs', () => {
     const stage = (out: string) => () => stagePacks('packs-1', at(out), at('src'), [['5.2.0', at('a')]], build);
     writeFileSync(at('src', 'u-boot.zip'), 'other');
     expect(stage('r1')).toThrow(/u-boot\.zip has SHA-256 .*, the licence page names/);
+    writeFileSync(at('src', 'u-boot.zip'), 'u-boot.zip');
+    writeFileSync(at('src', 'published-packs.json'), 'another list');
+    expect(stage('r3')).toThrow('EEXIST');
+    rmSync(at('src', 'published-packs.json'));
+    // The archives of the release before, without one that is new in the packs.
+    rmSync(at('src', 'busybox.tar.bz2'));
+    writeFileSync(at('src', 'other.tar.bz2'), 'source');
+    expect(stage('r4')).toThrow('busybox.tar.bz2 is missing');
     rmSync(at('src', 'u-boot.zip'));
     expect(stage('r2')).toThrow('u-boot.zip is missing');
     expect(existsSync(at('r2', 'published-packs.json'))).toBe(false);

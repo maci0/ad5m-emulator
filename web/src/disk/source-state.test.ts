@@ -231,7 +231,7 @@ test("a local package is checked as a whole", async () => {
   expect(disks).toHaveLength(1);
   await picker.change();
   await picker.openPackage(new Blob([pack.subarray(1)]));
-  expect(error(picker.state())).toContain("not the official package 5.2.0");
+  expect(error(picker.state())).toContain("not FlashForge's package for the Adventurer 5M Pro with firmware 5.2.0");
   const middle = new Uint8Array(pack);
   middle[CHUNK * 5]! ^= 1; // useFile checks only the first and the last chunk
   await picker.openPackage(new Blob([middle]));

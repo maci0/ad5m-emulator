@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { NextStart, Obstacle, Replay, WasmBackendOptions } from '../twin/wasm-backend';
-import type { Input } from '../twin/command-ring';
+import { fingerAfter, type Input, type Place } from '../twin/command-ring';
 import { ad5mMachine, CARD_BYTES } from './ad5m';
 import type { StoreStart } from './disk-worker';
 import type { DiskSource } from './disk-source';
@@ -32,7 +32,7 @@ export interface StoredMachineOptions {
   on?: StartListeners;
 }
 export interface StoredMachine {
-  options: Pick<WasmBackendOptions, 'moduleUrl' | 'args' | 'files' | 'disk' | 'store' | 'resumeFrom' | 'again' | 'before' | 'replay'>;
+  options: Pick<WasmBackendOptions, 'moduleUrl' | 'args' | 'files' | 'disk' | 'store' | 'resumeFrom' | 'again' | 'before' | 'finger' | 'replay'>;
   /** See BootFiles, at power on. null: not known, because the disk is not stored. */
   startedOnce: boolean | null;
   /** Its version on the disk at the last start, null without it. undefined: not known, because the disk is not stored. */
@@ -46,7 +46,7 @@ export interface StoredMachine {
    * Keep this machine instead of an earlier one, and return its size. `release` is Vm.releaseDisk: the disk then only
    * keeps the state that belongs to it.
    */
-  keep(state: SavedState, history: readonly Input[] | Obstacle, release: (kept: SavedState['moment']) => void): Promise<number>;
+  keep(state: SavedState, history: readonly Input[] | Obstacle, finger: Place | null, release: (kept: SavedState['moment']) => void): Promise<number>;
   /** Give the disk to other tabs. Once nothing uses it any more. */
   free(): void;
 }
@@ -99,6 +99,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     ? { id: o.id, size: CARD_BYTES, kept: momentOf(await keptState(), o.id) } : undefined;
   const moment = saved && momentOf(saved.note, o.id);
   const before = saved ? saved.note.history : stores && (await storedDisks()).some((d) => d.id === o.id) ? 'disk' as const : [];
+  const finger = saved && (saved.note.finger ?? (typeof before === 'object' ? fingerAfter(before) : null) ?? null);
   let boot = store ? await readStoredBoot(o.disk, { ...store, ...(moment && { returnTo: moment }) }, o.on) : null;
   const first = await parts(boot);
   if (stores) {
@@ -118,15 +119,15 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     return { args, ...(files && { files }), store: { ...store, kept: momentOf(await keptState(), o.id) } };
   };
   return {
-    options: { moduleUrl: o.moduleUrl, ...first, ...(store && { store }), ...(saved && { resumeFrom: saved.state }), again, before,
+    options: { moduleUrl: o.moduleUrl, ...first, ...(store && { store }), ...(saved && { resumeFrom: saved.state }), again, before, finger,
       ...(o.repeat && { replay: o.repeat.replay }) },
     startTime,
     startedOnce: boot?.startedOnce ?? null,
     get forgeX() { return boot?.forgeX; },
     restored: saved !== null,
     stores,
-    async keep({ data, moment: at }, history, release) {
-      const bytes = await storeState(key, data, { startTime, disk: at && { id: o.id, moment: at }, history });
+    async keep({ data, moment: at }, history, finger, release) {
+      const bytes = await storeState(key, data, { startTime, disk: at && { id: o.id, moment: at }, history, finger });
       release(at);
       return bytes;
     },

@@ -146,11 +146,31 @@ describe('scan-artifact', () => {
     expect(await scan('a.js', Buffer.from(noise(20000, 'n').toString('hex')))).toEqual([]);
   });
 
+  test('finds blocks in dumps with offsets, in nested and signed lists, and in hex with separators', async () => {
+    const rows = Array.from({ length: BLOCK_SIZE / 16 }, (_, i) => lateBlock.subarray(i * 16, i * 16 + 16));
+    const at = (i: number, digits = 8) => (i * 16).toString(16).padStart(digits, '0');
+    const pairs = (b: Uint8Array) => [...b].map((v) => v.toString(16).padStart(2, '0'));
+    const chars = (b: Uint8Array) => Buffer.from(b).toString('latin1');
+    for (const [form, text] of Object.entries({
+      xxd: rows.map((b, i) => `${at(i)}: ${b.toString('hex').replace(/.{4}/g, '$& ')} ${chars(b)}`).join('\n'),
+      'hexdump -C': rows.map((b, i) => `${at(i)}  ${pairs(b.subarray(0, 8)).join(' ')}  ${pairs(b.subarray(8)).join(' ')}  |${chars(b)}|`).join('\n'),
+      'od -t x1': rows.map((b, i) => `${(i * 16).toString(8).padStart(7, '0')} ${pairs(b).join(' ')}`).join('\n'),
+      'nested list': JSON.stringify(rows.map((b) => [...b])),
+      'signed list': `[${new Int8Array(kernel.subarray(0, BLOCK_SIZE)).join(',')}]`,
+      'C with suffix': [...lateBlock].map((v) => `0x${v.toString(16)}u`).join(', '),
+      colons: pairs(lateBlock).join(':'),
+      dashes: pairs(lateBlock).join('-'),
+    })) {
+      const found = await scan('a.txt', Buffer.from(`before\n${text}\nafter`));
+      expect([form, found.some((f) => f.includes(' block-4k '))]).toEqual([form, true]);
+    }
+  });
+
   test('finds Wi-Fi credentials and keys in every form that a program writes', async () => {
     const hex = '0123456789abcdef'.repeat(4);
     for (const [text, name] of [
       [`network={\n\tpsk=${hex}\n}`, 'wpa-psk'], ['psk="long secret"', 'wpa-psk'], ['const c = "psk=\\"geheim1234\\"\\n";', 'wpa-psk'],
-      ['wpa_passphrase=geheim1234\n', 'wpa-passphrase'], ['x\nssid=HomeNet\n', 'wifi-ssid'], ['"ssid=\\"HomeNet\\"\\n"', 'wifi-ssid'],
+      ['wpa_passphrase=geheim1234\n', 'wpa-passphrase'], ['wpa_passphrase=my long secret\n', 'wpa-passphrase'], ['x\nssid=HomeNet\n', 'wifi-ssid'], ['ssid=My Home\n', 'wifi-ssid'], ['"ssid=\\"HomeNet\\"\\n"', 'wifi-ssid'],
       ['-----BEGIN PGP PRIVATE KEY BLOCK-----', 'private-key'], ['-----BEGIN RSA PRIVATE KEY-----', 'private-key'],
     ] as const) expect([text, ...(await scan('a.txt', Buffer.from(text)))]).toEqual([text, `fail secret-string a.txt ${name}`]);
     for (const text of ['ssid=\\"%s\\"', 'wpa_passphrase=%s', 'wpa_passphrase=\0wpa_psk=\0', 'x\nssid=AD5M-Twin\n', `psk=${hex}0`, 'ssid=ssid, psk=psk', '-----BEGIN PUBLIC KEY-----']) {
@@ -446,6 +466,16 @@ describe('file formats', () => {
     expect(await types('exe', inElf(Buffer.from('BZh91AY&SY')))).toEqual(['fail unchecked exe bzip2@6 cannot be looked into']);
     // Programs that handle the formats hold the bare magic.
     expect(await types('exe', inElf(Buffer.from('fd377a585a00000000000000425a68', 'hex')))).toEqual([]);
+  });
+
+  test('zlib streams with a small window, cut off or with a wrong checksum are decoded', async () => {
+    const wrong = deflateSync(vendor);
+    wrong[wrong.length - 1]! ^= 1;
+    const streams = { ...Object.fromEntries([9, 10, 11, 12, 13, 14].map((windowBits) => [windowBits, deflateSync(vendor, { windowBits })])), cut: deflateSync(vendor).subarray(0, -400), wrong };
+    for (const [form, stream] of Object.entries(streams)) {
+      const found = await scan('a.wasm', Buffer.concat([Buffer.from('\0asm'), stream]));
+      expect([form, found.some((f) => f.startsWith('fail block-4k a.wasm#zlib@4'))]).toEqual([form, true]);
+    }
   });
 
   test('a file that only starts like a container fails', async () => {

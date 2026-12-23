@@ -328,12 +328,12 @@ test('keeps a stick with files that goes in and out', async ({ page, machine }) 
   await tab.getByRole('button', { name: 'New folder' }).click();
   await page.keyboard.type('prints');
   await page.keyboard.press('Enter');
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(4, PORT);
   await tab.getByRole('checkbox', { name: 'Choose part.gcode' }).check();
   await tab.getByRole('button', { name: 'Rename' }).click();
   await page.keyboard.type('better');
   await page.keyboard.press('Enter');
-  await expect(rows.filter({ hasText: 'better.gcode' })).toHaveCount(1);
+  await expect(rows.filter({ hasText: 'better.gcode' })).toHaveCount(1, PORT);
   await expect.poll(() => machine.stickIn() && start().includes('BETTER'), PORT).toBe(true);
   await tab.getByRole('checkbox', { name: 'Choose better.gcode' }).check();
   const [file] = await Promise.all([page.waitForEvent('download'), tab.getByRole('button', { name: 'Download' }).click()]);
@@ -349,7 +349,7 @@ test('keeps a stick with files that goes in and out', async ({ page, machine }) 
     return d;
   });
   await tab.dispatchEvent('drop', { dataTransfer: list });
-  await expect(rows).toHaveText(/in\.gx/);
+  await expect(rows).toHaveText(/in\.gx/, PORT);
   await expect.poll(() => machine.stickIn() && start().includes('dropped'), PORT).toBe(true);
 
   // Out, and all is there on the next visit.

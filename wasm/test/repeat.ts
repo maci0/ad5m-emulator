@@ -1,12 +1,14 @@
 // Runs the printer, records what enters it, and compares the digest of its
 // state with that of a second run that gets the same inputs at the same virtual
 // times. Usage:
-//   bun wasm/test/repeat.ts record DISK OUT.json [home|touch|print|restart|TIMES]
+//   bun wasm/test/repeat.ts record DISK OUT.json [home|touch|held|print|restart|TIMES]
 //   bun wasm/test/repeat.ts replay DISK IN.json
 // record drives the machine as a visitor would, up to the named point, and
 // takes digests on the way. TIMES (s,s,...) are digests without any input.
 // replay exits with 1 at the first digest that differs. TURBO=0 keeps real time
 // in record. PARTS=1 prints the digest of each part of the machine.
+// held keeps a finger down over the first digest and lifts it as the page does
+// after a load: with STATE that shows whether a loaded machine lets go of it.
 // STATE=FILE: record saves the machine there after its first digest and goes on;
 // replay continues from it and compares the later digests.
 // CHECKS=0 compares the last state only: a stop must leave no trace.
@@ -79,7 +81,12 @@ if (mode === 'record') {
     { name: 'restart', send: { do: 'restart' }, until: (r) => (r.snapshot?.stage ?? 9) < 4 },
     { name: 'UI draws again', until: (r) => (r.snapshot?.stage ?? 0) >= 6 }, digest('UI again'), pause(5), digest('later'),
   ];
-  const steps = goal === 'home' ? home : goal === 'restart' ? restart : goal === 'touch' ? [...home, ...touch] : goal === 'print' ? [...home, ...touch, ...print]
+  const finger = (down: boolean): Step => ({ name: '', send: { do: 'touch', x: 40, y: 176, down }, until: () => true });
+  const held: Step[] = [
+    { name: 'UI draws', until: (r) => (r.snapshot?.stage ?? 0) >= 6 }, finger(true), pause(0.5), digest('held'),
+    pause(0.5), finger(true), finger(false), pause(1), digest('lifted'),
+  ];
+  const steps = goal === 'held' ? held : goal === 'home' ? home : goal === 'restart' ? restart : goal === 'touch' ? [...home, ...touch] : goal === 'print' ? [...home, ...touch, ...print]
     : goal.split(',').flatMap((t): Step[] => [{ name: '', until: (r) => vtime(r) >= Number(t) }, digest(`${t} s`)]);
   steps.splice(steps.findIndex((s) => s.send?.do === 'digest') + 1, 0, ...save);
   let at = 0;

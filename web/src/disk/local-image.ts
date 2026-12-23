@@ -55,7 +55,7 @@ const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   return n;
 });
 
-function crc32(data: Uint8Array): number {
+export function crc32(data: Uint8Array): number {
   let c = 0xffffffff;
   for (const b of data) c = (CRC_TABLE[(c ^ b) & 0xff] ?? 0) ^ (c >>> 8);
   return ~c >>> 0;
@@ -134,7 +134,7 @@ export function checkPartitionTable(head: Uint8Array): Layout {
 
 function requireLength(size: number, { usedSize }: Layout): void {
   if (size >= usedSize) return;
-  throw new LocalImageError("too-short", `The image is incomplete: it ends at ${size} bytes, but its last partition ends at ${usedSize}.`);
+  throw new LocalImageError("too-short", `The image is incomplete: it has ${size.toLocaleString("en")} bytes, and its last partition ends at ${usedSize.toLocaleString("en")}.`);
 }
 
 async function readBlob(blob: Blob, start: number, end: number): Promise<Uint8Array<ArrayBuffer>> {

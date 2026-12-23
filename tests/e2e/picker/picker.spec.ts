@@ -164,7 +164,7 @@ test('a package from a file: links, a refusal, then the right file', async ({ pa
   await expect(page.getByRole('link', { name: 'Download 5.2.0 from FlashForge (7 MB)' })).toHaveAttribute('href', /vendor\/ok\/5\.2\.0\.tgz$/);
   const input = page.getByLabel('Update package (.tgz)');
   await input.setInputFiles(file('a.tgz', pack('5.2.0').subarray(9)));
-  await expect(page.getByRole('alert')).toContainText('not the official package 5.2.0 (6,815,744 bytes) or 5.1.9');
+  await expect(page.getByRole('alert')).toContainText('with firmware 5.2.0 (6,815,744 bytes) or 5.1.9');
   const changed = pack('5.1.9');
   changed[2_500_000]! ^= 1;
   await input.setInputFiles(file('a.tgz', changed));

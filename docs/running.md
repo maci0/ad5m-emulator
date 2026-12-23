@@ -7,8 +7,7 @@
 
 `ad5m-emulator` is in the [release](https://github.com/maci0/ad5m-emulator/releases),
 with its SHA-256 in the notes. It runs on Linux on x86-64, needs nothing
-installed, and prints the address of the page. Choose "Run the real firmware" there;
-the program of release `machine-2` still calls it "Live machine" in the terminal.
+installed, and prints the address of the page. Choose "Run the real firmware" there.
 Ctrl-C ends it. The next start shows the same printers, if you use the
 [same port and browser](#the-port-of-the-page). More under
 [As one executable](#as-one-executable).
@@ -149,6 +148,12 @@ is still there at the next start.
   example after an update. Closing the terminal counts as Ctrl-C. If QEMU itself
   is killed, all that it has written is there. The disk goes to the medium every
   5 s, for a crash of this computer.
+- In the browser a closed or crashed page loses nothing that the printer has
+  written. A power cut or crash of this computer can lose about the last second
+  before it, and more if its disk is slow, though the printer takes these writes
+  for safe. Its file system repairs most of that at the next start, but damage is
+  possible. "Reset to factory state" is then the way out. After an install, wait
+  some seconds before you switch the computer off.
 - With less than 300 MB of free disk space the printer waits, and the terminal
   says so. It goes on by itself when there is more.
 - The flash of the two controller boards is not kept. It starts with the images
@@ -215,10 +220,10 @@ goes to the top of the stick, and the stick into the port.
   It has another port at every start, which is another place for the browser, so
   its stick starts empty. With `--port N` it is the same each time.
 - What the printer writes to it or deletes on it is in the list once it is out,
-  and the page says so. As with a real stick, let the printer finish first. In
-  the browser this needs an emulator that hands these writes over, which the
-  published one does not do yet; the tab says so. If that page is closed or
-  loaded again with the stick in, they are in the list at the next visit.
+  and the page says so. As with a real stick, let the printer finish first. If
+  the page is closed or loaded again with the stick in, they are in the list at
+  the next visit. A saved printer of release `machine-2` goes on in the emulator
+  of that time, which does not hand these writes over; the tab says so.
 - Where the file system is damaged after that, whole files are taken over and
   nothing is deleted.
 - A single `.img` file can stand in place of the files as a whole stick. The tab
@@ -290,19 +295,20 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
 - The network is off at first. On the welcome screen press I'LL SET IT UP
   MYSELF, then SKIP SETUP; on the home screen NETWORK, then ETHERNET. The choice
   is kept.
-- **The chamber camera** in Fluidd and Mainsail, native with `--net`: send
-  `SET_MOD PARAM=camera VALUE=1` in their console. In Fluidd open the settings,
-  "Cameras", "Add Camera", give it a name and these addresses. Mainsail then
-  shows it as well.
+- **The chamber camera**, native with `--net`: send `SET_MOD PARAM=camera VALUE=1`
+  in the console of Fluidd or Mainsail. Fluidd then shows Forge-X's own entry
+  `4gx_camera`. Mainsail asks port 80 for it, not 8080, and shows an error until
+  the entry has these addresses:
 
       http://127.0.0.1:8080/webcam/?action=stream
       http://127.0.0.1:8080/webcam/?action=snapshot
 
-  The page of the machine draws the picture, about one per second of the
-  printer's time, so it has to stay open. Forge-X's own entry `4gx_camera` is
-  not there: it needs `sqlite3`, which the published base system does not have.
-  Mainsail would ask port 80 for that entry, not 8080.
-- The printer's display is at `http://127.0.0.1:8080/screen/`.
+  The page draws the picture, about one per second of the printer's time, so it
+  has to stay open. On disks of earlier releases the entry is missing, because
+  their base has no `sqlite3`: add a camera with these addresses in Fluidd.
+- The printer's display at `http://127.0.0.1:8080/screen/` works only with an
+  image of your own printer. On the published disks it shows "NO SIGNAL":
+  Forge-X needs Allwinner's `libvencoder.so` for it, which we do not publish.
 
 - On a disk whose `recipe.json` has `"forge_x_usb": true`, the display lists the
   G-code files of a USB stick with FAT or ext2 to ext4. As far as we know this
