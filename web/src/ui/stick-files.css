@@ -67,6 +67,11 @@
   padding-right: 0;
   text-align: right;
 }
+.files label {
+  display: grid;
+  align-items: center;
+  height: var(--tap);
+}
 .files input {
   display: block;
   width: 15px;
@@ -85,6 +90,11 @@
   border: 0;
   background: none;
   color: var(--accent);
+}
+.files-actions button:disabled {
+  color: var(--muted);
+  border-color: transparent;
+  cursor: not-allowed;
 }
 .files-form label {
   display: flex;

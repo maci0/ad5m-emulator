@@ -30,10 +30,10 @@ export function nativeMachine({ location, history, storage }: PagePlace): { url:
   const named = hash.startsWith('#native=');
   if (named) history.replaceState(null, '', location.pathname + location.search);
   if (!isLoopback(location.hostname)) {
-    return named ? { refused: 'A page from the internet does not connect to a machine on this computer. Open the address that live.ts prints.' } : null;
+    return named ? { refused: 'A page from the internet does not connect to a printer on this computer. Open the address that live.ts prints.' } : null;
   }
   const m = FRAGMENT.exec(named ? hash : storage.getItem(KEPT) ?? '');
-  if (!m) return named ? { refused: 'The address of the machine is incomplete.' } : null;
+  if (!m) return named ? { refused: 'The address of the printer is incomplete.' } : null;
   if (named) storage.setItem(KEPT, hash);
   return { url: `ws://127.0.0.1:${m[1]}/?token=${m[2]}`, addOns: m[3] === undefined, forgeXReads: m[4] === undefined };
 }

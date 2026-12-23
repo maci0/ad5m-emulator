@@ -33,7 +33,7 @@ const outdated = (base: Base): boolean => base === 'gone' || (isPack(base) && ba
 /** `ran`: the printer on this page. Its present size stands above the question; the stored one is older. */
 export const resetText = (d: Printer, withSaved: boolean, ran: boolean): string =>
   `Delete everything that ${printerName(d.version).replace('The', 'the')} has written to its disk since ${d.version === null ? 'its first start here' : 'it was new'}${ran ? '' : `, ${megabytes(d.bytes)}, last used on ${dateText(d.used)}`}?` +
-  `${withSaved ? ' The saved machine needs this disk and is deleted too.' : ''} This cannot be undone.`;
+  `${withSaved ? ' The saved state needs this disk and is deleted too.' : ''} This cannot be undone.`;
 
 /** An own image is not the factory's: the reset leads back to the image. */
 export const doneText = (d: Printer): string => outdated(d.base) ? `${printerName(d.version)} is deleted.` : `${printerName(d.version)} is ${d.version === null ? 'back to that image' : 'as it came from the factory'}.`;
@@ -103,7 +103,7 @@ export class DisksView {
     this.full.setAttribute('role', 'alert');
     this.full.hidden = true;
     const why = document.createElement('p');
-    why.textContent = 'The printer stands still: this browser has no space left for its disk. Nothing is lost so far. Make room, for example by deleting files on this computer, the saved machine or a printer that you no longer need, then try again.';
+    why.textContent = 'The printer stands still: this browser has no space left for its disk. Nothing is lost so far. Make room, for example by deleting files on this computer, the saved state or a printer that you no longer need, then try again.';
     this.full.append(why, button('Try again', () => machine.retryDisk()));
     this.update();
   }
@@ -204,7 +204,7 @@ export class DisksView {
       box.remove();
       buttons.hidden = false;
     };
-    const keep = button('Keep them', () => {
+    const keep = button(outdated(d.base) ? 'Keep it' : 'Keep them', () => {
       close();
       from.focus();
     });

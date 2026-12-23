@@ -12,15 +12,15 @@ test('the reset names firmware, date and size, and the saved machine if it goes 
     expect(text).toContain('23\u00a0December 2026 at 10:02');
     expect(text).toContain('994\u00a0MB');
   }
-  expect(resetText(DISK, true, false)).toContain('saved machine');
-  expect(resetText(DISK, false, false)).not.toContain('saved machine');
+  expect(resetText(DISK, true, false)).toContain('saved state');
+  expect(resetText(DISK, false, false)).not.toContain('saved state');
   expect(resetText({ ...DISK, version: null }, false, false)).toContain('your own image');
 });
 
 test('for the running printer the question has no second size', () => {
   const text = resetText(DISK, true, true);
   expect(text).toContain('firmware 5.1.9 has written to its disk since it was new?');
-  expect(text).toContain('saved machine');
+  expect(text).toContain('saved state');
   expect(text).not.toContain('MB');
 });
 

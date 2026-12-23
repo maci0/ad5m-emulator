@@ -111,7 +111,7 @@ test('a full browser keeps the machine saved before, and says why in plain words
   const session = await context.newCDPSession(page);
   const origin = new URL(PICKER.url).origin;
   await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 200_000 });
-  expect(await save(page, 2, 3_000_000)).toMatch(/^This browser has no room for it\. The machine that you saved before is still there\./);
+  expect(await save(page, 2, 3_000_000)).toMatch(/^This browser has no room for it\. The state that you saved before is still there\./);
   expect(await kept(page)).toBe(1);
   await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
   expect(await page.evaluate((id) => window.stores.disk.noteDisk(id, '5.2.0', null, null).then(() => null, (e: Error) => e.message), DISK))

@@ -8,7 +8,7 @@ test('a page that can start a machine does not say that this version cannot', ()
   expect(detail('recording', true)).toBe(detail('recording', false));
 });
 
-const STEPS = (n: number) => ['kernel', 'system', 'display', 'klipper'].map((name, i) => ({ name, at: i < n ? i : null }));
+const STEPS = (n: number) => ['kernel', 'system', 'display', 'klipper', 'ready'].map((name, i) => ({ name, at: i < n ? i : null }));
 const words = (t: ReturnType<typeof told>) => [t.brief.join(''), t.act, t.share];
 
 test('the switch tells how far the real firmware is', () => {
@@ -18,18 +18,18 @@ test('the switch tells how far the real firmware is', () => {
   expect(words(told(idle, null, null, { phase: 'choose', error: null }))).toEqual(['', null, null]);
   expect(words(told(idle, null, null, { phase: 'connect', version: '5.2.0' }))).toEqual(['loading', 'Progress', 0]);
   expect(words(told(idle, null, null, { phase: 'download', version: '5.2.0', source: { id: 'a', label: 'a', url: '', kind: 'archive' }, vendorRefused: true, done: 17e6, total: 68e6, trouble: null }))).toEqual(['loading, 25 %', 'Progress', 0.25]);
-  // It starts while the recording goes on, then is shown before it is ready.
+  // It starts while the recording goes on, then is shown before it is ready. The time does not jump there.
   const starting = { done: false, ended: null, waited: 43.7, steps: STEPS(2) };
-  expect(words(told(idle, starting, null, null))).toEqual(['starting, 0:43', 'Progress', 0.5]);
+  expect(words(told(idle, starting, null, null))).toEqual(['starting, 0:43', 'Progress', 0.4]);
   // A try that goes on by itself is no news, one that waits for the visitor is.
-  expect(words(told(idle, { ...starting, trouble: { text: 'x', state: 'again' } }, null, null))).toEqual(['starting, 0:43', 'Progress', 0.5]);
-  for (const s of [idle, live]) expect(words(told(s, { ...starting, trouble: { text: 'x', state: 'stopped' } }, null, null))).toEqual(['waiting for a file', 'Progress', 0.5]);
-  expect(words(told(live, starting, null, null))).toEqual(['starting', 'Progress', 0.5]);
+  expect(words(told(idle, { ...starting, trouble: { text: 'x', state: 'again' } }, null, null))).toEqual(['starting, 0:43', 'Progress', 0.4]);
+  for (const s of [idle, live]) expect(words(told(s, { ...starting, trouble: { text: 'x', state: 'stopped' } }, null, null))).toEqual(['waiting for a file', 'Progress', 0.4]);
+  expect(words(told(live, starting, null, null))).toEqual(['starting, 0:43', 'Progress', 0.4]);
   const rate = { x: 0.834, atNs: 83_000_000_000n };
-  expect(words(told(live, starting, rate, null))).toEqual(['starting, 0.83×, 1:23', 'Progress', 0.5]);
+  expect(words(told(live, starting, rate, null))).toEqual(['starting, 0.83×, 0:43', 'Progress', 0.4]);
   // A phone leaves the second part out: with it the label lay over "Instruments".
-  expect(told(live, starting, rate, null).brief).toEqual(['starting', ', 0.83×', ', 1:23']);
-  expect(words(told(live, { ...starting, done: true, steps: STEPS(4) }, rate, null))).toEqual(['0.83× speed, 1:23', 'Save or stop', null]);
+  expect(told(live, starting, rate, null).brief).toEqual(['starting', ', 0.83×', ', 0:43']);
+  expect(words(told(live, { ...starting, done: true, steps: STEPS(5) }, rate, null))).toEqual(['0.83× speed, 1:23', 'Save or stop', null]);
   expect(words(told({ source: 'live', ended: true }, { ...starting, ended: 'it aborted' }, null, null))).toEqual(['stopped', 'Start again', null]);
 });
 

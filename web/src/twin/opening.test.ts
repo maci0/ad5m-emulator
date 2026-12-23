@@ -400,7 +400,7 @@ describe('handing over to a machine', () => {
     view.snapshot();
     live.set({ phase: 'error', message: 'stopped' });
     expect(view.status()).toEqual({ phase: 'error', message: 'stopped' });
-    expect(view.state()).toMatchObject({ source: 'live', label: 'Machine stopped', playing: false, interactive: false, ended: true, problem: 'Real firmware: stopped' });
+    expect(view.state()).toMatchObject({ source: 'live', label: 'Printer stopped', playing: false, interactive: false, ended: true, problem: 'Real firmware: stopped' });
   });
 
   test('a machine that is ready before the recording has loaded wins', async () => {

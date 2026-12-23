@@ -310,7 +310,7 @@ export class StickStore {
       } catch (e) {
         await this.sweep();
         throw named(e, 'QuotaExceededError')
-          ? new StickError('This browser has no room for that. The stick is unchanged. Make room, for example by deleting files on this computer or the saved machine.')
+          ? new StickError('This browser has no room for that. The stick is unchanged. Make room, for example by deleting files on this computer or the saved state.')
           : named(e, 'NotFoundError') ? new StickError('The browser has deleted the stick together with the other data of this page. Reload the page to go on with an empty one.')
           : e;
       }

@@ -310,7 +310,7 @@ export class NativeTwinBackend implements TwinBackend {
         this.ws = null;
         const { phase } = this.currentStatus;
         const why = phase === 'loading' ? 'No answer. Is live.ts still running?'
-          : ev.code === ENDED ? 'The machine has ended. The terminal says why.'
+          : ev.code === ENDED ? 'The printer has stopped. The terminal says why.'
             : 'The connection was lost.';
         if (phase !== 'error') this.setStatus({ phase: 'error', message: why });
         reject(new Error(why));

@@ -360,6 +360,10 @@ describe('a G-code file', () => {
     expect(p.control.said).toStartWith('a.stl is a model');
     await p.control.bring([file('שלום.gcode')]);
     expect([p.control.said, p.store.entries.at(-1)?.path]).toEqual([expect.stringContaining('On the stick it is print.gcode.'), 'print.gcode']);
+    // The way on the display names the file as the stick has it.
+    await p.control.bring([file('<b>a?.gcode')]);
+    expect([p.control.said, p.store.entries.at(-1)?.path, p.control.wayNow(idle)])
+      .toEqual(['A USB stick cannot take the name <b>a?.gcode. On the stick it is _b_a_.gcode.', '_b_a_.gcode', expect.stringContaining('the USB stick, _b_a_.gcode, the green button')]);
   });
 });
 

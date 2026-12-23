@@ -38,4 +38,7 @@ test('a page that is older than its site asks to be loaded again', async ({ page
   await expect(page.getByRole('alert')).toContainText('The site was updated after this page was opened. Reload the page.', { timeout: 20_000 });
   await expect(page.getByRole('button', { name: 'Reload the page' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden();
+  // Nothing loads any more, and nothing says so.
+  await expect(page.getByRole('heading')).toHaveText(/^The start waits for a file: /);
+  await expect(page.locator('.boot-steps')).not.toContainText(/is starting|Loading the emulator|two minutes/);
 });

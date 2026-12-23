@@ -53,7 +53,7 @@ async function directory(): Promise<FileSystemDirectoryHandle> {
 /** The browser has no room for a machine. The one that was kept before is still there. */
 export class StateFull extends Error {
   constructor(earlier: boolean, cause?: unknown) {
-    super(`This browser has no room for it.${earlier ? ' The machine that you saved before is still there.' : ''} Make room, for example by deleting files on this computer, and try again.`, { cause });
+    super(`This browser has no room for it.${earlier ? ' The state that you saved before is still there.' : ''} Make room, for example by deleting files on this computer, and try again.`, { cause });
   }
 }
 

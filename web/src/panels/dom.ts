@@ -27,8 +27,22 @@ const SOURCE: Record<BackendKind, string> = { replay: 'Recording', synthetic: 'S
 export function tellSource(tag: HTMLElement, twin: TwinBackend): void {
   const machine = twin.kind === 'native' || twin.kind === 'wasm';
   const stopped = machine && twin.status().phase === 'error';
-  tag.textContent = stopped ? 'Machine stopped' : SOURCE[twin.kind];
+  tag.textContent = stopped ? 'Printer stopped' : SOURCE[twin.kind];
   tag.toggleAttribute('data-live', machine && !stopped);
+}
+
+/**
+ * The switch for the list of single accesses, which costs a live machine time.
+ * It is hidden for all others. `stop` belongs to the end of the instrument.
+ */
+export function followSwitch(twin: TwinBackend, className: string): { row: HTMLElement; stop: () => void } {
+  const box = make('input');
+  box.type = 'checkbox';
+  const row = make('label', className, box, ' Follow single accesses. This slows the printer down.');
+  row.hidden = twin.kind !== 'native' && twin.kind !== 'wasm';
+  const send = (coreMask: number) => { twin.send({ op: 'mmioTrace', coreMask }); };
+  box.addEventListener('change', () => send(box.checked ? 7 : 0));
+  return { row, stop: () => { if (box.checked) send(0); } };
 }
 
 /** The machine's own clock, s. The opening view has one that runs on over a change of source. */

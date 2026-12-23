@@ -9,7 +9,7 @@ import type { BrowserMachine } from './machine';
 /** Against the real printer, whose clock runs like ours. */
 export const speedText = (x: number): string => `${x.toFixed(2)} times the real speed`;
 
-const STARTING = 'This takes about two minutes on a fast computer. Waiting times are skipped until Klipper is ready. After that the machine is never faster than the real printer, and clearly slower while it prints.';
+const STARTING = 'This takes about two minutes on a fast computer. Waiting times are skipped until Klipper is ready. After that this printer is never faster than a real one, and clearly slower while it prints.';
 
 /** What keeps a file from coming, and the way on. */
 class Hindrance {
@@ -77,11 +77,15 @@ export class BootView {
     this.over.show(p?.shown ? hinders : null, 'The printer stands still, because a part of its disk does not come. ');
     if (!p) return;
     const doing = hinders?.state === 'again' ? hinders.text.replace(/\.$/, '') : p.doing;
-    this.steps.hidden = this.note.hidden = p.restored === true;
-    this.own.hidden = p.ended !== null || (p.done && p.restored !== false);
+    /** Nothing goes on before the visitor does something. */
+    const stands = !p.done && hinders !== null && hinders.state !== 'again';
+    this.steps.hidden = p.restored === true;
+    this.note.hidden = p.restored === true || stands;
+    this.own.hidden = p.ended !== null || (p.done && p.restored !== false) || (stands && p.own === null && p.restored !== false);
     this.title.textContent = p.ended !== null ? `Its start, until it stopped after ${clock(p.waited)}`
-      : p.done ? (p.restored ? 'The saved machine goes on' : 'The machine has started') : `The machine is starting: ${clock(p.waited)}`;
-    this.note.textContent = p.done || p.ended !== null ? 'Times by your clock, not by the one of the machine.' : STARTING;
+      : p.done ? (p.restored ? 'The saved printer goes on' : 'The printer has started')
+      : stands ? `The start waits for a file: ${clock(p.waited)}` : `The printer is starting: ${clock(p.waited)}`;
+    this.note.textContent = stands ? '' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : STARTING;
     this.steps.replaceChildren(...p.steps.map(({ name, at }) => {
       const li = document.createElement('li');
       const time = document.createElement('span');
@@ -92,7 +96,7 @@ export class BootView {
     }));
     const last = p.steps.findLast((q) => q.at !== null)?.name ?? '';
     if (this.said.textContent !== last) this.said.textContent = last;
-    const other = p.restored === false ? 'The saved machine belongs to another image or to an earlier version of this page, so this one starts from power on. ' : '';
-    this.own.textContent = other + (p.done ? '' : p.own ? `Its own clock: ${clock(p.own.time)}, now at ${speedText(p.own.speed)}.` : `${doing}.`);
+    const other = p.restored === false ? 'The saved state belongs to another image or to an earlier version of this page, so the printer starts from power on. ' : '';
+    this.own.textContent = other + (p.done || (stands && !p.own) ? '' : p.own ? `Its own clock: ${clock(p.own.time)}, now at ${speedText(p.own.speed)}.` : `${doing}.`);
   }
 }

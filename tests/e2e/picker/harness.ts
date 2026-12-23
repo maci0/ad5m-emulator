@@ -32,7 +32,7 @@ const hooks: PickerTestHooks = {
     return [...await (await openPickedDisk(disk)).read(offset, length)];
   },
   power: (now) => sources.power(now),
-  end: (why, again) => sources.stopped('The machine has stopped', why, again === null ? null : { text: again, go: () => { document.title = again; } }),
+  end: (why, again) => sources.stopped('The printer has stopped', why, again === null ? null : { text: again, go: () => { document.title = again; } }),
 };
 (window as unknown as { hooks: PickerTestHooks }).hooks = hooks;
 

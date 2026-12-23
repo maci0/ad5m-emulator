@@ -32,8 +32,8 @@ function file(name: string, data: Buffer): string {
   writeFileSync(path, data);
   return path;
 }
-const lost = 'What the machine writes to its disk is kept in this browser.';
-const stopped = (page: Page) => page.getByRole('button', { name: 'Stop and choose another source' });
+const lost = 'What the printer writes to its disk is kept in this browser.';
+const stopped = (page: Page) => page.getByRole('button', { name: 'Stop and choose another firmware' });
 
 async function giveImage(page: Page, name: string, data: Buffer): Promise<void> {
   await choose(page, 'Image of your own printer');
@@ -124,7 +124,7 @@ test('a FlashForge server that never answers is given up after a moment', async 
   expect(waited[0]).toBeLessThan(4000);
 });
 
-test('a download can be cancelled and another source chosen', async ({ page }) => {
+test('a download can be cancelled and another firmware chosen', async ({ page }) => {
   await open(page, 'slow');
   const gone: string[] = [];
   page.on('requestfailed', (r) => { if (r.url().includes('/archive/')) gone.push(r.url()); });
@@ -134,7 +134,7 @@ test('a download can be cancelled and another source chosen', async ({ page }) =
   await expect(page.getByText(/did not give this page the file, so an unchanged copy is used/)).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(start(page)).toBeFocused();
-  await expect(page.getByRole('status')).toHaveText('Cancelled. Choose a source.');
+  await expect(page.getByRole('status')).toHaveText('Cancelled. Choose a firmware.');
   await expect.poll(() => gone.length).toBeGreaterThan(0);
   await choose(page, 'Official firmware from a file');
   await page.getByLabel('Update package (.tgz)').setInputFiles(file('own.tgz', pack('5.2.0')));
@@ -203,10 +203,10 @@ test('a machine that stopped by itself: the reason, and the way on takes the foc
   await giveImage(page, 'mine.img', small());
   await stopped(page).focus();
   await end(null);
-  await expect(page.getByRole('heading', { name: 'The machine has stopped' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The printer has stopped' })).toBeVisible();
   await expect(page.getByText('It stopped: exit code 1.').first()).toBeVisible();
   await expect(page.getByText('is ready')).toHaveCount(0);
-  const choice = page.getByRole('button', { name: 'Choose the source again' });
+  const choice = page.getByRole('button', { name: 'Choose the firmware again' });
   await expect(choice).toBeFocused();
   await choice.click();
   await expect(page.getByRole('heading', { name: 'Start the real firmware' })).toBeVisible();
@@ -215,7 +215,7 @@ test('a machine that stopped by itself: the reason, and the way on takes the foc
   await giveImage(page, 'mine.img', small());
   await expect(stopped(page)).toBeVisible();
   await end('Start it again');
-  await expect(page.getByRole('button', { name: 'Choose another source' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Choose another firmware' })).toBeVisible();
   await expect(page.locator('.go:visible')).toHaveText(['Start it again']);
   await page.getByRole('button', { name: 'Start it again' }).click();
   await expect(page).toHaveTitle('Start it again');

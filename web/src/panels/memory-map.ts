@@ -11,6 +11,7 @@ import { CHIPS, describe, partsOf, peerOf, type Register, registersIn } from '..
 import '../ui/map/map.css';
 import { type Range, WHOLE } from '../ui/map/scale';
 import { CountRates, fmtRate, UNKNOWN, LastSeen, UartRates } from '../ui/map/traffic';
+import { followSwitch } from './dom';
 import type { Panel } from './panel';
 import { fmtHex, fmtSize, isHostVisible } from './visibility';
 
@@ -71,7 +72,7 @@ export const memoryMapPanel: Panel = {
       i.style.background = colour;
       return i;
     };
-    const waiting = h('span', '', ' Counting', h('span', 'mm-why', ': a rate needs two reports from the machine'), '.');
+    const waiting = h('span', '', ' Counting', h('span', 'mm-why', ': a rate needs two reports from the printer'), '.');
     const legend = h('p', 'mm-legend', dot(c.read), 'read', dot(c.write), 'write, accesses per second. Dots and bars are logarithmic.', waiting);
     const chips = CHIPS.map((chip) => button(chip.name, () => activate(chip.core)));
     const chipRow = h('div', 'mm-set', ...chips);
@@ -290,15 +291,9 @@ export const memoryMapPanel: Panel = {
       show(b || null);
     });
 
-    // Single accesses cost the machine time, so they are read on request.
-    const follow = document.createElement('input');
-    follow.type = 'checkbox';
-    const followRow = h('label', 'mm-note', follow, ' Follow single accesses. This slows the machine down.');
-    const live = twin.kind === 'native' || twin.kind === 'wasm';
+    const follow = followSwitch(twin, 'mm-note');
     const single = h('p', 'mm-note', twin.kind === 'replay' ? 'This recording counts the accesses to each block. It holds no register values.' : '');
-    followRow.hidden = !live;
     single.hidden = single.textContent === '';
-    follow.addEventListener('change', () => twin.send({ op: 'mmioTrace', coreMask: follow.checked ? 7 : 0 }));
 
     const dram = new DramGrid(c.hot);
     const emmc = new Emmc(() => {
@@ -310,7 +305,7 @@ export const memoryMapPanel: Panel = {
       if (b) choose(b);
     });
 
-    const root = h('section', 'memmap', bar, stage, legend, detail, followRow, single, h('div', 'mm-below', dram.root, emmc.root, path.root));
+    const root = h('section', 'memmap', bar, stage, legend, detail, follow.row, single, h('div', 'mm-below', dram.root, emmc.root, path.root));
     root.setAttribute('role', 'region');
     root.setAttribute('aria-label', 'Memory Map');
     host.append(root);
@@ -393,7 +388,7 @@ export const memoryMapPanel: Panel = {
       cancelAnimationFrame(raf);
       ro.disconnect();
       for (const f of off) f();
-      if (follow.checked) twin.send({ op: 'mmioTrace', coreMask: 0 });
+      follow.stop();
       root.remove();
     };
   },

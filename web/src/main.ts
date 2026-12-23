@@ -95,7 +95,7 @@ async function run(): Promise<void> {
     stage = new Stage(canvas);
   } catch (e) {
     canvas.remove();
-    throw new Error('This browser cannot start WebGL 2, which the 3D view needs.', { cause: e });
+    throw new Error('This browser cannot start WebGL 2, which the 3D view needs. Switch on hardware acceleration in its settings, or open the page in a current Chrome, Edge, Firefox or Safari.', { cause: e });
   }
   const growth = new PrintGrowth();
   const quality = new QualityControl(startLevel(stage.renderer.getContext()));
@@ -434,6 +434,14 @@ async function run(): Promise<void> {
   const dock = new Dock(el('dock'), el<HTMLButtonElement>('dock-toggle'), twin, files);
 
   // One selection for the memory map and the 3D view.
+  // Escape in a panel is the panel's. After a click into the picture it shuts what was laid over it, then the instruments.
+  document.addEventListener('keydown', (e) => {
+    const at = document.activeElement;
+    if (e.key !== 'Escape' || e.defaultPrevented || (at !== document.body && at !== canvas)) return;
+    if (!el('start').hidden) source.shut();
+    else if (!extra.hidden) showExtra(false);
+    else if (!el('dock').hidden) dock.show(false);
+  });
   dock.onOpen = (id) => id !== 'memory' && link.select(null);
   const partNote = new PartNote(view, () => dock.reveal('memory'), () => link.select(null));
   link.on((s) => {
@@ -562,8 +570,8 @@ async function run(): Promise<void> {
   });
   read.hidden = false;
 
-  // Recordings carry chapters, not all of them a boot stage.
-  const stageOf = (n: number) => source.chapter() ?? STAGES[n] ?? String(n);
+  // Recordings carry chapters, not all of them a boot stage. Of a printer that is ready the last stage tells nothing.
+  const stageOf = (n: number) => source.chapter() ?? (shown === 'live' && (machine?.progress()?.done ?? stockHome) ? 'Running' : STAGES[n] ?? String(n));
 
   const S = stage.state;
   let last = performance.now();
@@ -740,5 +748,7 @@ run().catch((e: unknown) => {
   waitText.textContent = e instanceof Error ? e.message : 'The 3D view failed to start.';
   bar.hidden = true;
   wait.hidden = false;
+  // Nothing answers these any more.
+  for (const id of ['source', 'dock-toggle']) el(id).hidden = true;
   console.error('Printer view failed', e);
 });

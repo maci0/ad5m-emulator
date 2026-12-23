@@ -39,7 +39,7 @@ export interface Shot {
 const KY = -DIMS.klipperY0;
 /** Height of the hint and the project note at the lower edge of the picture, px. */
 const FOOT = 64;
-/** What the frame of the Screen view leaves free below the display, as a part of the height. */
+/** What the frame of the view "Display" leaves free below the display, as a part of the height. */
 const EDGE = 0.0875;
 const MAX_DISTANCE = 3600;
 const FAR = 9000;
@@ -48,7 +48,7 @@ export const SHOTS: readonly Shot[] = [
   { id: 'printer', label: 'Printer', target: [0, 212, 0], az: -24, el: 9, w: 560, h: 600, whole: true },
   { id: 'print', label: 'Print', target: [0, 281, KY], az: -20, el: 12, w: 150, h: 112, through: 'door', follows: true },
   { id: 'camera', label: 'Camera', target: [0, 0, 0], az: 0, el: 0, w: 0, h: 0, eye: true },
-  { id: 'screen', label: 'Screen', target: [79, 402, 196], az: 0, el: 12, w: 118, h: 80, read: true },
+  { id: 'screen', label: 'Display', target: [79, 402, 196], az: 0, el: 12, w: 118, h: 80, read: true },
   { id: 'gantry', label: 'Gantry', target: [0, 360, 0], az: -14, el: 58, w: 400, h: 330, through: 'lid' },
   { id: 'boards', label: 'Electronics', target: [-2, 196, -170], az: 187, el: 7, w: 420, h: 345, bay: true },
   { id: 'exploded', label: 'Exploded', target: [20, 520, 0], az: -32, el: 16, w: 1720, h: 1330, whole: true, explode: 1 },

@@ -69,7 +69,7 @@ export const thermalPanel: Panel = {
       const [end, step] = scaleFor(Math.max(...history.map((p) => Math.max(...p.slice(1)))));
       if (scale?.[0] !== end) {
         scale = [end, step];
-        svg.setAttribute('aria-label', `Temperatures of the last ${SPAN} s of the machine, 0 to ${end} °C`);
+        svg.setAttribute('aria-label', `Temperatures of the last ${SPAN} s of the printer's clock, 0 to ${end} °C`);
         grid.replaceChildren();
         for (const tag of chart.querySelectorAll('span')) tag.remove();
         for (let c = step; c < end; c += step) {

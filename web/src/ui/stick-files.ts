@@ -8,7 +8,7 @@ import { STICK_BYTES, type UsbImage } from '../disk/usb-stick';
 import { make, section } from '../panels/dom';
 import type { Panel } from '../panels/panel';
 import { button } from './controls';
-import { asStickFile, showQuestion, type StickControl } from './stick';
+import { asStickFile, EMPTY, showQuestion, type StickControl } from './stick';
 import './stick-files.css';
 
 export const bytesText = (n: number): string => {
@@ -17,7 +17,10 @@ export const bytesText = (n: number): string => {
 };
 const day = (ms: number): string => (ms === 0 ? '' : new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }));
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-const DROP = 'Drop files or folders here.';
+/** A finger drops nothing. */
+const drop = (): string => (matchMedia('(any-pointer: fine)').matches ? 'Drop files or folders here.' : '');
+/** The whole cell takes the finger, not only the box in it. */
+const cellOf = (box: HTMLInputElement): HTMLElement => make('label', '', box);
 
 /** Something with files in it: the stick of the page, or a whole image. */
 interface Shelf { entries: readonly StickEntry[]; content(path: string): Promise<Blob | null> }
@@ -103,7 +106,7 @@ export class StickFiles implements Panel {
       cell.scope = 'col';
       return cell;
     };
-    this.table = make('table', 'files', make('thead', '', make('tr', '', head(this.all), head('Name'), head('Size'), head('Date'))), this.rows);
+    this.table = make('table', 'files', make('thead', '', make('tr', '', head(cellOf(this.all)), head('Name'), head('Size'), head('Date'))), this.rows);
     this.root.classList.add('usb-files');
     this.root.append(this.toggle, this.status, this.question, this.way, this.table, this.none, this.form, this.actions, this.room);
     this.root.addEventListener('dragover', (e) => {
@@ -166,8 +169,10 @@ export class StickFiles implements Panel {
     this.table.hidden = list.length === 0;
     this.all.checked = list.length > 0 && this.chosen.size === list.length;
     this.all.indeterminate = this.chosen.size > 0 && !this.all.checked;
-    this.none.hidden = list.length > 0;
-    this.none.textContent = store.image ? this.image?.why ?? 'Reading the image.' : `${this.folder === '' ? 'Nothing is on the stick.' : 'The folder is empty.'} ${DROP}`;
+    // The line above can be about another stick, which is in the port.
+    const nothing = this.folder !== '' ? 'The folder is empty.' : stick.text.includes(EMPTY) ? '' : 'Your stick is empty.';
+    this.none.textContent = store.image ? this.image?.why ?? 'Reading the image.' : `${nothing} ${drop()}`.trim();
+    this.none.hidden = list.length > 0 || this.none.textContent === '';
 
     const own = store.image === null;
     const b = this.buttons;
@@ -179,7 +184,7 @@ export class StickFiles implements Panel {
     b.load.hidden = !list.some((e) => !e.folder && this.chosen.has(e.path));
     const free = store.free;
     const size = free === null ? `${bytesText(store.size)}, a whole image.` : `${bytesText(free)} free of ${bytesText(STICK_BYTES)}.`;
-    this.room.textContent = `${size} ${store.lasting ?? `The stick is kept in this browser and takes ${store.stored === 0 ? 'no room' : bytesText(store.stored)} there. "Factory state" does not touch it.`}${store.image || this.stick.keeps === null ? '' : this.stick.keeps ? ' What the printer writes to it shows here once it is out.' : ' This version of the emulator loses what the printer writes to it.'} Once it has been in the port, no link to the state can be made. The machine cannot be saved while it is in.`;
+    this.room.textContent = `${size} ${store.lasting ?? `The stick is kept in this browser and takes ${store.stored === 0 ? 'no room' : bytesText(store.stored)} there. "Factory state" does not touch it.`}${store.image || this.stick.keeps === null ? '' : this.stick.keeps ? ' What the printer writes to it shows here once it is out.' : ' This version of the emulator loses what the printer writes to it.'} Once it has been in the port, no link to the state can be made. The printer cannot be saved while it is in.`;
   }
 
   private drawWay(): void {
@@ -221,7 +226,7 @@ export class StickFiles implements Panel {
       }) : make('span', '', name);
       title.title = name;
       if (e.folder) title.setAttribute('aria-label', `Open the folder ${name}`);
-      const row = make('tr', '', make('td', '', box), make('td', '', title), make('td', '', e.folder ? '' : bytesText(e.size)), make('td', '', day(e.modified)));
+      const row = make('tr', '', make('td', '', cellOf(box)), make('td', '', title), make('td', '', e.folder ? '' : bytesText(e.size)), make('td', '', day(e.modified)));
       row.dataset['path'] = e.path;
       return row;
     }));

@@ -190,6 +190,12 @@
 .inst-stall:empty {
   display: none;
 }
+.inst-follow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+}
 /* Machine text: bus frames, register accesses, the console. */
 .inst-log {
   flex: 1;

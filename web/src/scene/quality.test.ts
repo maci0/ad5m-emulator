@@ -67,4 +67,6 @@ describe('QualityControl', () => {
   test('a weak graphics card keeps the full picture', () => expect(feed(new QualityControl(3), 30)).toBe(1));
   test('a renderer as slow as software goes to the simplified picture', () => expect(feed(new QualityControl(3), 400)).toBe(0));
   test('a fast card reaches the highest level', () => expect(feed(new QualityControl(3), 16.7)).toBe(LEVELS.length - 1));
+  // Without it the edges of the printer fall apart into black dashes; software has the filter of post.ts for that.
+  test('every level for a graphics card smooths its edges', () => expect(LEVELS.slice(1).filter((l) => l.samples === 0)).toEqual([]));
 });

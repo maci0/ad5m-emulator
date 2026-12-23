@@ -68,8 +68,8 @@ Promise<{ page: string; reach: 'all' | 'here' | 'unknown' }> {
 
 const REACH = {
   all: '',
-  here: ' It works only on this computer: the public page does not have this machine.',
-  unknown: ' It works only on this computer: the public page could not be reached to see whether it has this machine.',
+  here: ' It works only on this computer: the public page does not have the emulator or the firmware that it needs.',
+  unknown: ' It works only on this computer: the public page could not be reached to see whether it has the emulator and the firmware that it needs.',
 };
 
 /** The machine and the disk of a link on this site, or why they cannot be had. `own` is the name of the page's emulator in `dir`. */
@@ -127,7 +127,7 @@ export class ShareView {
     this.offer.className = this.make.className = 'saved';
     this.offer.hidden = !this.opened;
     this.about.textContent = 'Reading the link.';
-    this.go = button('Open this machine', () => {
+    this.go = button('Open this printer', () => {
       const { picker, link } = this;
       if (!picker || !link) return;
       this.wanted = link.run;
@@ -135,7 +135,7 @@ export class ShareView {
     });
     this.go.className = 'go';
     this.go.hidden = true;
-    this.offer.append(title('A machine from a link'), this.about, this.go);
+    this.offer.append(title('A printer from a link'), this.about, this.go);
     this.copy = button('Copy link to this state', () => void this.copyLink());
     this.said.setAttribute('role', 'status');
     this.field.readOnly = this.field.hidden = true;
@@ -228,7 +228,7 @@ export class ShareView {
     if (this.busy || !run || noLink(machine) !== null) return;
     this.busy = true;
     this.field.hidden = true;
-    this.said.textContent = 'Making the link. The machine stands still for a moment.';
+    this.said.textContent = 'Making the link. The printer stands still for a moment.';
     this.update();
     try {
       const version = state?.phase === 'ready' ? state.version : null;

@@ -12,12 +12,12 @@ const MAX_FRAMES = 100;
 
 export const uartKlipperPanel: Panel = {
   id: 'uart-klipper',
-  title: 'UART / Klipper',
+  title: 'Klipper messages',
   mount(host: HTMLElement, twin: TwinBackend): () => void {
-    const root = section('UART Klipper protocol decoder', 'UART1 and UART5, Klipper');
+    const root = section('Klipper messages', 'Klipper messages, UART1 and UART5');
     const list = make('div', 'inst-log');
     list.setAttribute('role', 'log');
-    list.setAttribute('aria-label', 'Decoded Klipper UART frames');
+    list.setAttribute('aria-label', 'Klipper messages, newest first');
     root.append(list);
     host.append(root);
 

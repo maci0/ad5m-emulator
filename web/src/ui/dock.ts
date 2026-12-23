@@ -17,8 +17,8 @@ interface Tab {
 }
 
 const TABS: readonly Tab[] = [
-  { id: 'machine', label: 'Machine', panels: [vitalsPanel, thermalPanel, motionPanel] },
-  { id: 'buses', label: 'UART and MMIO', panels: [uartKlipperPanel, mmioTracePanel], fill: true },
+  { id: 'machine', label: 'Printer', panels: [vitalsPanel, thermalPanel, motionPanel] },
+  { id: 'buses', label: 'Traffic', panels: [uartKlipperPanel, mmioTracePanel], fill: true },
   { id: 'faults', label: 'Faults', panels: [faultsPanel] },
   { id: 'memory', label: 'Memory map', panels: [memoryMapPanel], wide: true },
   { id: 'console', label: 'Console', panels: [consolePanel], wide: true, fill: true },

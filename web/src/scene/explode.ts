@@ -24,7 +24,7 @@ export const APART: Readonly<Record<string, Apart>> = {
   panel_left: { by: [-300, 0, 0], label: 'Left panel', stage: 0 },
   panel_right: { by: [330, 0, 0], label: 'Right panel', at: [0.6, 0.75, 0.93], stage: 0 },
   panel_rear: { by: [0, 520, 0], label: 'Rear panel', at: [0.1, 0, 0.7], stage: 0 },
-  panel_front: { by: [60, -330, 0], label: 'Front with screen', at: [0.97, 0.03, 0.7], stage: 0 },
+  panel_front: { by: [60, -330, 0], label: 'Front with display', at: [0.97, 0.03, 0.7], stage: 0 },
   door: { by: [90, -520, 0], label: 'Glass door', at: [0.3, 0.3, 0.12], key: true, stage: 0 },
   base_skirt: { by: [0, 0, -LIFT], label: 'Base', at: [0.03, 0.15, 0.8], key: true, stage: 0 },
   spool_holder: { by: [-130, 420, 420], label: 'Filament spool', at: [0.2, 0.9, 0.6], stage: 0 },

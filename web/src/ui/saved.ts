@@ -55,8 +55,8 @@ export function pageStore(): Store {
 
 /** What the visitor reads when a save failed. The machine has gone on by then. */
 export function notSaved(err: unknown): string {
-  if (err instanceof StorageRefused || err instanceof StateFull) return `The machine was not saved, but it goes on running. ${err.message}`;
-  return sentence(`The machine was not saved: ${err instanceof Error ? err.message : String(err)}`);
+  if (err instanceof StorageRefused || err instanceof StateFull) return `The printer was not saved, but it goes on running. ${err.message}`;
+  return sentence(`The printer was not saved: ${err instanceof Error ? err.message : String(err)}`);
 }
 
 export function readSaved(store: Store = pageStore()): Saved | null {
@@ -73,7 +73,7 @@ export function readSaved(store: Store = pageStore()): Saved | null {
   }
 }
 
-const what = (s: Saved) => (s.version === null ? 'a machine with your own image' : `a machine with firmware ${s.version}`);
+const what = (s: Saved) => (s.version === null ? 'a printer with your own image' : `a printer with firmware ${s.version}`);
 
 /** Only one is kept. */
 export const replacesText = (s: Saved): string => ` It takes the place of the one saved on ${dateText(s.at)}, ${what(s)}, ${clock(s.own)} after its power came on.`;
@@ -131,9 +131,9 @@ export class SavedView {
     this.again.append('Choose the same image again', file);
     const row = document.createElement('div');
     row.className = 'buttons';
-    row.append(this.go, button('Delete the saved machine', () => void this.forget()));
+    row.append(this.go, button('Delete the saved state', () => void this.forget()));
     this.offer.append(title('Continue where you stopped'), this.about, this.again, row);
-    this.save = button('Save this machine', () => void this.keepIt());
+    this.save = button('Save now', () => void this.keepIt());
     this.said.setAttribute('role', 'status');
     this.keep.append(title('Save this printer'), this.why, this.save, this.said);
     this.offer.className = 'saved';
@@ -193,7 +193,7 @@ export class SavedView {
     if (s) {
       const offered = this.offered(s);
       const why = this.outdated
-        ? ' It cannot go on: a saved machine only runs in the emulator that saved it, and that one is no longer here. The disk of the printer does not need it, see below.'
+        ? ' It cannot go on: a saved state only runs in the emulator that saved it, and that one is no longer here. The disk of the printer does not need it, see below.'
         : this.base === 'gone' ? ' It cannot go on: the files that its disk was made with are no longer here. It stays in this browser until you delete it.'
         : offered ? '' : ' The page is still looking for the files that it was made with. If this stays, reload the page.';
       this.about.textContent = `Saved here on ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.${why}${offered && this.later ? LATER : ''}`;
@@ -255,7 +255,7 @@ export class SavedView {
   private async keepIt(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
-    this.said.textContent = 'Saving. The machine stands still for a moment.';
+    this.said.textContent = 'Saving. The printer stands still for a moment.';
     this.update();
     try {
       const p = this.picker?.state();

@@ -161,7 +161,7 @@ export class WasmBackend implements TwinBackend {
         onExit: (reason) => {
           if (run !== this.run) return;
           this.fail(this.options.resumeFrom && this.st.phase === 'loading'
-            ? 'The saved machine does not fit this version of the emulator. Start the printer again.'
+            ? 'The saved state does not fit this version of the emulator. Start the printer again.'
             : `The emulator stopped by itself: ${reason}`);
         },
       });
@@ -294,7 +294,7 @@ export class WasmBackend implements TwinBackend {
   /** Digest of the state at the next tick. The machine goes on after it. */
   async digest(): Promise<StateDigest> {
     const vm = this.vm;
-    if (!vm || this.replaying || this.holding) throw new Error('The machine is not ready');
+    if (!vm || this.replaying || this.holding) throw new Error('The printer is not ready');
     const { bridge } = vm;
     const wasRunning = bridge.running;
     this.holding = true;
@@ -303,7 +303,7 @@ export class WasmBackend implements TwinBackend {
       if (!wasRunning) bridge.resume();
       while (bridge.stopPending) {
         await new Promise((r) => setTimeout(r, PUMP_MS));
-        if (this.vm !== vm) throw new Error('The machine has ended');
+        if (this.vm !== vm) throw new Error('The printer has stopped');
       }
       const { ns, digest } = bridge.stopped;
       if (wasRunning) bridge.resume();
@@ -385,7 +385,7 @@ export class WasmBackend implements TwinBackend {
   resume(): void { this.vm?.bridge.resume(); }
   /** The paused machine, for the resumeFrom option of a later start. */
   async saveState(): Promise<SavedState> {
-    if (!this.vm) throw new Error('The machine is not running');
+    if (!this.vm) throw new Error('The printer is not running');
     return this.vm.saveState();
   }
   /** See the methods of Vm. */
@@ -409,7 +409,7 @@ export class WasmBackend implements TwinBackend {
   /** `writes`: where the writes go, by the mark of the stick. Not `fresh`: it was in the port before a restart of the printer. */
   private async insert(image: UsbImage, writes: string | null, fresh = false): Promise<void> {
     const vm = this.running();
-    if (this.replaying) throw new Error('The machine is not ready');
+    if (this.replaying) throw new Error('The printer is not ready');
     if (fresh) {
       await clearSticks();
       this.storable = await canStoreDisks();
@@ -463,7 +463,7 @@ export class WasmBackend implements TwinBackend {
   }
 
   private running(): Vm {
-    if (!this.vm || this.st.phase !== 'running') throw new Error('The machine is not running');
+    if (!this.vm || this.st.phase !== 'running') throw new Error('The printer is not running');
     return this.vm;
   }
 

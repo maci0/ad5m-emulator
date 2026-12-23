@@ -143,7 +143,7 @@ test('connects, hides the token, shows the speed and touches the machine', async
   // On a narrow page the open controls take the place of the views.
   await controls.click();
 
-  await page.getByRole('button', { name: 'Screen', exact: true }).click();
+  await page.getByRole('button', { name: 'Display', exact: true }).click();
   const pad = page.locator('.touchpad');
   await expect(pad).toBeVisible();
   const before = machine.commands();
@@ -156,6 +156,40 @@ test('connects, hides the token, shows the speed and touches the machine', async
 });
 
 const RESTART = { name: 'Restart the printer', includeHidden: true } as const;
+
+test('the keyboard gets into the console and out of it', async ({ page, machine }) => {
+  await openLive(page, machine);
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  await page.getByRole('tab', { name: 'Console' }).click();
+  const terminal = page.getByRole('textbox', { name: 'Terminal input' });
+  await terminal.focus();
+  for (const key of ['Tab', 'Escape']) {
+    await page.keyboard.press(key);
+    await expect(terminal).toBeFocused();
+  }
+  await page.keyboard.press('Shift+Tab');
+  await expect(terminal).not.toBeFocused();
+  await expect(page.locator('#dock')).toBeVisible();
+});
+
+test('single accesses are listed where they are asked for, and no longer than that', async ({ page, machine }) => {
+  await openLive(page, machine);
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  let sent = machine.commands();
+  /** One more command, for the trace. */
+  const traced = async () => {
+    await expect.poll(() => machine.commands()).toBe(++sent);
+    expect(machine.lastCommand()).toBe(6); // AD5M_CMD_MMIO_TRACE
+  };
+  for (const tab of ['Traffic', 'Memory map']) {
+    await page.getByRole('tab', { name: tab }).click();
+    await page.getByRole('checkbox', { name: /^Follow single accesses/ }).check();
+    await traced();
+    if (tab === 'Traffic') await expect(page.getByRole('log', { name: /^Register accesses/ }).locator('[data-write]').first()).toBeVisible();
+    await page.getByRole('tab', { name: 'Printer' }).click();
+    await traced();
+  }
+});
 
 test('restarts the printer', async ({ page, machine }) => {
   await openLive(page, machine);
@@ -329,7 +363,8 @@ test('keeps a stick with files that goes in and out', async ({ page, machine }) 
   await expect(rows).toHaveCount(4);
   await tab.getByRole('button', { name: 'Empty the stick' }).click();
   await tab.getByRole('button', { name: 'Delete everything' }).click();
-  await expect(tab).toContainText('Nothing is on the stick.');
+  await expect(tab).toContainText('The stick is empty.');
+  await expect(tab.getByRole('button', { name: 'Empty the stick' })).toBeDisabled();
 });
 
 test.describe('an emulator of the first release', () => {
@@ -362,17 +397,17 @@ test('a view does not open the door or lid of the machine', async ({ page, machi
 });
 
 for (const [name, signal, text] of [
-  ['the end of the machine', 'SIGTERM', 'The machine has ended.'],
+  ['the end of the machine', 'SIGTERM', 'The printer has stopped.'],
   ['a lost connection', 'SIGKILL', 'The connection was lost.'],
 ] as const) {
   test(`${name} is shown over the last picture`, async ({ page, machine }) => {
     await openLive(page, machine);
     machine.bridge.kill(signal);
     await expect(page.locator('.ended')).toContainText(text);
-    await expect(page.locator('#source')).toContainText('Machine stopped');
+    await expect(page.locator('#source')).toContainText('Printer stopped');
     await expect(page.locator('.tag:not([data-live]):visible')).toBeVisible();
-    await page.getByRole('button', { name: 'Screen', exact: true }).click();
-    await expect(page.locator('#hint')).toHaveText('The machine has stopped. It does not react to touch.');
+    await page.getByRole('button', { name: 'Display', exact: true }).click();
+    await expect(page.locator('#hint')).toHaveText('The printer has stopped. It does not react to touch.');
     await expect(page.getByRole('button', { name: 'Door open', includeHidden: true })).toHaveAttribute('aria-disabled', 'true');
     const pad = page.locator('.touchpad');
     await expect(pad).toBeVisible();
@@ -381,7 +416,7 @@ for (const [name, signal, text] of [
     await page.waitForTimeout(300);
     expect(await page.locator('#view').getAttribute('data-touch')).toBeNull();
     await page.getByRole('button', { name: 'Instruments', exact: true }).click();
-    await expect(page.locator('.inst-tag:not([data-live])')).toHaveText('Machine stopped');
+    await expect(page.locator('.inst-tag:not([data-live])')).toHaveText('Printer stopped');
   });
 }
 
@@ -399,7 +434,7 @@ test('a page from another address does not connect', async ({ page, machine }) =
     await route.fulfill({ response: res });
   });
   await page.goto(`http://twin.example/#native=${machine.address}`);
-  await expect(page.locator('#source')).toContainText('does not connect to a machine on this computer', { timeout: 60_000 });
+  await expect(page.locator('#source')).toContainText('does not connect to a printer on this computer', { timeout: 60_000 });
   await expect(page.locator('#source')).toContainText('Simulated run');
   expect(page.url()).toBe('http://twin.example/');
   expect(sockets).toEqual([]);

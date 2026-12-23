@@ -152,13 +152,13 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         start,
       ]],
       ["package", "Official firmware from a file", [
-        h("p", {}, "Use an update package you have already downloaded. It is checked before the machine starts."),
+        h("p", {}, "Use an update package you have already downloaded. It is checked before the printer starts."),
         ...links.map((a) => h("p", {}, a)),
         filePicker("Update package (.tgz)", ".tgz,.gz,application/gzip", (f) => void picker.openPackage(f)),
       ]],
       ["image", "Image of your own printer", [
         h("p", {}, "Use a complete copy of your printer's internal storage (eMMC), as a raw image or .gz."),
-        quiet("The image stays in this browser and is not uploaded. The file is never changed. What the machine writes to its disk is kept in this browser."),
+        quiet("The image stays in this browser and is not uploaded. The file is never changed. What the printer writes to its disk is kept in this browser."),
         filePicker("eMMC image", ".img,.bin,.raw,.dd,.gz", (f) => void picker.openImage(f)),
       ]],
     ];
@@ -206,10 +206,10 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     });
     const error = h("p", { className: "sp-error", hidden: true });
     error.setAttribute("role", "alert");
-    const set = h("fieldset", { className: "sp-ways" }, h("legend", { className: "sr" }, "Where the printer's software comes from"), ...fields);
+    const set = h("fieldset", { className: "sp-ways" }, h("legend", { className: "sr" }, "Where the firmware comes from"), ...fields);
     update();
     return {
-      view: h("div", { className: "sp-view" }, h("p", {}, "Choose the software the printer runs."), error, set),
+      view: h("div", { className: "sp-view" }, h("p", {}, "Choose the firmware the printer runs."), error, set),
       error,
       refresh,
       focus: () => (way === "official" ? start : bodies[ways.findIndex(([name]) => name === way)]?.querySelector("input"))?.focus(),
@@ -308,7 +308,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         choice.error.hidden = state.error === null;
         choice.error.textContent = state.error ?? "";
         // The alert speaks for a refusal.
-        if (entered) say(state.error !== null || previous === "loading" ? "" : previous === "ready" ? "The machine was stopped. Choose a source." : "Cancelled. Choose a source.");
+        if (entered) say(state.error !== null || previous === "loading" ? "" : previous === "ready" ? "The printer is off. Choose a firmware." : "Cancelled. Choose a firmware.");
         moveTo(choice);
         // After the focus, which stays with the file field below it.
         if (refused) choice.error.scrollIntoView({ block: "nearest" });
@@ -320,7 +320,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         const go = lead(button(`Unpack ${size(state.needed)} and start`, () => void picker.confirm()));
         body.replaceChildren(
           h("p", {}, text),
-          quiet("The unpacked copy is deleted when you change the source, or on your next visit. A raw image needs no storage."),
+          quiet("The unpacked copy is deleted when you choose another firmware, or on your next visit. A raw image needs no storage."),
           buttons(go, button("Cancel", () => picker.cancel())),
         );
         say(text);
@@ -330,7 +330,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
       case "ready": {
         if (ended) {
           const { why, again } = ended;
-          const change = button(again ? "Choose another source" : "Choose the source again", () => void picker.change());
+          const change = button(again ? "Choose another firmware" : "Choose the firmware again", () => void picker.change());
           const first = lead(again ? button(again.text, again.go) : change);
           body.replaceChildren(h("p", {}, why), again ? buttons(first, change) : buttons(change));
           say(why);
@@ -344,11 +344,11 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
           state.way === "official" ? officialOrigin(state)
           : state.way === "package" ? "Your file matches the official package."
           : "Your image stays in this browser and is not uploaded.";
-        const change = button("Stop and choose another source", () => void picker.change());
+        const change = button("Stop and choose another firmware", () => void picker.change());
         body.replaceChildren(
           h("p", {}, what),
           // Of a machine that runs, the page tells more about its disk.
-          quiet(power === "on" || options.keeps?.() === false ? origin : `${origin} What the machine writes to its disk is kept in this browser.`),
+          quiet(power === "on" || options.keeps?.() === false ? origin : `${origin} What the printer writes to its disk is kept in this browser.`),
           buttons(change),
         );
         say(what);

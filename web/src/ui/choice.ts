@@ -67,9 +67,12 @@ const OTHER = {
 
 export class Choice {
   readonly root = document.createElement('section');
+  private readonly title = document.createElement('strong');
+  private readonly about = document.createElement('span');
 
   /** `closed`: gets the focus if the card had it. */
-  constructor(private readonly plays: keyof typeof OTHER, private readonly closed: () => void) {
+  constructor(plays: keyof typeof OTHER, private readonly closed: () => void) {
+    this.plays(plays);
     this.root.className = 'choice';
     this.root.hidden = true;
     this.root.setAttribute('aria-label', 'What this page shows');
@@ -81,24 +84,34 @@ export class Choice {
     });
   }
 
+  /** What there is to watch: a recording that does not load leaves the simulated run. */
+  plays(what: keyof typeof OTHER): void {
+    const [title, about] = OTHER[what];
+    if (this.title.textContent === title) return;
+    this.title.textContent = title;
+    this.about.textContent = about;
+  }
+
   /** `real`: the way to the real firmware, or why this browser has none. `more` leads to all other ways, `print` asks for a file and leaves the card open. */
   show(real: Real | string, run: () => void, more: () => void, print: () => void): void {
-    const way = (kind: 'other' | 'real' | 'none', title: string, text: string, act?: () => void) => {
+    const way = (kind: 'other' | 'real' | 'none', title: HTMLElement, text: HTMLElement, act?: () => void) => {
       const e = act ? button('', act) : document.createElement('div');
       e.className = 'way';
       e.dataset['way'] = kind;
-      e.append(Object.assign(document.createElement('strong'), { textContent: title }), Object.assign(document.createElement('span'), { textContent: text }));
+      e.append(title, text);
       return e;
     };
+    const words = (title: string, text: string) => [
+      Object.assign(document.createElement('strong'), { textContent: title }), Object.assign(document.createElement('span'), { textContent: text }),
+    ] as const;
     const leave = (act: () => void) => () => {
       this.root.hidden = true;
       act();
     };
-    const [title, about] = OTHER[this.plays];
-    const other = way('other', title, about, () => this.close());
-    if (typeof real === 'string') this.root.replaceChildren(other, way('none', 'Run the real firmware', real));
+    const other = way('other', this.title, this.about, () => this.close());
+    if (typeof real === 'string') this.root.replaceChildren(other, way('none', ...words('Run the real firmware', real)));
     else {
-      const go = way('real', real.title, real.text, leave(run));
+      const go = way('real', ...words(real.title, real.text), leave(run));
       const others = document.createElement('div');
       others.className = 'other-ways';
       others.append(button('Another version, a file or your own image', leave(more)), button('Print a G-code file', print));
@@ -108,7 +121,7 @@ export class Choice {
     this.root.hidden = false;
   }
 
-  /** The recording it is. */
+  /** What plays goes on. */
   close(): void {
     if (this.root.hidden) return;
     const held = this.root.contains(document.activeElement);

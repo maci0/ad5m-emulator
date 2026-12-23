@@ -51,11 +51,11 @@ const TOUCH: Record<OpeningSource, string> = {
 export const detail = (source: OpeningSource, machine: boolean): string => (source === 'simulated' && !machine ? NO_MACHINE : DETAIL[source]);
 
 /** Why door, lid and faults do nothing, or null when they work. */
-export const inactive = (s: OpeningState): string | null => (s.ended ? 'The machine has stopped' : INACTIVE[s.source]);
+export const inactive = (s: OpeningState): string | null => (s.ended ? 'The printer has stopped' : INACTIVE[s.source]);
 
 /** What a touch on the display does. `finger`: the visitor has no mouse. */
 export const touchHint = (s: OpeningState, finger = false): string => {
-  if (s.ended) return 'The machine has stopped. It does not react to touch.';
+  if (s.ended) return 'The printer has stopped. It does not react to touch.';
   return finger && s.source === 'live' ? 'Touch the display.' : TOUCH[s.source];
 };
 
@@ -91,7 +91,8 @@ export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progres
   // The panel can be shut, and nothing goes on without the visitor.
   if (stuck(p?.ended === null ? !p.done && p.trouble : load && 'trouble' in load ? load.trouble : null)) return { brief: ['waiting', ' for a file', ''], act: 'Progress', share };
   if (live) {
-    if (p && !p.done) return { brief: ['starting', x && `, ${x}`, at], act: 'Progress', share };
+    // By the visitor's clock, as before the picture showed it and as in the panel.
+    if (p && !p.done) return { brief: ['starting', x && `, ${x}`, `, ${clock(p.waited)}`], act: 'Progress', share };
     return { brief: [x, x && ' speed', at], act: 'Save or stop', share: null };
   }
   if (p && p.ended === null) return { brief: [`starting, ${clock(p.waited)}`, '', ''], act: 'Progress', share };
@@ -291,8 +292,8 @@ export class SourceBar {
       this.share?.update();
       this.call();
       const why = machine.progress()?.ended ?? null;
-      if (why !== null) this.sources?.stopped('The machine has stopped', sentence(why), this.again());
-      else if (!machine.progress() && machine.failure !== null) this.sources?.stopped('The machine did not start', sentence(machine.failure), this.again());
+      if (why !== null) this.sources?.stopped('The printer has stopped', sentence(why), this.again());
+      else if (!machine.progress() && machine.failure !== null) this.sources?.stopped('The printer did not start', sentence(machine.failure), this.again());
       // Its files would not outlast the reload that the next machine needs.
       if (stick) stick.hidden = why !== null;
       // The machine's first picture is now behind the panel.
@@ -323,7 +324,7 @@ export class SourceBar {
       const why = machine && obstacle();
       mounted = { why };
       panel.append(this.named, close);
-      const shows = expected ? 'a recording of a real run' : 'a simulated run';
+      const shows = expected && this.view.state().source !== 'simulated' ? 'a recording of a real run' : 'a simulated run';
       const { saved, disks } = this;
       if (!machine || !boot || !saved || !disks) panel.append(text(`The real firmware is not available here yet. Until it is, this page shows ${shows}.`));
       else if (why !== null) panel.append(text(`${why} The page goes on with ${shows}.`));
@@ -604,6 +605,7 @@ export class SourceBar {
     this.tag.toggleAttribute('data-live', live && native && !s.ended);
     this.tag.setAttribute('aria-controls', live && !native ? this.quit.id : this.about.id);
     if (live) this.choice.root.hidden = true;
+    if (s.source === 'recording' || s.source === 'simulated') this.choice.plays(s.source);
     if (!live || native) this.name.textContent = native && live ? s.label : s.source === 'simulated' ? 'Simulated run' : 'Recording';
     if (!live || s.ended) this.ask(false);
     this.words(s);

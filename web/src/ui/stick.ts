@@ -10,7 +10,7 @@ import { FatError, type FatRead, readFat32 } from '../disk/fat32';
 import { examine, isPrint, readable, type Shown, wayText } from '../disk/gcode-file';
 import { stickContent, type StickContent, type StickRules } from '../disk/stick-content';
 import { type Changed, StickStore } from '../disk/stick-store';
-import { STICK_BYTES, type StickFile, type UsbImage } from '../disk/usb-stick';
+import { STICK_BYTES, type StickFile, stickName, type UsbImage } from '../disk/usb-stick';
 import type { TwinCommand, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage } from '../twin/layout.gen';
 import { button } from './controls';
@@ -325,9 +325,10 @@ export class StickControl {
       const { refused, warning } = await examine(f);
       if (refused !== null) said.push(refused);
       else {
-        const name = readable(f.name, taken);
+        const shown = readable(f.name, taken);
+        const name = stickName(shown);
         taken.add(name.toUpperCase());
-        if (name !== f.name) said.push(`The display cannot show the name ${f.name}. On the stick it is ${name}.`);
+        if (name !== f.name) said.push(`${shown === f.name ? 'A USB stick cannot take' : 'The display cannot show'} the name ${f.name}. On the stick it is ${name}.`);
         if (warning !== null) said.push(warning);
         good.push({ ...f, name });
         prints.push(name);
@@ -573,11 +574,13 @@ export function refusal(port: Pick<UsbPort, 'canRestart'>, update: boolean): str
     ? 'This version of the emulator cannot finish an update, because it cannot restart the printer. The stick stays out.' : null;
 }
 
+export const EMPTY = 'The stick is empty.';
+
 /** What is on the stick, and what the printer does with it. */
 export function describe(store: Pick<StickStore, 'entries' | 'image'>, rules: StickRules): Pick<StickContent, 'text' | 'update'> {
   if (store.image) return { update: false, text: `The stick is ${store.image.name}. What the printer writes to it does not change your file.` };
   const files = store.entries.filter((e) => !e.folder).sort((a, b) => b.modified - a.modified);
-  if (files.length === 0) return { update: false, text: 'The stick is empty.' };
+  if (files.length === 0) return { update: false, text: EMPTY };
   const { text, update } = stickContent(files.map((e) => e.path), rules);
   const more = files.length > NAMES ? ` and ${files.length - NAMES} more` : '';
   return { update, text: `On the stick: ${files.slice(0, NAMES).map((e) => e.path).join(', ')}${more}. ${text}` };

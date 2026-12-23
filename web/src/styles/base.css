@@ -593,6 +593,8 @@ button[aria-disabled="true"]:hover {
   background: var(--veil);
   border-radius: var(--radius);
   text-wrap: pretty;
+  /* A file name can be one long word. */
+  overflow-wrap: anywhere;
 }
 .alerts li::before {
   content: "";
@@ -903,8 +905,6 @@ button[aria-disabled="true"]:hover {
 /* The stick: under the other switches, and in the start panel before the power comes on. */
 .usb,
 .stick {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
   gap: 6px;
   margin: 0;
   padding: 10px 0 0;
@@ -912,14 +912,18 @@ button[aria-disabled="true"]:hover {
   border-top: 1px solid var(--line);
 }
 .usb {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   margin-top: 4px;
   padding-top: 6px;
 }
 .usb:not(:has(button:not([hidden]))) {
   display: none;
 }
+/* Its buttons go on in a second row where one is too short. */
 .stick {
-  grid-template-columns: auto auto 1fr;
+  display: flex;
+  flex-wrap: wrap;
 }
 /* One more row under the ways to start, as far from the last as they are from each other. */
 .start .source-picker:has(.sp-ways) + .stick {
@@ -927,6 +931,8 @@ button[aria-disabled="true"]:hover {
 }
 :is(.usb, .stick) > :is(legend, p, .why) {
   grid-column: 1 / -1;
+  flex: 1 0 100%;
+  min-width: 0;
 }
 /* Floated, it stands inside the border and not on it. */
 .stick > legend {
@@ -942,18 +948,17 @@ button[aria-disabled="true"]:hover {
 .why {
   font-size: var(--small);
   color: var(--muted);
+  overflow-wrap: anywhere;
   /* No end of a file name alone on the last line. */
   text-wrap: pretty;
 }
 .why:empty {
   display: none;
 }
-.stick > button:not([aria-pressed]) {
-  justify-self: start;
-}
 .usb > button:has(.pic),
 :is(.usb, .stick) > .question {
   grid-column: 1 / -1;
+  flex: 1 0 100%;
 }
 /* What is done to the whole printer: in one row, or as wide as the panel where that does not fit. */
 .whole {
@@ -986,6 +991,7 @@ button[aria-disabled="true"]:hover {
   top: 8px;
   left: var(--at, 12px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   width: min(400px, calc(100% - 24px));
   /* Ends above the note about the project, which always shows. */
@@ -1197,12 +1203,13 @@ button.way:active {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 220px;
+  width: min(300px, 100% - 24px);
   transform: translate(-50%, -50%);
   text-align: center;
 }
 .wait progress {
-  width: 100%;
+  width: 220px;
+  max-width: 100%;
   height: 4px;
   accent-color: var(--text);
 }
@@ -1405,6 +1412,20 @@ button.way:active {
   }
   #dock-toggle {
     margin-left: auto;
+  }
+}
+/* The same up to here for a printer that runs: the switch tells more then. */
+@media (min-width: 861px) and (max-width: 1020px) and (min-height: 481px) {
+  .head:has(.tag[data-live][aria-pressed="true"]) {
+    flex-wrap: wrap;
+    & .read {
+      order: 1;
+      flex: 1 0 100%;
+      margin: 0;
+    }
+    & #dock-toggle {
+      margin-left: auto;
+    }
   }
 }
 
@@ -1721,6 +1742,17 @@ button.way:active {
     display: none;
   }
 }
+/* What the real firmware does takes the whole row, and the button goes up beside the name. */
+@media (max-width: 385px) and (min-height: 481px) {
+  .head:has(.tag[data-live] > .now) {
+    & .source {
+      grid-column: 1 / -1;
+    }
+    & #dock-toggle {
+      grid-area: 1 / 2;
+    }
+  }
+}
 /* 320 px, or 1280 px at 400 percent zoom: source and numbers keep all their words. */
 @media (max-width: 345px) and (min-height: 481px) {
   .head {
@@ -1732,6 +1764,16 @@ button.way:active {
   }
   .shots button {
     padding: 0 1px;
+    font-size: var(--small);
+  }
+  /* All six names in one row. */
+  .dock-head {
+    column-gap: 0;
+  }
+  .tabs {
+    --pad: 3px;
+  }
+  .tab {
     font-size: var(--small);
   }
   #dock-toggle {

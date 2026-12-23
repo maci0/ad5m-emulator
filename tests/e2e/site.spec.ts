@@ -63,7 +63,7 @@ for (const path of ['./panels.html', './licences.html']) {
   test(`${path} fits a phone of 320 px`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 });
     await openIsolated(page, path);
-    if (path === './panels.html') await expect(page.getByRole('region', { name: 'MMIO Trace' })).toBeVisible();
+    if (path === './panels.html') await expect(page.getByRole('region', { name: 'Register accesses' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 }
@@ -80,8 +80,8 @@ test('synthetic backend advances the clock', async ({ page }) => {
 for (const [name, region] of [
   ['thermal', 'Thermal temperatures and heater duty'],
   ['motion', 'Motion step rates and CoreXY position'],
-  ['MMIO trace', 'MMIO Trace'],
-  ['Klipper UART', 'UART Klipper protocol decoder'],
+  ['register accesses', 'Register accesses'],
+  ['Klipper messages', 'Klipper messages'],
 ] as const) {
   test(`${name} panel values change`, async ({ page }) => {
     await openIsolated(page, './panels.html');
@@ -99,7 +99,7 @@ test('the memory map counts accesses', async ({ page }) => {
   // Blocks with accesses in the last second or so.
   await expect.poll(async () => Number(await map.getAttribute('data-active'))).toBeGreaterThan(0);
   // The simulated run has no DRAM traffic to measure.
-  await expect(map.getByText('This source reports no DRAM traffic.')).toBeVisible();
+  await expect(map.getByText('No DRAM traffic is reported.')).toBeVisible();
   await expect(map.getByRole('img', { name: /Recent traffic in DRAM/ })).toBeHidden();
 });
 
@@ -236,6 +236,14 @@ test('the console shows the text from before it was opened', async ({ page }) =>
   await page.locator('#dock-toggle').click();
   await page.getByRole('tab', { name: 'Console' }).click();
   await expect(page.locator('.xterm-rows')).toContainText('synthetic', { ignoreCase: true });
+  // Nothing takes input here, so the keyboard goes through it.
+  const terminal = page.getByRole('textbox', { name: 'Terminal input' });
+  await terminal.focus();
+  await page.keyboard.press('Tab');
+  await expect(terminal).not.toBeFocused();
+  await terminal.focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#dock')).toBeHidden();
 });
 
 test('a fault set in the instruments is named beside the picture', async ({ page, baseURL }) => {
@@ -285,6 +293,22 @@ test('no note is half behind the start panel', async ({ page }) => {
   }
 });
 
+test('Escape shuts what lies over the picture after a click into it', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  const parts = [page.locator('#start'), page.locator('#extra'), page.locator('#dock')];
+  for (const name of ['Instruments', 'Controls', 'Real firmware']) await page.getByRole('button', { name, exact: true }).click();
+  await page.locator('#stage').focus();
+  for (let shut = 0; shut <= parts.length; shut++) {
+    for (const [i, part] of parts.entries()) await expect(part).toBeVisible({ visible: i >= shut });
+    // The panel that was shut hands the keyboard to its button.
+    await page.locator('#stage').focus();
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('the scale of the thermal view and the alerts stand apart', async ({ page }) => {
   test.setTimeout(SCENE_TIMEOUT);
   await openIsolated(page, './');
@@ -323,7 +347,7 @@ test('the open controls of a phone leave the display of the printer free', async
   }
   // In a close-up view the display moves to the middle of the free part.
   await page.setViewportSize({ width: 844, height: 390 });
-  await page.getByRole('button', { name: 'Screen', exact: true }).click();
+  await page.getByRole('button', { name: 'Display', exact: true }).click();
   await page.waitForTimeout(500);
   await page.mouse.click(140, 200, { delay: 60 });
   await expect(page.locator('#view')).toHaveAttribute('data-touch', /,up$/);
@@ -388,7 +412,7 @@ for (const [width, height] of [[1366, 560], [390, 844], [844, 390]] as const) {
   });
 }
 
-test('in the Screen view neither alerts nor the open controls nor the hint lie over the display', async ({ page }) => {
+test('in the view "Display" neither alerts nor the open controls nor the hint lie over the display', async ({ page }) => {
   test.setTimeout(SCENE_TIMEOUT);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -399,7 +423,7 @@ test('in the Screen view neither alerts nor the open controls nor the hint lie o
   for (const n of [/Nozzle heater: stuck/, /Nozzle sensor: hangs/, /Print: loose/, /X and Y axis/]) await page.getByLabel(n).check();
   await page.getByRole('button', { name: 'Instruments' }).click();
   await page.getByRole('button', { name: 'Controls', exact: true }).click();
-  await page.getByRole('button', { name: 'Screen', exact: true }).click();
+  await page.getByRole('button', { name: 'Display', exact: true }).click();
   await page.waitForTimeout(500);
   const box = async (name: string) => (await page.locator(name).boundingBox())!;
   const [view, notes, controls] = [await box('#view'), await box('.alerts'), await box('#extra')];
@@ -544,7 +568,7 @@ test('mouse and keyboard touch the display in panel pixels', async ({ page }) =>
   await openIsolated(page, './');
   const view = page.locator('#view');
   await expect(view).toHaveAttribute('data-x', /\d/, { timeout: 25_000 });
-  await page.getByRole('button', { name: 'Screen', exact: true }).click();
+  await page.getByRole('button', { name: 'Display', exact: true }).click();
   const hint = page.locator('#hint');
   await expect(hint).toBeVisible();
   // The open start panel would cover half of it.

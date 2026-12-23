@@ -22,7 +22,7 @@ const LONG = 50;
 
 export const LEVELS: readonly Quality[] = [
   { dpr: 0.75, samples: 0, ao: false, bloom: false, dof: false, shadowEvery: 1, lod: [99, 30] },
-  { dpr: 0.6, samples: 0, ao: false, bloom: false, dof: false, shadowEvery: 8, lod: [99, 30] },
+  { dpr: 0.6, samples: 4, ao: false, bloom: false, dof: false, shadowEvery: 8, lod: [99, 30] },
   { dpr: 1, samples: 2, ao: false, bloom: true, dof: false, shadowEvery: 4, lod: [60, 14] },
   { dpr: 1.25, samples: 4, ao: true, bloom: true, dof: false, shadowEvery: 2, lod: [26, 8] },
   { dpr: 1.5, samples: 4, ao: true, bloom: true, dof: false, shadowEvery: 1, lod: [12, 5] },

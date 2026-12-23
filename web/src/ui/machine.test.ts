@@ -7,11 +7,21 @@ import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, ty
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
 
+/** What isHome() looks for: a blue house and a grey gear. */
+function home(): Uint8ClampedArray {
+  const px = new Uint8ClampedArray(800 * 480 * 4);
+  for (const [y0, rgb] of [[72, [50, 141, 251]], [324, [200, 200, 200]]] as const) {
+    for (let y = y0; y < y0 + 40; y++) for (let x = 20; x < 60; x++) px.set(rgb, (y * 800 + x) * 4);
+  }
+  return px;
+}
+
 /** A machine whose state the test sets. */
 function fake() {
   const calls: string[] = [];
   let status: BackendStatus = { phase: 'idle' };
   let snapshot: TwinSnapshot | null = null;
+  let picture: Uint8ClampedArray | null = null;
   let started = () => {};
   let print = (_: Uint8Array) => {};
   const heard = new Set<(s: BackendStatus) => void>();
@@ -22,6 +32,7 @@ function fake() {
       return () => heard.delete(fn);
     },
     snapshot: () => snapshot,
+    framebuffer: () => picture,
     start: () => new Promise<void>((done) => {
       status = { phase: 'loading', label: 'Loading QEMU', done: 1_400_000, total: 5_700_000 };
       started = done;
@@ -52,10 +63,11 @@ function fake() {
       status = { phase: 'loading', label: 'Loading QEMU', done, total };
     },
     print: (n: number, value: number) => print(new Uint8Array(n).fill(value)),
-    run: (bootStage: number) => {
+    show: (px: Uint8ClampedArray | null) => void (picture = px),
+    run: (bootStage: number, seconds = 1.5) => {
       status = { phase: 'running' };
       for (const fn of heard) fn(status);
-      snapshot = { bootStage, vtimeNs: 1_500_000_000n, timeRatio: 0.25 } as TwinSnapshot;
+      snapshot = { bootStage, vtimeNs: BigInt(seconds * 1e9), timeRatio: 0.25 } as TwinSnapshot;
       started();
     },
     fail: (message: string) => {
@@ -88,7 +100,7 @@ const reached = (m: BrowserMachine) => m.progress()!.steps.map((s) => s.at);
 beforeEach(() => void jest.useFakeTimers());
 afterEach(() => void jest.useRealTimers());
 
-test('the page shows the machine at its first picture and follows it until Klipper has the boards', async () => {
+test('the page shows the machine at its first picture and follows it until the printer is ready', async () => {
   const f = fake();
   const { m, attached, told, look } = page(async () => f.made);
   void m.start(DISK);
@@ -102,12 +114,12 @@ test('the page shows the machine at its first picture and follows it until Klipp
   f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
   look();
   expect(m.progress()).toMatchObject({ doing: 'Kernel', own: { time: 1.5, speed: 0.25 }, shown: false });
-  expect(reached(m)).toEqual([1.5, null, null, null]);
+  expect(reached(m)).toEqual([1.5, null, null, null, null]);
   expect(attached).toHaveLength(0);
   // The stage between them passed unseen.
   f.run(Ad5mBootStage.AD5M_STAGE_UI);
   look();
-  expect(reached(m)).toEqual([1.5, 2, 2, null]);
+  expect(reached(m)).toEqual([1.5, 2, 2, null, null]);
   expect(attached).toEqual([f.machine]);
   expect(m.shown).toBe(true);
   expect(m.progress()).toMatchObject({ own: { time: 1.5, speed: 0.25 }, done: false });
@@ -117,9 +129,36 @@ test('the page shows the machine at its first picture and follows it until Klipp
   f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
   look();
   look();
-  expect(reached(m)).toEqual([1.5, 2, 2, 2.5]);
+  // The display still says "Initialization...".
+  expect(reached(m)).toEqual([1.5, 2, 2, 2.5, null]);
+  expect(m.progress()!.done).toBe(false);
+  f.show(home());
+  look();
+  expect(reached(m)).toEqual([1.5, 2, 2, 2.5, 3.5]);
   expect(m.progress()!.done).toBe(true);
   expect(attached).toHaveLength(1);
+  // It restarts: the same once more.
+  f.show(null);
+  f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
+  look();
+  expect(reached(m)).toEqual([0, null, null, null, null]);
+  expect(m.progress()!.done).toBe(false);
+});
+
+test('a printer whose display is not known is ready after 15 s of its own clock', async () => {
+  const f = fake();
+  const { m, look } = page(async () => f.made);
+  void m.start(DISK);
+  await settle();
+  f.show(new Uint8ClampedArray(800 * 480 * 4));
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER, 30);
+  look();
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER, 44.9);
+  look();
+  expect(m.progress()!.done).toBe(false);
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER, 45);
+  look();
+  expect(m.progress()!.done).toBe(true);
 });
 
 test('a stick can go in as soon as the machine runs, once', async () => {
@@ -155,6 +194,7 @@ test('a visitor can watch the start before there is a picture', async () => {
   m.show();
   m.show();
   expect(attached).toHaveLength(1);
+  f.show(home());
   f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
   look();
   expect(m.progress()!.done).toBe(true);
@@ -216,6 +256,7 @@ test('it is told once when the run of a machine that is up can no longer be repe
   const { m, look } = page(async () => f.made);
   void m.start(DISK);
   await settle();
+  f.show(home());
   f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
   look();
   expect(m.progress()?.done).toBe(true);
@@ -337,7 +378,7 @@ test('only a machine that was shown uses the page up', async () => {
 test('a machine that cannot be saved runs on', async () => {
   const f = fake();
   const { m } = page(async () => ({ ...f.made, keep: () => Promise.reject(new Error('no room')) }));
-  await expect(m.save()).rejects.toThrow('No machine');
+  await expect(m.save()).rejects.toThrow('No printer');
   void m.start(DISK);
   await settle();
   await expect(m.save()).rejects.toThrow('no room');
@@ -347,10 +388,10 @@ test('a machine that cannot be saved runs on', async () => {
 
 test('nothing is stored when the state cannot be read', async () => {
   const f = fake();
-  const { m } = page(async () => ({ ...f.made, read: () => Promise.reject(new Error('Unplug the USB stick')) }));
+  const { m } = page(async () => ({ ...f.made, read: () => Promise.reject(new Error('Take the USB stick out')) }));
   void m.start(DISK);
   await settle();
-  await expect(m.save()).rejects.toThrow('Unplug the USB stick');
+  await expect(m.save()).rejects.toThrow('Take the USB stick out');
   expect(f.calls).toEqual(['resume']);
 });
 

@@ -85,7 +85,7 @@ void main(){
 
 const FINAL = /* glsl */ `${COMMON}
 uniform sampler2D tMap, tAo, tBloom, tDof;
-uniform float uAo, uBloom, uDof, uExposure, uThermal, uTime, uVig, uLift; uniform vec2 uRange; uniform vec3 uPaper;
+uniform float uAo, uBloom, uDof, uExposure, uThermal, uTime, uVig, uLift, uSmooth; uniform vec2 uRange; uniform vec3 uPaper;
 vec3 iron(float t){
   t=clamp(t,0.,1.);
   vec3 a=vec3(.015,.01,.06), b=vec3(.22,.03,.42), c=vec3(.66,.09,.42), d=vec3(.93,.33,.13), e=vec3(.99,.74,.16), f=vec3(1.,.98,.86);
@@ -97,8 +97,27 @@ vec3 tone(vec3 x){
   vec3 y=x*(2.35*x+.06)/(x*(2.15*x+.62)+.13);
   float k=smoothstep(1.2,8.,pk); return mix(clamp(y,0.,1.),vec3(clamp(max(y.r,max(y.g,y.b)),0.,1.)),k*.55);
 }
+float level(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
+// For a picture without samples. Where the depth jumps or bends it blends across
+// the edge, and takes a pixel darker or lighter than all around it for a gap or
+// a glint thinner than a pixel. Letters on a surface stay as they are.
+vec3 smoothed(vec3 c){
+  vec2 x=vec2(uPx.x,0.), y=vec2(0.,uPx.y);
+  float z=viewZ(texture2D(tDepth,vUv).r);
+  float v=abs(viewZ(texture2D(tDepth,vUv+y).r)+viewZ(texture2D(tDepth,vUv-y).r)-2.*z);
+  float h=abs(viewZ(texture2D(tDepth,vUv+x).r)+viewZ(texture2D(tDepth,vUv-x).r)-2.*z);
+  if(max(v,h)<z*.0006) return c;
+  vec3 t=vec3(1.);
+  vec3 n=min(texture2D(tMap,vUv+y).rgb,t), s=min(texture2D(tMap,vUv-y).rgb,t);
+  vec3 e=min(texture2D(tMap,vUv+x).rgb,t), w=min(texture2D(tMap,vUv-x).rgb,t);
+  float m=level(c), N=level(n), S=level(s), E=level(e), W=level(w);
+  vec3 across=abs(N-S)>=abs(E-W)?(n+s)*.5:(e+w)*.5;
+  bool alone=m<min(min(N,S),min(E,W))||m>max(max(N,S),max(E,W));
+  return mix(c,across,alone?.85:.45);
+}
 void main(){
   vec4 hdr=texture2D(tMap,vUv); vec3 c=hdr.rgb;
+  if(uSmooth>.5) c=smoothed(c);
   if(uThermal>.5){
     float d=texture2D(tDepth,vUv).r; float t=c.r*300.;
     float v=(t-uRange.x)/(uRange.y-uRange.x); v=pow(clamp(v,0.,1.),.62);
@@ -177,7 +196,7 @@ export class Post {
       dof: mk(DOF, { uFocus: { value: 1 }, uAperture: { value: 0 }, uMaxCoc: { value: 9 } }),
       final: mk(FINAL, {
         tAo: { value: null }, tBloom: { value: null }, tDof: { value: null }, uAo: { value: 0 }, uBloom: { value: 0 }, uDof: { value: 0 },
-        uExposure: { value: 1 }, uThermal: { value: 0 }, uTime: { value: 0 }, uVig: { value: 0.3 }, uLift: { value: 0 },
+        uExposure: { value: 1 }, uThermal: { value: 0 }, uTime: { value: 0 }, uVig: { value: 0.3 }, uLift: { value: 0 }, uSmooth: { value: 0 },
         uRange: { value: new THREE.Vector2(18, 230) }, uPaper: { value: new THREE.Color() },
       }),
     };
@@ -295,6 +314,7 @@ export class Post {
     F['uThermal']!.value = this.thermal ? 1 : 0;
     F['uTime']!.value = this.time;
     F['uVig']!.value = this.vignette;
+    F['uSmooth']!.value = s.samples === 0 && !this.thermal ? 1 : 0;
     (F['uRange']!.value as THREE.Vector2).set(...this.range);
     this.pass(this.mats.final, out);
     gl.autoClear = auto;

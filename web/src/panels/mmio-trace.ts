@@ -1,22 +1,29 @@
-// MMIO Trace panel: live list with region and register name lookup, filter, pause.
+// Register accesses one by one: a list with region and register name lookup, filter, pause.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import type { MmioEvent, TwinBackend } from '../twin/backend';
-import { make, section } from './dom';
+import type { BackendKind, MmioEvent, TwinBackend } from '../twin/backend';
+import { followSwitch, make, section } from './dom';
 import type { Panel } from './panel';
 import { fmtOffset, lookupRegister } from './regs';
 import { fmtHex, isHostVisible } from './visibility';
 
 const MAX_ROWS = 200;
 
+/** What an empty list means. */
+const LIVE = 'Nothing yet. Tick the box to list each access of the printer\'s processors.';
+const NONE: Record<BackendKind, string> = {
+  native: LIVE, wasm: LIVE, synthetic: 'Nothing yet.',
+  replay: 'This recording counts the accesses to each block and does not list them. "Memory map" shows the counts.',
+};
+
 export const mmioTracePanel: Panel = {
   id: 'mmio-trace',
-  title: 'MMIO Trace',
+  title: 'Register accesses',
   mount(host: HTMLElement, twin: TwinBackend): () => void {
     const filter = document.createElement('input');
     filter.type = 'search';
-    filter.placeholder = 'Region or register';
-    filter.setAttribute('aria-label', 'Filter MMIO trace');
+    filter.placeholder = 'Block or register';
+    filter.setAttribute('aria-label', 'Filter the register accesses');
 
     const pauseBtn = document.createElement('button');
     pauseBtn.type = 'button';
@@ -30,11 +37,12 @@ export const mmioTracePanel: Panel = {
       pauseBtn.setAttribute('aria-pressed', String(paused));
     });
 
-    const root = section('MMIO Trace', 'MMIO trace', filter, pauseBtn);
+    const root = section('Register accesses', 'Register accesses', filter, pauseBtn);
     const list = make('div', 'inst-log');
     list.setAttribute('role', 'log');
-    list.setAttribute('aria-label', 'MMIO register access log');
-    root.append(list);
+    list.setAttribute('aria-label', 'Register accesses, newest first');
+    const follow = followSwitch(twin, 'inst-small inst-follow');
+    root.append(follow.row, list);
     host.append(root);
 
     const ring: MmioEvent[] = [];
@@ -60,7 +68,7 @@ export const mmioTracePanel: Panel = {
         frag.appendChild(row);
         shown++;
       }
-      if (shown === 0) frag.append(make('p', '', q && ring.length > 0 ? 'Nothing here matches the filter.' : 'No single register accesses reported.'));
+      if (shown === 0) frag.append(make('p', '', q && ring.length > 0 ? 'Nothing here matches the filter.' : NONE[twin.kind]));
       list.replaceChildren(frag);
     };
 
@@ -78,6 +86,7 @@ export const mmioTracePanel: Panel = {
     return () => {
       clearInterval(timer);
       unsub();
+      follow.stop();
       root.remove();
     };
   },

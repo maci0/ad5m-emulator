@@ -4,9 +4,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { OLD, served, type Version } from './machine/recipes.ts';
-import { MACHINE, REMOTE } from './run.ts';
+import { MACHINE, PICKER, REMOTE } from './run.ts';
 
 // Software rendering keeps a CI runner busy for 10 to 20 s per load.
 test.describe.configure({ timeout: 90_000 });
@@ -106,6 +107,40 @@ test('the card is whole and leaves the printer in view on every screen', async (
   }
 });
 
+test('the start panel is not wider than its window', async ({ page }) => {
+  await open(page);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await card(page).getByRole('button', { name: /^Another version/ }).click();
+  const panel = page.locator('#start');
+  await expect(panel.getByRole('button', { name: 'Files on the stick' })).toBeVisible();
+  expect(await panel.evaluate((e) => [e.scrollLeft, e.scrollWidth - e.clientWidth])).toEqual([0, 0]);
+});
+
+test('the header holds the longest words of a printer that starts or runs', async ({ page }) => {
+  await open(page);
+  // No emulator is here: the switch gets the words that told() has for one.
+  const head = (now: string, unit: string, rest: string, act: string, stage: string) => page.evaluate(([now, unit, rest, act, stage]) => {
+    const [other, real] = document.querySelectorAll<HTMLElement>('.tag');
+    other!.textContent = 'Recording';
+    other!.ariaPressed = 'false';
+    real!.ariaPressed = 'true';
+    real!.innerHTML = `<strong>Real firmware</strong> <span class="now">${now}<span class="unit">${unit}</span>${rest}</span> <span class="act">${act}</span><svg class="icon"></svg>`;
+    const read = document.querySelector('#read')!;
+    read.firstElementChild!.toggleAttribute('hidden', false);
+    const all = [document.querySelector('.head h1')!, other!, real!, document.querySelector('#dock-toggle')!, ...read.children];
+    [stage!, '220 °C', '110 °C'].forEach((text, i) => (read.children[i]!.lastElementChild!.textContent = text));
+    const boxes = all.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+    const over = boxes.some((a, i) => boxes.some((b, k) => k > i && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5));
+    return !over && boxes.every((r) => r.left >= 0 && r.right <= innerWidth);
+  }, [now, unit, rest, act, stage]);
+  for (const [width, height] of [[1366, 768], [1020, 600], [900, 640], [861, 600], [844, 390], [768, 1024], [640, 360], [600, 800], [390, 844], [360, 640], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    const at = `${width}x${height}`;
+    await expect.poll(() => head('starting', ', 0.88×', ', 12:34', 'Progress', 'Boot ROM'), at).toBe(true);
+    await expect.poll(() => head('0.88×', ' speed', ', 2:34:05', 'Save or stop', 'Running'), at).toBe(true);
+  }
+});
+
 test('all other ways to start stand behind one button', async ({ page }) => {
   await open(page);
   await card(page).getByRole('button', { name: /^Another version/ }).click();
@@ -188,7 +223,7 @@ test('a question about a stored printer stays while the disks are read again', a
 test('a link to a state is opened as before, without a choice', async ({ page }) => {
   const asked = await open(page, '#state=AAAA');
   const panel = page.locator('#start');
-  await expect(panel.getByRole('heading', { name: 'A machine from a link' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'A printer from a link' })).toBeVisible();
   await expect(panel).not.toContainText('Reading the link.');
   await page.waitForTimeout(500);
   await expect(card(page)).toBeHidden();
@@ -215,6 +250,32 @@ for (const [name, take, reason] of [
     expect(asked.parts).toBe(0);
   });
 }
+
+test('a browser without WebGL 2 is told what helps, and is offered no dead button', async ({ page }) => {
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+  await page.goto(MACHINE.url);
+  await expect(page.locator('#wait')).toHaveText(/^\s*This browser cannot start WebGL 2, which the 3D view needs\. Switch on hardware acceleration/);
+  await expect(page.getByRole('button')).toHaveCount(0);
+  await expect(page.locator('#source')).toBeHidden();
+  await expect(page.getByRole('link', { name: /^Licences/ })).toBeVisible();
+});
+
+test('the question offers the simulated run when the recording does not load', async ({ page }) => {
+  await page.goto(PICKER.url);
+  await page.evaluate(async (module) => {
+    const { Choice } = await import(module) as typeof import('../../web/src/ui/choice.ts');
+    const choice = new Choice('recording', () => {});
+    document.body.append(choice.root);
+    choice.show('No.', () => {}, () => {}, () => {});
+    Object.assign(window, { choice });
+  }, `${PICKER.url}@fs${fileURLToPath(new URL('../../web/src/ui/choice.ts', import.meta.url))}`);
+  const first = card(page).getByRole('button');
+  await expect(first).toHaveText(/^Watch the recording/);
+  await page.evaluate(() => (window as unknown as { choice: { plays: (what: 'simulated') => void } }).choice.plays('simulated'));
+  await expect(first).toHaveText('Watch the simulated runThe printer moves as in a print. No firmware is running.');
+});
 
 test('a printer of an earlier release goes on with its own pack, beside a new one of the same firmware', async ({ page }) => {
   const names: string[] = [];

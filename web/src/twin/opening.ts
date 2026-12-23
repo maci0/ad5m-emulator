@@ -45,7 +45,7 @@ const CHAPTER_LABEL: Record<ChapterId, string> = {
   home: 'Menu',
   homing: 'Homing',
   heating: 'Heating',
-  'first-layer': 'First layer',
+  'first-layer': 'Printing',
   'last-layer': 'Last layer',
   done: 'Done',
 };
@@ -378,7 +378,7 @@ export class OpeningView implements TwinBackend {
     const endNs = BigInt(trace?.chunks.at(-1)?.endNs ?? 0);
     return {
       source: this.name,
-      label: ended ? 'Machine stopped' : this.name === 'live' && this.kind === 'native' ? NATIVE : LABEL[this.name],
+      label: ended ? 'Printer stopped' : this.name === 'live' && this.kind === 'native' ? NATIVE : LABEL[this.name],
       switching: this.glide !== null,
       playing: this.status().phase === 'running',
       speed: this.speed,

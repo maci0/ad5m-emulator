@@ -57,7 +57,7 @@ const filled = (page) => page.locator('#start .go:visible').evaluateAll((all) =>
 }).map((e) => e.closest('label, button').textContent));
 async function shown(page) {
   await page.getByRole('button', { name: 'Watch it start' }).waitFor({ timeout: LIMIT });
-  check((await text(page)).startsWith('The machine is starting'), 'the panel begins with the start');
+  check((await text(page)).startsWith('The printer is starting'), 'the panel begins with the start');
   check((await filled(page)).join() === 'Watch it start', 'one button is filled: Watch it start');
   await page.getByRole('button', { name: 'Watch it start' }).click();
   if (await page.locator('#start').isHidden()) await page.locator('[aria-controls="start"]').click();
@@ -81,8 +81,8 @@ try {
   if (part === 'tabs' || part === 'all') {
     const second = await open();
     await start(second);
-    await until('a second tab is refused', async () => /^The machine did not start .*already runs in another tab/.test(await text(second)));
-    check((await filled(second)).join() === 'Choose the source again', 'one button is filled: the choice of a source');
+    await until('a second tab is refused', async () => /^The printer did not start .*already runs in another tab/.test(await text(second)));
+    check((await filled(second)).join() === 'Choose the firmware again', 'one button is filled: the choice of a firmware');
     check(await second.locator('#source-about').isHidden(), 'nothing covers the reason');
     await second.close();
   }
@@ -116,14 +116,14 @@ try {
   }
 
   if (part === 'save' || part === 'all') {
-    await until('Klipper has the boards', async () => await page.getByRole('button', { name: 'Save this machine' }).isVisible(), 3 * LIMIT);
-    check(/^Save this printer .*Share this printer .*USB stick .*The disk of this printer .*Real firmware The firmware of your image runs\. .*Stop and choose another source .*The machine has started/.test(await text(page)),
+    await until('the printer is ready', async () => await page.getByRole('button', { name: 'Save now' }).isVisible(), 3 * LIMIT);
+    check(/^Save this printer .*Share this printer .*USB stick .*The disk of this printer .*Real firmware The firmware of your image runs\. .*Stop and choose another firmware .*The printer has started/.test(await text(page)),
       'once it runs: save, share, stick, disk, stop, and the start last');
     const wide = page.viewportSize();
     await page.setViewportSize({ width: 320, height: 568 });
     check(await page.locator('.tag[aria-pressed="true"]').evaluate((e) => e.scrollWidth <= e.clientWidth), 'on 320 px the header names the source in full');
     await page.setViewportSize(wide);
-    await page.getByRole('button', { name: 'Save this machine' }).click();
+    await page.getByRole('button', { name: 'Save now' }).click();
     await until('saved', async () => (await text(page)).includes('Saved at'));
     const size = total(await files(page));
     await until('it writes more', async () => total(await files(page)) > size);
@@ -144,10 +144,10 @@ try {
   const next = await open();
   await until('the next visit names the printer and its changes', async () => /Your printers The printer with your own image has changes on its disk: last used on .* MB/.test(await text(next)));
   if (part === 'save' || part === 'all') {
-    await until('the saved machine says what continuing costs', async () => (await text(next)).includes('what was written or installed after it is lost'));
-    check((await filled(next)).join() === 'Choose the same image again', 'one button is filled: the way back to the saved machine');
+    await until('the saved state says what continuing costs', async () => (await text(next)).includes('what was written or installed after it is lost'));
+    check((await filled(next)).join() === 'Choose the same image again', 'one button is filled: the way back to the saved state');
     await start(next, true);
-    await until('it goes on from the save', async () => (await text(next)).includes('The saved machine goes on'));
+    await until('it goes on from the save', async () => (await text(next)).includes('The saved printer goes on'));
     await next.close();
   }
   const last = part === 'save' || part === 'all' ? await open() : next;

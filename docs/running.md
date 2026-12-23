@@ -214,8 +214,8 @@ goes to the top of the stick, and the stick into the port.
   nothing is deleted.
 - A single `.img` file can stand in place of the files as a whole stick. The tab
   lists what is in it if its file system is FAT32.
-- After it was in the port, there is no link to the state of the machine, and a
-  machine cannot be saved while it is in.
+- After it was in the port, there is no link to the state of the printer, and the
+  printer cannot be saved while it is in.
 
 ### Network
 
@@ -251,7 +251,7 @@ the [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases).
 
 At the end the screen shows "INSTALLATION COMPLETE" and asks for the stick to be
 removed. Open "Controls", press "USB stick in", which takes the stick out, then
-REBOOT on the printer's screen. With the stick still in, the printer installs
+REBOOT on the printer's display. With the stick still in, the printer installs
 again. The first start of Forge-X then goes on to its welcome screen.
 
 | Step | Native | In the browser |
@@ -293,7 +293,7 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
   printer's time, so it has to stay open. Forge-X's own entry `4gx_camera` is
   not there: it needs `sqlite3`, which the published base system does not have.
   Mainsail would ask port 80 for that entry, not 8080.
-- The printer's screen is at `http://127.0.0.1:8080/screen/`.
+- The printer's display is at `http://127.0.0.1:8080/screen/`.
 
 - On a disk whose `recipe.json` has `"forge_x_usb": true`, the display lists the
   G-code files of a USB stick with FAT or ext2 to ext4. As far as we know this

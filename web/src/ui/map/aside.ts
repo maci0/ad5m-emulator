@@ -23,7 +23,7 @@ const DRAM_TEXT = 'A row is 2 MiB, a cell 32 KiB. Counts halve every half second
 export class DramGrid {
   readonly root: HTMLElement;
   private readonly canvas = document.createElement('canvas');
-  private readonly note = h('p', 'mm-note', 'This source reports no DRAM traffic.');
+  private readonly note = h('p', 'mm-note', 'No DRAM traffic is reported.');
   private readonly at = h('p', 'mm-note');
   private readonly image: ImageData;
   private readonly ctx: CanvasRenderingContext2D;
@@ -121,7 +121,7 @@ export class Emmc {
     const go = h('button', 'mm-go', 'Controller SMHC0');
     go.type = 'button';
     go.addEventListener('click', onSelect);
-    this.root = h('section', 'mm-emmc', h('h4', '', `eMMC, ${((SECTORS * 512) / 2 ** 30).toFixed(1)} GiB`), strip(SECTORS), svg, strip(ZOOM_END), list, this.rate, h('p', 'mm-note', 'The machine does not report which sectors it moves.'), go);
+    this.root = h('section', 'mm-emmc', h('h4', '', `eMMC, ${((SECTORS * 512) / 2 ** 30).toFixed(1)} GiB`), strip(SECTORS), svg, strip(ZOOM_END), list, this.rate, h('p', 'mm-note', 'The emulator does not report which sectors it moves.'), go);
   }
 
   /** `rate` is null while it is not known. */
@@ -161,7 +161,7 @@ export class PicturePath {
       'mm-wide',
       h('h4', '', 'Way of the picture'),
       list,
-      h('p', 'mm-note', 'The processor sets up each step through its registers; the numbers are those accesses per second. The picture itself moves without the processor, and the machine does not report single fetches or translations.'),
+      h('p', 'mm-note', 'The processor sets up each step through its registers; the numbers are those accesses per second. The picture itself moves without the processor, and the emulator does not report single fetches or translations.'),
       this.table,
     );
   }

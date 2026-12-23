@@ -338,7 +338,7 @@ export class Vm {
 
   /** What a machine would start with from the stored disk as it is now. */
   readBoot(): Promise<BootFiles> {
-    if (!this.disk) return Promise.reject(new Error('The machine has no disk'));
+    if (!this.disk) return Promise.reject(new Error('The printer has no disk'));
     return askBoot(this.disk, { type: 'boot' });
   }
 
@@ -356,12 +356,12 @@ export class Vm {
    */
   async saveState(limitMs = 60_000): Promise<SavedState> {
     const { bridge, module } = this;
-    if (bridge.usbOpen) throw new Error('Unplug the USB stick before saving the machine');
+    if (bridge.usbOpen) throw new Error('Take the USB stick out before you save the printer');
     bridge.save();
     // The first look can still see the outcome of an earlier call.
     await new Promise((r) => setTimeout(r, 150));
-    if (!await until(() => bridge.saveProgress !== 'running', limitMs, 150)) throw new Error('Saving the machine took too long');
-    if (bridge.saveProgress !== 'done') throw new Error('QEMU could not save the machine');
+    if (!await until(() => bridge.saveProgress !== 'running', limitMs, 150)) throw new Error('It took too long');
+    if (bridge.saveProgress !== 'done') throw new Error('QEMU could not write its state');
     const data = module.FS.readFile(STATE_FILE);
     module.FS.unlink(STATE_FILE);
     return { data, moment: await this.pinDisk(limitMs) };

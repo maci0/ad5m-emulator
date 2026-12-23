@@ -200,7 +200,7 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
   function describe(e: unknown): string {
     if (e instanceof Refusal || e instanceof LocalImageError) return e.message;
     if (e instanceof DownloadError) return e.message;
-    return "This did not work, for a reason the page does not know. Try again, or choose another source.";
+    return "This did not work, for a reason the page does not know. Try again, or choose another firmware.";
   }
 
   /** Why no source gives the rest of the package. The parts that came are kept. */

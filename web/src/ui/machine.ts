@@ -10,6 +10,7 @@ import { STAGES } from '../panels/stages';
 import type { TimedRecords } from '../scene/timeline';
 import type { TwinBackend } from '../twin/backend';
 import type { Input } from '../twin/command-ring';
+import { isHome } from '../twin/chapters';
 import type { SharedMachine } from '../twin/share-link';
 import { type Obstacle, type StateDigest, WasmBackend } from '../twin/wasm-backend';
 import { Ad5mBootStage as Stage } from '../twin/layout.gen';
@@ -29,13 +30,21 @@ const LOG_BYTES = 1 << 20;
 /** For a start that is cancelled before it has a machine. */
 const LET_GO_MS = 1000;
 
-/** Boot stages that the twin takes from the guest. The last one is not yet "ready"; no event tells that. */
+/** Boot stages that the twin takes from the guest. READY comes after them. */
 const STEPS: readonly (readonly [stage: number, name: string])[] = [
   [Stage.AD5M_STAGE_KERNEL, 'The kernel runs'],
   [Stage.AD5M_STAGE_USERSPACE, 'The system starts its programs'],
   [Stage.AD5M_STAGE_UI, 'The printer\'s program draws on the display'],
-  [Stage.AD5M_STAGE_KLIPPER, 'Klipper has set up both boards, ready seconds later'],
+  [Stage.AD5M_STAGE_KLIPPER, 'Klipper has set up both boards'],
 ];
+/** No event tells this: it is read from the display, see poll(). */
+const READY = 'The printer is ready';
+/**
+ * The stock firmware 5.2.0 says "Initialization..." for 8.5 s after the last
+ * stage. A display that is not known, as that of Forge-X, is taken for ready
+ * after this time of the printer's clock. That number is a guess.
+ */
+const READY_NS = 15_000_000_000n;
 
 export interface Machine extends Omit<TwinBackend, 'dispose'>, Omit<UsbPort, 'snapshot'> {
   /** Settles when the disk is no longer read. */
@@ -134,8 +143,10 @@ interface Attempt {
   /** The visitor asked for the saved machine. */
   wanted: boolean;
   since: number;
-  /** Wall time in ms at which each of STEPS was seen. */
+  /** Wall time in ms at which each of STEPS and then READY was seen. */
   seen: number[];
+  /** The printer's clock when the last of STEPS was seen. */
+  boards: bigint;
   doing: string;
   /** Ends the downloads of the start. */
   abort: AbortController;
@@ -164,7 +175,7 @@ export interface Progress {
   /** The machine's own clock and its speed against ours, once it runs. */
   own: { time: number; speed: number } | null;
   shown: boolean;
-  /** The last step was seen. */
+  /** The printer is ready. */
   done: boolean;
   /** Whether it goes on from the saved state; null if that was not asked for. */
   restored: boolean | null;
@@ -209,7 +220,7 @@ export class BrowserMachine {
       doing: a.doing,
       trouble: a.trouble?.is ?? null,
       waited: ((a.ended?.at ?? this.now()) - a.since) / 1000,
-      steps: STEPS.map(([, name], i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
+      steps: [...STEPS.map(([, name]) => name), READY].map((name, i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
       own: told && { time: Number(told.atNs / 1_000_000n) / 1000, speed: told.x },
       shown: a.shown,
       done: finished(a),
@@ -250,7 +261,7 @@ export class BrowserMachine {
   /** Keep the machine for a later visit, in place of an earlier one, which stays if this fails. It stands still meanwhile. */
   async save(): Promise<{ bytes: number; own: number }> {
     const a = this.attempt;
-    if (!a?.made) throw new Error('No machine is running.');
+    if (!a?.made) throw new Error('No printer is running.');
     const { machine, read, keep } = a.made;
     try {
       const bytes = await keep(await read());
@@ -263,7 +274,7 @@ export class BrowserMachine {
   /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. `emulator` as in Maker.make(). */
   async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null, emulator: string | null = null): Promise<void> {
     await this.stop();
-    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, ended: null };
+    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, ended: null };
     this.attempt = mine;
     this.failure = null;
     this.own = disk.kind === 'blob';
@@ -389,9 +400,10 @@ export class BrowserMachine {
       this.onChange?.();
       return;
     }
-    const stage = st.phase === 'loading' ? 0 : machine.snapshot()?.bootStage ?? 0;
+    const s = st.phase === 'loading' ? null : machine.snapshot();
+    const stage = s?.bootStage ?? 0;
     // The printer restarted: its start is followed from the beginning.
-    if (mine.seen.length > 0 && stage < STEPS[mine.seen.length - 1]![0]) Object.assign(mine, { seen: [], since: this.now(), wanted: false });
+    if (mine.seen.length > 0 && stage < STEPS[Math.min(mine.seen.length, STEPS.length) - 1]![0]) Object.assign(mine, { seen: [], since: this.now(), wanted: false });
     if (finished(mine)) {
       const { repeats } = mine;
       mine.repeats = typeof mine.made?.run.history() !== 'string';
@@ -400,7 +412,14 @@ export class BrowserMachine {
       return;
     }
     // A stage can pass between two looks.
-    for (let i = mine.seen.length; i < STEPS.length && STEPS[i]![0] <= stage; i++) mine.seen.push(this.now());
+    for (let i = mine.seen.length; i < STEPS.length && STEPS[i]![0] <= stage; i++) {
+      mine.seen.push(this.now());
+      mine.boards = s!.vtimeNs;
+    }
+    if (mine.seen.length === STEPS.length) {
+      const goesOn = mine.wanted && mine.made?.restored === true;
+      if (goesOn || s!.vtimeNs - mine.boards >= READY_NS || isHome(machine.framebuffer() ?? new Uint8ClampedArray())) mine.seen.push(this.now());
+    }
     if (st.phase === 'loading') {
       mine.doing = `${st.label}${amount(st.done, st.total)}`;
     } else mine.doing = STAGES[stage] ?? String(stage);
@@ -416,7 +435,7 @@ export class BrowserMachine {
   }
 }
 
-const finished = (a: Attempt): boolean => a.seen.length === STEPS.length;
+const finished = (a: Attempt): boolean => a.seen.length > STEPS.length;
 
 /** The server may send the file compressed; then only what has arrived is known, and `total` equals `done`. */
 function amount(done: number, total: number): string {

@@ -16,13 +16,16 @@ export const consolePanel: Panel = {
   mount(host: HTMLElement, twin: TwinBackend): () => void {
     const root = section('Serial Console UART3', 'Console (ttyS3, UART3)');
     const termHost = make('div', 'inst-term');
-    root.append(termHost);
+    // The dock mounts its panels again when the source changes.
+    const takes = twin.kind === 'wasm' || twin.kind === 'native';
+    root.append(make('p', 'inst-small', takes ? 'Click it and type. Tab and Escape go to the printer, Shift+Tab leaves.' : 'What the printer writes. Only the real firmware takes input.'), termHost);
     host.append(root);
 
     const cs = getComputedStyle(document.documentElement);
     const term = new Terminal({
       cols: 80,
       rows: 10,
+      disableStdin: !takes,
       fontFamily: cs.getPropertyValue('--font-mono').trim() || 'ui-monospace, monospace',
       fontSize: 12,
       theme: {
@@ -47,6 +50,8 @@ export const consolePanel: Panel = {
       size.observe(termHost);
     });
 
+    // Without a way out the keyboard would end here.
+    term.attachCustomKeyEventHandler((e) => takes && !(e.key === 'Tab' && e.shiftKey));
     const enc = new TextEncoder();
     const dataDisp = term.onData((data) => {
       twin.consoleInput(enc.encode(data));

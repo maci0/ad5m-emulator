@@ -50,7 +50,7 @@ const seconds = async (page) => {
 /** Opens the link in a browser of its own and returns what the page says of the outcome. */
 async function follow(link) {
   const page = await open(link);
-  const go = page.getByRole('button', { name: 'Open this machine' });
+  const go = page.getByRole('button', { name: 'Open this printer' });
   await go.waitFor({ timeout: 90_000 });
   const colours = await page.locator('#start .go:visible').evaluateAll((all) => all.map((e) => `${e.textContent}: ${getComputedStyle(e).backgroundColor}`));
   check(colours.length === 2 && new Set(colours.map((c) => c.split(': ')[1])).size === 2, `only the button of the link is filled: ${colours.join(', ')}`);
@@ -77,7 +77,7 @@ try {
     if (savedAt) {
       await until(`its clock is at ${savedAt} s`, async () => await seconds(page) >= savedAt, 400_000);
       if (await page.locator('#start').isHidden()) await page.getByRole('button', { name: /^Real firmware/ }).click();
-      await page.getByRole('button', { name: 'Save this machine' }).click({ timeout: 90_000 });
+      await page.getByRole('button', { name: 'Save now' }).click({ timeout: 90_000 });
       await until('saved', async () => (await text(page)).includes('Saved at'), 90_000);
       const next = await page.context().newPage();
       await page.close();
@@ -111,7 +111,7 @@ try {
     for (const [byte, what] of [[1, 'emulator'], [7, 'printer disk']]) {
       const page = await open(changed(byte));
       await until(`a link to another ${what} is refused`, async () => (await text(page)).includes('that is no longer here') && (await text(page)).includes(what), 60_000);
-      check(await page.getByRole('button', { name: 'Open this machine' }).isHidden(), 'it cannot be opened');
+      check(await page.getByRole('button', { name: 'Open this printer' }).isHidden(), 'it cannot be opened');
       await page.context().close();
     }
     check(!await follow(changed(24)), 'a link with another digest is told');
