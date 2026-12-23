@@ -1418,8 +1418,8 @@ button.way:active {
   }
 }
 
-/* Every phone: the short note. */
-@media (max-width: 600px), (max-height: 480px) {
+/* So that the switch and the button "Instruments" stay in one row. */
+@media (max-width: 680px), (max-height: 480px) {
   /* The arrow has to do. */
   .tag .act {
     position: absolute;
@@ -1428,6 +1428,10 @@ button.way:active {
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+/* Every phone: the short note. */
+@media (max-width: 600px), (max-height: 480px) {
   .tag .unit,
   .switch:has(:not([hidden]) > .now) .brief {
     display: none;

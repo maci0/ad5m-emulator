@@ -84,7 +84,7 @@ export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: Pick<Progress
   const share = p && p.steps.filter((q) => q.at !== null).length / p.steps.length;
   if (s.source === 'live') {
     if (s.ended) return { brief: ['stopped', '', ''], act: 'Start again', share: null };
-    if (p && !p.done) return { brief: [`starting${x && `, ${x}`}`, '', at], act: 'Progress', share };
+    if (p && !p.done) return { brief: ['starting', x && `, ${x}`, at], act: 'Progress', share };
     return { brief: [x, x && ' speed', at], act: 'Save or stop', share: null };
   }
   if (p && p.ended === null) return { brief: [`starting, ${clock(p.waited)}`, '', ''], act: 'Progress', share };

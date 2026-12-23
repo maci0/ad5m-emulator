@@ -24,6 +24,8 @@ test('the switch tells how far the real firmware is', () => {
   expect(words(told(live, starting, null, null))).toEqual(['starting', 'Progress', 0.5]);
   const rate = { x: 0.834, atNs: 83_000_000_000n };
   expect(words(told(live, starting, rate, null))).toEqual(['starting, 0.83×, 1:23', 'Progress', 0.5]);
+  // A phone leaves the second part out: with it the label lay over "Instruments".
+  expect(told(live, starting, rate, null).brief).toEqual(['starting', ', 0.83×', ', 1:23']);
   expect(words(told(live, { ...starting, done: true, steps: STEPS(4) }, rate, null))).toEqual(['0.83× speed, 1:23', 'Save or stop', null]);
   expect(words(told({ source: 'live', ended: true }, { ...starting, ended: 'it aborted' }, null, null))).toEqual(['stopped', 'Start again', null]);
 });
