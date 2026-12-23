@@ -1,0 +1,18 @@
+Subject: hw/usb/dev-storage: the class reset drops the command
+
+Only the mode went back. The status of a command that had moved less than the
+host announced stayed, and the next command ended QEMU ("csw.residue == 0"). A
+request in flight stayed too, and the next command overwrote the pointer to it.
+Linux sends this reset after a transport error.
+
+--- a/hw/usb/dev-storage.c
++++ b/hw/usb/dev-storage.c
+@@ -359,7 +359,7 @@
+         /* Class specific requests.  */
+     case ClassInterfaceOutRequest | MassStorageReset:
+         /* Reset state ready for the next CBW.  */
+-        s->mode = USB_MSDM_CBW;
++        usb_msd_handle_reset(dev);
+         break;
+     case ClassInterfaceRequest | GetMaxLun:
+         maxlun = 0;

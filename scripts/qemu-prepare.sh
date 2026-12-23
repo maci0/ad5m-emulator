@@ -25,7 +25,8 @@ is_whole() { [[ -f $1 ]] && echo "$QEMU_SHA256  $1" | sha256sum -c --status -; }
 # stdout is for the result. A file that is damaged is loaded again.
 if ! is_whole "$tarball"; then
     echo "Downloading the source of QEMU $QEMU_VERSION, 184 MB" >&2
-    curl -fL --progress-bar -o "$tarball.part" "$QEMU_URL"
+    curl -fL --progress-bar --connect-timeout 30 --speed-limit 1000 --speed-time 60 \
+        -o "$tarball.part" "$QEMU_URL"
     is_whole "$tarball.part" || { echo "$QEMU_URL is not the expected file: its SHA-256 differs" >&2; exit 1; }
     mv "$tarball.part" "$tarball"
 fi

@@ -42,7 +42,7 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0113 | A page flush skips MMU modes without entries |
 | 0114 | Shared memory for console, pause, clocks, USB stick and camera |
 | 0115 | `ad5m-chunk`, a block device served by a JavaScript worker |
-| 0117 | A DACR write keeps the TLB; the A7 cores keep 4K pages beside the controllers |
+| 0117 | A DACR write keeps the TLB; the A7 cores keep 4K pages beside the controllers, which also needs `minimum_page_bits` of the board (`ad5m.c`) |
 | 0118 | An exception return of a controller and a halt in its idle loop leave the block without `longjmp` |
 | 0119 | Two blocks that jump to each other, or one that jumps to itself, are one function with a loop |
 | 0120 | `catchup=on` can be repeated; the SHA-256 of the machine; restart, see below |

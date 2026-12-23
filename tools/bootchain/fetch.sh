@@ -12,7 +12,8 @@ fetch() {
             [[ $urls != - ]] || { echo "missing: $dl/$name ($sha)" >&2; return 1; }
             rm -f "$dl/$name.part"
             for url in $urls; do
-                curl -fsSL --max-time 900 "$url" >>"$dl/$name.part"
+                curl -fsSL --connect-timeout 30 --speed-limit 1000 \
+                    --speed-time 60 "$url" >>"$dl/$name.part"
             done
             echo "$sha  $dl/$name.part" | sha256sum -c --quiet -
             mv "$dl/$name.part" "$dl/$name"

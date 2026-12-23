@@ -14,7 +14,9 @@ import tempfile
 import unittest
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "image"))
@@ -713,6 +715,63 @@ class TestRealInputs(unittest.TestCase):
                 hashes = list(pool.map(build_disk.sha256_file, disks))
         print(f"double build: {hashes[0]} {hashes[1]}", file=sys.stderr)
         self.assertEqual(hashes[0], hashes[1])
+
+
+class RootfsDownload(unittest.TestCase):
+    """tools/rootfs/build.sh against a server that ends each answer early."""
+
+    BODY = bytes(range(256)) * 256
+
+    def fetch(self, body: bytes, piece: int, ranges: bool = True, part: bytes = b"", missing: bool = False) -> tuple[int, bytes | None, list[str | None]]:
+        asked: list[str | None] = []
+
+        class Server(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                want = self.headers.get("Range")
+                asked.append(want)
+                start = int(want[6:-1]) if want and ranges else 0
+                rest = body[start:]
+                self.send_response(404 if missing else 200 if start == 0 else 206 if rest else 416)
+                if start and rest:
+                    self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+                self.send_header("Content-Length", str(len(rest)))
+                self.end_headers()
+                self.wfile.write(rest[:piece])
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        script = (ROOT / "tools/rootfs/build.sh").read_text()
+        function = script[script.index("download() {") : script.index("\n}\n", script.index("download() {")) + 3]
+        with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Server) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            out = Path(tmp) / "file"
+            if part:
+                Path(f"{out}.part").write_bytes(part)
+            url = f"http://127.0.0.1:{server.server_port}/file"
+            cmd = ["bash", "-euc", f'{function}\ndownload "$@"', "-", url, str(out), hashlib.sha256(self.BODY).hexdigest()]
+            env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")} | {"RETRY_S": "0"}
+            code = subprocess.run(cmd, env=env, capture_output=True, timeout=60, check=False).returncode
+            server.shutdown()
+            return code, out.read_bytes() if out.exists() else None, asked
+
+    def test_goes_on_where_it_ended(self) -> None:
+        third = len(self.BODY) // 3 + 1
+        self.assertEqual(self.fetch(self.BODY, third), (0, self.BODY, [None, f"bytes={third}-", f"bytes={2 * third}-"]))
+
+    def test_takes_the_part_of_an_earlier_run(self) -> None:
+        self.assertEqual(self.fetch(self.BODY, 1 << 20, part=self.BODY[:1000]), (0, self.BODY, ["bytes=1000-"]))
+        self.assertEqual(self.fetch(self.BODY, 1 << 20, part=self.BODY)[:2], (0, self.BODY))
+
+    def test_starts_again_where_going_on_is_no_use(self) -> None:
+        code, got, asked = self.fetch(self.BODY, 1 << 20, ranges=False, part=self.BODY[:1000])
+        self.assertEqual((code, got, len(asked)), (0, self.BODY, 2))
+        code, got, asked = self.fetch(self.BODY, 1 << 20, part=b"another file")
+        self.assertEqual((code, got, asked[1]), (0, self.BODY, None))
+
+    def test_gives_up(self) -> None:
+        self.assertEqual(self.fetch(b"wrong" * 100, 1 << 20), (1, None, [None] * 5))
+        self.assertEqual(self.fetch(b"no such file", 1 << 20, missing=True), (1, None, [None] * 5))
 
 
 if __name__ == "__main__":

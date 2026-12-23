@@ -10,7 +10,7 @@ import { DiskChanges } from '../disk/changes';
 import { type StickPlace, StickStore } from '../disk/stick-store';
 import type { FatRead } from '../disk/fat32';
 import { buildUsbStick, STICK_BYTES, type StickFile, type UsbImage } from '../disk/usb-stick';
-import { isWarm, type PrinterRules, type ReadLeft, StickControl, type UsbPort } from './stick';
+import { isWarm, type PrinterRules, type ReadLeft, StickControl, touchedLately, type UsbPort } from './stick';
 
 class Element {
   textContent = '';
@@ -124,6 +124,21 @@ test('a restart also asks while a print is paused or heats up', async () => {
   // As the emulator showed a print of 35 °C on the bed, two minutes after the pause.
   expect(at(131, 35)).toBe(true);
   expect([at(25, 25), at(26, 27), at(26, 35), at(190, 25), at(25, 25, 0.4)]).toEqual([false, false, true, true, true]);
+});
+
+test('a restart also asks in the seconds before a print heats', async () => {
+  const asks = async (rules: Partial<PrinterRules>) => {
+    const { control } = await page(new Port(null), rules);
+    (control.tools[2] as unknown as Element).click();
+    await settled();
+    return control.question?.text ?? null;
+  };
+  expect(await asks({ moves: true })).toBe('The printer is moving, so a print may be about to begin. A restart ends it.');
+  expect(await asks({ touched: true })).toBe('The display was touched a moment ago, so a print may be about to begin. A restart ends it.');
+  expect(await asks({})).toBeNull();
+  // Measured with 5.2.0: 3 s from the touch to the first step.
+  const s = 1_000_000_000n;
+  expect([touchedLately(103n * s, 100n * s), touchedLately(111n * s, 100n * s), touchedLately(5n * s, 100n * s), touchedLately(5n * s, null)]).toEqual([true, false, false, false]);
 });
 
 describe('a port that others use too', () => {

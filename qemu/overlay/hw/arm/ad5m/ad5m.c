@@ -355,6 +355,8 @@ static void ad5m_machine_class_init(ObjectClass *oc, const void *data)
     mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-a7");
     mc->valid_cpu_types = valid_cpu_types;
     mc->default_ram_size = 128 * MiB;
+    /* All CPUs work with 4K pages; without this the target starts with 1K. */
+    mc->minimum_page_bits = 12;
     mc->default_ram_id = "ad5m.dram";
     mc->block_default_type = IF_SD;
     mc->no_floppy = 1;

@@ -13,6 +13,7 @@ AD5M_QEMU selects the binary (default: build/native/qemu-system-arm).
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -48,8 +49,12 @@ RTC = 0x07090000
 UART3 = 0x02500C00
 STAGE_UBOOT = 3  # AD5M_STAGE_UBOOT
 
+# A busy disk holds up a mapped twin file and saved machines for many seconds.
+if "TMPDIR" not in os.environ and os.access("/dev/shm", os.W_OK):
+    tempfile.tempdir = "/dev/shm"
 
-def qmp(path: str, command: str, **args: object) -> dict:
+
+def qmp(path: str, command: str, /, **args: object) -> dict:
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(20)
         sock.connect(path)
@@ -143,6 +148,27 @@ class Registers(unittest.TestCase):
             q.cmd(f"writeb {reg + 1:#x} 0x55")
             self.assertEqual(q.r(reg), 0x11225544)
 
+    def test_cores_have_4k_pages(self) -> None:
+        """With 1K pages a DACR write of the kernel empties the TLB. A saved
+        machine names the page size unless it is 1K."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path, state = f"{tmp}/qmp", Path(tmp, "state")
+            self.start("-qmp", f"unix:{path},server=on,wait=off")
+            qmp(path, "migrate", uri=f"file:{state}")
+
+            def saved() -> bool:
+                status = qmp(path, "query-migrate").get("status")
+                self.assertNotEqual(status, "failed")
+                return status == "completed"
+
+            until(saved)
+            with state.open("rb") as file:
+                head = file.read(4096)
+        name = b"configuration/target-page-bits"
+        self.assertTrue(name in head, "pages of 1K")
+        at = head.index(name) + len(name) + 4  # version
+        self.assertEqual(int.from_bytes(head[at:at + 4]), 12)
+
     def test_ehci_list_outside_memory(self) -> None:
         """A list the controller cannot read halts it, not the emulator."""
         nowhere = 0xF0000000
@@ -189,6 +215,58 @@ class Registers(unittest.TestCase):
                 for _ in range(4):
                     q.step(5_000_000)
                 self.assertEqual(q.r(td + 8) >> 16, 8)  # nothing moved
+
+    def ehci1_transfer(self, q: Qtest, endpoint: int,
+                       *parts: tuple[int, bytes | int]) -> bytes:
+        """One transfer of (pid, data to send or size to read); what came in."""
+        qh, td, buf = DRAM + 0x1000, DRAM + 0x2000, DRAM + 0x4000
+        for i, (pid, data) in enumerate(parts):
+            size = data if isinstance(data, int) else len(data)
+            if isinstance(data, bytes) and data:
+                q.write(buf + 0x1000 * i, data)
+            last = i == len(parts) - 1
+            words = [1 if last else td + 0x40 * (i + 1), 1,
+                     0x80 | 3 << 10 | pid << 8 | size << 16 | i % 2 << 31,
+                     buf + 0x1000 * i, 0, 0, 0, 0]
+            q.write(td + 0x40 * i, b"".join(w.to_bytes(4, "little") for w in words))
+        words = [qh | 2, 64 << 16 | 1 << 15 | (not endpoint) << 14 | 2 << 12 |
+                 endpoint << 8, 1 << 30, 0, td, 1, 0]
+        q.write(qh, b"".join(w.to_bytes(4, "little") for w in words))
+        q.w(EHCI1 + 0x18, qh)
+        q.w(EHCI1, 1 | 1 << 5)
+        last_td = td + 0x40 * (len(parts) - 1)
+        for _ in range(20):
+            q.step(1_000_000)
+            if not q.r(last_td + 8) & 0x80:
+                break
+        q.w(EHCI1, 0)
+        q.step(1_000_000)
+        self.assertEqual(q.r(last_td + 8) & 0xC0, 0)
+        i, size = next(((i, d) for i, (_, d) in enumerate(parts)
+                        if isinstance(d, int) and d), (0, 0))
+        return b"".join(q.r(buf + 0x1000 * i + k).to_bytes(4, "little")
+                        for k in range(0, size, 4))[:size]
+
+    def test_stick_class_reset_drops_the_command(self) -> None:
+        """Linux sends it after a transport error, then the next command."""
+        q = self.start_with_stick()
+        q.w(EHCI1 + 0x40, 1)
+        q.w(EHCI1 + 0x44, 1 << 12 | 1 << 8)
+        q.w(EHCI1 + 0x44, 1 << 12)
+
+        def control(request: str) -> None:
+            self.ehci1_transfer(q, 0, (2, bytes.fromhex(request)), (1, b""))
+
+        def command(tag: int, length: int) -> None:  # TEST UNIT READY
+            self.ehci1_transfer(q, 2, (0, struct.pack(
+                "<IIIBBB16x", 0x43425355, tag, length, 0x80, 0, 6)))
+
+        control("0009010000000000")  # SET_CONFIGURATION 1
+        command(1, 512)  # announces data that this command does not have
+        control("21ff000000000000")
+        command(2, 0)
+        status = self.ehci1_transfer(q, 1, (1, 13))
+        self.assertEqual(struct.unpack("<III", status[:12]), (0x53425355, 2, 0))
 
     def test_ohci_isochronous_endpoint_without_direction(self) -> None:
         q = self.start_with_stick()

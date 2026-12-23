@@ -219,8 +219,10 @@ goes to the top of the stick, and the stick into the port.
 - A change while it is in takes it out for about a second. The page asks first
   if the printer has just read from it, or prints and may do so from the stick:
   the official firmware copies a file before it prints, Forge-X does not. A warm
-  printer counts as printing here and for "Restart the printer", since the page
-  cannot tell a paused print from one that has just ended.
+  or moving printer counts as printing here and for "Restart the printer", since
+  the page cannot tell a paused print from one that has just ended. The restart
+  also asks for 10 s of the printer's clock after a touch on its display: a
+  print is copied before anything moves.
 - Files, folders and whether it is in stay in this browser between visits, apart
   from the disks of the printers. "Factory state" does not touch them. They take
   as much room as the files have. In a private window, or in a second tab while
@@ -470,6 +472,9 @@ OP-TEE and U-Boot, see [bootchain.md](bootchain.md).
 - `align=on` prints "The guest is now late by ... seconds" when the host is too
   slow. The guest then falls behind the wall clock. Its own time stays
   consistent, so the controllers and Klipper do not notice.
+  When the host has time to spare again, the guest makes up all of it and its
+  clock runs fast meanwhile: 1.4 to 2 virtual seconds per second after a start
+  that was 85 s late.
 - With `off` a pause of the host reaches the guest. Klipper then loses the
   controllers and shuts them down.
 

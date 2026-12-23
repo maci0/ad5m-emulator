@@ -39,6 +39,28 @@ unpack() { # archive directory marker
     tar -xf "$1" -C "$2"
 }
 
+# A slow connection may take as long as it needs. One that brings less than
+# 1000 bytes/s for a minute is cut, and the next try goes on where it ended, as
+# does the next run of this script.
+download() { # url file sha256
+    local try code part=$2.part
+    for try in 1 2 3 4 5; do
+        code=0
+        curl -fsSL -C - --connect-timeout 30 --speed-limit 1000 \
+            --speed-time 60 -o "$part" "$1" || code=$?
+        # With a complete part, a server answers that the range is empty.
+        if [ -f "$part" ] && echo "$3  $part" | sha256sum -c --status; then
+            mv "$part" "$2"
+            return 0
+        fi
+        # Complete, but not the file; or the server cannot go on in the middle.
+        case $code in 0 | 22 | 33 | 36) rm -f "$part" ;; esac
+        [ "$try" = 5 ] || sleep "${RETRY_S:-5}"
+    done
+    echo "$1: no file with SHA-256 $3 after 5 tries, last exit $code of curl" >&2
+    return 1
+}
+
 step_fetch() {
     local name file want url _ p
     clone_at "$buildroot_url" "$buildroot_rev" "$work/vendor/buildroot"
@@ -46,10 +68,7 @@ step_fetch() {
     while IFS=$'\t' read -r name _ _ file want url _; do
         case "$name" in '#'* | '') continue ;; esac
         p=$work/src-dl/$file
-        if [ ! -f "$p" ]; then
-            curl -fsSL --retry 3 --max-time 900 -o "$p.part" "$url"
-            mv "$p.part" "$p"
-        fi
+        [ -f "$p" ] || download "$url" "$p" "$want"
         echo "$want  $p" | sha256sum -c --quiet
     done < "$here/sources.tsv"
     cd "$work"

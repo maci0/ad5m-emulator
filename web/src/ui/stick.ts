@@ -46,6 +46,10 @@ export interface PrinterRules extends StickRules {
   printing: boolean;
   /** It heats or is not cold yet, as in a print that is paused or about to begin. */
   warm?: boolean;
+  /** Its motors turn: a print homes for about 20 s before it heats. */
+  moves?: boolean;
+  /** The display was touched in the last seconds: a print is copied before anything moves. */
+  touched?: boolean;
   /** Whose display it shows, as far as that is known. The official firmware copies a file before it prints. */
   shows: Shown;
   /** The home screen of the official firmware has been on the display since the printer started. */
@@ -82,6 +86,8 @@ const HEATING = 0.05;
  */
 export const isWarm = ({ duty, temp }: Pick<TwinSnapshot, 'duty' | 'temp'>): boolean =>
   Math.max(duty.bed, duty.hotend) > HEATING || temp.bed > temp.ambient + 8 || temp.hotend > temp.ambient + 20;
+/** On the printer's clock. The official firmware copies a small file for 3 s before the motors turn. The clock of another machine may be behind. */
+export const touchedLately = (now: bigint, touch: bigint | null): boolean => touch !== null && now >= touch && now - touch < 10_000_000_000n;
 /** After Klipper is up, on the printer's clock, any firmware shows its menu. Forge-X's cannot be told from its picture. */
 const MENU_NS = 30_000_000_000n;
 
@@ -471,17 +477,24 @@ export class StickControl {
 
   private async startAgain(): Promise<void> {
     const printer = this.shown;
-    if ((this.rules().printing || this.rules().warm) && !await this.ask(`${this.doing()}. A restart ends it.`, 'Restart it', 'Let it print', true)) return;
+    if ((this.mayPrint() || this.rules().touched) && !await this.ask(`${this.doing()}. A restart ends it.`, 'Restart it', 'Let it print', true)) return;
     if (this.shown === printer) printer?.send({ op: 'reset' });
   }
 
+  private mayPrint(): boolean {
+    const { printing, warm, moves } = this.rules();
+    return printing || warm === true || moves === true;
+  }
+
   private printsFrom(): boolean {
-    const { printing, warm, shows } = this.rules();
-    return (printing || warm === true) && shows !== 'official';
+    return this.mayPrint() && this.rules().shows !== 'official';
   }
 
   private doing(): string {
-    return this.rules().printing ? 'The printer is printing' : 'The printer is warm or heating, so a print may be paused or about to begin';
+    const { printing, warm, moves } = this.rules();
+    if (printing) return 'The printer is printing';
+    if (warm) return 'The printer is warm or heating, so a print may be paused or about to begin';
+    return moves ? 'The printer is moving, so a print may be about to begin' : 'The display was touched a moment ago, so a print may be about to begin';
   }
 
   private pullForeign(): Promise<unknown> {

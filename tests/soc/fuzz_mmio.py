@@ -7,8 +7,9 @@ A guest may write what it likes: QEMU has to stay alive and to answer. Each
 round takes one device and one seed. It fills a window of RAM with pointers
 into itself and small numbers, and mixes writes of such values to any register
 with jobs that a driver could start, in which some values are replaced. The
-time runs in between, and in the middle the machine is saved and loaded in a
-new process. Best with a QEMU built with --enable-asan --enable-ubsan. The seed
+time runs in between, the host shows pictures to the camera and pulls and plugs
+the USB devices, and in the middle the machine is saved and loaded in a new
+process. Best with a QEMU built with --enable-asan --enable-ubsan. The seed
 of a failed round is printed; it gives the same accesses again.
 
 AD5M_QEMU selects the binary (default: build/native/qemu-system-arm).
@@ -31,6 +32,7 @@ Job = Callable[[random.Random, int], Iterator[tuple[int, int]]]
 SMALL = (0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 255, 256, 511, 512, 4095, 4096)
 EDGE = (0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0xFFFFFFFC, 0xFFFFF000, 0x00010001)
 STEP = -1  # in a job: let so many ns pass
+HOST = -2  # in a job: do that one of the HOST_ACTIONS
 LIMIT = float(os.environ.get("FUZZ_LIMIT", "15"))  # for one access or step
 
 
@@ -58,7 +60,8 @@ def ad5m_args(tmp: str) -> list[str]:
         stick.write_bytes(bytes(1 << 20))
     return ["-drive", "if=sd,index=0,driver=null-co,read-zeroes=on,size=4294967296",
             "-global", f"ad5m-usb-stick.image={stick}",
-            "-global", "ad5m-usb-stick.plugged=on"]
+            "-global", "ad5m-usb-stick.plugged=on",
+            "-global", "ad5m-usb-camera.max-rate=30"]
 
 
 def boards_args(tmp: str) -> list[str]:
@@ -186,15 +189,42 @@ def emac_job(rng: random.Random, win: int) -> Iterator[tuple[int, int]]:
                 (0x14, 3 << 30), (STEP, 1_000_000))
 
 
-def usb_job(base: int, bulk: tuple[tuple[int, int], ...]) -> Job:
+CAMERA = "/machine/usb-camera"
+STICK = "/machine/usb-stick"
+PULL_CAMERA, PLUG_CAMERA, PULL_STICK, PLUG_STICK, PICTURE = range(5)
+HOST_ACTIONS = ((CAMERA, "attached", False), (CAMERA, "attached", True),
+                (STICK, "plugged", False), (STICK, "plugged", True),
+                (CAMERA, "frame", ""))
+HOST_OF = {"ehci0": (PULL_CAMERA, PLUG_CAMERA, PICTURE), "ehci1": (PULL_STICK, PLUG_STICK),
+           "ohci0": (PULL_CAMERA, PLUG_CAMERA), "ohci1": (PULL_STICK, PLUG_STICK)}
+
+
+def picture(rng: random.Random) -> bytes:
+    """What the camera takes for a JPEG file, see picture() in test_camera.py."""
+    size = rng.choice((23, 24, 511, 512, 16382, 16383, 40000, 614400, 614401))
+    head = bytes.fromhex("ffd8 ffc0 000b 08 01e0 0280 01 011100 ffda 0002")
+    return head + bytes(size - len(head) - 2) + b"\xff\xd9"
+
+
+def usb_job(base: int, bulk: tuple[tuple[int, int], ...], host: tuple[int, int]) -> Job:
     """Control transfers, and data over the endpoints of the device."""
     def job(rng: random.Random, win: int) -> Iterator[tuple[int, int]]:
         mem = win - base
         qh, td = win + 0x8000, win + 0x8100
         yield from ((0x50, 1), (0x54, 0x1100), (0x54, 0x1000), (0x10, 0))
-        for _ in range(rng.randrange(1, 5)):
+        yield HOST, host[1]
+        capture = host[1] == PLUG_CAMERA and rng.random() < 0.5
+        for turn in range(rng.randrange(3, 9) if capture else rng.randrange(1, 5)):
             endpoint, pid, size = 0, 2, 8
-            if rng.random() < 0.4:
+            request = None
+            if capture and turn < 2:  # SET_CONFIGURATION, then VS_COMMIT
+                request = ((0x0900, 1, 0, 0), (0x0121, 0x200, 1, 26))[turn]
+            elif capture:
+                endpoint, pid = 1, 1
+                size = rng.choice((0, 1, 2, 511, 512, 0x4000))
+                if rng.random() < 0.7:
+                    yield HOST, PICTURE
+            elif rng.random() < 0.4:
                 endpoint, pid = rng.choice(bulk)
                 size = 31 if pid == 0 else rng.choice((13, 36, 512, 0x4000))
                 # A command block of the mass storage class: READ(10) and others
@@ -204,8 +234,8 @@ def usb_job(base: int, bulk: tuple[tuple[int, int], ...]) -> Job:
                                        rng.choice((0x28, 0x2A, 0x12, 0x25, 0, 0x1A, 0x5A)),
                                        rng.choice((0, 0x7FFFFFFF)), 1 << 16, 0)):
                     yield mem + 0x9000 + 4 * i, v
-            else:
-                request, value, index, length = rng.choice((
+            if endpoint == 0:
+                request, value, index, length = request or rng.choice((
                     (0x0900, 1, 0, 0), (0x0680, 0x100, 0, 18), (0x0680, 0x200, 0, 255),
                     (0x0680, 0x301, 0x409, 255), (0x0A81, 0, 0, 1), (0x0B01, 0, 1, 0),
                     (0x0121, 0x100, 1, 26), (0x0121, 0x200, 1, 26), (0x81A1, 0x100, 1, 26),
@@ -226,7 +256,11 @@ def usb_job(base: int, bulk: tuple[tuple[int, int], ...]) -> Job:
             for k, v in enumerate((qh | 2, 64 << 16 | 1 << 15 | toggle | 2 << 12 |
                                    endpoint << 8, 1 << 30, 0, td, 1, 0)):
                 yield mem + 0x8000 + 4 * k, v
-            yield from ((0x28, qh), (0x10, 0x21), (STEP, 3_000_000), (0x10, 0))
+            yield from ((0x28, qh), (0x10, 0x21))
+            if rng.random() < 0.1:
+                yield STEP, rng.choice((1, 200_000))
+                yield HOST, host[0]
+            yield from ((STEP, rng.choice((3_000_000, 80_000_000))), (0x10, 0))
     return job
 
 
@@ -304,8 +338,10 @@ DEVICES = {
     "smhc0": Device(0x04020000, 0x200, smhc_job),
     "smhc2": Device(0x04022000, 0x200, fixed((0x18, 0x80002251), (0x80, 0x82))),
     "emac": Device(0x04500000, 0x100, emac_job),
-    "ehci0": Device(0x04101000, 0x100, usb_job(0x04101000, ((1, 1), (2, 1), (1, 0)))),
-    "ehci1": Device(0x04200000, 0x100, usb_job(0x04200000, ((2, 0), (1, 1)))),
+    "ehci0": Device(0x04101000, 0x100, usb_job(0x04101000, ((1, 1), (2, 1), (1, 0)),
+                                                (PULL_CAMERA, PLUG_CAMERA))),
+    "ehci1": Device(0x04200000, 0x100, usb_job(0x04200000, ((2, 0), (1, 1)),
+                                                (PULL_STICK, PLUG_STICK))),
     "schedule": Device(0x04200000, 0x100, fixed(
         (0x24, -4096), (0x28, -4098), (0x50, 1), (0x54, 0x1101), (0x54, 0x1001),
         (0x10, 0x31))),
@@ -364,7 +400,21 @@ def fill(q: Qtest, rng: random.Random, m: Machine) -> None:
     q.write(m.window, data * (m.length // len(data)))
 
 
-def poke(q: Qtest, rng: random.Random, name: str, log: list[str]) -> None:
+def act(rng: random.Random, path: str, n: int, log: list[str]) -> None:
+    """One thing that the person at the machine or the page does."""
+    owner, name, v = HOST_ACTIONS[n]
+    if n == PICTURE:
+        data = picture(rng)
+        v = f"{path}.jpg"
+        Path(v).write_bytes(data)
+        log.append(f"picture of {len(data)} bytes")
+    else:
+        log.append(f"{owner} {name} = {v}")
+    with contextlib.suppress(AssertionError):  # it may refuse
+        qmp(path, "qom-set", path=owner, property=name, value=v)
+
+
+def poke(q: Qtest, rng: random.Random, name: str, log: list[str], path: str) -> None:
     dev = DEVICES[name]
     m = MACHINES[dev.machine]
 
@@ -377,9 +427,13 @@ def poke(q: Qtest, rng: random.Random, name: str, log: list[str]) -> None:
         for offset, v in dev.job(rng, m.window):
             if offset == STEP:
                 q.step(v)
+            elif offset == HOST:
+                act(rng, path, v, log)
             else:
                 write(dev.base + offset,
                       value(rng, m) if rng.random() < broken else v & 0xFFFFFFFF)
+    elif name in HOST_OF and rng.random() < 0.02:
+        act(rng, path, rng.choice(HOST_OF[name]), log)
     elif rng.random() < 0.15:
         q.r(dev.base + rng.randrange(0, dev.length, 4))
     else:
@@ -425,7 +479,7 @@ def run_round(name: str, seed: int, steps: int, log: list[str]) -> None:
             for i in range(steps):
                 if i % 200 == 0:
                     fill(q, rng, m)
-                poke(q, rng, rng.choice(names), log)
+                poke(q, rng, rng.choice(names), log, f"{tmp}/qmp{n}")
                 if rng.random() < 0.1:
                     q.step(rng.choice((1, 1000, 1_000_000, 20_000_000)))
                 if i == steps // 2:
@@ -464,7 +518,7 @@ def main() -> int:
             rounds += 1
             try:
                 run_round(name, seed, opts.steps, log)
-            except (RuntimeError, OSError, AssertionError) as e:
+            except (RuntimeError, OSError, AssertionError, ValueError) as e:
                 failed += 1
                 print(f"FAIL {name} --seed {seed}: {type(e).__name__}: {e}")
                 print("  " + "\n  ".join(log[-6:]), flush=True)
