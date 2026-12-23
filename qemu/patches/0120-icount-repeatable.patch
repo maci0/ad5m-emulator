@@ -620,7 +620,7 @@ index 0000000000..7f619b05a0
 +
 +#endif
 diff --git a/include/system/wasm-bridge.h b/include/system/wasm-bridge.h
-index 605ed6d8ab..892a241264 100644
+index 605ed6d8ab..e28d203b4b 100644
 --- a/include/system/wasm-bridge.h
 +++ b/include/system/wasm-bridge.h
 @@ -32,6 +32,24 @@ enum {
@@ -648,7 +648,7 @@ index 605ed6d8ab..892a241264 100644
  /* Largest picture, see hw/arm/ad5m/usb-camera.h */
  #define WASM_CAMERA_SIZE 614400
  
-@@ -60,17 +78,31 @@ struct WasmBridge {
+@@ -60,17 +78,43 @@ struct WasmBridge {
      uint32_t camera;      /* WASM_CAMERA_* */
      uint32_t camera_addr; /* 0 if the machine has no camera */
      uint32_t camera_len;  /* page */
@@ -661,6 +661,17 @@ index 605ed6d8ab..892a241264 100644
 +    char digest_hex[64];  /* QEMU: of the state at stopped_ns */
 +    uint32_t disk_stores; /* page, before main(): its worker takes writes */
 +    uint32_t resets;      /* QEMU: counts resets, and pauses after each */
++    uint32_t usb_stores;  /* page, before a plug-in: like disk_stores */
++};
++
++/*
++ * What this build can do, from wasm_bridge_features(). Builds without that
++ * function can do none of it and have no usb_stores.
++ */
++enum {
++    WASM_FEATURE_USB_STORES = 1 << 0,
++    /* With usb_stores, a machine can be saved while a stick is plugged */
++    WASM_FEATURE_USB_SAVE = 1 << 1,
  };
  
  extern struct WasmBridge wasm_bridge_state;
@@ -672,9 +683,10 @@ index 605ed6d8ab..892a241264 100644
   * Disk requests, see block/ad5m-chunk.c. The worker waits on doorbell, copies
   * the data to addr, sets the slot's state and notifies that word.
 + *
-+ * The last slot is for writes, if disk_stores is set: the worker stores the
-+ * data at addr and answers once it outlives the page. While there is no room
-+ * it does not answer, and the machine stands still.
++ * The last slot is for writes, if disk_stores or usb_stores is set: the worker
++ * stores the data at addr and answers once it outlives the page. While there
++ * is no room it does not answer, and the machine stands still. disk_addr and
++ * usb_addr return to 0 only when all writes are answered.
   */
  #define WASM_DISK_MAGIC 0x31534457u /* "WDS1" */
 -#define WASM_DISK_SLOTS 32
@@ -682,7 +694,7 @@ index 605ed6d8ab..892a241264 100644
  
  enum {
      WASM_DISK_FREE,
-@@ -83,7 +115,7 @@ struct WasmDiskSlot {
+@@ -83,7 +127,7 @@ struct WasmDiskSlot {
      uint32_t state;
      uint32_t addr;
      uint32_t len;
@@ -691,7 +703,7 @@ index 605ed6d8ab..892a241264 100644
      uint64_t offset;
  };
  
-@@ -92,7 +124,7 @@ struct WasmDiskRing {
+@@ -92,7 +136,7 @@ struct WasmDiskRing {
      uint32_t n_slots;
      uint32_t doorbell;    /* incremented per request */
      uint32_t pad;
@@ -701,17 +713,18 @@ index 605ed6d8ab..892a241264 100644
  
  #endif
 diff --git a/migration/savevm.c b/migration/savevm.c
-index fe94ba96e4..1b51dda377 100644
+index fe94ba96e4..c6762c156a 100644
 --- a/migration/savevm.c
 +++ b/migration/savevm.c
-@@ -1974,6 +1974,48 @@ static bool qemu_savevm_se_iterable(SaveStateEntry *se)
+@@ -1974,6 +1974,50 @@ static bool qemu_savevm_se_iterable(SaveStateEntry *se)
      return se->ops && se->ops->save_setup;
  }
  
 +/*
 + * Host clock offsets and the run state differ between equal machines; the
 + * caller covers the virtual clock. SCSI requests can be saved only while the
-+ * machine is stopped; what they transfer shows in memory.
++ * machine is stopped; what they transfer shows in memory. usb-storage has
++ * whether the stick is in.
 + */
 +static bool digest_wanted(SaveStateEntry *se)
 +{
@@ -719,6 +732,7 @@ index fe94ba96e4..1b51dda377 100644
 +           !g_str_equal(se->idstr, "timer") &&
 +           !g_str_equal(se->idstr, "globalstate") &&
 +           !g_str_equal(se->idstr, "configuration") &&
++           !g_str_equal(se->idstr, "ad5m-usb-stick") &&
 +           !strstr(se->idstr, "scsi");
 +}
 +
@@ -900,7 +914,7 @@ index 0000000000..eab9276a89
 +    return ok;
 +}
 diff --git a/system/wasm-bridge.c b/system/wasm-bridge.c
-index 3a85465c2e..4cfd6f129d 100644
+index 3a85465c2e..5a6ee1b3c0 100644
 --- a/system/wasm-bridge.c
 +++ b/system/wasm-bridge.c
 @@ -24,9 +24,12 @@
@@ -924,7 +938,38 @@ index 3a85465c2e..4cfd6f129d 100644
  __attribute__((weak)) bool ad5m_usb_camera_wanted(void);
  __attribute__((weak)) bool ad5m_usb_camera_frame(const void *jpeg, size_t len,
                                                   Error **errp);
-@@ -179,6 +183,87 @@ static void wasm_save(void)
+@@ -58,6 +62,11 @@ EMSCRIPTEN_KEEPALIVE uint32_t wasm_bridge(void)
+     return (uintptr_t)b;
+ }
+ 
++EMSCRIPTEN_KEEPALIVE uint32_t wasm_bridge_features(void)
++{
++    return WASM_FEATURE_USB_STORES | WASM_FEATURE_USB_SAVE;
++}
++
+ /*
+  * For the page's main thread: end all threads at once. Emscripten waits there
+  * for messages with Atomics.waitAsync(), which keeps the memory of the module
+@@ -162,6 +171,18 @@ static int wasm_save_event(NotifierWithReturn *n, MigrationEvent *e,
+     return 0;
+ }
+ 
++/* Like qmp_cont(): saving and -incoming leave the drives inactive. */
++static void wasm_resume(void)
++{
++    Error *err = NULL;
++
++    if (migration_block_activate(&err)) {
++        vm_start();
++    } else {
++        error_free(err);
++    }
++}
++
+ static void wasm_save(void)
+ {
+     static NotifierWithReturn notifier;
+@@ -179,6 +200,87 @@ static void wasm_save(void)
      }
  }
  
@@ -1012,7 +1057,7 @@ index 3a85465c2e..4cfd6f129d 100644
  static void wasm_camera_poll(struct WasmBridge *b)
  {
      static uint8_t picture[WASM_CAMERA_SIZE];
-@@ -207,9 +292,23 @@ static void wasm_camera_poll(struct WasmBridge *b)
+@@ -207,9 +309,23 @@ static void wasm_camera_poll(struct WasmBridge *b)
      }
  }
  
@@ -1036,7 +1081,7 @@ index 3a85465c2e..4cfd6f129d 100644
      CPUState *cpu;
      struct WasmBridge *b = &wasm_bridge_state;
      MainLoopPoll *poll = data;
-@@ -217,7 +316,11 @@ static void wasm_bridge_poll(Notifier *n, void *data)
+@@ -217,7 +333,11 @@ static void wasm_bridge_poll(Notifier *n, void *data)
      if (poll->state == MAIN_LOOP_POLL_FILL) {
          return;
      }
@@ -1049,7 +1094,16 @@ index 3a85465c2e..4cfd6f129d 100644
          wasm_chr_accept_input(console);
      }
      switch (qatomic_xchg(&b->ctl, WASM_CTL_NONE)) {
-@@ -239,8 +342,15 @@ static void wasm_bridge_poll(Notifier *n, void *data)
+@@ -229,7 +349,7 @@ static void wasm_bridge_poll(Notifier *n, void *data)
+             /* Once loaded, it is paused as it was when saved. */
+             qatomic_cmpxchg(&b->ctl, WASM_CTL_NONE, WASM_CTL_RESUME);
+         } else {
+-            vm_start();
++            wasm_resume();
+         }
+         break;
+     case WASM_CTL_SAVE:
+@@ -239,8 +359,15 @@ static void wasm_bridge_poll(Notifier *n, void *data)
          qemu_system_shutdown_request(SHUTDOWN_CAUSE_HOST_UI);
          break;
      }
@@ -1066,7 +1120,7 @@ index 3a85465c2e..4cfd6f129d 100644
      b->vtime_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
      b->rtime_ns = cpu_get_clock();
      b->icount = 0;
-@@ -251,11 +361,15 @@ static void wasm_bridge_poll(Notifier *n, void *data)
+@@ -251,11 +378,15 @@ static void wasm_bridge_poll(Notifier *n, void *data)
  }
  
  static Notifier wasm_bridge_notifier = { .notify = wasm_bridge_poll };

@@ -1,6 +1,7 @@
 // TwinBackend implementation that connects to tools/bridge/bridge.ts over WebSocket.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { FatRead } from '../disk/fat32';
 import type { UsbImage } from '../disk/usb-stick';
 import type {
   BackendStatus,
@@ -195,20 +196,40 @@ export class NativeTwinBackend implements TwinBackend {
     this.url = url;
   }
 
-  /** Put a stick with this image into the port, in the place of one that is there. */
-  async plugUsb(image: UsbImage): Promise<void> {
+  readonly keepsUsb = true;
+
+  /** Put a stick with this image into the port, in the place of one that is there. `mark` names it for usbMark. */
+  async plugUsb(image: UsbImage, mark = ''): Promise<void> {
     await this.unplugUsb();
-    const at = new URL(this.url);
-    at.protocol = 'http:';
-    at.pathname = '/stick';
-    at.searchParams.set('size', String(image.size));
-    const answer = await fetch(at, { method: 'PUT', body: image.blob });
-    if (!answer.ok) throw new Error(await answer.text());
+    await this.stickRequest({ size: String(image.size), ...(mark !== '' && { id: mark }) }, { method: 'PUT', body: image.blob });
     await this.setUsb(true);
   }
 
-  async unplugUsb(): Promise<void> {
+  /** `used` gets a reader of the stick as the printer left it. */
+  async unplugUsb(used?: (read: FatRead) => Promise<void>): Promise<void> {
     await this.setUsb(false);
+    await used?.(async (offset, length) => {
+      const data = new Uint8Array(length);
+      const part = await (await this.stickRequest({ at: String(offset), length: String(length) })).arrayBuffer();
+      data.set(new Uint8Array(part, 0, Math.min(part.byteLength, length)));
+      return data;
+    });
+  }
+
+  /** The mark of the stick that was put in last, by whatever page, or null. */
+  async usbMark(): Promise<string | null> {
+    const { id } = await (await this.stickRequest({})).json() as { id?: unknown };
+    return typeof id === 'string' ? id : null;
+  }
+
+  private async stickRequest(query: Record<string, string>, init?: RequestInit): Promise<Response> {
+    const at = new URL(this.url);
+    at.protocol = 'http:';
+    at.pathname = '/stick';
+    for (const [k, v] of Object.entries(query)) at.searchParams.set(k, v);
+    const answer = await fetch(at, init);
+    if (!answer.ok) throw new Error(await answer.text());
+    return answer;
   }
 
   /** Whether a stick is in the port, whoever put it in: now, if that is known, and at each change. */

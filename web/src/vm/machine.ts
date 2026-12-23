@@ -289,6 +289,14 @@ export class Vm {
     }, store);
   }
 
+  /** The stick as the printer left it: between usbOpen getting false and clearUsbImage. Only with a store. */
+  async readUsb(offset: number, length: number): Promise<Uint8Array> {
+    if (!this.usb || this.bridge.usbOpen) throw new Error('The USB stick cannot be read now');
+    const { data, error } = await ask(this.usb, { type: 'read', offset, length }, 'part', ANSWER_MS);
+    if (!data) throw new Error(error ?? 'The USB stick cannot be read');
+    return data;
+  }
+
   /** After the unplug command, once its input bit has cleared. */
   async clearUsbImage(): Promise<void> {
     // QEMU would wait for the worker forever.

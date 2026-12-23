@@ -46,7 +46,7 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0118 | An exception return of a controller and a halt in its idle loop leave the block without `longjmp` |
 | 0119 | Two blocks that jump to each other, or one that jumps to itself, are one function with a loop |
 | 0120 | `catchup=on` can be repeated; the SHA-256 of the machine; restart, see below |
-| 0121 | `ad5m-chunk` sends writes to the worker of the page, which stores them |
+| 0121 | `ad5m-chunk` sends writes to the worker of the page, which stores them; for the stick only if the page asks |
 | 0130 | An erase of the eMMC is one request that writes zeros and frees the space, so `fstrim` does not fill the disk file |
 | 0131 | The eMMC announces `EN_REL_WR`, so a reliable write is one command. Linux sent the commit block of a journal sector by sector, and a restart in between tore it |
 
@@ -113,11 +113,14 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
   called when the guest reads the chamber camera and needs the next picture.
 - `plugUsb(blob)` and `unplugUsb()` need an image from
   `web/src/disk/usb-stick.ts`.
+- `Vm.setUsbImage(image, store)` with a `store` keeps what the guest writes to
+  the stick in OPFS, like the disk of the printer. Without one those writes end
+  at the unplug. See "The USB stick".
 - `saveState()` returns the machine and the moment of its stored disk, see below.
   `web/src/vm/state-store.ts` keeps it in OPFS, compressed, and `resumeFrom`
   starts from it. It belongs to one build and one state of one disk, and the page
-  starts that build again if the site still has it. It is
-  refused while a stick is plugged.
+  starts that build again if the site still has it. It is refused while a stick
+  is plugged.
 - `storedMachine()` in `web/src/vm/stored-machine.ts` puts all of this together
   for a disk that lasts.
 - `dispose()` settles when the disk is no longer read.
@@ -134,6 +137,7 @@ the emulator. Its limits:
 | The same while other files come from that server | 45 s | HTTP/2 can send them one after another: at 1 Mbit/s three pieces of 1 MiB take 25 s |
 | Pauses before a new try | 1, 2, 4, 8 s | Five tries. A server that never answers is given up after 90 s |
 | HTTP 404 and 410 | 2 tries | A new deployment reaches all servers of the host a little later |
+| The whole file (HTTP 200) instead of a range | Asked for again at once, past the browser's cache | Chromium sends `If-Range` when it has other parts of the file. GitHub Pages gives every file a new ETag at each deployment, and then sends all of it |
 | Other HTTP 4xx, except 408 and 429 | 1 try | It would be the same again |
 
 - There is no limit on the whole time. A download that gets further starts to
@@ -232,6 +236,33 @@ What the host decides, and why it does not change the run:
 | Compile fails, table cannot grow | An exception ends the thread. The machine stands still and the page reports it |
 | Memory grows | It does not: 2 GiB from the start |
 
+## The USB stick
+
+`_wasm_bridge_features()` of the module says what a build can do. Builds without
+the function can do neither.
+
+| Bit | `BridgeFeature` | Meaning |
+|---|---|---|
+| 1 | `usbStores` | With the word `usb_stores` set before the plug command, writes go to the worker of the stick |
+| 2 | `usbSave` | QEMU can save and load a machine with the stick in. The page does not use it |
+
+- A write command of the guest ends when the worker has stored it. `usb_addr`
+  turns 0 after the last write that was accepted, also when the stick is pulled
+  during a write. What the guest had only in its own cache is lost, as with a
+  real stick.
+- An unplug waits for a worker that found no room, until `retry`.
+- Without `usb_stores` QEMU keeps up to 512 MiB of writes until the unplug.
+- A machine saved with the stick in has a section `ad5m-usb-stick`. It opens the
+  image again before the state of the disk is loaded. `usb_size`, `usb_stores`
+  and the worker must be ready before QEMU starts, with the content of the
+  moment of the save. The section exists only while the stick is in, and the
+  digest leaves it out.
+
+QEMU gives up its drives at a save and before a load. The bridge takes them back
+at each resume. Builds up to `509362f8` do not, and stop at the first erase of
+the eMMC after a save or a load. A machine saved with one of them goes on in that
+build, so with the fault, although a later build loads its state.
+
 ## Link to a state
 
 "Copy link to this state" puts into the fragment of the address: the directory
@@ -315,6 +346,14 @@ path. It takes half an hour or more on a busy computer.
     FRESH=1 RESTART=20 LIMIT=1700 bun wasm/test/disk.ts DISK 2
     bun wasm/test/install.ts DISK PACKAGE.tgz
     node wasm/test/disk-page.mjs chromium URL DISK PATH_OF_PLAYWRIGHT_CORE
+
+The stick is checked from a saved machine at its home screen with a root shell.
+Each part takes 10 to 90 s, `many` about three minutes. Needs `dosfstools` and
+`mtools`.
+
+    KEEP=.scratch/home.state HOLD=0 bun wasm/test/printer.ts DISK 40,176
+    bun wasm/test/stick.ts .scratch/home.state DISK write pull erase plain trim save
+    bun wasm/test/stick.ts .scratch/home.state DISK many
 
 Two runs with the same inputs are compared by a digest of the machine:
 

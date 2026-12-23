@@ -144,7 +144,25 @@ test('reads a range, and refuses a whole file in its place', async () => {
   expect(await text(serve(503, 'good').url, { range })).toBe('234');
   const { url, ranges } = serve('whole');
   expect((await failure(url, { range })).message).toContain('HTTP 200 to a range request');
-  expect(ranges.length).toBe(1);
+  expect(ranges.length).toBe(2);
+});
+
+test('asks past the cache at once when a range brings the whole file, as after a new deployment', async () => {
+  const caches: (string | undefined)[] = [];
+  const troubles: (string | null)[] = [];
+  const { url, ranges } = serve('whole', 'good');
+  const read = await text(url, {
+    range: { offset: 2, length: 3 },
+    onTrouble: (t) => troubles.push(t),
+    fetch: (u, init) => {
+      caches.push(init.cache);
+      return fetch(u, init);
+    },
+  });
+  expect(read).toBe('234');
+  expect(caches).toEqual([undefined, 'reload']);
+  expect(ranges).toEqual(['2-4', '2-4']);
+  expect(troubles).toEqual([]);
 });
 
 test('a slow download goes on, and one waits longer behind others', async () => {

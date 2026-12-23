@@ -8,7 +8,8 @@
 //
 // --stick is the image that the machine takes as USB stick. PUT /stick with
 // the token replaces it while no stick is in the port; ?size= is that of the
-// whole stick, whose end is zeros.
+// whole stick, whose end is zeros, and ?id= names it. GET /stick tells that id,
+// and with ?at= and ?length= what is on the stick once it is out of the port.
 //
 // --read-only opens the twin file without write access and refuses commands.
 //
@@ -397,6 +398,26 @@ if (opts.consoleSocket) {
 
 const cors = (origin: string | null): Record<string, string> => (origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {});
 let stickBusy = false;
+/** The name that the page gave the present image, or null. */
+let stickId: string | null = null;
+/** Per answer. */
+const MAX_STICK_READ = 4 << 20;
+
+async function giveStick(query: URLSearchParams, origin: string | null): Promise<Response> {
+  const say = (status: number, text: string) => new Response(text, { status, headers: cors(origin) });
+  if (!opts.stick || opts.readOnly) return say(404, 'This machine takes no USB stick');
+  if (!query.has('at')) return Response.json({ id: stickId }, { headers: cors(origin) });
+  const [at, length] = [Number(query.get('at')), Number(query.get('length'))];
+  if (!Number.isSafeInteger(at) || at < 0 || !Number.isSafeInteger(length) || length <= 0 || length > MAX_STICK_READ) return say(400, 'No such part of a stick');
+  const state = reader.readState();
+  if (stickBusy || !state || (state.dv.getUint32(STATE_OFF.inputs, true) & Ad5mInput.AD5M_IN_USB_STICK) !== 0) return say(409, 'The stick is in the port');
+  try {
+    return new Response(await Bun.file(opts.stick).slice(at, at + length).arrayBuffer(), { headers: cors(origin) });
+  } catch (e) {
+    console.error(`[bridge] USB stick: ${e instanceof Error ? e.message : String(e)}`);
+    return say(500, 'The stick could not be read');
+  }
+}
 
 async function takeStick(req: Request, query: URLSearchParams, origin: string | null): Promise<Response> {
   const say = (status: number, text: string | null) => new Response(text, { status, headers: cors(origin) });
@@ -407,8 +428,10 @@ async function takeStick(req: Request, query: URLSearchParams, origin: string | 
   const state = reader.readState();
   if (stickBusy || !state || (state.dv.getUint32(STATE_OFF.inputs, true) & Ad5mInput.AD5M_IN_USB_STICK) !== 0) return say(409, 'A stick is in the port');
   stickBusy = true;
+  stickId = null;
   try {
     await writeImage(req.body, opts.stick, size);
+    stickId = query.get('id');
     return say(204, null);
   } catch (e) {
     console.error(`[bridge] USB stick: ${e instanceof Error ? e.message : String(e)}`);
@@ -433,6 +456,7 @@ const server = Bun.serve({
     if (url.searchParams.get('token') !== opts.token) {
       return new Response('Unauthorized', { status: 401 });
     }
+    if (url.pathname === '/stick' && req.method === 'GET') return giveStick(url.searchParams, origin);
     if (url.pathname === '/stick') return takeStick(req, url.searchParams, origin);
     if (srv.upgrade(req)) {
       return undefined;

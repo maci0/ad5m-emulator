@@ -7,7 +7,8 @@ import { Ad5mBootStage, Ad5mInput, Ad5mTwinStateLayout as State } from '../twin/
 import type { TwinSnapshot } from '../twin/backend';
 import { NativeTwinBackend } from '../twin/native-backend';
 import { StickStore } from '../disk/stick-store';
-import type { StickFile } from '../disk/usb-stick';
+import type { FatRead } from '../disk/fat32';
+import { buildUsbStick, STICK_BYTES, type StickFile, type UsbImage } from '../disk/usb-stick';
 import { type PrinterRules, StickControl, type UsbPort } from './stick';
 
 class Element {
@@ -35,6 +36,7 @@ afterAll(() => {
 /** One port, seen by any number of pages. */
 class Port implements UsbPort {
   readonly canRestart = true;
+  readonly keepsUsb = true;
   readonly calls: string[] = [];
   private readonly fns = new Set<(plugged: boolean) => void>();
   constructor(public plugged: boolean | null) {}
@@ -54,7 +56,7 @@ class Port implements UsbPort {
     this.tell(true);
   }
   async unplugUsb() {
-    this.calls.push('out');
+    if (this.plugged !== false) this.calls.push('out');
     this.tell(false);
   }
   send() {}
@@ -158,6 +160,7 @@ describe('a port that others use too', () => {
 /** Tells nothing, as that of the machine in the browser. `slow`: each step takes this long, ms. */
 class Quiet implements UsbPort {
   readonly calls: string[] = [];
+  readonly keepsUsb = false;
   used = false;
   inside = false;
   constructor(readonly slow = 0, readonly canRestart = true) {}
@@ -332,6 +335,117 @@ describe('a G-code file', () => {
     expect(p.control.said).toStartWith('a.stl is a model');
     await p.control.bring([file('שלום.gcode')]);
     expect([p.control.said, p.store.entries.at(-1)?.path]).toEqual([expect.stringContaining('On the stick it is print.gcode.'), 'print.gcode']);
+  });
+});
+
+/** Of the machine on this computer: the stick outlives the page. The printer writes as `write` says. */
+class Lasting extends Port {
+  mark: string | null = null;
+  image: UsbImage | null = null;
+  reads = 0;
+  constructor(plugged = false) { super(plugged); }
+  override async plugUsb(image?: UsbImage, mark = '') {
+    this.image = image ?? null;
+    this.mark = mark;
+    await super.plugUsb();
+  }
+  /** The stick with these files instead. */
+  write(...files: StickFile[]) { this.image = buildUsbStick(files, new Date(), { bytes: STICK_BYTES }); }
+  override async unplugUsb(used?: (read: FatRead) => Promise<void>) {
+    await super.unplugUsb();
+    if (!used) return;
+    this.reads++;
+    await used(async (at, n) => {
+      const out = new Uint8Array(n);
+      out.set(new Uint8Array(await this.image!.blob.slice(at, at + n).arrayBuffer()));
+      return out;
+    });
+  }
+  async usbMark() { return this.mark; }
+}
+
+describe('what the printer writes to the stick', () => {
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i++) await Bun.sleep(5); expect(ok()).toBe(true); };
+  const names = (s: StickStore) => s.entries.map((e) => e.path).sort();
+
+  test('is in the store once the stick is out, whoever took it out', async () => {
+    for (const other of [false, true]) {
+      const port = new Lasting();
+      const p = await page(port);
+      await p.control.bring([file('a.gcode'), file('b.gcode')]);
+      await until(() => port.plugged === true);
+      port.write(file('a.gcode'), file('log.txt'));
+      if (other) port.tell(false);
+      else p.toggle.click();
+      await until(() => p.text().includes('The printer wrote log.txt. The printer deleted b.gcode.'));
+      expect([names(p.store), p.ticked(), port.reads]).toEqual([['a.gcode', 'log.txt'], false, 1]);
+    }
+  });
+
+  test('comes before a change of the visitor, who loses none of it', async () => {
+    const port = new Lasting();
+    const p = await page(port);
+    await p.control.bring([file('a.gcode')]);
+    await until(() => port.plugged === true);
+    port.write(file('a.gcode'), file('log.txt'));
+    await p.control.add([file('c.gcode')], '');
+    expect(names(p.store)).toEqual(['a.gcode', 'c.gcode', 'log.txt']);
+    await until(() => port.plugged === true);
+  });
+
+  test('is not lost when the page is opened again, with the stick in or out by then', async () => {
+    for (const plugged of [true, false]) {
+      const port = new Lasting();
+      const one = await page(port);
+      await one.control.bring([file('a.gcode')]);
+      await until(() => port.plugged === true);
+      one.control.use(null);
+      port.write(file('a.gcode'), file('log.txt'));
+      port.tell(plugged);
+      if (!plugged) one.store.setPlugged(false);
+      const two = await page(port, {}, one.store);
+      expect(two.text()).not.toContain('before the page opened');
+      expect(two.ticked()).toBe(plugged);
+      if (plugged) two.toggle.click();
+      await until(() => names(two.store).includes('log.txt'));
+      expect(port.calls).toEqual(plugged ? ['in', 'out'] : ['in']);
+    }
+  });
+
+  test('to the stick of someone else stays there', async () => {
+    const port = new Lasting(true);
+    port.mark = 'other';
+    const store = new StickStore(null, '');
+    await store.add([file('a.gcode')]);
+    store.lend('mine');
+    const p = await page(port, {}, store);
+    expect(p.text()).toContain('--usb');
+    p.toggle.click();
+    await settled();
+    expect([port.calls, port.reads, names(store)]).toEqual([['out'], 0, ['a.gcode']]);
+  });
+
+  test('is not mixed up with the stick that another page has put in meanwhile', async () => {
+    const port = new Lasting();
+    const p = await page(port);
+    await p.control.bring([file('a.gcode')]);
+    await until(() => port.plugged === true);
+    port.write(file('theirs.gcode'));
+    port.mark = 'theirs';
+    port.tell(false);
+    await settled();
+    expect([port.reads, names(p.store), p.ticked()]).toEqual([1, ['a.gcode'], false]);
+  });
+
+  test('that cannot be read is said, and the files stay', async () => {
+    const port = new Lasting();
+    const p = await page(port);
+    await p.control.bring([file('a.gcode')]);
+    await until(() => port.plugged === true);
+    port.image = { blob: new Blob(['nonsense']), size: STICK_BYTES };
+    p.toggle.click();
+    await until(() => p.text().includes('its file system is damaged. Your files are as before.'));
+    expect([names(p.store), p.ticked()]).toEqual([['a.gcode'], false]);
   });
 });
 

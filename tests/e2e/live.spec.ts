@@ -7,6 +7,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test as base, type Page } from '@playwright/test';
+import { buildUsbStick, STICK_BYTES } from '../../web/src/disk/usb-stick.ts';
 import { SITE } from './run.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -215,6 +216,42 @@ test('shows and takes out a stick that the page did not put in', async ({ page, 
   await page.reload();
   await expect(page.locator('#source')).toContainText('Real firmware, native', { timeout: 60_000 });
   await expect(stick).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('knows its stick after a reload and takes over what the printer has written', async ({ page, machine }) => {
+  await openLive(page, machine);
+  const tab = page.getByRole('region', { name: 'USB stick' });
+  const plugged = tab.getByRole('button', { name: 'Plugged in' });
+  const rows = tab.locator('tbody tr');
+  const open = async () => {
+    await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+    await page.getByRole('tab', { name: 'USB stick' }).click();
+  };
+  await open();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), tab.getByRole('button', { name: 'Add files' }).click()]);
+  await chooser.setFiles({ name: 'part.gcode', mimeType: 'text/plain', buffer: Buffer.from('G28') });
+  await expect(rows).toHaveCount(1);
+  await plugged.click();
+  await expect.poll(() => machine.stickIn()).toBe(true);
+
+  await page.reload();
+  await expect(page.locator('#source')).toContainText('Real firmware, native', { timeout: 60_000 });
+  await open();
+  await expect(plugged).toHaveAttribute('aria-pressed', 'true');
+  await expect(tab).toContainText('What the printer writes to it shows here once it is out.');
+  await expect(tab).not.toContainText('was there before the page opened');
+
+  const { blob } = buildUsbStick([{ name: 'print.log', data: new Blob(['by the printer']) }], new Date(), { bytes: STICK_BYTES });
+  const fd = openSync(machine.stick, 'r+');
+  writeSync(fd, new Uint8Array(await blob.arrayBuffer()), 0, blob.size, 0);
+  closeSync(fd);
+  await plugged.click();
+  await expect(rows).toHaveText([/print\.log/]);
+  await expect(tab).toContainText('The printer wrote print.log. The printer deleted part.gcode.');
+  expect(machine.stickIn()).toBe(false);
+  await tab.getByRole('checkbox', { name: 'Choose print.log' }).check();
+  const [log] = await Promise.all([page.waitForEvent('download'), tab.getByRole('button', { name: 'Download' }).click()]);
+  expect(readFileSync(await log.path(), 'utf8')).toBe('by the printer');
 });
 
 test('keeps a stick with files that goes in and out', async ({ page, machine }) => {

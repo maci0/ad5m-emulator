@@ -155,8 +155,8 @@ function shortNameChecksum(short: Uint8Array): number {
   return sum;
 }
 
-/** Local time, as FAT stores it. The range is 1980 to 2107. */
-function dosTime(d: Date): { date: number; time: number } {
+/** Local time in steps of 2 s, as FAT stores it. The range is 1980 to 2107. */
+export function dosTime(d: Date): { date: number; time: number } {
   const year = d.getFullYear();
   if (!(year >= 1980 && year <= 2107)) return { date: (1 << 5) | 1, time: 0 };
   return {

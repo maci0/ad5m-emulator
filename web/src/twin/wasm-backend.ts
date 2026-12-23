@@ -2,8 +2,10 @@
 // in the module's shared memory.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { FatRead } from '../disk/fat32';
 import type { UsbImage } from '../disk/usb-stick';
-import { TimeRatio } from '../vm/bridge';
+import { BridgeFeature, TimeRatio } from '../vm/bridge';
+import { canStoreDisks, clearSticks } from '../vm/disk-store';
 import type { Moment } from '../disk/changes';
 import { type SavedState, Vm, type VmOptions } from '../vm/machine';
 import type {
@@ -85,8 +87,10 @@ export class WasmBackend implements TwinBackend {
   /** Counts the starts, so that a machine that has ended is not heard any more. */
   private run = 0;
   private resets = 0;
-  /** What is in the USB port. */
-  private stick: UsbImage | null = null;
+  /** What is in the USB port. `writes`: name of the store for what the printer writes, or null. */
+  private stick: { image: UsbImage; writes: string | null } | null = null;
+  /** Known after the first stick. */
+  private storable = true;
   private usbQueue: Promise<void> = Promise.resolve();
   private obstacle: Obstacle | null;
   private vm: Vm | null = null;
@@ -363,7 +367,7 @@ export class WasmBackend implements TwinBackend {
       if (s.phase === 'loading') return;
       off();
       // The visitor may have taken it out during the restart.
-      if (s.phase === 'running') void this.usbTurn(async () => { if (this.stick === stick) await this.insert(stick); })
+      if (s.phase === 'running') void this.usbTurn(async () => { if (this.stick === stick) await this.insert(stick.image, stick.writes); })
         .catch((e: unknown) => console.warn('The USB stick is out after the restart:', e));
     });
   }
@@ -393,14 +397,20 @@ export class WasmBackend implements TwinBackend {
     return mine;
   }
 
-  private async insert(image: UsbImage): Promise<void> {
+  /** `writes`: of the same stick before a restart of the printer. */
+  private async insert(image: UsbImage, writes?: string | null): Promise<void> {
     const vm = this.running();
     if (this.replaying) throw new Error('The machine is not ready');
-    vm.setUsbImage(image);
+    if (writes === undefined) {
+      await clearSticks();
+      this.storable = await canStoreDisks();
+    }
+    const store = writes === undefined && this.keepsUsb ? crypto.randomUUID() : writes ?? null;
+    vm.setUsbImage(image, store === null ? undefined : { id: store, size: image.size, kept: null });
     this.obstacle ??= 'stick';
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: true });
     if (await this.waitUsb(true)) {
-      this.stick = image;
+      this.stick = { image, writes: store };
       return;
     }
     await this.pullOut();
@@ -413,17 +423,27 @@ export class WasmBackend implements TwinBackend {
     return r !== null && (r.view.getUint32(r.header.offState + State.features, true) & Ad5mFeature.AD5M_FEATURE_RESTART) !== 0;
   }
 
-  /** Settles when nothing reads the image any more. */
-  unplugUsb(): Promise<void> {
-    return this.usbTurn(() => this.pullOut());
+  /** Whether this build hands over what the printer writes to a stick, and this window can store it. Known once it runs. */
+  get keepsUsb(): boolean {
+    return this.storable && this.vm !== null && (this.vm.bridge.features & BridgeFeature.usbStores) !== 0;
   }
 
-  private async pullOut(): Promise<void> {
+  /** Settles when nothing reads the image any more. `used` gets a reader of the stick as the printer left it, if that is kept. */
+  unplugUsb(used?: (read: FatRead) => Promise<void>): Promise<void> {
+    return this.usbTurn(() => this.pullOut(used));
+  }
+
+  private async pullOut(used?: (read: FatRead) => Promise<void>): Promise<void> {
     const vm = this.running();
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: false });
     if (!await this.waitUsb(false)) throw new Error('The USB stick could not be unplugged');
-    await vm.clearUsbImage();
-    this.stick = null;
+    try {
+      if (this.stick?.writes != null) await used?.((offset, length) => vm.readUsb(offset, length));
+    } finally {
+      this.stick = null;
+      await vm.clearUsbImage();
+      await clearSticks();
+    }
   }
 
   /** The printer has read or written something new on the stick within the last `ms`. */

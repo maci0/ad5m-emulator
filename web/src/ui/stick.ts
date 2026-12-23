@@ -6,10 +6,11 @@
 // its port tells.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { FatError, type FatRead, readFat32 } from '../disk/fat32';
 import { examine, isPrint, readable, type Shown, wayText } from '../disk/gcode-file';
 import { stickContent, type StickContent, type StickRules } from '../disk/stick-content';
-import { StickStore } from '../disk/stick-store';
-import type { StickFile, UsbImage } from '../disk/usb-stick';
+import { type Changed, StickStore } from '../disk/stick-store';
+import { STICK_BYTES, type StickFile, type UsbImage } from '../disk/usb-stick';
 import type { TwinCommand, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage } from '../twin/layout.gen';
 import { button } from './controls';
@@ -17,9 +18,17 @@ import { filesOf } from './dropped';
 
 /** The part of a machine that takes a stick. */
 export interface UsbPort {
-  plugUsb(image: UsbImage): Promise<void>;
-  /** Settles when nothing reads the image any more. */
-  unplugUsb(): Promise<void>;
+  /** `mark` names the stick for usbMark. */
+  plugUsb(image: UsbImage, mark?: string): Promise<void>;
+  /**
+   * Settles when nothing reads the image any more. `used` gets a reader of the stick as the
+   * printer left it, where that is kept; also when the stick is out already, if the port can.
+   */
+  unplugUsb(used?: (read: FatRead) => Promise<void>): Promise<void>;
+  /** Whether it is kept. */
+  readonly keepsUsb: boolean;
+  /** Only where a stick outlives the page: the mark of the last one. */
+  usbMark?(): Promise<string | null>;
   /** Only where others can use the port too: calls `fn` with whether a stick is in it, now if known and at each change. */
   onUsb?(fn: (plugged: boolean) => void): () => void;
   /** Where it can be told: the printer has used the stick within the last `ms`. */
@@ -98,6 +107,10 @@ export class StickControl {
   private busy = 0;
   private back: ReturnType<typeof setTimeout> | null = null;
   private notice = '';
+  /** What the printer has changed on the stick. */
+  private news = '';
+  /** No stick of others was told about since the page has this port. */
+  private first = true;
 
   constructor(private readonly rules: () => PrinterRules, open: () => Promise<StickStore> = StickStore.open) {
     const place = (): Place => {
@@ -158,10 +171,15 @@ export class StickControl {
 
   /** What to know about the stick now. */
   get text(): string {
-    const parts = [this.said, this.notice];
+    const parts = [this.said, this.notice, this.news];
     if (this.foreign !== null) parts.push(this.foreign);
     else if (this.store) parts.push(describe(this.store, this.rules()).text);
     return parts.filter((t) => t !== '').join(' ');
+  }
+
+  /** Whether what the printer writes to the stick comes back to it; null without a machine. */
+  get keeps(): boolean | null {
+    return this.port?.keepsUsb ?? null;
   }
 
   /** The machine that is shown, or null when it has no port to use. */
@@ -192,12 +210,40 @@ export class StickControl {
     this.deaf = this.there = this.foreign = null;
     this.port = port;
     this.holder = null;
+    this.first = true;
     this.deaf = port?.onUsb?.((plugged) => {
-      const first = this.there === null;
+      const known = this.there !== null;
       this.there = plugged;
-      this.follow(first ? BEFORE : MEANWHILE);
+      if (!known && port.usbMark) void this.turn(() => this.recognise(port), undefined);
+      else this.follow();
     }) ?? null;
     this.settle(0);
+  }
+
+  /** The stick that this page put in before it was opened again. The printer may have written to it. */
+  private async recognise(port: UsbPort): Promise<void> {
+    const store = await this.opened;
+    if (store.lent === null || await port.usbMark?.() !== store.lent || port !== this.port || this.holder) return;
+    if (this.there) {
+      this.holder = port;
+      store.setPlugged(true);
+    } else await this.pull(port);
+  }
+
+  /** Out of the port, and what the printer has written into the store. */
+  private async pull(port: UsbPort): Promise<void> {
+    const store = await this.opened;
+    const mine = store.lent !== null && store.image === null;
+    await port.unplugUsb(mine ? async (read) => {
+      try {
+        // Another page may have put its own in since.
+        if (port.usbMark && await port.usbMark() !== store.lent) return;
+        this.news = newsOf(await store.take(await readFat32(read, STICK_BYTES)));
+      } catch (e) {
+        this.news = `What the printer wrote to the stick could not be taken over${e instanceof FatError ? ', its file system is damaged' : `: ${message(e)}`}. Your files are as before.`;
+      }
+    } : undefined);
+    store.lend(null);
   }
 
   /** Take the stick out or put it in. `careful`: ask before a print could end. */
@@ -214,7 +260,7 @@ export class StickControl {
   /** Put it in, in the place of one that is not from here if the visitor agrees. */
   async plug(): Promise<void> {
     const store = await this.opened;
-    this.notice = '';
+    this.notice = this.news = '';
     if (this.foreign !== null) {
       if (!await this.ask('Another stick is in the port, which this page did not put in. Take it out and put yours in?', 'Put mine in', 'Leave it')) return;
       await this.pullForeign();
@@ -321,7 +367,7 @@ export class StickControl {
     return this.turn(async () => {
       const { holder } = this;
       if (holder) {
-        await holder.unplugUsb();
+        await this.pull(holder);
         this.holder = null;
       }
       this.notice = '';
@@ -390,7 +436,7 @@ export class StickControl {
       // A change is on its way, which settles it.
       if (!port || !store || this.back !== null) return;
       if (!store.plugged) {
-        if (this.holder) await port.unplugUsb();
+        if (this.holder) await this.pull(this.holder);
         this.holder = null;
         return;
       }
@@ -398,7 +444,9 @@ export class StickControl {
       const refused = refusal(port, describe(store, this.rules()).update);
       try {
         if (refused) throw new Error(refused);
-        await port.plugUsb(store.usb());
+        const mark = crypto.randomUUID();
+        store.lend(mark);
+        await port.plugUsb(store.usb(), mark);
         this.holder = this.port === port ? port : null;
         if (this.notice !== '' && !this.notice.startsWith('The stick was')) return;
         this.notice = '';
@@ -418,7 +466,7 @@ export class StickControl {
       return failed;
     }).finally(() => {
       this.busy--;
-      this.follow(MEANWHILE);
+      this.follow();
       this.draw();
     });
     this.queue = mine;
@@ -426,14 +474,18 @@ export class StickControl {
   }
 
   /** What the port tells. A change made here is no news. */
-  private follow(text: string): void {
-    if (this.busy > 0) return;
+  private follow(): void {
+    if (this.busy > 0 || this.there === null) return;
+    const text = this.first ? BEFORE : MEANWHILE;
+    this.first = false;
     if (this.there === false) {
       this.foreign = null;
       // Taken out somewhere else.
       if (this.holder && this.back === null) {
+        const { holder } = this;
         this.holder = null;
         this.store?.setPlugged(false);
+        void this.turn(() => this.pull(holder), undefined);
       } else if (this.port && !this.holder && this.store?.plugged) this.settle(this.back === null ? 0 : OUT_MS);
     }
     if (this.there && !this.holder && this.foreign === null) {
@@ -475,6 +527,16 @@ export function showQuestion(box: HTMLElement, q: Question | null): void {
 }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** For the visitor, or empty. The names come from the printer. */
+export function newsOf({ written, deleted, unread }: Changed): string {
+  const list = (paths: readonly string[]) => `${paths.slice(0, NAMES).join(', ')}${paths.length > NAMES ? ` and ${paths.length - NAMES} more` : ''}`;
+  return [
+    written.length > 0 ? `The printer wrote ${list(written)}.` : '',
+    deleted.length > 0 ? `The printer deleted ${list(deleted)}.` : '',
+    unread.length > 0 ? `Damaged on the stick and not taken over: ${list(unread)}.` : '',
+  ].filter((t) => t !== '').join(' ');
+}
 
 /** Why a stick with an `update` does not go into this machine, or null. */
 export function refusal(port: Pick<UsbPort, 'canRestart'>, update: boolean): string | null {

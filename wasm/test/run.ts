@@ -69,12 +69,17 @@ export type Command =
   | { do: 'export'; after: number; fresh: boolean }
   /** Send the deposition records to onExport. */
   | { do: 'deposits' }
-  | { do: 'pause' } | { do: 'resume' } | { do: 'shot' } | { do: 'save'; keep?: boolean } | { do: 'reload'; broken?: boolean }
+  | { do: 'pause' } | { do: 'resume' } | { do: 'shot' } | { do: 'save'; keep?: boolean; /** Although a stick is in: the page refuses that. */ stick?: boolean } | { do: 'reload'; broken?: boolean }
   /** Send an empty line and time the answer. */
   | { do: 'ping' }
   | { do: 'stop' }
   /** A USB stick with one file, `name`, of `size` bytes: byte i is i * 31 >> 8. */
   | { do: 'plug'; name: string; size: number }
+  /**
+   * The same on a stick of `bytes`. With `keep` the page stores what the guest writes, and `unplug`
+   * sends the image as it was plugged, `data` and `index` to onExport before it reports the outcome.
+   */
+  | { do: 'plug'; name: string; size: number; bytes: number; keep: boolean }
   /** One with the file of RunOptions.stick. */
   | { do: 'plug'; name: string }
   | { do: 'unplug' }

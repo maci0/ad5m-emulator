@@ -145,9 +145,16 @@ goes to the top of the stick, and the stick into the port.
   from the disks of the printers. "Factory state" does not touch them. They take
   as much room as the files have. In a private window, or in a second tab while
   the first has the stick, it ends with the page.
-- The native page has another port at every start, which is another place for the
-  browser, so its stick starts empty. With `--port N` it is the same each time.
-- What the printer writes to it is lost when it comes out.
+- The native page knows its stick again after a reload while the machine runs.
+  It has another port at every start, which is another place for the browser, so
+  its stick starts empty. With `--port N` it is the same each time.
+- What the printer writes to it or deletes on it is in the list once it is out,
+  and the page says so. As with a real stick, let the printer finish first. In
+  the browser this needs an emulator that hands these writes over, which the
+  published one does not do yet; the tab says so. Closing that page with the
+  stick in loses them.
+- Where the file system is damaged after that, whole files are taken over and
+  nothing is deleted.
 - A single `.img` file can stand in place of the files as a whole stick. The tab
   lists what is in it if its file system is FAT32.
 - After it was in the port, there is no link to the state of the machine, and a

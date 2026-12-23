@@ -32,6 +32,8 @@ export type DiskWorkerRequest =
   | DiskWorkerStart
   /** Read what a machine starts with from the changed disk. Answered with `boot`. Without a disk, it is that of the running machine. */
   | { type: 'boot'; disk?: { source: DiskSource; store: StoreStart } }
+  /** A part of the disk with all that was written. Answered with `part`. */
+  | { type: 'read'; offset: number; length: number }
   /** Ends the service. Answered with `stopped` after the last request. */
   | { type: 'stop' }
   /** Try the write again that found no room, and the downloads that failed. */
@@ -41,6 +43,7 @@ export type DiskWorkerRequest =
   | { type: 'release'; kept: Moment | null };
 export type DiskWorkerMessage =
   | { type: 'boot'; files: BootFiles | null; error?: string }
+  | { type: 'part'; data: Uint8Array | null; error?: string }
   | { type: 'read'; bytes: number }
   /** Bytes of the disk that came over the network. */
   | { type: 'loaded'; bytes: number }
@@ -88,7 +91,8 @@ let retry: () => void = () => {};
 const net = new Patience((trouble) => post({ type: 'trouble', trouble }), stop.signal, BY_ITSELF_MS);
 const loaded = (bytes: number) => post({ type: 'loaded', bytes });
 
-function writer(store: DiskChanges): DiskWrite {
+/** `waits`: the machine stands still while there is no room. Else the write fails. */
+function writer(store: DiskChanges, waits: boolean): DiskWrite {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let told = -REPORT_MS;
   let waiting = false;
@@ -113,7 +117,7 @@ function writer(store: DiskChanges): DiskWrite {
         }
         break;
       } catch (e) {
-        if (!(e instanceof StorageFull)) throw e;
+        if (!(e instanceof StorageFull) || !waits) throw e;
         full = true;
         waiting = true;
         const again = new Promise<void>((r) => { retry = r; });
@@ -126,8 +130,8 @@ function writer(store: DiskChanges): DiskWrite {
   };
 }
 
-async function open(store: StoreStart): ReturnType<typeof openChanges> {
-  const opened = await openChanges(store.id, store.size);
+async function open(store: StoreStart, slot: 'emmc' | 'usb' = 'emmc'): ReturnType<typeof openChanges> {
+  const opened = await openChanges(store.id, store.size, slot);
   try {
     if (store.returnTo) opened.changes.returnTo(store.returnTo);
     opened.changes.release(store.kept && opened.changes.has(store.kept) ? store.kept : null);
@@ -141,14 +145,13 @@ async function open(store: StoreStart): ReturnType<typeof openChanges> {
 /** Serves the running machine. */
 let current: DiskRead | null = null;
 
-/** The reader of files asks for any length. */
-const bootOf = (read: DiskRead) => readBootFiles({
-  read: async (offset, length) => {
-    const from = offset - offset % SECTOR;
-    const to = Math.ceil((offset + length) / SECTOR) * SECTOR;
-    return (await read(from, to - from)).slice(offset - from, offset - from + length);
-  },
-});
+/** The readers of files ask for any length. */
+const anyLength = (read: DiskRead): DiskRead => async (offset, length) => {
+  const from = offset - offset % SECTOR;
+  const to = Math.ceil((offset + length) / SECTOR) * SECTOR;
+  return (await read(from, to - from)).slice(offset - from, offset - from + length);
+};
+const bootOf = (read: DiskRead) => readBootFiles({ read: anyLength(read) });
 
 async function boot(other?: { source: DiskSource; store: StoreStart }): Promise<void> {
   let close = () => {};
@@ -177,11 +180,12 @@ async function serve({ memory, bridge, slot, source, store }: DiskWorkerStart): 
     let read = base;
     let write: DiskWrite | undefined;
     if (store) {
-      const opened = await open(store);
+      const opened = await open(store, slot);
       close = opened.close;
       const mine = changes = opened.changes;
       read = (offset, length) => mine.read(offset, length, base);
-      write = writer(mine);
+      // A full browser is no reason to stop the printer for its stick.
+      write = writer(mine, slot === 'emmc');
       current = read;
       post({ type: 'stored', bytes: mine.stored });
     }
@@ -211,6 +215,14 @@ self.onmessage = async (ev: MessageEvent<DiskWorkerRequest>) => {
       break;
     case 'boot':
       await boot(m.disk);
+      break;
+    case 'read':
+      try {
+        if (!current) throw new Error('No disk is open');
+        post({ type: 'part', data: await anyLength(current)(m.offset, m.length) });
+      } catch (e) {
+        post({ type: 'part', data: null, error: e instanceof Error ? e.message : String(e) });
+      }
       break;
     case 'stop':
       stop.abort();

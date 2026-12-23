@@ -142,14 +142,21 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       const ranged = range !== undefined || done > 0;
-      const res = await Promise.race([ended, doFetch(url, {
+      const ask = (fresh: boolean) => Promise.race([ended, doFetch(url, {
         // One Range header with one range is CORS-safelisted. Any other
         // header would force a preflight, which FlashForge's server rejects.
         ...(ranged && { headers: { Range: `bytes=${from + done}-${range ? from + range.length - 1 : ''}` } }),
         // The cache may hold what was wrong, or wait for the request that hung.
-        ...(again && { cache: 'reload' as const }),
+        ...(fresh && { cache: 'reload' as const }),
         signal: control.signal,
       })]);
+      let res = await ask(again);
+      if (range && res.status === 200 && !again) {
+        // Chromium asks with If-Range for more of a file that it has parts of. After a new deployment
+        // of the site, which changes every ETag, the answer to that is the whole file.
+        void res.body?.cancel().catch(() => {});
+        res = await ask(true);
+      }
       quiet = 0;
       const whole = ranged && range === undefined && res.status === 200;
       const start = /^bytes (\d+)-/.exec(res.headers.get('Content-Range') ?? '')?.[1];

@@ -8,6 +8,10 @@ import { loadState, stateKey, storeState } from '../../web/src/vm/state-store';
 import { buildUsbStick } from '../../web/src/disk/usb-stick';
 import { ad5mMachine } from '../../web/src/vm/ad5m';
 import { storedMachine } from '../../web/src/vm/stored-machine';
+import { VmBridge } from '../../web/src/vm/bridge';
+import { resetDisk } from '../../web/src/vm/disk-store';
+import type { StoreStart } from '../../web/src/vm/disk-worker';
+import { Vm } from '../../web/src/vm/machine';
 import type { Report, TestConfig, WireInput } from './run';
 
 const config = await (await fetch('/config')).json() as TestConfig;
@@ -48,14 +52,53 @@ if (config.deposits) {
   };
 }
 
+/** A stick whose writes are stored. In the session storage while it is in, for a page that resumes the machine. */
+interface KeptStick { name: string; size: number; bytes: number }
+const STICK = 'stick';
+const stickImage = ({ name, size, bytes }: KeptStick) => buildUsbStick(
+  [{ name, data: new Blob([new Uint8Array(size).map((_, i) => (i * 31) >> 8)]) }], new Date(2026, 0, 1), { bytes });
+const stickStore = (size: number): StoreStart => ({ id: STICK, size, kept: null });
+let kept: KeptStick | null = null;
+const setUsbImage = Vm.prototype.setUsbImage;
+Vm.prototype.setUsbImage = function (image) { setUsbImage.call(this, image, kept ? stickStore(image.size) : undefined); };
+
+/** Serves the stick that was in when the machine was saved. */
+let stickWorker: Worker | null = null;
+const wasIn = location.search === '?resume' ? sessionStorage.getItem(STICK) : null;
+sessionStorage.removeItem(STICK);
+if (wasIn !== null) {
+  kept = JSON.parse(wasIn) as KeptStick;
+  const { blob, size } = stickImage(kept);
+  const start = Vm.start.bind(Vm);
+  Vm.start = (o) => start({ ...o, prepare: (b) => {
+    o.prepare?.(b);
+    b.setUsbStores(true);
+    b.setUsbSize(size);
+    stickWorker = new Worker('/web/src/vm/disk-worker.ts', { type: 'module' });
+    stickWorker.postMessage({ type: 'start', memory: b.memory, bridge: b.address, slot: 'usb', source: { kind: 'blob', blob }, store: stickStore(size) });
+  } });
+}
+async function sendStick(stick: KeptStick): Promise<void> {
+  if (stickWorker) {
+    const w = stickWorker;
+    await new Promise((r) => { w.onmessage = (ev: MessageEvent<{ type: string }>) => { if (ev.data.type === 'stopped') r(null); }; w.postMessage({ type: 'stop' }); });
+    w.terminate();
+    stickWorker = null;
+  }
+  const dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks')).getDirectoryHandle(STICK);
+  await fetch('/export/stick', { method: 'POST', body: stickImage(stick).blob });
+  for (const name of ['data', 'index']) {
+    await fetch(`/export/${name}`, { method: 'POST', body: await (await dir.getFileHandle(name)).getFile() });
+  }
+}
+
 const files = await Promise.all(config.files.map(async (path) =>
   ({ path, data: new Uint8Array(await (await fetch(`/file${path}`)).arrayBuffer()) })));
 const key = await stateKey(config.moduleUrl, config.args);
 const piped = (s: ReadableStream, how: CompressionStream | DecompressionStream) =>
   new Response(s.pipeThrough(how)).arrayBuffer();
-const found = config.resume
-  ? new Uint8Array(await piped((await fetch('/state')).body!, new DecompressionStream('gzip')))
-  : location.search && !config.stored ? (await loadState(key))?.state ?? null : null;
+const found = location.search && !config.stored ? (await loadState(key))?.state ?? null
+  : config.resume ? new Uint8Array(await piped((await fetch('/state')).body!, new DecompressionStream('gzip'))) : null;
 const saved = location.search === '?broken' ? found?.slice(0, found.length / 2) ?? null : found;
 
 if (location.search && !saved && !config.stored) log += '[page] no saved state\n';
@@ -148,7 +191,7 @@ async function report(): Promise<void> {
   consoleText = '';
   log = '';
   const reply = await (await fetch('/report', { method: 'POST', body: JSON.stringify(body) })).json() as {
-    do?: string; text?: string; x?: number; y?: number; down?: boolean; on?: boolean; name?: string; size?: number; keep?: boolean; broken?: boolean; after?: number; fresh?: boolean;
+    do?: string; text?: string; x?: number; y?: number; down?: boolean; on?: boolean; name?: string; size?: number; keep?: boolean; broken?: boolean; after?: number; fresh?: boolean; bytes?: number; stick?: boolean;
   };
   if (reply.do === 'digest') {
     const from = performance.now();
@@ -160,8 +203,11 @@ async function report(): Promise<void> {
   if (reply.do === 'resume') backend.resume();
   if (reply.do === 'turbo') backend.setTurbo(reply.on ?? false);
   if (reply.do === 'save') {
+    const usbOpen = Object.getOwnPropertyDescriptor(VmBridge.prototype, 'usbOpen')!;
+    if (reply.stick) Object.defineProperty(VmBridge.prototype, 'usbOpen', { configurable: true, get: () => false });
     try {
       const state = await backend.saveState();
+      if (reply.stick) sessionStorage.setItem(STICK, JSON.stringify(kept));
       log += `[page] state of ${state.data.length} bytes\n`;
       if (reply.keep) {
         const body = await piped(new Blob([state.data as Uint8Array<ArrayBuffer>]).stream(), new CompressionStream('gzip'));
@@ -172,18 +218,30 @@ async function report(): Promise<void> {
       log += `[page] ${String(e)}\n`;
       stored = -1;
     }
+    Object.defineProperty(VmBridge.prototype, 'usbOpen', usbOpen);
   }
   if (reply.do === 'ping') {
     pinged = performance.now();
     backend.consoleInput(new Uint8Array([10]));
   }
-  if (reply.do === 'plug') {
+  if (reply.do === 'plug' && reply.bytes !== undefined) {
+    const stick: KeptStick = { name: reply.name ?? '', size: reply.size ?? 0, bytes: reply.bytes };
+    if (reply.keep) await resetDisk(STICK);
+    kept = reply.keep ? stick : null;
+    usb = await backend.plugUsb(stickImage(stick)).then(() => 'plugged', String);
+  } else if (reply.do === 'plug') {
     const data = reply.size === undefined ? await (await fetch('/stick')).blob()
       : new Blob([new Uint8Array(reply.size).map((_, i) => (i * 31) >> 8)]);
     const stick = buildUsbStick([{ name: reply.name ?? '', data }]);
     usb = await backend.plugUsb(stick.blob).then(() => 'plugged', String);
   }
-  if (reply.do === 'unplug') usb = await backend.unplugUsb().then(() => 'unplugged', String);
+  if (reply.do === 'unplug') {
+    usb = await backend.unplugUsb().then(async () => {
+      if (kept) await sendStick(kept);
+      kept = null;
+      return 'unplugged';
+    }).catch(String);
+  }
   if (reply.do === 'stop') {
     await backend.dispose();
     stopped = true;

@@ -3,10 +3,11 @@
 import { describe, expect, test } from 'bun:test';
 import { readFat32 } from './fat32';
 import { listOf, StickStore, type StickPlace } from './stick-store';
-import { STICK_BYTES, StickError, type StickFile } from './usb-stick';
+import { buildUsbStick, STICK_BYTES, StickError, type StickFile } from './usb-stick';
 
 class Place implements StickPlace {
   plugged = false;
+  lent: string | null = null;
   text: string | null = null;
   readonly files = new Map<number, Blob>();
   room = Infinity;
@@ -132,5 +133,82 @@ describe('the stick of a browser', () => {
       p.text = text;
       expect(paths(await StickStore.from(p))).toEqual([]);
     }
+  });
+});
+
+describe('what the printer has written', () => {
+  const none = { written: [], deleted: [], unread: [] };
+  /** The stick with these files, as `store` reads it. `spoil` alters the image. */
+  async function used(files: StickFile[], folders: string[] = [], spoil?: (image: Uint8Array) => void) {
+    const { blob } = buildUsbStick(files, new Date(), { bytes: STICK_BYTES, folders });
+    const image = new Uint8Array(await blob.arrayBuffer());
+    spoil?.(image);
+    return readFat32(async (at, n) => {
+      const out = new Uint8Array(n);
+      out.set(image.subarray(at, at + n));
+      return out;
+    }, STICK_BYTES);
+  }
+
+  test('comes into the browser: new, changed, deleted; the rest is not touched', async () => {
+    const place = new Place();
+    const s = await StickStore.from(place);
+    const [same, odd] = [file('same.gcode'), { ...file('odd.gx'), modified: new Date(2026, 11, 1, 10, 0, 7, 900) }];
+    await s.add([same, odd, file('log.txt', 'old'), file('gone.gcode'), file('dir/a.gx')]);
+    await s.makeFolder('empty');
+    s.lend('a');
+    const ids = [...place.files.keys()];
+    const now = { ...file('log.txt', 'old and new'), modified: new Date(2026, 11, 2) };
+    expect(await s.take(await used([same, odd, now, file('dir/a.gx'), file('new/deep/b.log', 'deep')], ['empty']))).toEqual({ written: ['log.txt', 'new', 'new/deep', 'new/deep/b.log'], deleted: ['gone.gcode'], unread: [] });
+    expect(await onStick(s)).toEqual({ 'same.gcode': 'same.gcode', 'odd.gx': 'odd.gx', 'log.txt': 'old and new', dir: null, 'dir/a.gx': 'dir/a.gx', empty: null, new: null, 'new/deep': null, 'new/deep/b.log': 'deep' });
+    expect([...place.files.keys()].filter((id) => ids.includes(id)).length).toBe(3);
+    expect(place.lent).toBeNull();
+    expect(paths(await StickStore.from(place))).toEqual(paths(s));
+  });
+
+  test('is nothing after mere reading, and the copy keeps its name', async () => {
+    const place = new Place();
+    const s = await StickStore.from(place);
+    await s.add([file('a.gcode'), { name: 'old.gx', data: new Blob(['x']), modified: new Date(0) }]);
+    s.lend('a');
+    const { text } = place;
+    expect(await s.take(await used([file('a.gcode'), { name: 'old.gx', data: new Blob(['x']), modified: new Date(0) }]))).toEqual(none);
+    expect([place.text, place.lent]).toEqual([text, 'a']);
+    await s.makeFolder('x');
+    expect([place.lent, (await StickStore.from(place)).lent]).toEqual([null, null]);
+  });
+
+  test('of a damaged stick only what is whole, and nothing is deleted', async () => {
+    const s = await StickStore.from(new Place());
+    await s.add([file('a.gcode', 'first'), file('b.gcode')]);
+    const long = { ...file('a.gcode', 'z'.repeat(20_000)), modified: new Date(2026, 11, 3) };
+    // The chain of a.gcode ends after its first cluster.
+    const cut = await used([long, file('c.log')], [], (image) => {
+      const v = new DataView(image.buffer);
+      const start = v.getUint32(446 + 8, true) * 512;
+      const table = start + v.getUint16(start + 14, true) * 512;
+      const at = Buffer.from(image.buffer).toString('latin1').search(/A.{7}GCO/s);
+      v.setUint32(table + v.getUint16(at + 26, true) * 4, 0x0fffffff, true);
+    });
+    expect(await s.take(cut)).toEqual({ written: ['c.log'], deleted: [], unread: ['a.gcode'] });
+    expect(await onStick(s)).toEqual({ 'a.gcode': 'first', 'b.gcode': 'b.gcode', 'c.log': 'c.log' });
+  });
+
+  test('without room in the browser leaves the files as they were', async () => {
+    const place = new Place();
+    const s = await StickStore.from(place);
+    await s.add([file('a.gcode')]);
+    place.room = 20;
+    expect(s.take(await used([file('big.log', 'z'.repeat(100))]))).rejects.toThrow('no room');
+    await s.makeFolder('x');
+    expect(paths(s)).toEqual(['a.gcode', 'x']);
+  });
+
+  test('entries that name more than a stick holds are not read', async () => {
+    const s = await StickStore.from(new Place());
+    let read = 0;
+    const entry = (n: number) => ({ path: `${n}.bin`, folder: false, size: 4e9, modified: new Date() });
+    const changed = await s.take({ entries: [1, 2, 3, 4].map(entry), damaged: [], read: async () => { read++; } });
+    expect([read, changed.unread]).toEqual([2, ['3.bin', '4.bin']]);
   });
 });

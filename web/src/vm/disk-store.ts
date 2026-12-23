@@ -8,6 +8,8 @@ import { VERSION } from './boot-files';
 import { DiskChanges, MARK_BYTES, type Moment, type SyncFile } from '../disk/changes';
 
 const DIRECTORY = 'ad5m-disks';
+/** What the printer writes to a stick in its port, until the page has taken it over. */
+const STICKS = 'ad5m-stick-writes';
 const DATA = 'data';
 const INDEX = 'index';
 const NOTE = 'note.json';
@@ -36,8 +38,8 @@ export interface StoredDisk {
 /** The disk was written to after this moment. For a text: a single block can look like the mark that a save leaves. */
 export const writtenAfter = (disk: StoredDisk, m: Moment): boolean => disk.length > m.at + MARK_BYTES;
 
-const root = async (create: boolean) =>
-  (await navigator.storage.getDirectory()).getDirectoryHandle(DIRECTORY, { create });
+const root = async (create: boolean, name = DIRECTORY) =>
+  (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create });
 
 /** Whether this window has such a store. Its content can still end with the window. */
 export async function canStoreDisks(): Promise<boolean> {
@@ -52,8 +54,9 @@ export async function canStoreDisks(): Promise<boolean> {
 }
 
 /** For a dedicated worker. `close` frees the disk for others. */
-export async function openChanges(id: string, size: number): Promise<{ changes: DiskChanges; close: () => void }> {
-  const dir = await (await root(true)).getDirectoryHandle(id, { create: true });
+export async function openChanges(id: string, size: number, slot: 'emmc' | 'usb' = 'emmc'): Promise<{ changes: DiskChanges; close: () => void }> {
+  const all = await root(true, slot === 'usb' ? STICKS : DIRECTORY);
+  const dir = await all.getDirectoryHandle(id, { create: true });
   const handles: SyncHandle[] = [];
   const close = () => { for (const h of handles.splice(0)) h.close(); };
   try {
@@ -75,6 +78,19 @@ async function openSync(file: FileSystemFileHandle): Promise<SyncHandle> {
       if (!(e instanceof DOMException && e.name === 'NoModificationAllowedError') || performance.now() > end) throw e;
     }
     await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Frees what sticks have left behind that are not in a port any more. */
+export async function clearSticks(): Promise<void> {
+  try {
+    const all = await root(false, STICKS);
+    const ids: string[] = [];
+    for await (const id of all.keys()) ids.push(id);
+    // The browser refuses that for one in use, also in another tab.
+    for (const id of ids) await all.removeEntry(id, { recursive: true }).catch(() => {});
+  } catch {
+    // None yet, or no storage.
   }
 }
 

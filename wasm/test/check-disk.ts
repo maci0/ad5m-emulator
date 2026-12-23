@@ -5,14 +5,14 @@ import { closeSync, openSync, readSync, writeSync } from 'node:fs';
 import { DiskChanges, type SyncFile } from '../../web/src/disk/changes';
 import { CARD_BYTES } from '../../web/src/vm/ad5m';
 
-function run(command: string, args: string[], ok: readonly number[] = [0]): string {
+export function run(command: string, args: string[], ok: readonly number[] = [0]): string {
   const r = Bun.spawnSync([command, ...args], { stdout: 'pipe', stderr: 'pipe', timeout: 120_000 });
   const text = r.stdout.toString() + r.stderr.toString();
   if (r.exitCode === null || !ok.includes(r.exitCode)) throw new Error(`${command} ${args.join(' ')}: ${r.exitCode}\n${text}`);
   return text;
 }
 
-const memory = (bytes: Uint8Array): SyncFile => ({
+export const memory = (bytes: Uint8Array): SyncFile => ({
   read(into, { at }) { const p = bytes.subarray(at, at + into.length); into.set(p); return p.length; },
   // A check does not change the files; the end of an incomplete batch is cut off in memory.
   write() { throw new Error('read only'); },

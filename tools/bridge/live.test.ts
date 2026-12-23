@@ -186,6 +186,15 @@ test('the bridge takes the image of a stick from its page only, while the port i
     expect((await send(`${token}&size=8004304896`, origin)).status).toBe(204);
     expect(statSync(image).size).toBe(8_004_304_896);
     expect(statSync(image).blocks * 512).toBeLessThan(1e6);
+    // What the printer has written there, once it is out.
+    const get = (query: string, from = origin) => fetch(`http://127.0.0.1:${port}/stick?token=${query}`, { headers: { Origin: from } });
+    expect(await (await get(token)).json()).toEqual({ id: null });
+    expect((await send(`${token}&size=1024&id=mine`, origin)).status).toBe(204);
+    writeFileSync(image, `${'x'.repeat(100)}written`);
+    const [who, part] = [await get(token), await get(`${token}&at=100&length=512`)];
+    expect([await who.json(), await part.text(), part.headers.get('access-control-allow-origin')]).toEqual([{ id: 'mine' }, 'written', origin]);
+    expect([(await get('b'.repeat(32))).status, (await get(token, 'https://maci0.github.io')).status]).toEqual([401, 403]);
+    for (const wrong of ['at=-1&length=1', 'at=0&length=0', 'at=0&length=1e9', 'at=0', 'at=x&length=1']) expect((await get(`${token}&${wrong}`)).status).toBe(400);
     for (const wrong of ['8004304897', '-512', '1e12', 'x']) expect((await send(`${token}&size=${wrong}`, origin)).status).toBe(400);
   } finally {
     proc.kill();

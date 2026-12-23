@@ -179,7 +179,7 @@ export class StickFiles implements Panel {
     b.load.hidden = !list.some((e) => !e.folder && this.chosen.has(e.path));
     const free = store.free;
     const size = free === null ? `${bytesText(store.size)}, a whole image.` : `${bytesText(free)} free of ${bytesText(STICK_BYTES)}.`;
-    this.room.textContent = `${size} ${store.lasting ?? `The stick is kept in this browser and takes ${store.stored === 0 ? 'no room' : bytesText(store.stored)} there. "Factory state" does not touch it.`} The printer's own writes to it are lost when it comes out. Once it has been in the port, no link to the state can be made. The machine cannot be saved while it is in.`;
+    this.room.textContent = `${size} ${store.lasting ?? `The stick is kept in this browser and takes ${store.stored === 0 ? 'no room' : bytesText(store.stored)} there. "Factory state" does not touch it.`}${store.image || this.stick.keeps === null ? '' : this.stick.keeps ? ' What the printer writes to it shows here once it is out.' : ' This version of the emulator loses what the printer writes to it.'} Once it has been in the port, no link to the state can be made. The machine cannot be saved while it is in.`;
   }
 
   private drawWay(): void {

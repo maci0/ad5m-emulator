@@ -4,7 +4,9 @@
  * The stick is a removable, empty usb-storage device that exists from the
  * start and is not attached. Plugging it in opens "image" and attaches it;
  * pulling it out detaches it at once, as a hand does, and closes the image.
- * The set of devices never changes, so a saved machine loads either way.
+ * The set of devices never changes, so a saved machine loads either way. One
+ * that was saved with the stick in opens "image" again, which must then have
+ * the content of that moment.
  *
  * Properties, all usable while the machine runs
  *   image    file name or "json:{...}" block description, opened for writing
@@ -22,6 +24,8 @@
  */
 #include "qemu/osdep.h"
 #include "qapi/error.h"
+#include "qemu/aio.h"
+#include "qemu/coroutine.h"
 #include "qemu/error-report.h"
 #include "qemu/module.h"
 #include "qobject/qdict.h"
@@ -29,7 +33,10 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "hw/usb/usb.h"
+#include "migration/vmstate.h"
 #include "system/block-backend.h"
+#include "system/runstate.h"
+#include "system/system.h"
 #include "hw/ad5m/twin.h"
 #include "usb-stick.h"
 
@@ -42,6 +49,7 @@ struct Ad5mUsbStick {
     USBDevice *usb;
     BlockBackend *blk;
     Notifier command;
+    Notifier machine_done;
     char *image;
     bool plugged;               /* before realize: plug it in at power-on */
 };
@@ -67,7 +75,7 @@ static void stick_pull(Ad5mUsbStick *s)
     stick_show(s);
 }
 
-static bool stick_plug(Ad5mUsbStick *s, Error **errp)
+static bool stick_open(Ad5mUsbStick *s, Error **errp)
 {
     ERRP_GUARD();
     BlockDriverState *bs;
@@ -81,15 +89,37 @@ static bool stick_plug(Ad5mUsbStick *s, Error **errp)
         options = qdict_new();
         qdict_put_str(options, "driver", "raw");
     }
-    bs = bdrv_open(s->image, NULL, options, BDRV_O_RDWR, errp);
+    /*
+     * -incoming disables the permissions of a drive until a node in it is
+     * activated, and the port may have been empty then. The end of a load
+     * activates all nodes.
+     */
+    bs = bdrv_open(s->image, NULL, options, BDRV_O_RDWR | BDRV_O_INACTIVE,
+                   errp);
     if (!bs) {
         return false;
     }
-    blk_insert_bs(s->blk, bs, errp);
+    if (blk_insert_bs(s->blk, bs, errp) == 0 &&
+        !runstate_check(RUN_STATE_INMIGRATE)) {
+        bdrv_activate(bs, errp);
+    }
     bdrv_unref(bs);
-    if (!*errp) {
-        /* The stick gets its power: "power on" is the first SCSI sense. */
-        device_cold_reset(DEVICE(s->usb));
+    if (*errp) {
+        return false;
+    }
+    /*
+     * The stick gets its power: "power on" is the first SCSI sense. The disk
+     * also learns its size here, which is not in a saved machine.
+     */
+    device_cold_reset(DEVICE(s->usb));
+    return true;
+}
+
+static bool stick_plug(Ad5mUsbStick *s, Error **errp)
+{
+    ERRP_GUARD();
+
+    if (stick_open(s, errp)) {
         usb_device_attach(s->usb, errp);
     }
     if (*errp) {
@@ -111,6 +141,73 @@ static void stick_command(Notifier *n, void *data)
         !object_property_set_bool(OBJECT(s), "plugged", cmd->arg1, &err)) {
         error_report_err(err);
     }
+}
+
+static bool stick_state_needed(void *opaque)
+{
+    return AD5M_USB_STICK(opaque)->plugged;
+}
+
+typedef struct StickOpen {
+    Ad5mUsbStick *s;
+    Coroutine *co;
+    Error *err;
+} StickOpen;
+
+static void stick_open_bh(void *opaque)
+{
+    StickOpen *o = opaque;
+
+    stick_open(o->s, &o->err);
+    aio_co_wake(o->co);
+}
+
+static int stick_post_load(void *opaque, int version_id)
+{
+    Ad5mUsbStick *s = opaque;
+    StickOpen o = { .s = s };
+
+    if (blk_bs(s->blk)) {
+        /* It was in before the load. */
+    } else if (qemu_in_coroutine()) {
+        /* -incoming loads in one, where no image can be opened. */
+        o.co = qemu_coroutine_self();
+        aio_bh_schedule_oneshot(qemu_get_aio_context(), stick_open_bh, &o);
+        qemu_coroutine_yield();
+    } else {
+        stick_open(s, &o.err);
+    }
+    if (o.err) {
+        error_report_err(o.err);
+        return -EINVAL;
+    }
+    stick_show(s);
+    return 0;
+}
+
+/*
+ * Only while plugged. Loaded before usb-storage and its disk: a new medium
+ * changes their state. The digest leaves it out, see migration/savevm.c.
+ * Registered after all devices, because the digest covers the numbers of the
+ * other sections.
+ */
+static const VMStateDescription vmstate_stick = {
+    .name = TYPE_AD5M_USB_STICK,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .priority = MIG_PRI_BACKEND,
+    .needed = stick_state_needed,
+    .post_load = stick_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(plugged, Ad5mUsbStick),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static void stick_machine_done(Notifier *n, void *data)
+{
+    vmstate_register(NULL, 0, &vmstate_stick,
+                     container_of(n, Ad5mUsbStick, machine_done));
 }
 
 static void stick_realize(DeviceState *dev, Error **errp)
@@ -159,6 +256,8 @@ static void stick_realize(DeviceState *dev, Error **errp)
     blk_remove_bs(s->blk);
     s->command.notify = stick_command;
     ad5m_twin_add_command_notifier(&s->command);
+    s->machine_done.notify = stick_machine_done;
+    qemu_add_machine_init_done_notifier(&s->machine_done);
     if (s->plugged) {
         s->plugged = false;
         stick_plug(s, errp);

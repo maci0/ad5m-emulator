@@ -5,7 +5,8 @@
 // them, so a full browser or a closed page leaves the stick as it was.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { buildUsbStick, STICK_BYTES, StickError, type StickFile, type StickImage, stickName, type UsbImage } from './usb-stick';
+import { FatError, type FatVolume } from './fat32';
+import { buildUsbStick, dosTime, STICK_BYTES, StickError, type StickFile, type StickImage, stickName, type UsbImage } from './usb-stick';
 
 export interface StickEntry {
   /** With slashes, as on the stick. */
@@ -27,7 +28,12 @@ export interface StickPlace {
   remove(id: number): Promise<void>;
   /** At once, so that a page that closes right after it does not lose it. */
   plugged: boolean;
+  /** Likewise. */
+  lent: string | null;
 }
+
+/** What the printer has changed, as paths. `unread` could not be taken over; the stick has them as before, if it had them. */
+export interface Changed { written: string[]; deleted: string[]; unread: string[] }
 
 export interface WholeImage { name: string; size: number }
 
@@ -35,6 +41,7 @@ const DIRECTORY = 'ad5m-stick';
 const INDEX = 'index.json';
 const LOCK = 'ad5m-stick';
 const PLUGGED = 'ad5m-stick-plugged';
+const LENT = 'ad5m-stick-lent';
 
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const base = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -55,6 +62,7 @@ export class StickStore {
   private built: StickImage | null = null;
   private last = 0;
   private wish = false;
+  private mark: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
   /** `lasting`: null, or why the stick ends with this page. */
@@ -99,11 +107,14 @@ export class StickStore {
     }
     this.whole = whole && await node(whole);
     this.wish = place.plugged;
+    this.mark = place.lent;
     await this.sweep();
   }
 
   /** The visitor wants it in the port. */
   get plugged(): boolean { return this.wish; }
+  /** Names the copy that a machine got, until what it wrote is taken over or the files change here. */
+  get lent(): string | null { return this.mark; }
   /** The image that stands in place of the files, or null. */
   get image(): WholeImage | null { return this.whole && { name: this.whole.path, size: this.whole.size }; }
   /** Files and folders, also while an image stands in their place. */
@@ -128,6 +139,75 @@ export class StickStore {
   setPlugged(on: boolean): void {
     this.wish = on;
     if (this.place) this.place.plugged = on;
+  }
+
+  lend(mark: string | null): void {
+    this.mark = mark;
+    if (this.place) this.place.lent = mark;
+  }
+
+  /**
+   * Take over what the printer has written: `volume` is the stick with the present files after its use.
+   * Files count as unchanged with the same size and time. Where the volume is damaged, nothing is deleted.
+   */
+  take(volume: FatVolume): Promise<Changed> {
+    return this.exclusive(async () => {
+      const changed: Changed = { written: [], deleted: [], unread: [...volume.damaged] };
+      const next = new Map(this.nodes);
+      const seen = new Set<string>();
+      let bytes = 0;
+      const drop = (path: string) => {
+        for (const [k, e] of next) if (k === key(path) || within(e.path, path)) next.delete(k);
+      };
+      for (const e of volume.entries) {
+        let path: string;
+        try {
+          path = clean(e.path);
+        } catch {
+          changed.unread.push(e.path);
+          continue;
+        }
+        if (seen.has(key(path))) {
+          changed.unread.push(e.path);
+          continue;
+        }
+        seen.add(key(path));
+        const old = next.get(key(path));
+        if (old && old.folder === e.folder && (e.folder || (old.size === e.size && sameTime(old.modified, e.modified)))) continue;
+        let data = new Blob();
+        if (!e.folder) {
+          // Damaged entries can name the same clusters many times.
+          bytes += e.size;
+          const parts: Blob[] = [];
+          try {
+            if (bytes > STICK_BYTES) throw new Error('more than the stick can hold');
+            // As blobs, so that the browser can keep them outside of its memory.
+            await volume.read(e, (d) => void parts.push(new Blob([d as Uint8Array<ArrayBuffer>])));
+          } catch (why) {
+            if (!(why instanceof FatError) && bytes <= STICK_BYTES) throw why;
+            changed.unread.push(path);
+            continue;
+          }
+          data = new Blob(parts);
+        }
+        if (old && old.folder !== e.folder) drop(path);
+        this.folders(next, parent(path));
+        next.set(key(path), {
+          path: join(next.get(key(parent(path)))?.path ?? '', base(path)), folder: e.folder, size: data.size,
+          modified: e.folder ? 0 : e.modified.getTime(), id: e.folder ? 0 : ++this.last, data,
+        });
+        changed.written.push(path);
+      }
+      if (changed.unread.length === 0) {
+        for (const [k, e] of next) {
+          if (seen.has(k)) continue;
+          next.delete(k);
+          changed.deleted.push(e.path);
+        }
+      }
+      if (changed.written.length + changed.deleted.length > 0) await this.commit(next, this.whole);
+      return changed;
+    });
   }
 
   /** Puts files into `folder`; a file of the same name is replaced. Returns the paths. */
@@ -232,6 +312,8 @@ export class StickStore {
           : e;
       }
     }
+    // A copy in a port is not that of these files any more.
+    this.lend(null);
     // The stored contents are read from now on, not the visitor's files.
     this.nodes = nodes;
     this.whole = whole;
@@ -262,6 +344,11 @@ export class StickStore {
     return mine;
   }
 }
+
+const sameTime = (ms: number, then: Date): boolean => {
+  const [a, b] = [dosTime(new Date(ms)), dosTime(then)];
+  return a.date === b.date && a.time === b.time;
+};
 
 function build(nodes: Map<string, Node>): StickImage {
   const all = [...nodes.values()];
@@ -334,6 +421,11 @@ function opfs(dir: FileSystemDirectoryHandle): StickPlace {
     set plugged(on) {
       if (on) localStorage.setItem(PLUGGED, 'yes');
       else localStorage.removeItem(PLUGGED);
+    },
+    get lent() { return localStorage.getItem(LENT); },
+    set lent(mark) {
+      if (mark !== null) localStorage.setItem(LENT, mark);
+      else localStorage.removeItem(LENT);
     },
   };
 }
