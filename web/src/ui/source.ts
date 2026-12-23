@@ -131,6 +131,8 @@ export class SourceBar {
   readonly choice: Choice;
   /** The start panel has opened. */
   onShow: (() => void) | null = null;
+  /** The visitor wants to choose a file to print. */
+  onPrint: (() => void) | null = null;
   /** Closes the start panel and leaves the focus where it is. */
   readonly shut: () => void;
   private readonly show: (on: boolean) => void;
@@ -361,7 +363,7 @@ export class SourceBar {
   greet(): void {
     if (this.follow() || !this.machine || this.asked || this.open.ariaExpanded === 'true') return;
     const why = this.fill();
-    if (why !== null) this.choice.show(why, () => {}, () => {});
+    if (why !== null) this.choice.show(why, () => {}, () => {}, () => {});
     else void this.offer();
   }
 
@@ -414,7 +416,7 @@ export class SourceBar {
       if (real.kind !== 'saved') return this.run(real.version);
       this.show(true);
       this.saved?.resume();
-    }, () => this.show(true));
+    }, () => this.show(true), () => this.onPrint?.());
   }
 
   /** Whether the firmware on offer can take Forge-X, before a machine is started from it. */

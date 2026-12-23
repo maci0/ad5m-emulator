@@ -370,7 +370,8 @@ async function run(): Promise<void> {
   const whole = document.createElement('div');
   whole.className = 'whole';
   whole.append(restart);
-  usb.append(print, inside, open, contents, asked, whole);
+  usb.append(inside, open, contents, asked, whole);
+  pictured(print, 'nozzle');
   const filament = select('Filament', FILAMENTS, fill, setFilament);
   /** From a link: only a colour of the list. */
   const chooseFilament = (hex: string) => {
@@ -448,6 +449,7 @@ async function run(): Promise<void> {
     whole.append(part.control);
     part.control.addEventListener('click', () => showExtra(false));
   }
+  source.onPrint = () => stick.choosePrints();
   source.onShow = () => {
     if (meet(extra, el('start'))) showExtra(false);
   };
@@ -471,6 +473,9 @@ async function run(): Promise<void> {
     if (s.recording) el('transport').append(speed);
     else tools.prepend(speed);
     stick.use(s.source === 'live' && !s.ended ? machine?.port ?? twin.usb : null);
+    // A main function of a printer that runs: in sight, not behind "Controls".
+    if (stick.usable) more.before(print);
+    else usb.prepend(print);
     if (stick.usable && stick.toPrint) toDisplay();
     fbSeq = -1;
     screenDue = sayDue = 0;

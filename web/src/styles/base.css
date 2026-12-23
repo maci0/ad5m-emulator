@@ -819,7 +819,7 @@ button[aria-disabled="true"]:hover {
   }
 }
 
-/* Pictures instead of words are for the phone. */
+/* Pictures instead of words are for a narrow page. */
 .pic {
   display: none;
 }
@@ -934,7 +934,7 @@ button[aria-disabled="true"]:hover {
 .stick > button:not([aria-pressed]) {
   justify-self: start;
 }
-.usb > button:first-child,
+.usb > button:has(.pic),
 :is(.usb, .stick) > .question {
   grid-column: 1 / -1;
 }
@@ -1030,8 +1030,12 @@ button.way:active {
 }
 .other-ways {
   grid-column: 1 / -1;
-  justify-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   margin: -4px 0;
+}
+.other-way {
   border-color: transparent;
   background: none;
   text-decoration: underline;
@@ -1381,8 +1385,8 @@ button.way:active {
   }
 }
 
-/* Every phone: pictures for the switches, the short note. */
-@media (max-width: 600px), (max-height: 480px) {
+/* Phones and upright tablets: pictures for the switches, so that they and the views stay in one row. */
+@media (max-width: 860px), (max-height: 480px) {
   .tools {
     gap: 6px;
   }
@@ -1412,6 +1416,10 @@ button.way:active {
   .tools button[aria-pressed="false"] .pic:nth-of-type(1) {
     display: none;
   }
+}
+
+/* Every phone: the short note. */
+@media (max-width: 600px), (max-height: 480px) {
   /* The arrow has to do. */
   .tag .act {
     position: absolute;

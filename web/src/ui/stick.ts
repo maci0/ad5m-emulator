@@ -61,7 +61,7 @@ interface Place { toggle: HTMLButtonElement; text: HTMLElement; question: HTMLEl
 
 export class StickControl {
   /** For the controls beside the printer. */
-  readonly tools: readonly [toggle: HTMLElement, files: HTMLElement, restart: HTMLElement, text: HTMLElement, question: HTMLElement, print: HTMLElement];
+  readonly tools: readonly [toggle: HTMLElement, files: HTMLElement, restart: HTMLElement, text: HTMLElement, question: HTMLElement, print: HTMLButtonElement];
   /** For the panel in which the machine is chosen. */
   readonly choice: HTMLElement;
   /** Null until it is read from the browser. */
@@ -119,7 +119,7 @@ export class StickControl {
       this.prints.value = '';
       if (files.length > 0) void this.bring(files);
     });
-    const print = () => button('Print a G-code file', () => this.prints.click());
+    const print = () => button('Print a G-code file', () => this.choosePrints());
     const files = () => button('Files on the stick', () => this.onFiles?.());
     this.restart = button('Restart the printer', () => this.shown?.send({ op: 'reset' }));
     this.tools = [beside.toggle, files(), this.restart, beside.text, beside.question, print()];
@@ -229,6 +229,11 @@ export class StickControl {
     const files = await filesOf(list);
     if (folder === null) await this.bring(files);
     else await this.add(files, folder);
+  }
+
+  /** Asks for files to print. Call it in a click: browsers open the dialog only then. */
+  choosePrints(): void {
+    this.prints.click();
   }
 
   /** Files on the stick and the stick into the port. */

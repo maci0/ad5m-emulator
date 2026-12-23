@@ -96,8 +96,9 @@ which goes in with the same switch.
 
 #### Print a G-code file from the page
 
-"Print a G-code file" under "Controls" and in the start panel takes `.gcode`,
-`.gx` and sliced `.3mf` files. A file dropped on the page does the same. It goes
+"Print a G-code file" takes `.gcode`, `.gx` and sliced `.3mf` files. It stands in
+the bar at the bottom while real firmware runs, else under "Controls", in the
+start panel and in the card that opens with the page. A file dropped on the page does the same. It goes
 to the top of the page's stick, beside what is there, and the stick into the
 port. If no real firmware runs, the file waits on the stick and the page offers
 the start. The page then shows the display and names the way:

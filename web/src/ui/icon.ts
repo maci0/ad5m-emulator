@@ -12,6 +12,7 @@ const PATHS = {
   loud: 'M1.5 4.6v2.8h1.7l2.5 2.1v-7L3.2 4.6zM7.8 4.5a2.2 2.2 0 0 1 0 3M9.3 3a4.3 4.3 0 0 1 0 6',
   mute: 'M1.5 4.6v2.8h1.7l2.5 2.1v-7L3.2 4.6zM8 4.8l2.4 2.4M10.4 4.8L8 7.2',
   adjust: 'M1.5 3.6h4.4M9.1 3.6h1.4M1.5 8.4h1.4M6.1 8.4h4.4M7.5 2.2v2.8M4.5 7v2.8',
+  nozzle: 'M4 1.2h4v3L6.6 6H5.4L4 4.2zM3 8.2h6M1.5 10.6h9',
 } as const;
 
 export type IconName = keyof typeof PATHS;

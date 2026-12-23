@@ -31,7 +31,7 @@ const real = (page: Page) => both(page).getByRole('button', { name: /^Real firmw
 
 test('the page asks what to show, and plays on meanwhile', async ({ page }) => {
   const asked = await open(page);
-  await expect(card(page).getByRole('button')).toHaveText([/^Watch the simulated run/, /^Run the real firmware/, 'Another version, a file or your own image']);
+  await expect(card(page).getByRole('button')).toHaveText([/^Watch the simulated run/, /^Run the real firmware/, 'Another version, a file or your own image', 'Print a G-code file']);
   // 6.5 MiB of the package, a small pack, and the pinned emulator.
   await expect(card(page)).toContainText(/runs in this browser\. The first start downloads up to 1[23]\sMB, then takes about two minutes/);
   await expect(both(page).getByRole('button')).toHaveText(['Simulated run, no firmware', 'Real firmware']);
@@ -208,6 +208,21 @@ for (const [name, take, reason] of [
     expect(asked.parts).toBe(0);
   });
 }
+
+test('a G-code file can be chosen from the card', async ({ page }) => {
+  await open(page);
+  const choose = async (name: string) => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), card(page).getByRole('button', { name: 'Print a G-code file' }).click()]);
+    await chooser.setFiles({ name, mimeType: '', buffer: Buffer.from('G28') });
+  };
+  // One that is refused leaves the card where it is.
+  await choose('cube.stl');
+  await expect(page.getByRole('list', { name: 'Faults and notes' })).toContainText('cube.stl is a model');
+  await expect(card(page)).toBeVisible();
+  await choose('cube.gcode');
+  await expect(card(page)).toBeHidden();
+  await expect(page.locator('#start')).toContainText('On the stick: cube.gcode.');
+});
 
 test('a G-code file waits on the stick and leads to the start of the real firmware', async ({ page }) => {
   await open(page);

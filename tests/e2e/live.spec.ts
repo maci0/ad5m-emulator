@@ -163,6 +163,40 @@ test('restarts the printer', async ({ page, machine }) => {
   expect(machine.lastCommand()).toBe(7);
 });
 
+test('the button for a G-code file stands once, in a bar that keeps its rows', async ({ page, machine }) => {
+  await openLive(page, machine);
+  const print = page.getByRole('button', { name: 'Print a G-code file', exact: true });
+  await page.locator('button.more').click();
+  await expect(print).toHaveCount(1);
+  await page.locator('button.more').click();
+  await expect(page.locator('#tools').getByRole('button', { name: 'Print a G-code file', exact: true })).toBeVisible();
+  // Room for one more view than there is.
+  await page.evaluate(() => {
+    const last = document.querySelector('#shots button:last-child')!;
+    const more = last.cloneNode() as HTMLElement;
+    more.textContent = 'Camera';
+    last.before(more);
+  });
+  for (const [width, height, rows] of [[1366, 768, 1], [1024, 700, 1], [900, 640, 1], [768, 1024, 1], [620, 700, 1], [844, 390, 1], [390, 844, 2], [360, 740, 2]] as const) {
+    await page.setViewportSize({ width, height });
+    const at = `${width}x${height}`;
+    const bar = await page.locator('.foot').evaluate((foot) => {
+      const boxes = (query: string) => [...foot.querySelectorAll(query)].map((e) => e.getBoundingClientRect());
+      // A phone held sideways has the views beside the printer.
+      const inBar = boxes('.row button').filter((b) => b.width > 0 && b.y >= foot.getBoundingClientRect().y);
+      return {
+        rows: new Set(inBar.map((b) => Math.round(b.y + b.height / 2))).size,
+        left: Math.min(...inBar.map((b) => b.left)), right: Math.max(...inBar.map((b) => b.right)),
+      };
+    });
+    expect.soft(bar.rows, at).toBe(rows);
+    expect.soft(bar.left, at).toBeGreaterThanOrEqual(0);
+    expect.soft(bar.right, at).toBeLessThanOrEqual(width);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), print.click()]);
+    expect(chooser.isMultiple()).toBe(true);
+  }
+});
+
 test('shows and takes out a stick that the page did not put in', async ({ page, machine }) => {
   machine.plug();
   await openLive(page, machine);

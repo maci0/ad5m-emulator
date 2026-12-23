@@ -81,8 +81,8 @@ export class Choice {
     });
   }
 
-  /** `real`: the way to the real firmware, or why this browser has none. `more` leads to all other ways. */
-  show(real: Real | string, run: () => void, more: () => void): void {
+  /** `real`: the way to the real firmware, or why this browser has none. `more` leads to all other ways, `print` asks for a file and leaves the card open. */
+  show(real: Real | string, run: () => void, more: () => void, print: () => void): void {
     const way = (kind: 'other' | 'real' | 'none', title: string, text: string, act?: () => void) => {
       const e = act ? button('', act) : document.createElement('div');
       e.className = 'way';
@@ -99,9 +99,11 @@ export class Choice {
     if (typeof real === 'string') this.root.replaceChildren(other, way('none', 'Run the real firmware', real));
     else {
       const go = way('real', real.title, real.text, leave(run));
-      const all = button('Another version, a file or your own image', leave(more));
-      all.className = 'other-ways';
-      this.root.replaceChildren(...(real.kind === 'new' ? [other, go] : [go, other]), all);
+      const others = document.createElement('div');
+      others.className = 'other-ways';
+      others.append(button('Another version, a file or your own image', leave(more)), button('Print a G-code file', print));
+      for (const b of others.children) b.className = 'other-way';
+      this.root.replaceChildren(...(real.kind === 'new' ? [other, go] : [go, other]), others);
     }
     this.root.hidden = false;
   }
