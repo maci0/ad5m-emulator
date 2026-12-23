@@ -172,6 +172,8 @@ button:active {
 }
 :is(.usb, .stick) button[aria-pressed] {
   justify-self: start;
+}
+.usb button[aria-pressed] {
   margin-left: -8px;
 }
 :is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]:hover {
@@ -929,6 +931,10 @@ button[aria-disabled="true"]:hover {
 .why:empty {
   display: none;
 }
+.stick > button:not([aria-pressed]) {
+  justify-self: start;
+}
+.usb > button:first-child,
 :is(.usb, .stick) > .question {
   grid-column: 1 / -1;
 }
@@ -1240,8 +1246,8 @@ button.way:active {
 .question > p {
   flex-basis: 100%;
 }
-/* Deletes for good. */
-.question > button:first-of-type {
+/* Deletes for good, or can end a print. */
+.question > .danger {
   border-color: var(--danger);
   color: var(--danger);
 }

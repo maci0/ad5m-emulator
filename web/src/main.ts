@@ -14,7 +14,8 @@ import { fmtFixed } from './panels/visibility';
 import { Stage } from './scene/stage';
 import { Timeline } from './scene/timeline';
 import type { TwinSnapshot } from './twin/backend';
-import { Ad5mFault, Ad5mInput } from './twin/layout.gen';
+import { isHome } from './twin/chapters';
+import { Ad5mBootStage, Ad5mFault, Ad5mInput } from './twin/layout.gen';
 import { openSource } from './twin/native-page';
 import { OpeningView } from './twin/opening';
 import { Alerts, alertsOf } from './ui/alerts';
@@ -27,7 +28,7 @@ import { link } from './ui/link';
 import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from './ui/map/blocks';
 import { BrowserMachine, machineMaker } from './ui/machine';
 import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
-import { StickControl } from './ui/stick';
+import { type PrinterRules, StickControl } from './ui/stick';
 import { StickFiles } from './ui/stick-files';
 import { TouchInput } from './ui/touch';
 
@@ -245,12 +246,30 @@ async function run(): Promise<void> {
     forgeX: twin.usb?.addOns ?? (machine?.progress() ? machine.addOns : source.offersAddOns),
     startedOnce: machine?.progress()?.done === true || (machine?.disk?.startedOnce ?? null),
     printing: shown === 'live' && line.latest !== null && line.latest.temp.hotend > 150 && line.latest.motorStepHz.some((hz) => hz !== 0),
-    official: machine?.disk != null && !machine.own && machine.disk.forgeX === null,
+    ...display(),
   }));
+  /** The page has seen the home screen of the official firmware since this start of the printer. */
+  let stockHome = false;
+  function display(): Pick<PrinterRules, 'shows' | 'forgeXRuns' | 'forgeXReads'> {
+    const live = shown === 'live';
+    const forgeX = live ? machine?.disk?.forgeX : undefined;
+    const shows = !live ? null : typeof forgeX === 'string' ? 'forge-x' : (forgeX === null && !machine?.own) || stockHome ? 'official' : null;
+    return { shows, forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
+  }
   const files = new StickFiles(stick);
   stick.onFiles = () => dock.reveal(files.id);
   stick.onQuestion = () => {
     if (extra.hidden && !stick.ready) dock.reveal(files.id);
+  };
+  /** To the display, with nothing over it on a narrow page. */
+  const toDisplay = () => {
+    if (meet(extra, view)) showExtra(false);
+    if (matchMedia('(max-width: 600px)').matches && !el('dock').hidden) dock.show(false);
+    if (rig.current?.id !== 'screen') go(SHOTS.find((s) => s.id === 'screen')!);
+  };
+  stick.onPrint = () => {
+    if (stick.usable) toDisplay();
+    else source.begin();
   };
   // A file dropped beside a file field would replace the page, and with it the machine.
   const drop = (e: DragEvent) => {
@@ -347,11 +366,11 @@ async function run(): Promise<void> {
   switches.append(door, lid, thermal);
   const usb = document.createElement('div');
   usb.className = 'usb';
-  const [inside, open, restart, contents, asked] = stick.tools;
+  const [inside, open, restart, contents, asked, print] = stick.tools;
   const whole = document.createElement('div');
   whole.className = 'whole';
   whole.append(restart);
-  usb.append(inside, open, contents, asked, whole);
+  usb.append(print, inside, open, contents, asked, whole);
   const filament = select('Filament', FILAMENTS, fill, setFilament);
   /** From a link: only a colour of the list. */
   const chooseFilament = (hex: string) => {
@@ -452,6 +471,7 @@ async function run(): Promise<void> {
     if (s.recording) el('transport').append(speed);
     else tools.prepend(speed);
     stick.use(s.source === 'live' && !s.ended ? machine?.port ?? twin.usb : null);
+    if (stick.usable && stick.toPrint) toDisplay();
     fbSeq = -1;
     screenDue = sayDue = 0;
     mark();
@@ -570,8 +590,13 @@ async function run(): Promise<void> {
         layerText.textContent = top < 0 ? 'none yet' : look === null ? 'now' : `${look + 1} of ${top + 1}`;
         layer.setAttribute('aria-valuetext', look === null ? 'now' : `layer ${look + 1} of ${top + 1}`);
         const shared = source.note();
+        if (s.bootStage < Ad5mBootStage.AD5M_STAGE_UI) stockHome = false;
+        else if (shown === 'live' && !stockHome) stockHome = isHome(twin.framebuffer() ?? new Uint8ClampedArray());
+        const way = stick.wayNow(s);
         alerts.update(s, shown === 'simulated', [
           ...(shared ? [shared] : []),
+          ...(stick.said === '' || stick.ready || !extra.hidden || dock.shows(files.id) ? [] : [{ text: stick.said, close: () => { stick.hush(); } }]),
+          ...(way === null ? [] : [{ text: way }]),
           ...(look === null ? [] : [{ text: `Showing layer ${look + 1}. The printer goes on at layer ${top + 1}.` }]),
         ]);
         if (s.faults !== faults) sayDue = 0;

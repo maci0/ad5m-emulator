@@ -6,8 +6,8 @@
 import { NativeTwinBackend } from './native-backend';
 import type { OpeningView } from './opening';
 
-/** Fragment that live.ts prints: #native=PORT:TOKEN, and at its end whether the disk cannot take Forge-X. */
-const FRAGMENT = /^#native=(\d{1,5}):([0-9a-f]{32})(&add-ons=no)?$/;
+/** Fragment that live.ts prints: #native=PORT:TOKEN, at its end whether the disk cannot take Forge-X, and whether that cannot read a USB stick there. */
+const FRAGMENT = /^#native=(\d{1,5}):([0-9a-f]{32})(&add-ons=no)?(&forge-x-usb=no)?$/;
 const KEPT = 'ad5m-native';
 
 export interface PagePlace {
@@ -25,7 +25,7 @@ export const isLoopback = (host: string) => host === '127.0.0.1' || host === 'lo
  * leaves the address bar in every case. The host is fixed: an address can only
  * name a port of this computer.
  */
-export function nativeMachine({ location, history, storage }: PagePlace): { url: string; addOns: boolean } | { refused: string } | null {
+export function nativeMachine({ location, history, storage }: PagePlace): { url: string; addOns: boolean; forgeXReads: boolean } | { refused: string } | null {
   const { hash } = location;
   const named = hash.startsWith('#native=');
   if (named) history.replaceState(null, '', location.pathname + location.search);
@@ -35,7 +35,7 @@ export function nativeMachine({ location, history, storage }: PagePlace): { url:
   const m = FRAGMENT.exec(named ? hash : storage.getItem(KEPT) ?? '');
   if (!m) return named ? { refused: 'The address of the machine is incomplete.' } : null;
   if (named) storage.setItem(KEPT, hash);
-  return { url: `ws://127.0.0.1:${m[1]}/?token=${m[2]}`, addOns: m[3] === undefined };
+  return { url: `ws://127.0.0.1:${m[1]}/?token=${m[2]}`, addOns: m[3] === undefined, forgeXReads: m[4] === undefined };
 }
 
 /** The storage of the tab, or none where the browser refuses to hand it out. */
@@ -51,7 +51,7 @@ export function tabStorage(): PagePlace['storage'] {
 export function openSource(view: OpeningView, place: PagePlace = { location, history, storage: tabStorage() }): boolean {
   const machine = nativeMachine(place);
   if (machine && 'url' in machine) {
-    view.attachLive(new NativeTwinBackend(machine.url, machine.addOns));
+    view.attachLive(new NativeTwinBackend(machine.url, machine.addOns, machine.forgeXReads));
     return true;
   }
   if (machine) view.report(machine.refused);

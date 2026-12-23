@@ -166,7 +166,7 @@ test('restarts the printer', async ({ page, machine }) => {
 test('shows and takes out a stick that the page did not put in', async ({ page, machine }) => {
   machine.plug();
   await openLive(page, machine);
-  const [stick, text] = [page.locator('.usb button').first(), page.locator('.usb .why')];
+  const [stick, text] = [page.locator('.usb button[aria-pressed]'), page.locator('.usb .why')];
   await page.locator('button.more').click();
   await expect(stick).toHaveText('USB stick in');
   await expect(stick).toHaveAttribute('aria-pressed', 'true');

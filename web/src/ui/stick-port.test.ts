@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { Ad5mInput, Ad5mTwinStateLayout as State } from '../twin/layout.gen';
+import { Ad5mBootStage, Ad5mInput, Ad5mTwinStateLayout as State } from '../twin/layout.gen';
+import type { TwinSnapshot } from '../twin/backend';
 import { NativeTwinBackend } from '../twin/native-backend';
 import { StickStore } from '../disk/stick-store';
 import type { StickFile } from '../disk/usb-stick';
@@ -62,15 +63,16 @@ class Port implements UsbPort {
 const file = (name: string): StickFile => ({ name, data: new Blob(['x']), modified: new Date(2026, 1, 1) });
 
 async function page(port: UsbPort | null, more: Partial<PrinterRules> = {}, store = new StickStore(null, '')) {
-  const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, official: false, ...more }), async () => store);
+  const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, shows: null, forgeXReads: true, forgeXRuns: false, ...more }), async () => store);
   control.use(port);
   await settled();
   const [toggle, , , text] = control.tools as unknown as readonly Element[];
   return { control, store, toggle: toggle!, ticked: () => toggle!.getAttribute('aria-pressed') === 'true', text: () => text!.textContent };
 }
-const settled = () => Bun.sleep(5);
+/** Turns of the event loop, not a time: on a busy computer a time can pass without any of them. */
+const settled = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(0); };
 /** Longer than a stick stays out for a change. */
-const back = () => Bun.sleep(1100);
+const back = async () => { await Bun.sleep(1100); await settled(); };
 
 describe('a port that others use too', () => {
   test('a stick from the start of the program is ticked, and a click takes it out', async () => {
@@ -200,7 +202,8 @@ describe('the port of the machine in the browser', () => {
         p.toggle.click();
         await Bun.sleep(i % 3);
       }
-      await Bun.sleep(60);
+      for (let i = 0; i < 2 * clicks; i++) await Bun.sleep(port.slow);
+      await settled();
       expect([port.inside, p.ticked()]).toEqual([clicks % 2 === 1, clicks % 2 === 1]);
     }
   });
@@ -244,7 +247,7 @@ describe('the port of the machine in the browser', () => {
   test.each([
     ['reads', { used: true }, {}, true],
     ['prints with unknown firmware', { used: false }, { printing: true }, true],
-    ['prints with the official firmware', { used: false }, { printing: true, official: true }, false],
+    ['prints with the official firmware', { used: false }, { printing: true, shows: 'official' as const }, false],
   ])('a printer that %s', async (_name, { used }, rules, asks) => {
     const port = new Quiet();
     const p = await page(port, rules);
@@ -282,6 +285,53 @@ describe('the port of the machine in the browser', () => {
     p.control.question!.answer(true);
     await done;
     expect([p.store.image, p.store.entries.map((e) => e.path)]).toEqual([null, ['my.img', 'a.gx']]);
+  });
+});
+
+describe('a G-code file', () => {
+  const idle = { bootStage: Ad5mBootStage.AD5M_STAGE_KLIPPER, duty: { bed: 0, hotend: 0 }, motorStepHz: [0, 0, 0, 0] } as unknown as TwinSnapshot;
+  const heats = { ...idle, duty: { ...idle.duty, bed: 0.5 } };
+  const moves: TwinSnapshot = { ...idle, motorStepHz: [900, 0, 0, 0] };
+
+  test('goes in, shows the way, and the way goes with the print', async () => {
+    const port = new Quiet();
+    const p = await page(port, { shows: 'official' });
+    let told = 0;
+    p.control.onPrint = () => { told++; };
+    await p.control.bring([file('a.gcode')]);
+    await settled();
+    expect([port.calls, told, p.control.toPrint]).toEqual([['in'], 1, true]);
+    expect(p.control.wayNow({ ...idle, bootStage: Ad5mBootStage.AD5M_STAGE_UI })).toBe('a.gcode is on the stick. The printer is starting.');
+    // Heating by hand or moving alone is no print.
+    for (const s of [idle, heats, moves]) expect(p.control.wayNow(s)).toBe('On the display: the printing symbol on the left, the tab with the USB stick, a.gcode, the green button.');
+    expect(p.control.wayNow({ ...heats, motorStepHz: moves.motorStepHz })).toBeNull();
+    expect(p.control.wayNow(idle)).toBeNull();
+    await p.control.bring([file('b.gcode')]);
+    p.toggle.click();
+    await settled();
+    expect(p.control.wayNow(idle)).toBeNull();
+  });
+
+  test('waits on the stick for the real firmware', async () => {
+    const p = await page(null);
+    await p.control.bring([file('a.gx'), file('b.gx')]);
+    expect(p.control.wayNow({ ...heats, motorStepHz: moves.motorStepHz })).toBe('2 files are on the stick. Start the real firmware to print.');
+    const port = new Quiet();
+    p.control.started(port);
+    p.control.use(port);
+    await settled();
+    expect([port.calls, p.control.wayNow(idle)]).toEqual([['in'], expect.stringContaining('the file, the green button. With Forge-X: MENU')]);
+  });
+
+  test('that is none, stays off the stick and says why; the others go on it', async () => {
+    const p = await page(new Quiet());
+    await p.control.bring([file('a.stl')]);
+    expect([p.store.entries.length, p.control.toPrint, p.control.said]).toEqual([0, false, expect.stringContaining('Slice it first')]);
+    await p.control.bring([file('a.stl'), file('b.gcode'), file('x.txt'), file('models/c.stl')]);
+    expect(p.store.entries.map((e) => e.path)).toEqual(['b.gcode', 'x.txt', 'models', 'models/c.stl']);
+    expect(p.control.said).toStartWith('a.stl is a model');
+    await p.control.bring([file('שלום.gcode')]);
+    expect([p.control.said, p.store.entries.at(-1)?.path]).toEqual([expect.stringContaining('On the stick it is print.gcode.'), 'print.gcode']);
   });
 });
 

@@ -208,3 +208,41 @@ for (const [name, take, reason] of [
     expect(asked.parts).toBe(0);
   });
 }
+
+test('a G-code file waits on the stick and leads to the start of the real firmware', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  const print = page.locator('#extra').getByRole('button', { name: 'Print a G-code file' });
+  const choose = async (name: string, text: string) => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), print.click()]);
+    await chooser.setFiles({ name, mimeType: '', buffer: Buffer.from(text) });
+  };
+  const notes = page.getByRole('list', { name: 'Faults and notes' });
+  await choose('cube.stl', 'solid');
+  await expect(page.locator('#extra')).toContainText('cube.stl is a model, not G-code. Slice it first, for example with OrcaSlicer.');
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await expect(notes).toContainText('cube.stl is a model');
+  await notes.getByRole('button', { name: 'Close this note' }).click();
+  await expect(notes).toBeHidden();
+  await expect(page.locator('#start')).toBeHidden();
+
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await choose('cube.gcode', 'G28\n; printer_model = Other One\n');
+  const panel = page.locator('#start');
+  await expect(panel.getByRole('heading', { name: 'Start the real firmware' })).toBeVisible();
+  await expect(panel).toContainText('On the stick: cube.gcode.');
+  await expect(panel.getByRole('button', { name: 'USB stick in' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel).toContainText('cube.gcode was sliced for Other One, not for the Adventurer 5M Pro.');
+
+  // The same by a drop anywhere on the page.
+  await page.keyboard.press('Escape');
+  await expect(notes).toContainText('cube.gcode is on the stick. Start the real firmware to print.');
+  const list = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(['G28'], 'dropped.gx'));
+    return d;
+  });
+  await page.locator('#view').dispatchEvent('drop', { dataTransfer: list });
+  await expect(panel).toContainText('dropped.gx');
+  await expect(panel).toBeVisible();
+});

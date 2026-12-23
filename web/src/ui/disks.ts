@@ -187,6 +187,7 @@ export class DisksView {
       }
       await this.refresh();
     })());
+    go.className = 'danger';
     box.append(text, go, ' ', keep);
     buttons.after(box);
     buttons.hidden = true;

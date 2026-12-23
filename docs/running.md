@@ -94,6 +94,27 @@ originals stay as they are. While the machine runs, "USB stick in" under
 "Controls" on the page takes this stick out. The page has a stick of its own,
 which goes in with the same switch.
 
+#### Print a G-code file from the page
+
+"Print a G-code file" under "Controls" and in the start panel takes `.gcode`,
+`.gx` and sliced `.3mf` files. A file dropped on the page does the same. It goes
+to the top of the page's stick, beside what is there, and the stick into the
+port. If no real firmware runs, the file waits on the stick and the page offers
+the start. The page then shows the display and names the way:
+
+- Official firmware: the printing symbol on the left, the tab with the USB
+  stick, the file, the green button.
+- Forge-X cannot read a stick in this machine yet, because the base system has
+  no `lsblk`. Print with the official firmware instead.
+
+The way disappears when the print starts or the stick comes out.
+
+- Refused, with the reason: models such as `.stl`, a `.3mf` that is not sliced,
+  binary G-code, empty files, and what does not fit on the stick.
+- Sliced for another printer or another bed: a warning, the file is added.
+- Emoji, and scripts that the display of 5.2.0 does not draw, for example Hebrew,
+  Arabic, Thai and Devanagari, are taken out of the name.
+
 #### The stick of the page
 
 The page has one USB stick, in the browser and with the native machine alike. It

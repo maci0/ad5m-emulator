@@ -314,7 +314,7 @@ test('the open controls of a phone leave the display of the printer free', async
   await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Controls', exact: true }).click();
   // Where the display is with the printer beside and above the controls.
-  for (const [width, height, x, y] of [[844, 390, 335, 87], [390, 844, 303, 176]] as const) {
+  for (const [width, height, x, y] of [[844, 390, 335, 87], [390, 844, 303, 148]] as const) {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(500);
     await page.mouse.click(x, y, { delay: 60 });

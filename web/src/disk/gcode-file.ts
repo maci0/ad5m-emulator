@@ -1,0 +1,99 @@
+// What the page can tell about a file that the visitor wants to print, before
+// the printer sees it. Slicers write their settings as comments: OrcaSlicer at
+// the end of the file, others at its start.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import type { StickFile } from './usb-stick';
+
+/** What the official firmware lists. Forge-X takes no .gx and no .3mf. */
+const PRINT = /.\.(gcode|gx|g|3mf)$/i;
+const MODEL = /.\.(stl|obj|step|stp|amf|ply)$/i;
+const BINARY = /.\.bgcode$/i;
+/** Bytes looked at on each end. The settings of OrcaSlicer are about 20 KB. */
+const LOOK = 256 * 1024;
+/** Of the list at the end of a zip file. */
+const MAX_LIST = 4 * 1024 * 1024;
+
+/** A file for printing, also one that the printer cannot take. */
+export const isPrint = (name: string): boolean => PRINT.test(name) || MODEL.test(name) || BINARY.test(name);
+
+export interface Verdict {
+  /** Why it is no use on the stick, for the visitor. */
+  refused: string | null;
+  /** What may go wrong with it. */
+  warning: string | null;
+}
+
+const no = (refused: string): Verdict => ({ refused, warning: null });
+
+export async function examine({ name, data }: StickFile): Promise<Verdict> {
+  if (MODEL.test(name)) return no(`${name} is a model, not G-code. Slice it first, for example with OrcaSlicer.`);
+  if (BINARY.test(name)) return no(binary(name));
+  if (data.size === 0) return no(`${name} is empty.`);
+  if (/\.3mf$/i.test(name)) {
+    return await hasPlate(data) ? { refused: null, warning: null }
+      : no(`${name} has no G-code in it. Slice it, then export the sliced file, for example with "Export plate sliced file" in OrcaSlicer.`);
+  }
+  const text = async (from: number, to: number) => new TextDecoder().decode(await data.slice(from, to).arrayBuffer());
+  const head = await text(0, LOOK);
+  if (head.startsWith('GCDE')) return no(binary(name));
+  return { refused: null, warning: otherPrinter(name, `${head}\n${data.size > LOOK ? await text(Math.max(LOOK, data.size - LOOK), data.size) : ''}`) };
+}
+
+const binary = (name: string) => `${name} is binary G-code, which the printer does not read. Switch that off in the slicer and export again.`;
+
+function otherPrinter(name: string, text: string): string | null {
+  const setting = (key: string) => new RegExp(`^; *${key} *= *(.+)$`, 'm').exec(text)?.[1]?.trim();
+  const model = setting('printer_model');
+  if (model) return /adventurer\s*5m/i.test(model) ? null : `${name} was sliced for ${model.slice(0, 60)}, not for the Adventurer 5M Pro. It may leave the bed.`;
+  const points = [...(setting('printable_area') ?? setting('bed_shape') ?? '').matchAll(/(-?[\d.]+)x(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
+  if (points.length < 3 || points.every((p) => p.every((v) => Math.abs(v) <= 111))) return null;
+  return `${name} was sliced for another bed: here the middle of the bed is 0, 0 and it reaches 110 mm to each side.`;
+}
+
+/** Whether a 3MF file, a zip, holds G-code. Its list of names is at its end (APPNOTE.TXT 4.3.12, 4.3.16). */
+async function hasPlate(data: Blob): Promise<boolean> {
+  const from = Math.max(0, data.size - 65_557);
+  const end = new DataView(await data.slice(from).arrayBuffer());
+  for (let at = end.byteLength - 22; at >= 0; at--) {
+    if (end.getUint32(at, true) !== 0x06054b50) continue;
+    const [size, start] = [end.getUint32(at + 12, true), end.getUint32(at + 16, true)];
+    if (size > MAX_LIST || start + size > data.size) return false;
+    // The names stand in it as they are.
+    return /Metadata\/plate_\d+\.gcode/.test(new TextDecoder('latin1').decode(await data.slice(start, start + size).arrayBuffer()));
+  }
+  return false;
+}
+
+/**
+ * Signs that the font of the official firmware 5.2.0 draws as empty boxes or
+ * leaves out: emoji, and all but the scripts seen right on its display.
+ */
+const UNREADABLE =
+  /(?:[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Common}\p{Script=Inherited}]|[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f])+/gu;
+
+/** A name that can be found on the display, for one that cannot be read there. `taken`: in capitals. */
+export function readable(name: string, taken: ReadonlySet<string>): string {
+  const clean = name.replaceAll(UNREADABLE, '');
+  if (clean === name) return name;
+  const dot = clean.lastIndexOf('.');
+  const stem = clean.slice(0, dot).trim();
+  const base = /[\p{L}\p{N}]/u.test(stem) ? stem : 'print';
+  let next = base + clean.slice(dot);
+  for (let n = 2; taken.has(next.toUpperCase()); n++) next = `${base} ${n}${clean.slice(dot)}`;
+  return next;
+}
+
+/** Whose display the printer shows. */
+export type Shown = 'official' | 'forge-x' | null;
+
+/** The way to the print on the display. `file`: its name, or null for several. */
+export function wayText(file: string | null, shown: Shown, forgeXReads: boolean): string {
+  const it = file ?? 'the file';
+  const official = `the printing symbol on the left, the tab with the USB stick, ${it}, the green button`;
+  const forgeX = `MENU, PRINT FILES, USB, ${it}, START PRINT`;
+  if (shown === 'forge-x') return forgeXReads ? `On the display: ${forgeX}.` : CANNOT;
+  return `On the display: ${official}.${shown === null ? ` With Forge-X: ${forgeXReads ? forgeX : 'its display cannot read the stick'}.` : ''}`;
+}
+
+export const CANNOT = 'Forge-X cannot read the stick. Print with the official firmware instead.';

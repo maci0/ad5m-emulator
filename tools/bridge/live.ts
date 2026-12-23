@@ -6,7 +6,7 @@
 // Usage: bun tools/bridge/live.ts IMAGE --mcus DIR [--area DIR | --flash-boot |
 //          --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE]
 //          [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net]
-//          [--no-add-ons] [--port N] [--site DIR]
+//          [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]
 //        bun tools/bridge/live.ts --attach TWIN [--console SOCKET] [--port N]
 //          [--site DIR]
 //
@@ -29,6 +29,8 @@
 //                 reaches the pages, Moonraker and SSH of Forge-X
 //   --no-add-ons  the base system of IMAGE is too old for Forge-X, which the
 //                 page then says; tools/local.ts knows it from the recipe
+//   --no-forge-x-usb  Forge-X cannot read a USB stick on the base system of
+//                 IMAGE, which the page then says; also from the recipe
 //   --attach TWIN show a machine that already runs, e.g. run-native.sh --twin
 //   --port N      port of the page (default: a free one)
 //   --site DIR    a built page (default: build it into build/live-site)
@@ -107,7 +109,7 @@ async function startBridge(twin: string, console: string | undefined, stick: str
   throw new Error('The bridge did not start');
 }
 
-const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net] [--no-add-ons] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
+const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net] [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
 
 /** The command line without the program name. Returns the exit code. */
 export async function main(argv: string[]): Promise<number> {
@@ -128,6 +130,7 @@ export async function main(argv: string[]): Promise<number> {
       usb: { type: 'string', multiple: true },
       net: { type: 'boolean', default: false },
       'no-add-ons': { type: 'boolean', default: false },
+      'no-forge-x-usb': { type: 'boolean', default: false },
       attach: { type: 'string' },
       console: { type: 'string' },
       port: { type: 'string', default: '0' },
@@ -136,7 +139,7 @@ export async function main(argv: string[]): Promise<number> {
   });
   const port = Number(v.port);
   const starts = [v.area !== undefined, v['flash-boot'], v.direct || v.kernel !== undefined].filter(Boolean).length;
-  const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 || v.keep !== undefined || v.usb !== undefined || v.net || v['no-add-ons'] : positionals.length !== 1 || !v.mcus || starts > 1;
+  const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 || v.keep !== undefined || v.usb !== undefined || v.net || v['no-add-ons'] || v['no-forge-x-usb'] : positionals.length !== 1 || !v.mcus || starts > 1;
   if (wrong || !Number.isInteger(port) || port < 0 || port > 65535) {
     console.error(USAGE);
     return 2;
@@ -166,7 +169,7 @@ export async function main(argv: string[]): Promise<number> {
     bridge = await startBridge(machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine?.usbImage, page.port!);
     await machine?.powerOn();
     if (machine?.stick) console.log(`On the USB stick: ${machine.stick}`);
-    console.log(`Open http://127.0.0.1:${page.port}/#native=${bridge.address}${v['no-add-ons'] ? '&add-ons=no' : ''}\nCtrl-C ends the machine.`);
+    console.log(`Open http://127.0.0.1:${page.port}/#native=${bridge.address}${v['no-add-ons'] ? '&add-ons=no' : ''}${v['no-forge-x-usb'] ? '&forge-x-usb=no' : ''}\nCtrl-C ends the machine.`);
     if (net) {
       console.log('Network on. The addresses follow when the printer answers.');
       void announce(net, (text) => console.log(text), () => ended);

@@ -26,6 +26,8 @@ export interface DiskRecipe {
   local_only: boolean;
   /** The base system can take add-ons such as Forge-X. Missing means false. */
   add_ons?: boolean;
+  /** The display of Forge-X can read a USB stick on it. Missing means false. */
+  forge_x_usb?: boolean;
   ota: RecipeOta;
   base: {
     compression: "gzip";

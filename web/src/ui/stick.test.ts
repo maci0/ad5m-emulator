@@ -7,7 +7,7 @@ import { bytesText } from './stick-files';
 
 const entry = (path: string, day = 1): StickEntry => ({ path, folder: false, size: 512, modified: new Date(2026, 1, day).getTime() });
 const file = (name: string): StickFile => ({ name, data: new Blob(['x']) });
-const RULES = { forgeX: false, startedOnce: null };
+const RULES = { forgeX: false, startedOnce: null, forgeXReads: true, forgeXRuns: false };
 const on = (...entries: StickEntry[]) => about({ entries, image: null }, RULES);
 
 describe('the stick of a visitor', () => {

@@ -190,8 +190,8 @@ export class NativeTwinBackend implements TwinBackend {
   private readonly consoleListeners = new Set<(b: Uint8Array) => void>();
   private readonly stickListeners = new Set<(plugged: boolean) => void>();
 
-  /** `addOns`: the base system of its disk can take Forge-X. */
-  constructor(url: string, readonly addOns = true) {
+  /** `addOns`: the base system of its disk can take Forge-X. `forgeXReads`: Forge-X can read a USB stick there. */
+  constructor(url: string, readonly addOns = true, readonly forgeXReads = true) {
     this.url = url;
   }
 

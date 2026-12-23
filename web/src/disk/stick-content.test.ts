@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { stickContent } from './stick-content';
 
-const at = (...paths: string[]) => stickContent(paths, { forgeX: false, startedOnce: null });
+const at = (...paths: string[]) => stickContent(paths, { forgeX: false, startedOnce: null, forgeXReads: true, forgeXRuns: false });
 
 describe('what a stick does', () => {
   test('packages and scripts run at the start', () => {
@@ -15,7 +15,7 @@ describe('what a stick does', () => {
   test('Forge-X needs a base system that can take it', () => {
     const name = 'Adventurer5MPro-ForgeX-1.4.2.tgz';
     expect(at(name)).toEqual({ atStart: false, update: false, text: `${name}: this version of the base system cannot install Forge-X yet.` });
-    const on = (startedOnce: boolean | null) => stickContent([name], { forgeX: true, startedOnce }).text;
+    const on = (startedOnce: boolean | null) => stickContent([name], { forgeX: true, startedOnce, forgeXReads: true, forgeXRuns: false }).text;
     const installs = `The printer installs ${name} when it starts.`;
     const after = ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.';
     expect(on(true)).toBe(`${installs}${after}`);
@@ -39,4 +39,14 @@ describe('what a stick does', () => {
     expect(s.atStart).toBe(false);
     expect(s.text).toContain(why);
   });
+});
+
+test('a display of Forge-X that cannot read the stick is named', () => {
+  const rules = { forgeX: true, startedOnce: true, forgeXReads: false, forgeXRuns: true };
+  expect(stickContent(['a.gcode'], rules).text).toContain('Forge-X cannot read the stick');
+  expect(stickContent(['a.gcode'], { ...rules, forgeXReads: true }).text).toBe('Start the print on the display.');
+  expect(stickContent(['a.gcode'], { ...rules, forgeXRuns: false }).text).toBe('Start the print on the display.');
+  const pack = ['Adventurer5MPro-ForgeX-1.4.2.tgz'];
+  expect(stickContent(pack, rules).text).toContain('cannot read a USB stick yet');
+  expect(stickContent(pack, { ...rules, forgeXReads: true }).text).not.toContain('cannot read');
 });

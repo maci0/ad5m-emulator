@@ -6,10 +6,12 @@
 // its port tells.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { examine, isPrint, readable, type Shown, wayText } from '../disk/gcode-file';
 import { stickContent, type StickContent, type StickRules } from '../disk/stick-content';
 import { StickStore } from '../disk/stick-store';
 import type { StickFile, UsbImage } from '../disk/usb-stick';
 import type { TwinCommand, TwinSnapshot } from '../twin/backend';
+import { Ad5mBootStage } from '../twin/layout.gen';
 import { button } from './controls';
 import { filesOf } from './dropped';
 
@@ -33,11 +35,12 @@ export interface UsbPort {
 export interface PrinterRules extends StickRules {
   /** It prints now, or gets ready to. */
   printing: boolean;
-  /** It has the official firmware, which copies a file before it prints. */
-  official: boolean;
+  /** Whose display it shows, as far as that is known. The official firmware copies a file before it prints. */
+  shows: Shown;
 }
 
-export interface Question { text: string; yes: string; no: string; answer(yes: boolean): void }
+/** `danger`: a yes deletes something or can end a print. */
+export interface Question { text: string; yes: string; no: string; danger: boolean; answer(yes: boolean): void }
 
 const FORGE_X = 'https://github.com/DrA1ex/ff5m/releases';
 const NAMES = 3;
@@ -51,17 +54,27 @@ const OUT_MS = 1000;
 const OUT_LIMIT_MS = 10_000;
 const POLL_MS = 100;
 
+/** Duty of a heater that counts as heating. */
+const HEATING = 0.05;
+
 interface Place { toggle: HTMLButtonElement; text: HTMLElement; question: HTMLElement }
 
 export class StickControl {
   /** For the controls beside the printer. */
-  readonly tools: readonly [toggle: HTMLElement, files: HTMLElement, restart: HTMLElement, text: HTMLElement, question: HTMLElement];
+  readonly tools: readonly [toggle: HTMLElement, files: HTMLElement, restart: HTMLElement, text: HTMLElement, question: HTMLElement, print: HTMLElement];
   /** For the panel in which the machine is chosen. */
   readonly choice: HTMLElement;
   /** Null until it is read from the browser. */
   store: StickStore | null = null;
   /** The visitor wants to see the files. */
   onFiles: (() => void) | null = null;
+  /** Files to print are on the stick, which goes into the port of the next machine if none runs. */
+  onPrint: (() => void) | null = null;
+  /** Said about files that were brought to be printed, until it is closed or the next ones come. */
+  said = '';
+  /** Names of the files whose way to the print is shown: until a print begins or the stick is out. */
+  private way: readonly string[] | null = null;
+  private readonly prints = document.createElement('input');
   /** Something has changed that a view of the stick shows. */
   onChange: (() => void) | null = null;
   /** There is a question, which the visitor may not see. */
@@ -98,9 +111,18 @@ export class StickControl {
     };
     const [beside, before] = [place(), place()];
     this.places = [beside, before];
+    this.prints.type = 'file';
+    this.prints.multiple = true;
+    this.prints.accept = '.gcode,.gx,.g,.3mf';
+    this.prints.addEventListener('change', () => {
+      const files = [...(this.prints.files ?? [])].map(asStickFile);
+      this.prints.value = '';
+      if (files.length > 0) void this.bring(files);
+    });
+    const print = () => button('Print a G-code file', () => this.prints.click());
     const files = () => button('Files on the stick', () => this.onFiles?.());
     this.restart = button('Restart the printer', () => this.shown?.send({ op: 'reset' }));
-    this.tools = [beside.toggle, files(), this.restart, beside.text, beside.question];
+    this.tools = [beside.toggle, files(), this.restart, beside.text, beside.question, print()];
     this.choice = document.createElement('fieldset');
     this.choice.className = 'stick';
     const legend = document.createElement('legend');
@@ -110,7 +132,7 @@ export class StickControl {
       'Your own stick for the printer\'s USB port, with files to print or an update package. The printer looks for updates only while it starts. Another firmware: ',
       Object.assign(document.createElement('a'), { href: FORGE_X, rel: 'noreferrer', textContent: 'releases of Forge-X' }), '.',
     );
-    this.choice.append(legend, note, before.toggle, files(), before.text, before.question);
+    this.choice.append(legend, note, print(), before.toggle, files(), before.text, before.question);
     this.opened = open();
     void this.opened.then((s) => {
       this.store = s;
@@ -136,7 +158,7 @@ export class StickControl {
 
   /** What to know about the stick now. */
   get text(): string {
-    const parts = [this.notice];
+    const parts = [this.said, this.notice];
     if (this.foreign !== null) parts.push(this.foreign);
     else if (this.store) parts.push(describe(this.store, this.rules()).text);
     return parts.filter((t) => t !== '').join(' ');
@@ -182,7 +204,7 @@ export class StickControl {
   async toggle(careful = false): Promise<void> {
     const store = await this.opened;
     if (!this.plugged) return this.plug();
-    if (careful && this.printsFrom() && !await this.ask('The printer is printing, perhaps from the stick. Take it out?', 'Take it out', 'Leave it in')) return;
+    if (careful && this.printsFrom() && !await this.ask('The printer is printing, perhaps from the stick. Take it out?', 'Take it out', 'Leave it in', true)) return;
     this.notice = '';
     if (this.foreign !== null) return void await this.pullForeign();
     store.setPlugged(false);
@@ -211,7 +233,60 @@ export class StickControl {
 
   /** Files on the stick and the stick into the port. */
   async bring(files: readonly StickFile[]): Promise<void> {
-    if (await this.add(unpacked(files), '')) await this.plug();
+    this.said = '';
+    const store = await this.opened;
+    const taken = new Set(store.entries.map((e) => e.path.toUpperCase()));
+    const said: string[] = [];
+    const good: StickFile[] = [];
+    const prints: string[] = [];
+    for (const f of unpacked(files)) {
+      // What lies in a folder is the visitor's own order.
+      if (f.name.includes('/') || !isPrint(f.name)) {
+        good.push(f);
+        continue;
+      }
+      const { refused, warning } = await examine(f);
+      if (refused !== null) said.push(refused);
+      else {
+        const name = readable(f.name, taken);
+        taken.add(name.toUpperCase());
+        if (name !== f.name) said.push(`The display cannot show the name ${f.name}. On the stick it is ${name}.`);
+        if (warning !== null) said.push(warning);
+        good.push({ ...f, name });
+        prints.push(name);
+      }
+    }
+    this.said = said.join(' ');
+    this.draw();
+    if (good.length === 0 || !await this.add(good, '')) return;
+    await this.plug();
+    if (prints.length === 0 || !this.plugged) return;
+    this.way = prints;
+    this.onPrint?.();
+  }
+
+  /** The visitor has read what was said. */
+  hush(): void {
+    this.said = '';
+    this.draw();
+  }
+
+  /** Files wait for their print. */
+  get toPrint(): boolean {
+    return this.way !== null;
+  }
+
+  /** The way to the print on the display, or how to get there; null once it is of no use. Call it often. */
+  wayNow(s: Pick<TwinSnapshot, 'duty' | 'motorStepHz' | 'bootStage'>): string | null {
+    const { way } = this;
+    if (!way) return null;
+    const only = way.length === 1 ? way[0]! : null;
+    if (!this.plugged || (this.shown && s.motorStepHz.some((hz) => hz !== 0) && Math.max(s.duty.bed, s.duty.hotend) > HEATING)) this.way = null;
+    else if (!this.shown || s.bootStage < Ad5mBootStage.AD5M_STAGE_KLIPPER) {
+      return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.shown ? 'The printer is starting.' : 'Start the real firmware to print.'}`;
+    }
+    else return wayText(only, this.rules().shows, this.rules().forgeXReads);
+    return null;
   }
 
   /** Files from the visitor into a folder of the stick. Whether they are on it. */
@@ -234,8 +309,9 @@ export class StickControl {
   async change(work: (store: StickStore) => Promise<unknown>): Promise<boolean> {
     const store = await this.opened;
     if (this.holder && store.plugged) {
-      const why = this.holder.usbUsed?.(BUSY_MS) ? 'The printer is using the stick right now.' : this.printsFrom() ? 'The printer is printing, perhaps from the stick.' : null;
-      if (why && !await this.ask(`${why} Take it out for the change?`, 'Take it out', 'Cancel')) return false;
+      const prints = this.printsFrom();
+      const why = prints ? 'The printer is printing, perhaps from the stick.' : this.holder.usbUsed?.(BUSY_MS) ? 'The printer is using the stick right now.' : null;
+      if (why && !await this.ask(`${why} Take it out for the change?`, 'Take it out', 'Cancel', prints)) return false;
     }
     return this.turn(async () => {
       const { holder } = this;
@@ -259,11 +335,11 @@ export class StickControl {
   }
 
   /** One question at a time; a newer one takes the place of an older one. */
-  ask(text: string, yes: string, no: string): Promise<boolean> {
+  ask(text: string, yes: string, no: string, danger = false): Promise<boolean> {
     this.question?.answer(false);
     return new Promise((resolve) => {
       this.question = {
-        text, yes, no,
+        text, yes, no, danger,
         answer: (ok) => {
           this.question = null;
           this.draw();
@@ -276,8 +352,8 @@ export class StickControl {
   }
 
   private printsFrom(): boolean {
-    const { printing, official } = this.rules();
-    return printing && !official;
+    const { printing, shows } = this.rules();
+    return printing && shows !== 'official';
   }
 
   private pullForeign(): Promise<unknown> {
@@ -388,7 +464,9 @@ export function showQuestion(box: HTMLElement, q: Question | null): void {
   asked.set(box, q);
   const text = document.createElement('p');
   text.textContent = q.text;
-  box.replaceChildren(text, button(q.yes, () => q.answer(true)), button(q.no, () => q.answer(false)));
+  const yes = button(q.yes, () => q.answer(true));
+  if (q.danger) yes.className = 'danger';
+  box.replaceChildren(text, yes, button(q.no, () => q.answer(false)));
 }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -414,5 +492,10 @@ export function unpacked(files: readonly StickFile[]): readonly StickFile[] {
   const top = `${files[0]?.name.split('/')[0] ?? ''}/`;
   if (!files.every((f) => f.name.startsWith(top))) return files;
   const inside = files.map((f) => ({ ...f, name: f.name.slice(top.length) }));
-  return stickContent(inside.map((f) => f.name), { forgeX: true, startedOnce: true }).atStart ? inside : files;
+  return stickContent(inside.map((f) => f.name), { forgeX: true, startedOnce: true, forgeXReads: true, forgeXRuns: false }).atStart ? inside : files;
+}
+
+export function asStickFile(f: File): StickFile {
+  // "folder/a.txt" for a chosen folder, else empty.
+  return { name: f.webkitRelativePath || f.name, data: f, modified: new Date(f.lastModified) };
 }

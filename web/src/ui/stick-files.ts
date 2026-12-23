@@ -4,11 +4,11 @@
 
 import { type FatVolume, readFat32 } from '../disk/fat32';
 import { listOf, type StickEntry, type StickStore } from '../disk/stick-store';
-import { STICK_BYTES, type StickFile, type UsbImage } from '../disk/usb-stick';
+import { STICK_BYTES, type UsbImage } from '../disk/usb-stick';
 import { make, section } from '../panels/dom';
 import type { Panel } from '../panels/panel';
 import { button } from './controls';
-import { showQuestion, type StickControl } from './stick';
+import { asStickFile, showQuestion, type StickControl } from './stick';
 import './stick-files.css';
 
 export const bytesText = (n: number): string => {
@@ -179,7 +179,7 @@ export class StickFiles implements Panel {
     b.load.hidden = !list.some((e) => !e.folder && this.chosen.has(e.path));
     const free = store.free;
     const size = free === null ? `${bytesText(store.size)}, a whole image.` : `${bytesText(free)} free of ${bytesText(STICK_BYTES)}.`;
-    this.room.textContent = `${size} ${store.lasting ?? `The stick is kept in this browser and takes ${store.stored === 0 ? 'no room' : bytesText(store.stored)} there. "Factory state" does not touch it.`} The printer's own writes to it are lost when it comes out. While it has been in the port, no link to the state can be made, and the machine cannot be saved with it in.`;
+    this.room.textContent = `${size} ${store.lasting ?? `The stick is kept in this browser and takes ${store.stored === 0 ? 'no room' : bytesText(store.stored)} there. "Factory state" does not touch it.`} The printer's own writes to it are lost when it comes out. Once it has been in the port, no link to the state can be made. The machine cannot be saved while it is in.`;
   }
 
   private drawWay(): void {
@@ -278,12 +278,12 @@ export class StickFiles implements Panel {
     if (only === undefined) return;
     const what = paths.length === 1 ? nameOf(only) : `these ${paths.length} entries`;
     const folders = this.here().some((e) => e.folder && this.chosen.has(e.path));
-    if (await this.stick.ask(`Delete ${what} from the stick${folders ? ', with everything in it' : ''}?`, 'Delete', 'Keep')) await this.stick.change((s) => s.remove(paths));
+    if (await this.stick.ask(`Delete ${what} from the stick${folders ? ', with everything in it' : ''}?`, 'Delete', 'Keep', true)) await this.stick.change((s) => s.remove(paths));
   }
 
   private async empty(): Promise<void> {
     const n = this.stick.store?.entries.filter((e) => !e.folder).length ?? 0;
-    if (await this.stick.ask(`Delete everything on the stick, ${n === 1 ? '1 file' : `${n} files`}? This cannot be undone.`, 'Delete everything', 'Keep')) await this.stick.change((s) => s.empty());
+    if (await this.stick.ask(`Delete everything on the stick, ${n === 1 ? '1 file' : `${n} files`}? This cannot be undone.`, 'Delete everything', 'Keep', true)) await this.stick.change((s) => s.empty());
   }
 }
 
@@ -304,9 +304,4 @@ async function shelfOf({ blob, size }: UsbImage): Promise<Shelf> {
       return new Blob(parts);
     },
   };
-}
-
-export function asStickFile(f: File): StickFile {
-  // "folder/a.txt" for a chosen folder, else empty.
-  return { name: f.webkitRelativePath || f.name, data: f, modified: new Date(f.lastModified) };
 }

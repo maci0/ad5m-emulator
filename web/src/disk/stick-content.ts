@@ -4,6 +4,8 @@
 // first, else flashforge_init.sh.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { CANNOT } from './gcode-file';
+
 export interface StickContent {
   /** The printer installs or runs something at its next start. */
   atStart: boolean;
@@ -24,6 +26,10 @@ export interface StickRules {
   forgeX: boolean;
   /** Whether the stock software of this disk has run once. Null: not known. */
   startedOnce: boolean | null;
+  /** Whether the display of Forge-X can read a stick on this base system. */
+  forgeXReads: boolean;
+  /** Forge-X runs now. */
+  forgeXRuns: boolean;
 }
 
 /** `paths` as on the stick, newest file first where the order matters. */
@@ -38,7 +44,8 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
       ? ` Before that, the printer must have started once without the stick${rules.startedOnce === null ? '' : ': pull it, restart, and wait for the home screen'}.` : '';
     // Its boot guard starts the stock software once after a start that was cut short.
     const after = /forge-?x/i.test(pack) ? ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.' : '';
-    return { atStart: true, update: true, text: `The printer installs ${pack} when it starts.${more}${first}${after}` };
+    const later = /forge-?x/i.test(pack) && !rules.forgeXReads ? ' Its display cannot read a USB stick yet: for prints from the stick stay with the official firmware.' : '';
+    return { atStart: true, update: true, text: `The printer installs ${pack} when it starts.${more}${first}${after}${later}` };
   }
   if (root.includes(SCRIPT)) return { atStart: true, update: false, text: `The printer runs ${SCRIPT} when it starts.` };
   const wrong = root.map(whyNot).find((t) => t !== null);
@@ -48,7 +55,7 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
   }
   const inside = paths.find((p) => p.includes('/') && (PACKAGE.test(base(p)) || base(p) === SCRIPT));
   if (inside) return no(`${inside} lies in a folder. The printer only looks at the top of the stick. Put it there without the folder.`);
-  if (root.some((n) => PRINT.test(n))) return no('Start the print on the display.');
+  if (root.some((n) => PRINT.test(n))) return no(rules.forgeXRuns && !rules.forgeXReads ? CANNOT : 'Start the print on the display.');
   return no('Nothing on it starts by itself.');
 }
 

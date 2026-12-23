@@ -422,6 +422,15 @@ export class SourceBar {
     return this.sources?.picker.firmware().some((f) => f.recipe.add_ons === true) ?? false;
   }
 
+  get offersForgeXReads(): boolean {
+    return this.sources?.picker.firmware().some((f) => f.recipe.forge_x_usb === true) ?? false;
+  }
+
+  /** Opens the start panel, if no machine runs. */
+  begin(): void {
+    if (this.view.state().source !== 'live' && this.open.ariaExpanded !== 'true') this.show(true);
+  }
+
   /** What the picture says about the run of a link. */
   note(): Note | null {
     return this.share?.report(() => this.open.focus()) ?? null;

@@ -397,7 +397,7 @@ async function main(argv: string[], place: Place): Promise<number> {
     needSpace(dir, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
     keep.push('--keep', kept);
   }
-  return live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(files.recipe.add_ons === true ? [] : ['--no-add-ons']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p])]);
+  return live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(files.recipe.add_ons === true ? [] : ['--no-add-ons']), ...(files.recipe.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p])]);
 }
 
 /** Runs the command line and ends the process. */

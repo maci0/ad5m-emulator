@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { describe, expect, test } from 'bun:test';
+import { examine, readable, wayText } from './gcode-file';
+
+const look = (name: string, ...parts: (string | Uint8Array<ArrayBuffer>)[]) => examine({ name, data: new Blob(parts) });
+const GOOD = { refused: null, warning: null };
+const MOVES = 'G1 X1 Y1 E1\n'.repeat(100_000);
+
+/** The end of a zip file with these names. */
+function zip(...names: string[]): Uint8Array<ArrayBuffer> {
+  const list = names.map((n) => {
+    const b = Buffer.alloc(46 + n.length);
+    b.writeUInt32LE(0x02014b50, 0);
+    b.writeUInt16LE(n.length, 28);
+    b.write(n, 46, 'latin1');
+    return b;
+  });
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt32LE(Buffer.concat(list).length, 12);
+  end.writeUInt32LE(4, 16);
+  return new Uint8Array(Buffer.concat([Buffer.from('data'), ...list, end]));
+}
+
+describe('a file to print', () => {
+  test('sliced for this printer', async () => {
+    expect(await look('a.gcode', 'G28\n', MOVES, '; printer_model = Flashforge Adventurer 5M Pro\n; bed_shape = -110x-110,110x-110,110x110,-110x110\n')).toEqual(GOOD);
+    expect(await look('a.gcode', 'G28\n')).toEqual(GOOD);
+    expect(await look('a.gx', new Uint8Array([0x78, 0x67, 0, 255, 254]))).toEqual(GOOD);
+  });
+  test('sliced for another one', async () => {
+    for (const parts of [['; printer_model = MK4\n', MOVES], [MOVES, '; printer_model = MK4\n']]) expect((await look('a.gcode', ...parts)).warning).toContain('sliced for MK4, not for the Adventurer 5M Pro');
+    expect((await look('a.gcode', MOVES, '; printable_area = 0x0,250x0,250x210,0x210\n')).warning).toContain('another bed');
+    expect(await look('a.gcode', '; printable_area = -110x-110,110x-110,110x110,-110x110\n')).toEqual(GOOD);
+  });
+  test('that is none', async () => {
+    for (const name of ['a.stl', 'a.STEP', 'a.obj']) expect((await look(name, 'x')).refused).toContain('Slice it first');
+    expect((await look('a.bgcode', 'x')).refused).toContain('binary');
+    expect((await look('a.gcode', 'GCDE\u0001')).refused).toContain('binary');
+    expect((await look('a.gcode')).refused).toContain('empty');
+  });
+  test('3MF needs a sliced plate', async () => {
+    expect(await look('a.gcode.3mf', zip('3D/3dmodel.model', 'Metadata/plate_1.gcode'))).toEqual(GOOD);
+    for (const bad of [zip('3D/3dmodel.model', 'Metadata/plate_1.png'), 'no zip', new Uint8Array(100_000)]) expect((await look('a.3mf', bad)).refused).toContain('no G-code');
+    const lies = zip('Metadata/plate_1.gcode');
+    new DataView(lies.buffer).setUint32(lies.length - 6, 0xfffffff0, true);
+    expect((await look('a.3mf', lies)).refused).toContain('no G-code');
+  });
+});
+
+test('names that the display cannot show', () => {
+  const none = new Set<string>();
+  for (const name of ['Würfel (1).gcode', 'куб.gx', '立方体.gcode', 'かたかな.gcode', '한국어.gcode', 'Việt.gcode', 'a#1.gcode', '3.gcode']) expect(readable(name, none)).toBe(name);
+  expect(readable('smile\u{1f600}.gcode', none)).toBe('smile.gcode');
+  expect(readable('\u05e2\u05d1\u05e8.gcode', none)).toBe('print.gcode');
+  for (const word of ['\u0e44\u0e17\u0e22', '\u0627\u0644\u0639', '\u0939\u093f\u0928', '\u10e5\u10d0\u10e0', '\u0540\u0561\u0575']) expect(readable(`${word} 1.gcode`, none)).toBe('1.gcode');
+  expect(readable('\u{1f600}.gx', new Set(['PRINT.GX', 'PRINT 2.GX']))).toBe('print 3.gx');
+});
+
+test('the way on the display', () => {
+  expect(wayText('a.gx', 'official', false)).not.toContain('Forge-X');
+  expect(wayText('a.gcode', 'forge-x', true)).toBe('On the display: MENU, PRINT FILES, USB, a.gcode, START PRINT.');
+  expect(wayText('a.gcode', 'forge-x', false)).toBe('Forge-X cannot read the stick. Print with the official firmware instead.');
+  expect(wayText(null, null, false)).toContain('With Forge-X: its display cannot read the stick.');
+});

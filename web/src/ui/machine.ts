@@ -152,6 +152,8 @@ export class BrowserMachine {
   own = false;
   /** Whether the disk can take Forge-X: an own image, or a recipe that says so. */
   addOns = false;
+  /** Whether Forge-X on it can read a USB stick: a recipe that says so. An own image is not known, and counts as yes. */
+  forgeXReads = false;
   /** Why the last start failed, or null. */
   failure: string | null = null;
   /** A machine was shown on this page. OpeningView cannot leave it: another one needs a new page. */
@@ -231,6 +233,7 @@ export class BrowserMachine {
     this.failure = null;
     this.own = disk.kind === 'blob';
     this.addOns = disk.kind === 'blob' || disk.recipe.add_ons === true;
+    this.forgeXReads = disk.kind === 'blob' || disk.recipe.forge_x_usb === true;
     this.onChange?.();
     try {
       const made = await this.maker.make(disk, restore, version, shared);
