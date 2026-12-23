@@ -52,8 +52,10 @@ try {
   await page.goto(url);
   await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 });
   const stick = page.locator('#start .stick');
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), stick.getByRole('button', { name: 'USB stick in' }).click()]);
+  await stick.getByRole('button', { name: 'Files on the stick' }).click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add files' }).click()]);
   await chooser.setFiles(pack);
+  await stick.getByRole('button', { name: 'USB stick in' }).click();
   await until(`the page names ${basename(pack)}`, async () => (await stick.innerText()).includes(basename(pack)), 30);
   console.log(`     ${(await stick.locator('.why').innerText()).trim()}`);
   await page.locator('#start .source-picker input[type=file]').last().setInputFiles(disk);

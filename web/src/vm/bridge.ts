@@ -11,11 +11,15 @@ export const BridgeWord = {
   outHead: 9, outAddr: 10, outSize: 11, twinAddr: 12, diskAddr: 13,
   save: 20, usbAddr: 21, camera: 24, cameraAddr: 25, cameraLen: 26, cameraLive: 27,
   digest: 32, digestLog: 33, diskStores: 50, resets: 51,
+  /** Only with BridgeFeature.usbStores: earlier builds have other memory there. */
+  usbStores: 52,
 } as const;
 /** Indices in 64-bit units. */
 const Bridge64 = { vtimeNs: 7, rtimeNs: 8, icount: 9, usbSize: 11, stopAtNs: 14, stoppedNs: 15 } as const;
 const DIGEST_TEXT = 136;
-export const BRIDGE_SIZE = 208;
+export const BRIDGE_SIZE = 216;
+/** Bits of _wasm_bridge_features(). Builds without that function have none. */
+export const BridgeFeature = { usbStores: 1, usbSave: 2 } as const;
 const Digest = { none: 0, wanted: 1, done: 2 } as const;
 
 const Ctl = { pause: 1, resume: 2, quit: 3, save: 4 } as const;
@@ -34,7 +38,8 @@ export class VmBridge {
   /** Console bytes lost because the page did not read in time. */
   consoleDropped = 0;
 
-  constructor(memory: ArrayBufferLike, address: number) {
+  /** `features`: what _wasm_bridge_features() of the module returns, 0 without it. */
+  constructor(memory: ArrayBufferLike, address: number, readonly features = 0) {
     this.memory = memory;
     this.address = address;
     this.words = new Int32Array(memory, address, BRIDGE_SIZE / 4);
@@ -69,6 +74,14 @@ export class VmBridge {
   get usbOpen(): boolean { return this.word(BridgeWord.usbAddr) !== 0; }
   /** Size of the image that the next plug-in opens, 0 for none. */
   setUsbSize(bytes: number): void { Atomics.store(this.clocks, Bridge64.usbSize, BigInt(bytes)); }
+  /**
+   * From the next plug-in on: whether the worker of the stick takes its writes, or QEMU keeps them until the unplug.
+   * Once usbOpen is false again, the worker has answered all of them.
+   */
+  setUsbStores(on: boolean): void {
+    if ((this.features & BridgeFeature.usbStores) !== 0) Atomics.store(this.words, BridgeWord.usbStores, on ? 1 : 0);
+    else if (on) throw new Error('This emulator keeps the writes to the stick');
+  }
   /** Virtual time, updated by QEMU at least every 100 ms. */
   get vtimeNs(): bigint { return this.clock(Bridge64.vtimeNs); }
   /** Host time during which the machine ran. */

@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { AD5M_CMD_RECORD_SIZE, AD5M_CMD_RING_LEN, Ad5mTwinStateLayout as State } from '../twin/layout.gen';
 import { CommandRing, commandInput, consoleInputs } from '../twin/command-ring';
-import { BridgeWord as W, TimeRatio, VmBridge } from './bridge';
+import { BridgeFeature, BridgeWord as W, TimeRatio, VmBridge } from './bridge';
 import { serveDisk } from './disk-ring';
 import { missingFeature, threadError } from './machine';
 import { emulatorFile } from './state-store';
@@ -12,14 +12,14 @@ const POLL = 2048;
 const IN = 4096;
 const OUT = 8192;
 
-function bridge() {
+function bridge(features?: number) {
   const memory = new SharedArrayBuffer(65536);
-  const w = new Uint32Array(memory, BRIDGE, 50);
+  const w = new Uint32Array(memory, BRIDGE, 54);
   w[W.magic] = 0x31524257;
   w[W.pollSeq] = POLL;
   w[W.inAddr] = IN; w[W.inSize] = 16;
   w[W.outAddr] = OUT; w[W.outSize] = 16;
-  return { memory, w, b: new VmBridge(memory, BRIDGE), heap: new Uint8Array(memory) };
+  return { memory, w, b: new VmBridge(memory, BRIDGE, features), heap: new Uint8Array(memory) };
 }
 
 test('console output wraps and counts overtaken bytes', () => {
@@ -68,6 +68,20 @@ test('a picture is handed over once it is wanted', () => {
   expect(b.pictureWanted).toBe(false);
   expect([w[W.camera], w[W.cameraLen], heap[12290]]).toEqual([2, 3, 7]);
   expect(() => b.putPicture(new Uint8Array(614401))).toThrow('too large');
+});
+
+test('writes to the stick are asked for only where QEMU can hand them over', () => {
+  const now = bridge(BridgeFeature.usbStores);
+  now.b.setUsbStores(true);
+  expect(now.w[W.usbStores]).toBe(1);
+  now.b.setUsbStores(false);
+  expect(now.w[W.usbStores]).toBe(0);
+  // Earlier builds have other memory behind their shorter structure.
+  const before = bridge();
+  before.w[W.usbStores] = 0x1234;
+  before.b.setUsbStores(false);
+  expect(() => before.b.setUsbStores(true)).toThrow('keeps the writes');
+  expect(before.w[W.usbStores]).toBe(0x1234);
 });
 
 test('time ratio covers the last second', () => {

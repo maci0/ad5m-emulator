@@ -22,6 +22,8 @@ export function usbStick(tex: SurfaceTextures): THREE.Group {
   part(12, 4.5, 14, 0.4, -4, 'alu');
   part(17, 8, 40, 2.4, 23, 'blue');
   group.position.set(149, (383 - stripZ) / Math.cos(tilt), 2.4);
+  // A click on it is one on the port.
+  group.name = 'usb';
   group.visible = false;
   return group;
 }

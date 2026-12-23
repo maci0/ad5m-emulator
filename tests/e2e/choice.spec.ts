@@ -172,10 +172,10 @@ test('a question about a stored printer stays while the disks are read again', a
   await real(page).click();
   const panel = page.locator('#start');
   await panel.getByRole('button', { name: 'Reset to factory state' }).click();
-  await expect(panel.locator('.question')).toContainText('firmware 5.1.9 has written to its disk');
+  await expect(panel.locator('.saved .question')).toContainText('firmware 5.1.9 has written to its disk');
   await page.evaluate(() => dispatchEvent(new Event('release')));
   await expect(page.locator('body')).toHaveAttribute('data-read', '1');
-  await expect(panel.locator('.question')).toBeVisible();
+  await expect(panel.locator('.saved .question')).toBeVisible();
 });
 
 test('a link to a state is opened as before, without a choice', async ({ page }) => {

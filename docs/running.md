@@ -91,7 +91,34 @@ is still there at the next start.
 puts a stick into the port before power on: files and folders, or one raw image.
 The printer gets a copy and what it writes there is lost at the end; the
 originals stay as they are. While the machine runs, "USB stick in" under
-"Controls" on the page takes this stick out and puts another one in.
+"Controls" on the page takes this stick out. The page has a stick of its own,
+which goes in with the same switch.
+
+#### The stick of the page
+
+The page has one USB stick, in the browser and with the native machine alike. It
+is 8 GB large, formatted with FAT32, and empty at first. "Files on the stick"
+under "Controls" and in the start panel, or the tab "USB stick" of the
+instruments, shows what is on it: add files or folders, also by dropping them,
+make folders, rename, download, delete. A file dropped anywhere else on the page
+goes to the top of the stick, and the stick into the port.
+
+- "Plugged in", "USB stick in" and a click on the USB port of the printer in the
+  3D view put it in and take it out, at any time and before power on.
+- A change while it is in takes it out for about a second. The page asks first
+  if the printer has just read from it, or prints and may do so from the stick:
+  the official firmware copies a file before it prints, Forge-X does not.
+- Files, folders and whether it is in stay in this browser between visits, apart
+  from the disks of the printers. "Factory state" does not touch them. They take
+  as much room as the files have. In a private window, or in a second tab while
+  the first has the stick, it ends with the page.
+- The native page has another port at every start, which is another place for the
+  browser, so its stick starts empty. With `--port N` it is the same each time.
+- What the printer writes to it is lost when it comes out.
+- A single `.img` file can stand in place of the files as a whole stick. The tab
+  lists what is in it if its file system is FAT32.
+- After it was in the port, there is no link to the state of the machine, and a
+  machine cannot be saved while it is in.
 
 ### Network
 
@@ -117,8 +144,9 @@ browser and in the native QEMU. Take the package for the Adventurer 5M Pro from
 the [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases).
 
 - In the browser: start the machine and wait until the header says "Save or
-  stop". Open "Controls", choose the package at "USB stick in" and press "Restart
-  the printer". It installs what it finds on the stick while it starts.
+  stop". Drop the package on the page, or add it in the tab "USB stick" of
+  "Instruments" and tick "Plugged in". Open "Controls" and press "Restart the
+  printer". It installs what it finds on the stick while it starts.
 - Native: `bun tools/local.ts` once until the printer is ready, Ctrl-C, then
   `bun tools/local.ts --usb PACKAGE --net`.
 

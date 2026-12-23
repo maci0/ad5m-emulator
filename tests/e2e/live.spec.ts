@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test as base, type Page } from '@playwright/test';
@@ -39,6 +39,9 @@ interface Machine {
   lastCommand(): number;
   /** Put a stick into the port as `live.ts --usb` does. */
   plug(): void;
+  /** The image that the bridge writes. */
+  stick: string;
+  stickIn(): boolean;
   /** End the bridge and start it again at the same address. */
   again(): Promise<void>;
 }
@@ -73,6 +76,12 @@ const test = base.extend<{ features: number; machine: Machine }>({
           const b = readFileSync(twin);
           // off_cmd_ring; 256 records of 32 bytes
           return b.readUInt32LE(b.readUInt32LE(40) + ((b.readUInt32LE(b.readUInt32LE(12) + 248) - 1) & 255) * 32);
+        },
+        stick: join(dir, 'stick.img'),
+        stickIn: () => {
+          const b = readFileSync(twin);
+          // Ad5mTwinState.inputs, AD5M_IN_USB_STICK
+          return (b.readUInt32LE(b.readUInt32LE(12) + 216) & (1 << 8)) !== 0;
         },
         plug: () => {
           // As the command ring takes it: the one writer of `inputs` is the machine.
@@ -164,7 +173,7 @@ test('shows and takes out a stick that the page did not put in', async ({ page, 
   await expect(text).toContainText('from --usb, or from another page');
   await stick.click();
   await expect(stick).toHaveAttribute('aria-pressed', 'false');
-  await expect(text).toBeEmpty();
+  await expect(text).toHaveText('The stick is empty.');
   expect(machine.lastCommand()).toBe(3);
 
   // Put in by another page while this one is open.
@@ -178,6 +187,81 @@ test('shows and takes out a stick that the page did not put in', async ({ page, 
   await page.reload();
   await expect(page.locator('#source')).toContainText('Real firmware, native', { timeout: 60_000 });
   await expect(stick).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('keeps a stick with files that goes in and out', async ({ page, machine }) => {
+  await openLive(page, machine);
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  await page.getByRole('tab', { name: 'USB stick' }).click();
+  const tab = page.getByRole('region', { name: 'USB stick' });
+  const plugged = tab.getByRole('button', { name: 'Plugged in' });
+  const rows = tab.locator('tbody tr');
+  const add = async (...files: { name: string; text: string }[]) => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), tab.getByRole('button', { name: 'Add files' }).click()]);
+    await chooser.setFiles(files.map((f) => ({ name: f.name, mimeType: 'text/plain', buffer: Buffer.from(f.text) })));
+  };
+
+  // The stand-in prints all the time, and its firmware is not known.
+  await page.addLocatorHandler(tab.getByRole('button', { name: 'Take it out' }), (b) => b.click());
+
+  // A name is text, whatever it looks like.
+  await add({ name: 'part.gcode', text: 'G28 first' }, { name: '&amp;.gx', text: 'x' }, { name: '<b>bold<b>.gx', text: 'x' });
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator('b, img')).toHaveCount(0);
+  await expect(plugged).toHaveAttribute('aria-pressed', 'false');
+  await plugged.click();
+  await expect.poll(() => machine.commands()).toBeGreaterThan(0);
+  await expect(plugged).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => machine.stickIn()).toBe(true);
+  expect(statSync(machine.stick).size).toBe(8_004_304_896);
+  const start = () => { const fd = openSync(machine.stick, 'r'); const b = Buffer.alloc(24 << 20); readSync(fd, b, 0, b.length, 0); closeSync(fd); return b.toString('latin1'); };
+  expect(start()).toContain('G28 first');
+
+  // A change while it is in: out, changed, in again.
+  await tab.getByRole('button', { name: 'New folder' }).click();
+  await page.keyboard.type('prints');
+  await page.keyboard.press('Enter');
+  await expect(rows).toHaveCount(4);
+  await tab.getByRole('checkbox', { name: 'Choose part.gcode' }).check();
+  await tab.getByRole('button', { name: 'Rename' }).click();
+  await page.keyboard.type('better');
+  await page.keyboard.press('Enter');
+  await expect(rows.filter({ hasText: 'better.gcode' })).toHaveCount(1);
+  await expect.poll(() => machine.stickIn() && start().includes('BETTER')).toBe(true);
+  await tab.getByRole('checkbox', { name: 'Choose better.gcode' }).check();
+  const [file] = await Promise.all([page.waitForEvent('download'), tab.getByRole('button', { name: 'Download' }).click()]);
+  expect(file.suggestedFilename()).toBe('better.gcode');
+  expect(readFileSync(await file.path(), 'utf8')).toBe('G28 first');
+
+  // Into the folder by a drop.
+  await tab.getByRole('button', { name: 'Open the folder prints' }).click();
+  await expect(tab).toContainText('The folder is empty.');
+  const list = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(['dropped'], 'in.gx'));
+    return d;
+  });
+  await tab.dispatchEvent('drop', { dataTransfer: list });
+  await expect(rows).toHaveText(/in\.gx/);
+  await expect.poll(() => machine.stickIn() && start().includes('dropped')).toBe(true);
+
+  // Out, and all is there on the next visit.
+  await plugged.click();
+  await expect.poll(() => machine.stickIn()).toBe(false);
+  await page.reload();
+  await expect(page.locator('#source')).toContainText('Real firmware, native', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  await page.getByRole('tab', { name: 'USB stick' }).click();
+  await expect(rows).toHaveCount(4);
+  await expect(plugged).toHaveAttribute('aria-pressed', 'false');
+
+  await tab.getByRole('checkbox', { name: 'Choose better.gcode' }).check();
+  await tab.getByRole('button', { name: 'Delete', exact: true }).click();
+  await tab.getByRole('button', { name: 'Keep' }).click();
+  await expect(rows).toHaveCount(4);
+  await tab.getByRole('button', { name: 'Empty the stick' }).click();
+  await tab.getByRole('button', { name: 'Delete everything' }).click();
+  await expect(tab).toContainText('Nothing is on the stick.');
 });
 
 test.describe('an emulator of the first release', () => {

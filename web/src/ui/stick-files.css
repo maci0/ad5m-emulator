@@ -1,0 +1,103 @@
+/* The files on the stick, a tab of the instruments. Colours and sizes come from tokens.css. */
+.usb-files > button[aria-pressed] {
+  align-self: start;
+  gap: 7px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border-color: transparent;
+}
+.usb-files[data-drop] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 5px;
+}
+.files-way:not([hidden]),
+.files-actions,
+.files-form:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.files-way:not([hidden]) {
+  gap: 0;
+  margin-left: -6px;
+}
+.files-way button {
+  max-width: 100%;
+  padding: 0 6px;
+  border-color: transparent;
+  background: none;
+  color: var(--accent);
+}
+.files-way button[aria-current] {
+  color: var(--text);
+  font-weight: 600;
+}
+.files-way button + button::before {
+  content: "/";
+  margin-left: -9px;
+  color: var(--muted);
+}
+.files {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.files :is(th, td) {
+  height: var(--tap);
+  padding: 0 6px 0 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+.files th {
+  color: var(--muted);
+  font-size: var(--small);
+}
+.files :is(th, td):first-child {
+  width: max(24px, calc(var(--tap) - 6px));
+}
+.files :is(th, td):nth-child(3) {
+  width: 62px;
+  text-align: right;
+}
+.files :is(th, td):nth-child(4) {
+  width: 116px;
+  padding-right: 0;
+  text-align: right;
+}
+.files input {
+  display: block;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.files td:nth-child(2) > * {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.files td > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+}
+.files-form label {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: 6px;
+}
+.files-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}

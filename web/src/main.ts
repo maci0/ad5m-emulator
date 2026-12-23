@@ -28,6 +28,7 @@ import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from '
 import { BrowserMachine, machineMaker } from './ui/machine';
 import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
 import { StickControl } from './ui/stick';
+import { StickFiles } from './ui/stick-files';
 import { TouchInput } from './ui/touch';
 
 function el<T extends HTMLElement>(id: string): T {
@@ -243,13 +244,20 @@ async function run(): Promise<void> {
   const stick = new StickControl(() => ({
     forgeX: twin.usb?.addOns ?? (machine?.progress() ? machine.addOns : source.offersAddOns),
     startedOnce: machine?.progress()?.done === true || (machine?.disk?.startedOnce ?? null),
+    printing: shown === 'live' && line.latest !== null && line.latest.temp.hotend > 150 && line.latest.motorStepHz.some((hz) => hz !== 0),
+    official: machine?.disk != null && !machine.own && machine.disk.forgeX === null,
   }));
+  const files = new StickFiles(stick);
+  stick.onFiles = () => dock.reveal(files.id);
+  stick.onQuestion = () => {
+    if (extra.hidden && !stick.ready) dock.reveal(files.id);
+  };
   // A file dropped beside a file field would replace the page, and with it the machine.
   const drop = (e: DragEvent) => {
     if (!e.dataTransfer?.types.includes('Files') || e.target instanceof HTMLInputElement) return;
     e.preventDefault();
-    if (e.type === 'drop') void stick.drop(e.dataTransfer);
-    else e.dataTransfer.dropEffect = stick.ready ? 'copy' : 'none';
+    if (e.type === 'drop') void stick.drop(e.dataTransfer, files.dropFolder(e.target));
+    else e.dataTransfer.dropEffect = 'copy';
   };
   addEventListener('dragover', drop);
   addEventListener('drop', drop);
@@ -339,11 +347,11 @@ async function run(): Promise<void> {
   switches.append(door, lid, thermal);
   const usb = document.createElement('div');
   usb.className = 'usb';
-  const [inside, folder, restart, contents] = stick.tools;
+  const [inside, open, restart, contents, asked] = stick.tools;
   const whole = document.createElement('div');
   whole.className = 'whole';
   whole.append(restart);
-  usb.append(inside, folder, contents, whole);
+  usb.append(inside, open, contents, asked, whole);
   const filament = select('Filament', FILAMENTS, fill, setFilament);
   /** From a link: only a colour of the list. */
   const chooseFilament = (hex: string) => {
@@ -364,7 +372,7 @@ async function run(): Promise<void> {
   tools.hidden = false;
 
   const callouts = new Callouts(view, (n) => stage.part(n));
-  const dock = new Dock(el('dock'), el<HTMLButtonElement>('dock-toggle'), twin);
+  const dock = new Dock(el('dock'), el<HTMLButtonElement>('dock-toggle'), twin, files);
 
   // One selection for the memory map and the 3D view.
   dock.onOpen = (id) => id !== 'memory' && link.select(null);
@@ -402,12 +410,17 @@ async function run(): Promise<void> {
     const r = canvas.getBoundingClientRect();
     const at = (dx: number, dy: number) => stage.pick(((e.clientX + dx - r.left) / r.width) * 2 - 1, 1 - ((e.clientY + dy - r.top) / r.height) * 2, PICKABLE);
     const hit = e.pointerType === 'mouse' ? at(0, 0) : underFinger(at);
-    if (hit) link.select(selectionOf(hit));
+    // The port of a machine takes the stick, as with the switch.
+    if (hit === 'usb' && stick.usable && !dock.shows('memory')) void stick.toggle(true);
+    else if (hit) link.select(selectionOf(hit));
     else if (link.current) link.select(null);
   });
   const alerts = new Alerts(view);
   const machine = typeof MACHINE === 'string' && MACHINE !== '' ? new BrowserMachine(twin, machineMaker(MACHINE, () => chamberPicture(), () => growth.kept())) : null;
-  if (machine) machine.onRun = (port) => void stick.started(port);
+  if (machine) {
+    machine.onRun = (port) => stick.started(port);
+    machine.onEnd = () => stick.ended();
+  }
   const source = new SourceBar(twin, el('source'), el('transport'), el('start'), recorded, machine, stick.choice,
     typeof MACHINE === 'string' ? { dir: MACHINE, filament: { get: () => fill, set: chooseFilament } } : null);
   // Both lead into the start panel, which on a phone lies under the controls.

@@ -31,6 +31,8 @@ export interface StoredMachine {
   options: Pick<WasmBackendOptions, 'moduleUrl' | 'args' | 'files' | 'disk' | 'store' | 'resumeFrom' | 'again' | 'before' | 'replay'>;
   /** See BootFiles, at power on. null: not known, because the disk is not stored. */
   startedOnce: boolean | null;
+  /** Its version on the disk at the last start, null without it. undefined: not known, because the disk is not stored. */
+  readonly forgeX: string | null | undefined;
   /** The printer's clock at power on, ms. */
   startTime: number;
   restored: boolean;
@@ -116,6 +118,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
       ...(o.repeat && { replay: o.repeat.replay }) },
     startTime,
     startedOnce: boot?.startedOnce ?? null,
+    get forgeX() { return boot?.forgeX; },
     restored: saved !== null,
     stores,
     async keep({ data, moment: at }, history, release) {

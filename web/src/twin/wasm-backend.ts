@@ -2,6 +2,7 @@
 // in the module's shared memory.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { UsbImage } from '../disk/usb-stick';
 import { TimeRatio } from '../vm/bridge';
 import type { Moment } from '../disk/changes';
 import { type SavedState, Vm, type VmOptions } from '../vm/machine';
@@ -85,7 +86,8 @@ export class WasmBackend implements TwinBackend {
   private run = 0;
   private resets = 0;
   /** What is in the USB port. */
-  private stick: Blob | null = null;
+  private stick: UsbImage | null = null;
+  private usbQueue: Promise<void> = Promise.resolve();
   private obstacle: Obstacle | null;
   private vm: Vm | null = null;
   private reader: TwinReader | null = null;
@@ -360,7 +362,9 @@ export class WasmBackend implements TwinBackend {
     const off = this.onStatus((s) => {
       if (s.phase === 'loading') return;
       off();
-      if (s.phase === 'running') void this.plugUsb(stick).catch((e: unknown) => console.warn('The USB stick is out after the restart:', e));
+      // The visitor may have taken it out during the restart.
+      if (s.phase === 'running') void this.usbTurn(async () => { if (this.stick === stick) await this.insert(stick); })
+        .catch((e: unknown) => console.warn('The USB stick is out after the restart:', e));
     });
   }
 
@@ -374,18 +378,32 @@ export class WasmBackend implements TwinBackend {
   /** See the methods of Vm. */
   releaseDisk(kept: Moment | null): void { this.vm?.releaseDisk(kept); }
   retryDisk(): void { this.vm?.retryDisk(); }
-  /** Plug in a USB stick with this image. Rejects if the printer does not take it. */
-  async plugUsb(blob: Blob): Promise<void> {
+  /** Plug in a USB stick with this image. Rejects if the printer does not take it. Waits while the printer restarts. */
+  plugUsb(image: UsbImage | Blob): Promise<void> {
+    return this.usbTurn(() => this.insert(image instanceof Blob ? { blob: image, size: image.size } : image));
+  }
+
+  /** Changes of the port come one after another. */
+  private usbTurn(work: () => Promise<void>): Promise<void> {
+    const mine = this.usbQueue.then(async () => {
+      while (this.st.phase === 'loading') await new Promise((r) => setTimeout(r, PUMP_MS));
+      await work();
+    });
+    this.usbQueue = mine.catch(() => {});
+    return mine;
+  }
+
+  private async insert(image: UsbImage): Promise<void> {
     const vm = this.running();
     if (this.replaying) throw new Error('The machine is not ready');
-    vm.setUsbImage(blob);
+    vm.setUsbImage(image);
     this.obstacle ??= 'stick';
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: true });
     if (await this.waitUsb(true)) {
-      this.stick = blob;
+      this.stick = image;
       return;
     }
-    await this.unplugUsb();
+    await this.pullOut();
     throw new Error('The USB stick could not be plugged in');
   }
 
@@ -396,12 +414,21 @@ export class WasmBackend implements TwinBackend {
   }
 
   /** Settles when nothing reads the image any more. */
-  async unplugUsb(): Promise<void> {
+  unplugUsb(): Promise<void> {
+    return this.usbTurn(() => this.pullOut());
+  }
+
+  private async pullOut(): Promise<void> {
     const vm = this.running();
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: false });
     if (!await this.waitUsb(false)) throw new Error('The USB stick could not be unplugged');
     await vm.clearUsbImage();
     this.stick = null;
+  }
+
+  /** The printer has read or written something new on the stick within the last `ms`. */
+  usbUsed(ms: number): boolean {
+    return this.vm !== null && performance.now() - this.vm.usbReadAt < ms;
   }
 
   private running(): Vm {

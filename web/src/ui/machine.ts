@@ -32,7 +32,7 @@ const STEPS: readonly (readonly [stage: number, name: string])[] = [
   [Stage.AD5M_STAGE_KLIPPER, 'Klipper has set up both boards, ready seconds later'],
 ];
 
-export interface Machine extends Omit<TwinBackend, 'dispose'>, UsbPort {
+export interface Machine extends Omit<TwinBackend, 'dispose'>, Omit<UsbPort, 'snapshot'> {
   /** Settles when the disk is no longer read. */
   dispose(): Promise<void>;
   /** After DiskUse.full. */
@@ -49,6 +49,8 @@ export interface DiskUse {
   shared: boolean;
   /** The stock software has run on it before; null: not known. */
   startedOnce: boolean | null;
+  /** The version of Forge-X on it at the last start of the printer, null without it; undefined: not known. */
+  readonly forgeX: string | null | undefined;
   /** Bytes of it. */
   bytes: number;
   /** The browser has no room for a write, and the machine stands still. */
@@ -144,6 +146,8 @@ export class BrowserMachine {
   onChange: (() => void) | null = null;
   /** A machine has begun to run, before its system starts. */
   onRun: ((port: UsbPort) => void) | null = null;
+  /** A machine ends, or is not started after all. */
+  onEnd: (() => void) | null = null;
   /** The disk is an image of the visitor, whose firmware may be any. */
   own = false;
   /** Whether the disk can take Forge-X: an own image, or a recipe that says so. */
@@ -303,6 +307,7 @@ export class BrowserMachine {
     if (!a) return;
     this.attempt = null;
     if (a.timer !== null) clearInterval(a.timer);
+    this.onEnd?.();
     this.onChange?.();
     await a.machine?.dispose();
   }
@@ -411,7 +416,7 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
       const id = await diskName(disk, (await openDisk(disk)).read);
       const lasting = await storedMachine({ moduleUrl: moduleIn(dir), disk, id, version, eboardBoot: new Uint8Array(eboardBoot), restore,
         ...(shared && { repeat: { startTime: shared.startTime, replay: { inputs: shared.inputs, until: shared.until } } }) });
-      const use: DiskUse = { id, stores: lasting.stores, shared: shared !== null, startedOnce: lasting.startedOnce, bytes: 0, full: false, onChange: null };
+      const use: DiskUse = { id, stores: lasting.stores, shared: shared !== null, startedOnce: lasting.startedOnce, get forgeX() { return lasting.forgeX; }, bytes: 0, full: false, onChange: null };
       const machine = new WasmBackend({
         fastBoot: true, chamberPicture, ...lasting.options,
         onDiskStored: (bytes) => {

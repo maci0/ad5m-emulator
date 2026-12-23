@@ -49,7 +49,7 @@ describe('link to a machine', () => {
       await declared('layout.gen.ts', '\0'), await declared('../vm/bridge.ts', 'export class VmBridge'),
       await declared('../vm/disk-ring.ts', 'export type DiskRead'), JSON.stringify([args, files?.map((f) => f.path)]),
     ];
-    expect(all.map((t) => createHash('sha256').update(t).digest('hex').slice(0, 16))).toEqual(['9f4e78e146735cc7', 'e64a413614603beb', 'c94d582159602069', '6ed6ab7d63610682']);
+    expect(all.map((t) => createHash('sha256').update(t).digest('hex').slice(0, 16))).toEqual(['9f4e78e146735cc7', 'a7a2a867eb2abc26', 'c94d582159602069', '6ed6ab7d63610682']);
   });
 
   test('comes back as it was', async () => {

@@ -1,6 +1,7 @@
 // TwinBackend implementation that connects to tools/bridge/bridge.ts over WebSocket.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { UsbImage } from '../disk/usb-stick';
 import type {
   BackendStatus,
   DepositionBatch,
@@ -195,12 +196,13 @@ export class NativeTwinBackend implements TwinBackend {
   }
 
   /** Put a stick with this image into the port, in the place of one that is there. */
-  async plugUsb(image: Blob): Promise<void> {
+  async plugUsb(image: UsbImage): Promise<void> {
     await this.unplugUsb();
     const at = new URL(this.url);
     at.protocol = 'http:';
     at.pathname = '/stick';
-    const answer = await fetch(at, { method: 'PUT', body: image });
+    at.searchParams.set('size', String(image.size));
+    const answer = await fetch(at, { method: 'PUT', body: image.blob });
     if (!answer.ok) throw new Error(await answer.text());
     await this.setUsb(true);
   }

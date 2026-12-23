@@ -162,7 +162,7 @@ button:active {
 .icon.solid {
   fill: currentcolor;
 }
-:is(.tools, .switches, .usb, .stick) button[aria-pressed] {
+:is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed] {
   gap: 7px;
   padding: 0 8px;
   border-color: transparent;
@@ -174,10 +174,10 @@ button:active {
   justify-self: start;
   margin-left: -8px;
 }
-:is(.tools, .switches, .usb, .stick) button[aria-pressed]:hover {
+:is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]:hover {
   border-color: transparent;
 }
-:is(.tools, .switches, .usb, .stick) button[aria-pressed]::before {
+:is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]::before {
   content: "";
   width: 13px;
   height: 13px;
@@ -185,15 +185,15 @@ button:active {
   border-radius: 2.5px;
 }
 /* They stand side by side, so the ring stays inside. */
-:is(.tools, .switches, .usb, .stick) button[aria-pressed]:focus-visible {
+:is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]:focus-visible {
   outline-offset: -2px;
 }
 @media (hover: hover) {
-  :is(.tools, .switches, .usb, .stick) button[aria-pressed]:hover::before {
+  :is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed]:hover::before {
     border-color: var(--text);
   }
 }
-:is(.tools, .switches, .usb, .stick) button[aria-pressed="true"]::before {
+:is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed="true"]::before {
   border-color: var(--accent);
   background: var(--tick) center / 9px no-repeat var(--accent);
 }
@@ -929,6 +929,9 @@ button[aria-disabled="true"]:hover {
 .why:empty {
   display: none;
 }
+:is(.usb, .stick) > .question {
+  grid-column: 1 / -1;
+}
 /* What is done to the whole printer: in one row, or as wide as the panel where that does not fit. */
 .whole {
   grid-column: 1 / -1;
@@ -1226,7 +1229,7 @@ button.way:active {
   filter: grayscale(1) opacity(0.4);
 }
 /* It takes the place of the button that asked. */
-.question {
+.question:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -1280,7 +1283,7 @@ button.way:active {
 }
 .tabs {
   /* Closer in a narrow dock, so that the last name is whole. The first one stays in line with the panels. */
-  --pad: clamp(4px, calc(10cqi - 32px), 8px);
+  --pad: clamp(4px, calc(10cqi - 37px), 8px);
   margin-left: calc(8px - var(--pad));
   display: flex;
   flex: 1 1 0;

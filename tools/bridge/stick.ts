@@ -36,10 +36,12 @@ export async function makeStick(paths: readonly string[], out: string): Promise<
   return names.join(', ');
 }
 
-export async function writeImage(data: ReadableStream<Uint8Array>, out: string): Promise<void> {
+/** At least `size` bytes long: what `data` leaves out is a hole. */
+export async function writeImage(data: ReadableStream<Uint8Array>, out: string, size = 0): Promise<void> {
   const file = await open(out, 'w', 0o600);
   try {
     for await (const part of data) await file.writeFile(part);
+    if ((await file.stat()).size < size) await file.truncate(size);
   } finally {
     await file.close();
   }

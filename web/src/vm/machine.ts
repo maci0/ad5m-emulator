@@ -1,6 +1,7 @@
 // Loads the QEMU module and starts one machine.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { UsbImage } from '../disk/usb-stick';
 import type { BootFiles } from './boot-files';
 import { STATE_FILE, VmBridge } from './bridge';
 import type { DiskSource } from './disk-source';
@@ -49,6 +50,8 @@ interface QemuModule {
     mkdirTree(path: string): void;
   };
   _wasm_bridge(): number;
+  /** Missing in earlier builds, which links still load. */
+  _wasm_bridge_features?(): number;
   _wasm_bridge_stop(): void;
 }
 type InstantiateDone = (instance: WebAssembly.Instance, module: WebAssembly.Module) => void;
@@ -177,6 +180,8 @@ export class Vm {
   private readonly disk: Worker | null;
   private readonly listeners: DiskListeners;
   private usb: Worker | null = null;
+  /** When the printer last read something new from the stick, as performance.now(). */
+  usbReadAt = -Infinity;
 
   private constructor(module: QemuModule, bridge: VmBridge, disk: Worker | null, listeners: DiskListeners) {
     this.listeners = listeners;
@@ -226,7 +231,7 @@ export class Vm {
           if (o.resumeFrom) m.FS.writeFile(STATE_FILE, o.resumeFrom);
           // Before main(): opening the machine can already read the disk.
           const memory = m.wasmMemory.buffer;
-          bridge = new VmBridge(memory, m._wasm_bridge());
+          bridge = new VmBridge(memory, m._wasm_bridge(), m._wasm_bridge_features?.() ?? 0);
           o.prepare?.(bridge);
           if (o.disk) {
             if (o.store) bridge.setDiskStores();
@@ -254,13 +259,20 @@ export class Vm {
 
   /**
    * Supply the image that the twin command for AD5M_IN_USB_STICK plugs in.
-   * What the guest writes to it is lost when it is unplugged.
+   * Without a store, what the guest writes to it is lost when it is unplugged.
    */
-  setUsbImage(blob: Blob): void {
+  setUsbImage({ blob, size }: UsbImage, store?: StoreStart): void {
     if (this.usb) throw new Error('A USB image is set already');
-    if (blob.size === 0 || blob.size % 512 !== 0) throw new Error('The USB image is not a multiple of 512 bytes');
-    this.bridge.setUsbSize(blob.size);
-    this.usb = startDisk(this.bridge, 'usb', { kind: 'blob', blob }, this.listeners);
+    if (size === 0 || size % 512 !== 0 || size < blob.size) throw new Error('The USB image is not a multiple of 512 bytes');
+    this.bridge.setUsbStores(store !== undefined);
+    this.bridge.setUsbSize(size);
+    this.usbReadAt = -Infinity;
+    // Its bytes do not count as those of the printer's disk.
+    this.usb = startDisk(this.bridge, 'usb', { kind: 'blob', blob }, {
+      onDiskRead: () => { this.usbReadAt = performance.now(); },
+      onLog: (line) => this.listeners.onLog?.(`USB ${line}`),
+      onExit: (why) => this.listeners.onLog?.(`USB stick: ${why}`),
+    }, store);
   }
 
   /** After the unplug command, once its input bit has cleared. */

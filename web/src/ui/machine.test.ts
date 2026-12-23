@@ -43,7 +43,7 @@ function fake() {
       calls.push('keep');
       return 61;
     },
-    disk: { id: 'd', stores: true, shared: false, startedOnce: null, bytes: 0, full: false, onChange: null },
+    disk: { id: 'd', stores: true, shared: false, startedOnce: null, forgeX: undefined, bytes: 0, full: false, onChange: null },
     run: { startTime: 0, history: () => [], digest: () => Promise.reject(new Error('unused')), repeated: null },
   };
   return {

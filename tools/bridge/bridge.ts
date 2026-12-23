@@ -7,7 +7,8 @@
 //        [--stick FILE]
 //
 // --stick is the image that the machine takes as USB stick. PUT /stick with
-// the token replaces it while no stick is in the port.
+// the token replaces it while no stick is in the port; ?size= is that of the
+// whole stick, whose end is zeros.
 //
 // --read-only opens the twin file without write access and refuses commands.
 //
@@ -359,8 +360,8 @@ class History {
 const deposited = new History(64 << 20);
 /** Console text. */
 const said = new History(1 << 20);
-/** FAT32 files end at 4 GB; the stick around them needs a little more. */
-const MAX_STICK_BYTES = 5e9;
+/** More than a full stick of the page. */
+const MAX_STICK_BYTES = 8.1e9;
 /** Records per frame, 2 MB. */
 const DEP_BATCH = 65536 * DEP_RECORD_SIZE;
 
@@ -397,15 +398,17 @@ if (opts.consoleSocket) {
 const cors = (origin: string | null): Record<string, string> => (origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {});
 let stickBusy = false;
 
-async function takeStick(req: Request, origin: string | null): Promise<Response> {
+async function takeStick(req: Request, query: URLSearchParams, origin: string | null): Promise<Response> {
   const say = (status: number, text: string | null) => new Response(text, { status, headers: cors(origin) });
   if (!opts.stick || opts.readOnly) return say(404, 'This machine takes no USB stick');
   if (req.method !== 'PUT' || !req.body) return say(405, 'PUT the image');
+  const size = Number(query.get('size') ?? 0);
+  if (!Number.isSafeInteger(size) || size < 0 || size > MAX_STICK_BYTES || size % 512 !== 0) return say(400, 'The stick cannot have this size');
   const state = reader.readState();
   if (stickBusy || !state || (state.dv.getUint32(STATE_OFF.inputs, true) & Ad5mInput.AD5M_IN_USB_STICK) !== 0) return say(409, 'A stick is in the port');
   stickBusy = true;
   try {
-    await writeImage(req.body, opts.stick);
+    await writeImage(req.body, opts.stick, size);
     return say(204, null);
   } catch (e) {
     console.error(`[bridge] USB stick: ${e instanceof Error ? e.message : String(e)}`);
@@ -430,7 +433,7 @@ const server = Bun.serve({
     if (url.searchParams.get('token') !== opts.token) {
       return new Response('Unauthorized', { status: 401 });
     }
-    if (url.pathname === '/stick') return takeStick(req, origin);
+    if (url.pathname === '/stick') return takeStick(req, url.searchParams, origin);
     if (srv.upgrade(req)) {
       return undefined;
     }

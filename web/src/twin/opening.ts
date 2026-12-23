@@ -251,7 +251,7 @@ export class OpeningView implements TwinBackend {
   }
 
   /** Takes a USB stick, if the page shows the machine on this computer. */
-  get usb(): Pick<NativeTwinBackend, 'plugUsb' | 'unplugUsb' | 'onUsb' | 'send' | 'canRestart' | 'addOns'> | null {
+  get usb(): Pick<NativeTwinBackend, 'plugUsb' | 'unplugUsb' | 'onUsb' | 'send' | 'canRestart' | 'addOns' | 'snapshot'> | null {
     return this.name === 'live' && this.source instanceof NativeTwinBackend ? this.source : null;
   }
 

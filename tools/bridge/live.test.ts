@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CLOSE_ENDED, decodeFrame, FrameType } from './protocol.ts';
 import { until } from './roundtrip.ts';
@@ -182,6 +182,11 @@ test('the bridge takes the image of a stick from its page only, while the port i
     const taken = await send(token, origin);
     expect([taken.status, taken.headers.get('access-control-allow-origin')]).toEqual([204, origin]);
     expect(readFileSync(image, 'utf8')).toBe('x'.repeat(100_000));
+    // The end of the stick is left out.
+    expect((await send(`${token}&size=8004304896`, origin)).status).toBe(204);
+    expect(statSync(image).size).toBe(8_004_304_896);
+    expect(statSync(image).blocks * 512).toBeLessThan(1e6);
+    for (const wrong of ['8004304897', '-512', '1e12', 'x']) expect((await send(`${token}&size=${wrong}`, origin)).status).toBe(400);
   } finally {
     proc.kill();
     await proc.exited;

@@ -153,10 +153,10 @@ try {
   const last = part === 'save' || part === 'all' ? await open() : next;
   // Twice, as an impatient visitor does.
   await last.getByRole('button', { name: 'Reset to factory state' }).evaluate((b) => { b.click(); b.click(); });
-  await last.locator('.question').first().waitFor({ timeout: LIMIT });
+  await last.locator('.saved .question').first().waitFor({ timeout: LIMIT });
   await new Promise((r) => setTimeout(r, 500));
-  check(await last.locator('.question').count() === 1, 'two clicks ask one question');
-  const asked = await last.locator('.question').innerText();
+  check(await last.locator('.saved .question').count() === 1, 'two clicks ask one question');
+  const asked = await last.locator('.saved .question').innerText();
   check(/Delete everything .* own image .*\sMB, last used on .*\?/.test(asked), `the question: ${asked.split('\n')[0]}`);
   await last.getByRole('button', { name: 'Delete the changes' }).click();
   await until('after the reset nothing is left', async () => total(await files(last)) === 0 && !(await text(last)).includes('Continue where'));
