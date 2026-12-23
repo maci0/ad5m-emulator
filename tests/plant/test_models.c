@@ -166,8 +166,18 @@ static void test_tmc(void)
     w.t.reg[0x10] = (27 << 8) | 13;
     NEAR(tmc2209_current(&w.t, false), 0.928, 0.01);
     CHECK(tmc2209_microstep_units(&w.t) == 16, "microsteps");
-    tmc2209_live(&w.t, &motor, SEC);
+    tmc2209_live(&w.t, &motor, 0.001, SEC);
     CHECK(w.t.reg[0x06] >> 24 == 0x21, "version");
+    /* 25600 steps of 1/256 per second, a quarter turn into the sine. */
+    motor.vel = 25.6;
+    motor.last_step_ns = SEC;
+    w.t.mscnt = 256;
+    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    CHECK(w.t.reg[0x12] == 468, "TSTEP %u", w.t.reg[0x12]);
+    CHECK((w.t.reg[0x6b] & 0x1ff) == 247, "MSCURACT %x", w.t.reg[0x6b]);
+    motor.vel = 0;
+    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    CHECK(w.t.reg[0x12] == 0xfffff, "TSTEP %u", w.t.reg[0x12]);
 }
 
 /* Motion */

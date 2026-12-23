@@ -63,7 +63,7 @@ says so before it offers a download.
 | Browser | Version | Result |
 |---|---|---|
 | Chromium, headless | 159 | All tests |
-| Firefox, Playwright's build, headless | 162.0.1 | All three requirements met. Smoke 16/16. Printer with stick, camera, touch, save, reload and resume passes |
+| Firefox, Playwright's build, headless | 162.0.1 | All three requirements met. Smoke 16/16. Printer with stick, camera, touch, save, reload and resume passes. A stick written through the page and a link opened in a second browser (same state digest) pass |
 | WebKit, Playwright's build for Linux, headless | 27.2 | All three requirements met. Smoke 16/16. The page starts the printer from power on; `printer.ts` was not tried |
 
 Playwright's WebKit is not Safari: another system, other limits for memory and
@@ -358,6 +358,13 @@ Each part takes 10 to 90 s, `many` about three minutes. Needs `dosfstools` and
     KEEP=.scratch/home.state HOLD=0 bun wasm/test/printer.ts DISK 40,176
     bun wasm/test/stick.ts .scratch/home.state DISK write pull erase plain trim save
     bun wasm/test/stick.ts .scratch/home.state DISK many
+
+`stick-live.mjs` does it on the built page: files that the printer writes are
+listed and download whole; an erase after a save; and stick and restart with the
+published pack of a version.
+
+    node wasm/test/stick-live.mjs chromium URL DISK PATH_OF_PLAYWRIGHT_CORE write
+    node wasm/test/stick-live.mjs chromium URL 5.1.9 PATH_OF_PLAYWRIGHT_CORE restart
 
 Two runs with the same inputs are compared by a digest of the machine:
 

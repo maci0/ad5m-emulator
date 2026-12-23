@@ -446,6 +446,26 @@ export function* decodeBase64(d: Buffer): Generator<Part> {
   yield* finish();
 }
 
+/** What a hex dump or a list of byte values consists of. "n" is for the escape "\n". */
+const NUMBER_TEXT = Uint8Array.from({ length: 256 }, (_, c) => Number(/[0-9a-fA-FxXn\s,"'\\]/.test(String.fromCharCode(c))));
+/** Characters of a 4 KiB block in the shortest form, hex without gaps. */
+const MIN_NUMBER_TEXT = 8192;
+
+/** Decodes bytes that are written as hex digits or as a list of numbers up to 255, long enough to hold a 4 KiB block. */
+export function* decodeNumbers(d: Buffer): Generator<Part> {
+  for (let p = 0; p < d.length; p++) {
+    const start = p;
+    while (p < d.length && NUMBER_TEXT[d[p]!]) p++;
+    if (p - start < MIN_NUMBER_TEXT) continue;
+    const text = ascii(d, start, p).replace(/\\n/g, '\n');
+    // The first digit can belong to it or not.
+    const digits = text.replace(/0x|[^0-9a-f]/gi, '');
+    for (const shift of [0, 1]) yield { label: `hex@${start}${shift ? '+1' : ''}`, data: Buffer.from(digits.slice(shift, digits.length - ((digits.length - shift) & 1)), 'hex') };
+    const values = text.split(/[^0-9a-fx]+/i).filter((t) => /^(?:0x[0-9a-f]{1,2}|\d{1,3})$/i.test(t)).map(Number);
+    if (values.length >= MIN_NUMBER_TEXT / 2) yield { label: `numbers@${start}`, data: Buffer.from(values) };
+  }
+}
+
 const XZ_MAGIC = Buffer.from('fd377a585a00', 'hex');
 // "BZh", the block size, and the number that starts a block.
 const BZIP2_BLOCK = Buffer.from('314159265359', 'hex');

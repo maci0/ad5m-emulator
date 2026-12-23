@@ -261,6 +261,11 @@ struct N32TimState {
 };
 
 void n32_tim_refresh_pwm(N32TimState *s);
+/*
+ * After a load of all devices of the SoC: take over the PWM outputs without a
+ * report, the sink loads its own copy.
+ */
+void n32_tim_loaded(N32TimState *s);
 
 /* ---- SysTick and DWT ---- */
 #define TYPE_N32_CORETIM "n32g455-coretim"

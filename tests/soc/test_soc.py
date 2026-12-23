@@ -131,6 +131,33 @@ class Registers(unittest.TestCase):
         self.addCleanup(q.close)
         return q
 
+    def test_byte_access_changes_one_byte(self) -> None:
+        q = self.start()
+        for reg in (0x03000100, PIO + 0x30):
+            q.w(reg, 0x11223344)
+            self.assertEqual(int(q.cmd(f"readb {reg + 2:#x}")[0], 16), 0x22)
+            self.assertEqual(int(q.cmd(f"readw {reg + 2:#x}")[0], 16), 0x1122)
+            q.cmd(f"writeb {reg + 1:#x} 0x55")
+            self.assertEqual(q.r(reg), 0x11225544)
+
+    def test_ehci_list_outside_memory(self) -> None:
+        """A list the controller cannot read halts it, not the emulator."""
+        nowhere = 0xF0000000
+        for name, cmd, reg, base, entry in (
+                ("async", 0x21, 0x18, nowhere, 0),
+                ("frame list", 0x11, 0x14, nowhere, 0),
+                ("periodic QH", 0x11, 0x14, DRAM, nowhere | 2),
+                ("periodic siTD", 0x11, 0x14, DRAM, nowhere | 4)):
+            with self.subTest(name):
+                q = self.start()
+                q.write(DRAM, entry.to_bytes(4, "little") * 1024)
+                q.w(EHCI1 + reg, base)
+                q.w(EHCI1, cmd)
+                for _ in range(4):
+                    q.step(5_000_000)
+                self.assertTrue(q.r(EHCI1 + 4) & (1 << 4), "no system error")
+                self.assertFalse(q.r(EHCI1) & 1, "still running")
+
     def test_ccu_pll_lock_follows_enable(self) -> None:
         q = self.start()
         lock = 1 << 28

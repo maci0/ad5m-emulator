@@ -1,0 +1,21 @@
+Subject: hw/usb/hcd-ehci: end the schedule after a DMA error
+
+With a list outside of memory the state machine stayed in the state that
+reads the descriptor. The next frame hit g_assert_not_reached().
+
+diff --git a/hw/usb/hcd-ehci.c b/hw/usb/hcd-ehci.c
+index 7b4086c2bd..14c0519b20 100644
+--- a/hw/usb/hcd-ehci.c
++++ b/hw/usb/hcd-ehci.c
+@@ -2203,6 +2203,11 @@ static void ehci_advance_state(EHCIState *ehci, int async)
+             again = 0;
+         }
+     } while (again);
++
++    /* A descriptor could not be read; get_dwords() has stopped the HC. */
++    if (ehci_get_state(ehci, async) != EST_INACTIVE) {
++        ehci_set_state(ehci, async, EST_ACTIVE);
++    }
+ }
+ 
+ static void ehci_advance_async_state(EHCIState *ehci)

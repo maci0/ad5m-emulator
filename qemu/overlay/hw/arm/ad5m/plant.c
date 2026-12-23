@@ -467,6 +467,11 @@ static void plant_tmc_after(Ad5mPlant *s, int i, uint8_t ifcnt)
     plant_drive(s, IN_TMC + i, t->drive);
 }
 
+static const double unit_mm[NUM_MOTORS] = {
+    P_ROT_XY / UNITS_PER_TURN, P_ROT_XY / UNITS_PER_TURN,
+    P_ROT_Z / UNITS_PER_TURN, P_ROT_E / UNITS_PER_TURN,
+};
+
 static void plant_tmc_live(Ad5mPlant *s, int i)
 {
     const PlantMotor *m = &s->c.motion.m[i];
@@ -477,7 +482,7 @@ static void plant_tmc_live(Ad5mPlant *s, int i)
      * whose direction is not inverted (tmc.py _handle_sync_mcu_pos).
      */
     t->mscnt = (i == MOT_E ? m->elec : -m->elec) & (ELEC_CYCLE - 1);
-    tmc2209_live(t, m, plant_now());
+    tmc2209_live(t, m, unit_mm[i], plant_now());
 }
 
 static void plant_tmc_timer(Ad5mPlant *s, int i)
@@ -626,7 +631,7 @@ static void plant_pwm(void *opaque, int pin, double duty, double hz)
     plant_advance(s, plant_now());
     switch (s->role[b->index][pin].role) {
     case PIN_CHAMBER_FAN:
-        s->c.chamber_hw = duty;
+        s->c.chamber_hw = hz > 0 ? duty : -1;
         break;
     case PIN_SERVO:
         if (hz > 0) {
@@ -634,7 +639,8 @@ static void plant_pwm(void *opaque, int pin, double duty, double hz)
         }
         break;
     case PIN_LOAD:
-        s->c.sensors.hw_duty[s->role[b->index][pin].arg] = duty;
+        /* hz 0: the timer let go, the GPIO level counts again. */
+        s->c.sensors.hw_duty[s->role[b->index][pin].arg] = hz > 0 ? duty : -1;
         break;
     default:
         break;
@@ -699,16 +705,12 @@ static void plant_refresh(Notifier *n, void *data)
     const PlantSensors *q = &c->sensors;
     Ad5mTwinState *t = data;
     int64_t now = plant_now();
-    static const double step_mm[NUM_MOTORS] = {
-        P_ROT_XY / UNITS_PER_TURN, P_ROT_XY / UNITS_PER_TURN,
-        P_ROT_Z / UNITS_PER_TURN, P_ROT_E / UNITS_PER_TURN,
-    };
 
     plant_advance(s, now);
     t->motor_enabled = t->motor_stalled = 0;
     for (int i = 0; i < NUM_MOTORS; i++) {
         t->motor_steps[i] = m->m[i].steps;
-        t->motor_step_hz[i] = m->m[i].vel / (step_mm[i] * m->m[i].inc);
+        t->motor_step_hz[i] = m->m[i].vel / (unit_mm[i] * m->m[i].inc);
         t->motor_current_a[i] = m->m[i].current_a;
         t->motor_enabled |= (uint32_t)m->m[i].enabled << i;
         t->motor_stalled |= (uint32_t)(c->stall_until[i] > now) << i;
@@ -757,7 +759,8 @@ static double clamp_arg(float v, double lo, double hi, double fallback)
 
 /*
  * What the mains switch adds to the reset of the machine: the motor drivers
- * and the accelerometer lose their registers.
+ * and the accelerometer lose their registers, the load cell board a request
+ * it has received in part.
  */
 static void plant_power_cut(Ad5mPlant *s)
 {
@@ -771,6 +774,7 @@ static void plant_power_cut(Ad5mPlant *s)
         plant_tmc_after(s, i, ifcnt);
     }
     adxl345_init(&c->adxl);
+    c->sensors.cmd_len = 0;
     c->motion.keep_ticking = false;
     plant_drive(s, IN_ADXL_MISO, true);
 }

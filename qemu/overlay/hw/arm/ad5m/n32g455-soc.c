@@ -679,10 +679,25 @@ static void n32g455_init(Object *obj)
     qdev_init_gpio_in_named(dev, n32g455_set_nrst, "nrst", 1);
 }
 
+/* Registered after its children, so their state and the flash are loaded. */
+static int n32g455_post_load(void *opaque, int version_id)
+{
+    N32G455State *s = opaque;
+
+    for (int i = 0; i < N32_NUM_TIMS; i++) {
+        n32_tim_loaded(&s->tim[i]);
+    }
+    if (s->idle_skip) {
+        n32g455_find_idle_loop(s);
+    }
+    return 0;
+}
+
 static const VMStateDescription n32g455_vmstate = {
     .name = TYPE_N32G455_SOC,
     .version_id = 1,
     .minimum_version_id = 1,
+    .post_load = n32g455_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_BOOL(boot0, N32G455State),
         VMSTATE_BOOL(boot_rom, N32G455State),

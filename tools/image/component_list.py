@@ -40,7 +40,8 @@ DUTIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"\bIJG\b", ("credit to the Independent JPEG Group in the documentation",)),
     (r"\beCos-2\.0", (TEXT, SOURCE)),
     (r"\b(Beerware|IBM-pibs)\b", (TEXT,)),
-    (r"\b(Zlib|Libpng)\b|public.domain", ()),
+    # "blessing" is the SPDX name of the notice of SQLite, whose author disclaims copyright.
+    (r"\b(Zlib|Libpng|blessing)\b|public.domain", ()),
 )
 # Offered under a choice of licences; the one without a source duty is taken.
 CHOSEN = {"wqy-microhei": "Apache-2.0"}
@@ -135,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         f"\nSource archives to offer: {len(needed)} files, {sum(needed.values()):,} bytes; "
         f"not downloaded or without SHA-256: {', '.join(missing) or 'none'}."
     )
+    if args.collect and missing:
+        raise ValueError(f"{args.collect} lacks source that the licences ask for: {', '.join(missing)}")
     return 0
 
 

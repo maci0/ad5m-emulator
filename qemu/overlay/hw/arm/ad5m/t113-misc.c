@@ -37,13 +37,15 @@ static uint64_t regs_read(void *opaque, hwaddr offset, unsigned size)
 {
     T113RegsState *s = opaque;
     T113RegsClass *c = T113_REGS_GET_CLASS(s);
+    unsigned shift = (offset & 3) * 8;
 
+    offset &= ~3;
     if (c->pre_read) {
         c->pre_read(s, offset);
     }
     qemu_log_mask(LOG_UNIMP, "%s: read  +0x%03" HWADDR_PRIx " = 0x%08x\n",
                   s->name, offset, T113_REG(s, offset));
-    return T113_REG(s, offset);
+    return extract32(T113_REG(s, offset), shift, size * 8);
 }
 
 static void regs_write(void *opaque, hwaddr offset, uint64_t value,
@@ -51,10 +53,16 @@ static void regs_write(void *opaque, hwaddr offset, uint64_t value,
 {
     T113RegsState *s = opaque;
     T113RegsClass *c = T113_REGS_GET_CLASS(s);
-    const T113RegRule *r = regs_rule(s, offset);
-    uint32_t old = T113_REG(s, offset);
-    uint32_t val = value;
+    unsigned shift = (offset & 3) * 8;
+    const T113RegRule *r;
+    uint32_t old, val;
 
+    offset &= ~3;
+    r = regs_rule(s, offset);
+    old = T113_REG(s, offset);
+    /* Flags that a 1 clears stay as they are in the bytes not written. */
+    value = deposit32(r ? old & ~r->w1c : old, shift, size * 8, value);
+    val = value;
     qemu_log_mask(LOG_UNIMP, "%s: write +0x%03" HWADDR_PRIx " = 0x%08x\n",
                   s->name, offset, val);
     if (r) {
@@ -70,13 +78,12 @@ static void regs_write(void *opaque, hwaddr offset, uint64_t value,
     }
 }
 
-/* Byte and halfword accesses become read-modify-write of the word. */
+/* A byte or halfword access changes only its part of the word. */
 static const MemoryRegionOps regs_ops = {
     .read = regs_read,
     .write = regs_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid = { .min_access_size = 1, .max_access_size = 4 },
-    .impl = { .min_access_size = 4, .max_access_size = 4 },
 };
 
 static void regs_reset_enter(Object *obj, ResetType type)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import io
@@ -219,6 +220,29 @@ class TestComponentList(unittest.TestCase):
             component_list.duties("x", "Proprietary", [])
         with self.assertRaisesRegex(ValueError, "no rule"):
             component_list.duties("x", "MIT", ["thing (Unknown)"])
+
+    def test_collect_fails_without_a_source_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_s:
+            tmp = Path(tmp_s)
+            (tmp / "in").mkdir()
+            data = b"source"
+            entry = {"version": "1", "spdx": "GPL-2.0-only", "source": {"url": "https://example.org/thing-1.tar", "sha256": hashlib.sha256(data).hexdigest()}}
+            (tmp / "components.json").write_text(json.dumps({"components": {"thing": entry}, "patches": []}))
+            (tmp / "sum.json").write_text(json.dumps({"base_bytes_by_component": {"thing": 1, **dict.fromkeys(component_list.OURS, 0)}}))
+            args = ["--summary", str(tmp / "sum.json"), "--components", str(tmp / "components.json"), "--sources", str(tmp / "in"), "--collect"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, "lacks source .*thing-1.tar"):
+                    component_list.main([*args, str(tmp / "a")])
+                (tmp / "in/thing-1.tar").write_bytes(data)
+                self.assertEqual(component_list.main([*args, str(tmp / "b")]), 0)
+            self.assertEqual((tmp / "b/thing-1.tar").read_bytes(), data)
+
+    def test_every_listed_component_has_a_rule(self) -> None:
+        listed = json.loads((component_list.ROOT / "tools/rootfs/components.json").read_text())["components"]
+        boot = json.loads(component_list.HAND.read_text())["boot"]
+        for name, entry in {**listed, **boot}.items():
+            with self.subTest(name):
+                component_list.duties(name, entry["spdx"], entry.get("contains", []))
 
 
 class TestAddOns(unittest.TestCase):

@@ -6,6 +6,7 @@
 //   The firmware package comes from the public archive. With LINK only that
 //   is opened, for example one of an earlier build whose directory the site
 //   still has. AT=SECONDS of the printer's clock at which the link is made.
+//   SLOW=N: limits N times as long.
 //   SAVED=SECONDS: the machine is saved there and continued on a new page. It
 //   starts without translated code. TB=MIB: the first browser has a buffer of
 //   that size for it, which then fills at other times than in the second one.
@@ -17,10 +18,12 @@ const [name, url, core, given] = process.argv.slice(2);
 const type = createRequire(import.meta.url)(core)[name];
 const at = Number(process.env.AT ?? 60);
 const savedAt = Number(process.env.SAVED ?? 0);
+const slow = Number(process.env.SLOW ?? 1);
 let failed = false;
 const from = Date.now();
 const check = (ok, what) => { failed ||= !ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${((Date.now() - from) / 1000).toFixed(0)} s: ${what}`); return ok; };
-async function until(what, ok, limit) {
+async function until(what, ok, normal) {
+  const limit = normal * slow;
   for (const end = Date.now() + limit; Date.now() < end; await new Promise((r) => setTimeout(r, 300))) if (await ok()) return check(true, what);
   return check(false, `${what}: not within ${limit / 1000} s`);
 }
@@ -36,6 +39,7 @@ async function open(address, tb) {
     await route.fulfill({ response, body: js.replace(args, `arguments_=[...Module["arguments"],"-accel","tcg,tb-size=${Number(tb)}"]`) });
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(30_000 * slow);
   page.on('response', (r) => { if (r.url().endsWith('/qemu-system-arm.wasm') && r.ok()) console.log(`     emulator: ${new URL(r.url()).pathname}`); });
   page.on('pageerror', (e) => check(false, `error on the page: ${e.message}`));
   await page.goto(address);
@@ -51,7 +55,7 @@ const seconds = async (page) => {
 async function follow(link) {
   const page = await open(link);
   const go = page.getByRole('button', { name: 'Open this printer' });
-  await go.waitFor({ timeout: 90_000 });
+  await go.waitFor({ timeout: 90_000 * slow });
   const colours = await page.locator('#start .go:visible').evaluateAll((all) => all.map((e) => `${e.textContent}: ${getComputedStyle(e).backgroundColor}`));
   check(colours.length === 2 && new Set(colours.map((c) => c.split(': ')[1])).size === 2, `only the button of the link is filled: ${colours.join(', ')}`);
   console.log(`     ${(await page.locator('#start .saved').first().innerText()).replaceAll(/\s+/g, ' ')}`);
@@ -71,28 +75,28 @@ try {
   let link = given;
   if (!link) {
     let page = await open(url, process.env.TB);
-    await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 });
-    await page.getByRole('button', { name: /[Dd]ownload/ }).first().click({ timeout: 90_000 });
-    await page.getByRole('button', { name: 'Watch it start' }).click({ timeout: 240_000 });
+    await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 * slow });
+    await page.getByRole('button', { name: /[Dd]ownload/ }).first().click({ timeout: 90_000 * slow });
+    await page.getByRole('button', { name: 'Watch it start' }).click({ timeout: 240_000 * slow });
     if (savedAt) {
       await until(`its clock is at ${savedAt} s`, async () => await seconds(page) >= savedAt, 400_000);
       if (await page.locator('#start').isHidden()) await page.getByRole('button', { name: /^Real firmware/ }).click();
-      await page.getByRole('button', { name: 'Save now' }).click({ timeout: 90_000 });
+      await page.getByRole('button', { name: 'Save now' }).click({ timeout: 90_000 * slow });
       await until('saved', async () => (await text(page)).includes('Saved at'), 90_000);
       const next = await page.context().newPage();
       await page.close();
       page = next;
       page.on('pageerror', (e) => check(false, `error on the page: ${e.message}`));
       await page.goto(url);
-      await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 });
-      await page.locator('#start .saved').getByRole('button', { name: 'Continue', exact: true }).click({ timeout: 90_000 });
+      await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 * slow });
+      await page.locator('#start .saved').getByRole('button', { name: 'Continue', exact: true }).click({ timeout: 90_000 * slow });
       await until('it goes on from the save', async () => await seconds(page) > savedAt, 90_000);
     }
     await until(`its clock is at ${at} s`, async () => await seconds(page) >= at, 400_000);
     if (await page.locator('#start').isHidden()) await page.locator('[aria-controls="start"]').click();
     await page.getByRole('button', { name: 'Copy link to this state' }).click();
     const field = page.getByLabel('Link to this state');
-    await field.waitFor({ timeout: 60_000 });
+    await field.waitFor({ timeout: 60_000 * slow });
     link = await field.inputValue();
     check(link.includes('#state='), `a link of ${link.length} characters`);
     console.log(`     ${link}`);

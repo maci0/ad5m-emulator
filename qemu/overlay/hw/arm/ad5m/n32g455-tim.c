@@ -295,33 +295,46 @@ static void n32_tim_report(N32TimState *s, int ch, int pin, double duty,
     }
 }
 
-void n32_tim_refresh_pwm(N32TimState *s)
+/* Pin that channel ch drives now with its duty and frequency, or -1. */
+static int n32_tim_pwm(N32TimState *s, int ch, double *duty, double *hz)
 {
     bool on = n32_tim_running(s) &&
               (!n32_tim_is_advanced(s) ||
                FIELD_EX32(s->regs[R_BKDT], BKDT, MOEN));
     double top = s->regs[R_AR] + 1.0;
-    int ch;
+    uint32_t mode = extract32(s->regs[R_CCMOD1 + ch / 2], (ch % 2) * 8, 8);
+    uint32_t ccen = extract32(s->regs[R_CCEN], ch * 4, 2);
+    int pin = n32_tim_pin(s, ch);
 
-    for (ch = 0; ch < 4; ch++) {
-        uint32_t mode = extract32(s->regs[R_CCMOD1 + ch / 2],
-                                  (ch % 2) * 8, 8);
-        uint32_t ccen = extract32(s->regs[R_CCEN], ch * 4, 2);
-        int pin = n32_tim_pin(s, ch);
-        double duty;
+    *duty = *hz = 0;
+    /* Output compare in PWM mode 1 or 2, pin handed to the timer. */
+    if (!on || !(ccen & 1) || (mode & 3) || extract32(mode, 4, 3) < 6 ||
+        pin < 0 || !n32_gpio_is_af_out(s->gpio, pin)) {
+        return -1;
+    }
+    *duty = MIN(s->regs[R_CCDAT1 + ch] / top, 1.0);
+    if (extract32(mode, 4, 1) ^ (ccen >> 1)) {
+        *duty = 1.0 - *duty;
+    }
+    *hz = clock_get_hz(s->clk) / (s->regs[R_PSC] + 1.0) / top;
+    return pin;
+}
 
-        /* Output compare in PWM mode 1 or 2, pin handed to the timer. */
-        if (!on || !(ccen & 1) || (mode & 3) || extract32(mode, 4, 3) < 6 ||
-            pin < 0 || !n32_gpio_is_af_out(s->gpio, pin)) {
-            n32_tim_report(s, ch, -1, 0.0, 0.0);
-            continue;
-        }
-        duty = MIN(s->regs[R_CCDAT1 + ch] / top, 1.0);
-        if (extract32(mode, 4, 1) ^ (ccen >> 1)) {
-            duty = 1.0 - duty;
-        }
-        n32_tim_report(s, ch, pin, duty,
-                       clock_get_hz(s->clk) / (s->regs[R_PSC] + 1.0) / top);
+void n32_tim_refresh_pwm(N32TimState *s)
+{
+    double duty, hz;
+
+    for (int ch = 0; ch < 4; ch++) {
+        int pin = n32_tim_pwm(s, ch, &duty, &hz);
+
+        n32_tim_report(s, ch, pin, duty, hz);
+    }
+}
+
+void n32_tim_loaded(N32TimState *s)
+{
+    for (int ch = 0; ch < 4; ch++) {
+        s->pwm_pin[ch] = n32_tim_pwm(s, ch, &s->pwm_duty[ch], &s->pwm_hz[ch]);
     }
 }
 

@@ -78,21 +78,23 @@ double tmc2209_current(const Tmc2209 *t, bool standstill)
     return (cs + 1) / 32.0 * vfs / (P_SENSE_OHM + P_SENSE_EXTRA_OHM) / M_SQRT2;
 }
 
-void tmc2209_live(Tmc2209 *t, const PlantMotor *m, int64_t now)
+void tmc2209_live(Tmc2209 *t, const PlantMotor *m, double unit_mm,
+                  int64_t now)
 {
     bool still = now - m->last_step_ns > 90000000; /* 2^20 clocks, 12 MHz */
     unsigned cs = (t->reg[IHOLD_IRUN] >> (still ? 0 : 8)) & 0x1f;
-    double hz = fabs(m->vel);
+    double units_s = fabs(m->vel) / unit_mm;    /* 1/256 steps per second */
     double phase = (t->mscnt + 0.5) * 2 * M_PI / ELEC_CYCLE;
     int cur_a = lrint(247 * sin(phase)), cur_b = lrint(247 * cos(phase));
 
     t->reg[IOIN] = TMC_VERSION | (m->pin_en ? 0 : 1) | (1u << 6) |
                    (m->step ? 1u << 7 : 0) | (m->dir ? 1u << 9 : 0);
     t->reg[MSCNT] = t->mscnt;
-    t->reg[MSCURACT] = (cur_b & 0x1ff) | ((uint32_t)(cur_a & 0x1ff) << 16);
+    /* cur_a is the low field: Klipper, tmc2208.py. */
+    t->reg[MSCURACT] = (cur_a & 0x1ff) | ((uint32_t)(cur_b & 0x1ff) << 16);
     /* TSTEP counts 12 MHz clocks per 1/256 step. */
-    t->reg[TSTEP] = still || hz < 1 ? 0xfffff :
-                    (uint32_t)MIN(1048575.0, 12e6 / (hz * m->inc));
+    t->reg[TSTEP] = still ? 0xfffff :
+                    (uint32_t)MIN(1048575.0, 12e6 / MAX(units_s, 1));
     t->reg[SG_RESULT] = still ? 0 : m->stalled ? 0 : 180; /* estimated */
     t->reg[DRV_STATUS] = (still ? 1u << 31 : 0) | (cs << 16) |
                          (t->reg[GCONF] & 4 ? 0 : 1u << 30);

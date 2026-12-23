@@ -4,8 +4,9 @@
 //   - any 4 KiB vendor block, at any byte offset, so any 8,191 consecutive
 //     bytes of a listed file are found;
 //   - the same inside gzip members, zlib streams, zstd frames, PNG pictures,
-//     zip entries and long base64 text wherever they start, and in .br, WOFF2
-//     and GLB files, nested up to MAX_DEPTH;
+//     zip entries, long base64 text, hex dumps and lists of byte values
+//     wherever they start, and in .br, WOFF2 and GLB files, nested up to
+//     MAX_DEPTH;
 //   - private keys and Wi-Fi credentials.
 // A file it cannot look into fails, unless reviewed-files.tsv lists its hash.
 // So does an xz or bzip2 stream inside a file.
@@ -27,7 +28,7 @@ import { basename, dirname, join } from 'node:path';
 import { brotliDecompressSync, constants, crc32, gunzipSync, inflateRawSync, inflateSync, zstdDecompressSync } from 'node:zlib';
 import { decodeDepositions, depositionRecords } from '../../web/src/twin/deposition-file.ts';
 import { DEPOSITION_FILE, parseManifest } from '../../web/src/twin/trace-records.ts';
-import { decodeBase64, decodeFormats, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
+import { decodeBase64, decodeFormats, decodeNumbers, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
 import { BLOCK_SIZE, HashIndex, parseOpenList, type Severity } from './hash-list.ts';
 
 const MAX_DEPTH = 4;
@@ -41,15 +42,20 @@ export interface ScanFinding {
   detail: string;
 }
 
+// Quotes can be escaped, in the string of a script. A value of `%s` is a format
+// string of wpa_supplicant, not a name.
 const SECRET_PATTERNS: { name: string; re: RegExp }[] = [
-  { name: 'private-key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/ },
-  { name: 'wpa-psk', re: /psk\s*=\s*"[^"]{8,}"/ },
-  // "%s" alone is the format string of wpa_supplicant, not a name.
-  { name: 'wifi-ssid', re: /ssid\s*=\s*"(?!%s")[^"]{2,}"/ },
+  { name: 'private-key', re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----/ },
+  // In quotes the password, without them its 64 hex digits from wpa_passphrase.
+  { name: 'wpa-psk', re: /psk\s*=\s*(?:\\*"[^"\\]{8,}\\*"|[0-9a-fA-F]{64}(?![0-9a-fA-F]))/ },
+  { name: 'wpa-passphrase', re: /wpa_passphrase\s*=\s*(?!%)[!-~]{8}/ },
+  { name: 'wifi-ssid', re: /ssid\s*=\s*\\*"(?!%s\\*")[^"\\]{2,}\\*"/ },
+  // hostapd.conf. AD5M-Twin is the name that build_disk.py and the overlay give.
+  { name: 'wifi-ssid', re: /(?:^|\n)[ \t]*ssid=(?!AD5M-Twin\s)[^\s"'%$<,();]{2,}[ \t]*(?:\r?\n|$)/ },
   // Names the user of the computer that built the file. web_user is the home
   // directory in Emscripten's own file system; the others are the examples in
   // NumPy's lib/_datasource.py and lib/utils.py.
-  { name: 'build-path', re: /\/(?:home|Users)\/(?!web_user\/|guido\/|alex\/(?:home\/guido\/|\n)|user\/(?:data\/dir\/|\.ssh\/id_dsa))[\w.-]+\// },
+  { name: 'build-path', re: /\/(?:home|Users)\/(?!web_user\b|guido\b|alex\/(?:home\/guido\/|\n)|user\/(?:data\/dir\/|\.ssh\/id_dsa))[\w.-]+/ },
 ];
 
 /** Files no decoder here can read, accepted by hash: SHA-256 -> origin. */
@@ -369,9 +375,11 @@ export async function scanDirectory(
     if (whole && !decoded && !reported && (fileType(path, data).type === 'container' || (depth === 0 && /\.(gz|br|zst)$/i.test(path)))) {
       unchecked('cannot be decompressed');
     }
-    for (const part of decodeBase64(data)) {
-      if (tooDeep()) return;
-      await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, false);
+    for (const decode of [decodeBase64, decodeNumbers]) {
+      for (const part of decode(data)) {
+        if (tooDeep()) return;
+        await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, false);
+      }
     }
   };
 

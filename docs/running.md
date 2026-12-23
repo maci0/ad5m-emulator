@@ -423,7 +423,7 @@ OP-TEE and U-Boot, see [bootchain.md](bootchain.md).
 | `shift=0,sleep=on,align=on` | Virtual time follows executed instructions and does not run ahead of the wall clock | Default of `run-native.sh` and `live.ts` |
 | `shift=1,sleep=on,align=on` | The same with half the instructions per virtual second | A slower host |
 | `shift=1,sleep=off` | As fast as the host can, idle time is skipped | Tests; default of `full_stack.py` |
-| `off` | Virtual time is the wall clock | Boot without controller boards |
+| `off` | Virtual time is the wall clock. On a busy host Klipper can miss its 5 s limit for the connection to a controller; the display then shows "E0120: Restarted" | Boot without controller boards |
 
 - `shift=N`: one instruction takes 2^N ns. `shift=0` gives 1000 M and `shift=1`
   500 M instructions per virtual second, shared by both A7 cores and both

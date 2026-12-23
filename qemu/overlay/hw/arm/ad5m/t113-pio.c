@@ -155,35 +155,37 @@ static int pio_decode(hwaddr offset, bool *eint, unsigned *reg)
 static uint64_t pio_read(void *opaque, hwaddr offset, unsigned size)
 {
     T113PioState *s = opaque;
-    unsigned reg;
+    unsigned reg, shift = (offset & 3) * 8;
     bool eint;
-    int bank = pio_decode(offset, &eint, &reg);
+    int bank = pio_decode(offset & ~3, &eint, &reg);
 
     if (bank >= 0 && !eint && reg == BANK_DAT) {
-        return s->level[bank];
+        return extract32(s->level[bank], shift, size * 8);
     }
-    return s->regs[offset / 4];
+    return extract32(s->regs[offset / 4], shift, size * 8);
 }
 
 static void pio_write(void *opaque, hwaddr offset, uint64_t value,
                       unsigned size)
 {
     T113PioState *s = opaque;
-    unsigned reg;
+    unsigned reg, shift = (offset & 3) * 8;
     bool eint;
-    int bank = pio_decode(offset, &eint, &reg);
+    int bank = pio_decode(offset & ~3, &eint, &reg);
+    uint32_t *r = &s->regs[offset / 4];
 
-    if (bank < 0) {
-        /* 0x340, 0x344, 0x350: I/O voltage selection, latched. */
-        s->regs[offset / 4] = value;
+    if (bank >= 0 && eint && reg == EINT_STATUS) {
+        *r &= ~((uint32_t)value << shift);
+        pio_update_bank(s, bank);
         return;
     }
-    if (eint && reg == EINT_STATUS) {
-        s->regs[offset / 4] &= ~value;
-    } else if (!eint && reg == BANK_DAT) {
-        s->latch[bank] = value;
-    } else {
-        s->regs[offset / 4] = value;
+    if (bank >= 0 && !eint && reg == BANK_DAT) {
+        r = &s->latch[bank];
+    }
+    *r = deposit32(*r, shift, size * 8, value);
+    if (bank < 0) {
+        /* 0x340, 0x344, 0x350: I/O voltage selection, latched. */
+        return;
     }
     pio_update_bank(s, bank);
 }
@@ -193,7 +195,6 @@ static const MemoryRegionOps pio_ops = {
     .write = pio_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid = { .min_access_size = 1, .max_access_size = 4 },
-    .impl = { .min_access_size = 4, .max_access_size = 4 },
 };
 
 static void pio_reset_enter(Object *obj, ResetType type)

@@ -1,12 +1,22 @@
-Subject: target/arm: restore HCPTR as it was saved
+Subject: target/arm: do not read HCPTR.TASE as 1 without NSACR.NSASEDIS
 
-The write function applies NSACR, which is loaded later. HCPTR.TCP10 and TCP11
-kept their reset values and every FP instruction trapped to EL2 after a load.
+The test was inverted, so a guest read TASE as 1 after writing 0. A saved
+machine held that 1, because the raw read used the same function, and after a
+load every Advanced SIMD instruction trapped to EL2. Raw accessors keep the
+bits that NSACR forces to 1 out of the saved state as well.
 
 diff --git a/target/arm/helper.c b/target/arm/helper.c
-index 4f31ea0abd..d248fa9f5d 100644
 --- a/target/arm/helper.c
 +++ b/target/arm/helper.c
+@@ -4297,7 +4297,7 @@ static uint64_t cptr_el2_read(CPUARMState *env, const ARMCPRegInfo *ri)
+         if (!FIELD_EX32(env->cp15.nsacr, NSACR, CP10)) {
+             value |= R_HCPTR_TCP11_MASK | R_HCPTR_TCP10_MASK;
+         }
+-        if (!FIELD_EX32(env->cp15.nsacr, NSACR, NSASEDIS)) {
++        if (FIELD_EX32(env->cp15.nsacr, NSACR, NSASEDIS)) {
+             value |= R_HCPTR_TASE_MASK;
+         }
+     }
 @@ -4360,7 +4360,8 @@ static const ARMCPRegInfo el2_cp_reginfo[] = {
        .opc0 = 3, .opc1 = 4, .crn = 1, .crm = 1, .opc2 = 2,
        .access = PL2_RW, .accessfn = cptr_access, .resetvalue = 0,

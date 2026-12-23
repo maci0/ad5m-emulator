@@ -135,9 +135,32 @@ describe('scan-artifact', () => {
     expect(await scan('broken.gz', noise(500, 'q'))).toContain('fail unchecked broken.gz cannot be decompressed');
   });
 
+  test('finds blocks in hex dumps and in lists of byte values', async () => {
+    const hex = lateBlock.toString('hex');
+    const list = [...lateBlock];
+    const c = list.map((b) => `0x${b.toString(16)}`);
+    for (const text of [hex, `x="${hex}"`, `f${hex}`, hex.replace(/.{2}/g, '$& '), hex.toUpperCase().replace(/.{64}/g, '$&\\n'), `[${list.join(',')}]`, `{${c.join(', ')}}`]) {
+      const found = await scan('a.js', Buffer.from(text));
+      expect([text.slice(0, 40), found.some((f) => f.startsWith('fail block-4k'))]).toEqual([text.slice(0, 40), true]);
+    }
+    expect(await scan('a.js', Buffer.from(noise(20000, 'n').toString('hex')))).toEqual([]);
+  });
+
+  test('finds Wi-Fi credentials and keys in every form that a program writes', async () => {
+    const hex = '0123456789abcdef'.repeat(4);
+    for (const [text, name] of [
+      [`network={\n\tpsk=${hex}\n}`, 'wpa-psk'], ['psk="long secret"', 'wpa-psk'], ['const c = "psk=\\"geheim1234\\"\\n";', 'wpa-psk'],
+      ['wpa_passphrase=geheim1234\n', 'wpa-passphrase'], ['x\nssid=HomeNet\n', 'wifi-ssid'], ['"ssid=\\"HomeNet\\"\\n"', 'wifi-ssid'],
+      ['-----BEGIN PGP PRIVATE KEY BLOCK-----', 'private-key'], ['-----BEGIN RSA PRIVATE KEY-----', 'private-key'],
+    ] as const) expect([text, ...(await scan('a.txt', Buffer.from(text)))]).toEqual([text, `fail secret-string a.txt ${name}`]);
+    for (const text of ['ssid=\\"%s\\"', 'wpa_passphrase=%s', 'wpa_passphrase=\0wpa_psk=\0', 'x\nssid=AD5M-Twin\n', `psk=${hex}0`, 'ssid=ssid, psk=psk', '-----BEGIN PUBLIC KEY-----']) {
+      expect([text, ...(await scan('a.txt', Buffer.from(text)))]).toEqual([text]);
+    }
+  });
+
   test('a path of the build computer fails, known examples pass', async () => {
     const fail = (name: string) => [`fail secret-string ${name} build-path`];
-    for (const path of ['/home/builder/src/a.c', '/Users/jo.doe/a.c', '-I/home/x/include', '/home/user/src/a.c', '/home/alex/src/a.c', '/home/web_user2/a']) {
+    for (const path of ['/home/builder/src/a.c', '/Users/jo.doe/a.c', '-I/home/x/include', '/home/user/src/a.c', '/home/alex/src/a.c', '/home/web_user2/a', '/home/builder']) {
       expect([path, ...(await scan('a.wasm.txt', Buffer.from(`x\0/home/web_user/\0${path}\0`)))]).toEqual([path, ...fail('a.wasm.txt')]);
     }
     const known = ["'/home/web_user'", '/home/web_user/x', '/home/guido/foobar.txt', 'destpath = /home/alex/', '/home/alex/home/guido/datafile.txt', '/home/user/data/dir/', '/home/user/.ssh/id_dsa', '/home/', 'at home/page/x'];

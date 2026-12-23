@@ -37,7 +37,7 @@ void plant_sensors_init(PlantSensors *s, int64_t now)
         s->hw_duty[i] = -1;
         s->load[i].since = now;
     }
-    s->servo_target = s->servo_deg = 90;    /* cfg initial_angle */
+    s->servo_target = s->servo_deg = 90;    /* factory cfg */
     s->tvoc_ppb = P_TVOC_CLEAN_PPB;
     s->trip_g = P_PROBE_TRIP_G;
     s->next_air_ns = now + 1000000000;
