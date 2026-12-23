@@ -4,6 +4,7 @@ import { AD5M_CMD_RECORD_SIZE, AD5M_CMD_RING_LEN, Ad5mTwinStateLayout as State }
 import { CommandRing } from '../twin/wasm-backend';
 import { BridgeWord as W, TimeRatio, VmBridge } from './bridge';
 import { serveDisk } from './disk-ring';
+import { missingFeature } from './machine';
 
 const BRIDGE = 1024;
 const POLL = 2048;
@@ -136,4 +137,55 @@ test('disk ring answers requests and reports failures', async () => {
   expect(ended).toBe(false);
   release();
   await served;
+});
+
+test('a disk request after a long idle time is served where an expired wait is forgotten', async () => {
+  type WaitAsync = (a: Int32Array, i: number, v: number, timeout?: number) => { async: boolean; value: unknown };
+  const atomics = Atomics as unknown as { waitAsync: WaitAsync };
+  const real = atomics.waitAsync;
+  // WebKit 27.2: when the timeout ends, the promise never settles. Here it ends at once.
+  atomics.waitAsync = (a, i, v, timeout) =>
+    timeout === undefined ? real(a, i, v) : { async: true, value: new Promise(() => {}) };
+  const memory = new SharedArrayBuffer(65536);
+  const words = new Int32Array(memory);
+  words[256] = 0x31534457;
+  words[257] = 1;
+  const stop = new AbortController();
+  try {
+    const served = serveDisk(memory, 1024, async (_, length) => new Uint8Array(length).fill(5), () => {}, stop.signal);
+    await Bun.sleep(20);
+    words[261] = 32768;
+    words[262] = 512;
+    Atomics.store(words, 260, 1);
+    Atomics.add(words, 258, 1);
+    Atomics.notify(words, 258);
+    for (let t = 0; t < 100 && Atomics.load(words, 260) === 1; t++) await Bun.sleep(5);
+    expect(Atomics.load(words, 260)).toBe(2);
+    stop.abort();
+    await served;
+  } finally {
+    atomics.waitAsync = real;
+  }
+}, 3000);
+
+test('the feature test names what the browser lacks', () => {
+  const g = globalThis as { crossOriginIsolated?: boolean };
+  const isolated = g.crossOriginIsolated;
+  const validate = WebAssembly.validate;
+  const without = (opcode: number): typeof validate => (b) => !(b as Uint8Array).includes(opcode);
+  try {
+    g.crossOriginIsolated = false;
+    expect(missingFeature()).toContain('isolation');
+    g.crossOriginIsolated = true;
+    WebAssembly.validate = without(18); // return_call
+    expect(missingFeature()).toBe('WebAssembly tail calls');
+    WebAssembly.validate = without(25); // catch_all
+    expect(missingFeature()).toBe('WebAssembly exceptions');
+    WebAssembly.validate = () => true;
+    expect(missingFeature()).toBeNull();
+  } finally {
+    WebAssembly.validate = validate;
+    if (isolated === undefined) delete g.crossOriginIsolated;
+    else g.crossOriginIsolated = isolated;
+  }
 });

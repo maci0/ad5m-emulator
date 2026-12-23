@@ -14,6 +14,21 @@ and the zlib and glib archives by SHA-256. The source is that of the native
 build (`scripts/qemu-prepare.sh`). The `.js` and `.wasm` of one build belong
 together.
 
+The build is repeatable: with the same toolchain image, the same commit gives
+the same bytes, whatever the directory and `JOBS`. To check:
+
+    git clone . /some/other/path && (cd /some/other/path && wasm/build.sh)
+    cmp build/wasm/qemu-system-arm.wasm /some/other/path/build/wasm/qemu-system-arm.wasm
+    cmp build/wasm/qemu-system-arm.js /some/other/path/build/wasm/qemu-system-arm.js
+
+The container sees the source as `/src` and the objects as `/obj`, file names
+lose that prefix, and Python hashes with a fixed seed because `decodetree.py`
+writes sets in hash order. `wasm/check-paths.sh` ends the build if a path of the
+build computer is in either file. A toolchain image built anew was not compared:
+its Debian packages are not pinned. Two paths of that image stay in the
+`.wasm`, `/builddeps/target/lib` and `/builddeps/target/share/locale`, next to
+QEMU's own defaults below `/usr/local`.
+
 `qemu/patches/01xx` are the patches for this build. They also apply to the
 native build, whose code generator they do not touch. 0010 is needed for loading a
 saved machine: without it floating point is dead afterwards, native too.
@@ -37,8 +52,42 @@ saved machine: without it floating point is dead afterwards, native too.
 - Wasm tail calls and Wasm exceptions. 64-bit memory is not needed.
 - 2 GB of address space for the module.
 
-`missingFeature()` in `web/src/vm/machine.ts` names what is missing. Tested in
-Chromium 159 only.
+`missingFeature()` in `web/src/vm/machine.ts` names what is missing, and the page
+says so before it offers a download.
+
+| Browser | Version | Result |
+|---|---|---|
+| Chromium, headless | 159 | All tests |
+| Firefox, Playwright's build, headless | 162.0.1 | All three requirements met. Smoke 16/16. Printer with stick, camera, touch, save, reload and resume passes |
+| WebKit, Playwright's build for Linux, headless | 27.2 | All three requirements met. Smoke 16/16. The page starts the printer from power on; `printer.ts` was not tried |
+
+Playwright's WebKit is not Safari: another system, other limits for memory and
+storage. Safari was not tested, nor was a phone or a tablet.
+
+- Isolation comes from the service worker in Firefox and WebKit too.
+- Private windows of Firefox and WebKit refuse OPFS, so a machine cannot be saved
+  there; the page says so and the machine goes on. It starts as elsewhere, with
+  or without the Cache API: tried from power on with firmware 5.1.9 in WebKit,
+  in Firefox's private mode, and in Firefox with both stores refused.
+- A browser set to block all storage gets no service worker, hence no isolation
+  and no live machine. The page says which feature is missing.
+- WebKit never ends an `Atomics.waitAsync` whose timeout is over. The disk
+  worker therefore waits without one.
+- Firefox warns on its console that the `try` instruction is deprecated in favour
+  of `try_table`, and that it reordered microtasks. Neither has an effect today.
+  If a browser drops `try`, QEMU has to be linked with
+  `-sWASM_LEGACY_EXCEPTIONS=0`; not tried.
+
+Speed of Firefox against Chromium: `cost.ts` from the same saved machines at
+`shift=0`, 20 virtual seconds, virtual s per wall s:
+
+| State | Firefox | Chromium | Load |
+|---|---|---|---|
+| Printing | 0.48, 0.47 | 0.52, 0.51 | 9 to 10, runs next to each other |
+| Printing | 0.56 | 0.68, 0.66 | 7; 11 to 15 |
+| Home screen | 0.94, 0.93 | 0.96, 0.93 | 6 to 11 |
+
+One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
 
 ## Use from the page
 
@@ -65,13 +114,17 @@ Chromium 159 only.
 
 ## Clock
 
-The default is `-icount shift=1,sleep=on,catchup=on`: 2 ns per instruction,
+The default is `-icount shift=0,sleep=on,catchup=on`: 1 ns per instruction,
 shared by all CPUs. Virtual time stays at or behind the wall clock. While it is
 behind, idle time is skipped. A slow host slows the printer down and does not
 break it: the controllers and Klipper see only virtual time.
 
-`shift=3` also gets klippy ready but takes longer, since Klipper then has a
-quarter of the instructions per virtual second.
+At `shift=1` the chamber light stays off after the start: Klipper gets half the
+instructions per virtual second and is not ready when the UI sends its only
+command for the light, see [running.md](running.md). `shift=3` also gets klippy
+ready but takes longer.
+
+A saved machine belongs to its `shift`.
 
 `n32g455-tim.burst-us=200` is set for the controllers. It bundles their 100 kHz
 ticks.
@@ -79,7 +132,16 @@ ticks.
 ## Tests
 
 All run headless Chromium and need `build/wasm`. Printer images and screens
-stay in `.scratch/`.
+stay in `.scratch/`. `BROWSER=firefox` or `BROWSER=webkit` before `smoke.ts`,
+`printer.ts` or `cost.ts` takes Playwright's build instead: Firefox from
+`tests/e2e`, WebKit in Playwright's container.
+
+    cd tests/e2e && bun install &&
+        PLAYWRIGHT_BROWSERS_PATH=0 bunx playwright install firefox
+
+`wasm/test/site.mjs` checks the built page in one of these browsers: isolation,
+and the sentence for a browser that lacks a feature. It needs a page built with
+`VITE_MACHINE=./qemu/` on a server that sends no isolation headers.
 
     bun wasm/bench/fetch.sh              # once: public kernel and initramfs
     bun wasm/test/smoke.ts               # 16 steps, 20 s, no vendor files
@@ -148,9 +210,66 @@ CPUs.
 | `Cube-PLA-Test.gx` printing | 0 | 2.43, 2.46, 3.01 | 0.41, 0.40, 0.32 | 12, 15, 19 |
 | `Cube-PLA-Test.gx` printing | 200 | 1.75, 2.12, 1.91 | 0.57, 0.46, 0.52 | 11, 18, 14 |
 
+The same with patch 0009 (a block ends at a device access, so the clock is exact
+there) and the DRAM traffic of the SoC model: `26623f1` plus the change to 0113,
+`.wasm` `a9a9e4ac`, `burst-us=200`, three runs each at load 2 to 3. The host was
+less busy than for the table above, so the two do not compare.
+
+| State | Host CPU s per virtual s | Virtual s per wall s |
+|---|---|---|
+| Home screen | 0.40, 0.42, 0.41 | 0.98, 0.98, 0.98 |
+| `Cube-PLA-Test.gx` printing | 1.48, 1.47, 1.48 | 0.67, 0.68, 0.67 |
+
+0113 used to let a device access in the middle of a block pass with the clock up
+to one block ahead. With that case still in, alternating with the runs above:
+home screen 0.41, 0.42, 0.41, printing 1.43, 1.49, 1.50. The exact clock costs
+nothing that can be measured.
+
+These rows and the ones above are at `shift=1`. Both shifts on the same build,
+alternating, load 2 to 9, one saved machine per shift, 25 virtual seconds:
+
+| State | `shift` | Runs | Host CPU s per virtual s: mean, median, range | Virtual s per wall s: mean, median, range |
+|---|---|---|---|---|
+| Home screen | 0 | 3 | 0.41, 0.42, 0.40 to 0.43 | 0.97, 0.97, 0.96 to 0.97 |
+| Home screen | 1 | 3 | 0.40, 0.39, 0.38 to 0.44 | 0.98, 0.98, 0.98 to 0.99 |
+| `Cube-PLA-Test.gx` printing | 0 | 8 | 1.53, 1.45, 1.32 to 1.92 | 0.66, 0.69, 0.52 to 0.75 |
+| `Cube-PLA-Test.gx` printing | 1 | 8 | 1.49, 1.46, 1.41 to 1.67 | 0.67, 0.68, 0.60 to 0.71 |
+
+The two printing states are in the same layer (z 1.40 mm) but not at the same
+point: 101 mm of filament are used at `shift=0` and 107 mm at `shift=1`, and the
+25 s take 51 and 48 mm more. The load moves single runs by more than the shift.
+
+Start with idle time skipped, two runs each, seconds of wall time:
+
+| `shift` | First picture | Both boards | Klippy ready | Chamber light, virtual time |
+|---|---|---|---|---|
+| 0 | 4.3, 3.6 | 75.6, 72.8 | 84.8, 81.1 | on by itself at 28.4 and 28.5 s |
+| 1 | 3.3, 3.3 | 70.3, 70.8 | 82.8, 83.6 | stays off |
+
 Patch 0118 and fewer clock reads, measured the same way one main merge earlier,
 when bursts reached the mainboard only: home screen 1.11 and 1.10 without, 0.96
 and 0.78 with; printing 2.86 without (one run), 2.45 and 2.07 with.
+
+### Tried and dropped: two 16-bit loads of the instruction counter
+
+While printing with the print page on the display, 13 % of the samples are on
+one instruction, 0x24 bytes into four short loops of Qt. There a block loads
+`icount_decr` as 32 bits after the previous one stored its low 16 bits. A patch
+that loads the halves separately (`a7c9405`, removed again) changed nothing for
+the better. Same saved machines, `shift=0`, alternating, load 1 to 5:
+
+| State | Runs per side | Host CPU s per virtual s with the patch: mean, range | Without |
+|---|---|---|---|
+| `Cube-PLA-Test.gx` printing | 8 | 1.38, 1.32 to 1.46 | 1.36, 1.28 to 1.45 |
+| Home screen | 3 | 0.41, 0.40 to 0.42 | 0.42, 0.41 to 0.44 |
+
+`ls_bad_status2.stli_other`, the count of loads blocked by a store, did not fall
+while printing: 28 M per virtual second with the patch, 18 and 25 M without (one
+run each, 15 s). Without the patch 5 % of these events are at 0x24, far too few
+for 13 % of the time. The event does detect the pattern: in a C loop with the
+same accesses it fires once per block and costs 7 cycles. All of them together
+are at most about 2 % of the cycles while printing. What the CPU waits for at
+0x24 is not known. The native build was not measured with the patch.
 
 ### Where the time went before that
 
@@ -184,5 +303,5 @@ Homing and heating are cheaper than printing: 1.1 to 1.3 host seconds.
 
 | File | Bytes | brotli -q 11 |
 |---|---|---|
-| `qemu-system-arm.wasm` | 5,696,450 | 1,477,829 |
-| `qemu-system-arm.js` | 129,588 | 29,184 |
+| `qemu-system-arm.wasm` | 5,675,638 | 1,477,906 |
+| `qemu-system-arm.js` | 129,798 | 29,242 |

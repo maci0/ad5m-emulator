@@ -2,7 +2,8 @@
 // works: a file the visitor picked, FlashForge's server, or a public archive.
 // Every chunk is checked against the recipe, whatever its source.
 
-export type OtaSourceKind = "vendor" | "archive" | "file";
+/** `local`: a page served from the visitor's own computer, see tools/local.ts. */
+export type OtaSourceKind = "vendor" | "archive" | "file" | "local";
 
 export interface OtaSource {
   id: string;

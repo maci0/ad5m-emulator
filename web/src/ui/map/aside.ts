@@ -23,7 +23,7 @@ const DRAM_TEXT = 'A row is 2 MiB, a cell 32 KiB. Counts halve every half second
 export class DramGrid {
   readonly root: HTMLElement;
   private readonly canvas = document.createElement('canvas');
-  private readonly note = h('p', 'mm-note', 'This source reports no DRAM accesses.');
+  private readonly note = h('p', 'mm-note', 'This source reports no DRAM traffic.');
   private readonly at = h('p', 'mm-note');
   private readonly image: ImageData;
   private readonly ctx: CanvasRenderingContext2D;

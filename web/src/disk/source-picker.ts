@@ -299,11 +299,12 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
   function officialOrigin({ source, reused, keep }: Extract<PickerState, { phase: "ready" }>): string {
     if (!source) return "It was stored in this browser, and every part matches the official package.";
     const from = reused ? `Part of it was stored in this browser, the rest came from ${sourceName(source)}` : `It came from ${sourceName(source)}`;
-    const copy = keep === "kept" ? " A copy stays in this browser for your next visit." : keep === "failed" ? " This browser could not keep a copy." : "";
+    const copy = keep === "kept" ? " A copy stays in this browser for your next visit, unless this is a private window." : keep === "failed" ? " This browser could not keep a copy." : "";
     return `${from}, and every part matches the official package.${copy}`;
   }
 
   function sourceName(source: { kind: string } | null): string {
+    if (source?.kind === "local") return "this computer";
     return source?.kind === "vendor" ? "FlashForge's server" : "a public firmware archive on GitHub";
   }
 

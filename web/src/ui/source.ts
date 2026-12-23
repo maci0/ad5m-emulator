@@ -14,9 +14,10 @@ import { SavedView } from './saved';
 const DETAIL: Record<OpeningSource, string> = {
   loading: '',
   recording: 'The official firmware ran in the emulator when this was recorded. It is not running now.',
-  simulated: 'The official printer firmware is not running in this version yet.',
+  simulated: 'The official printer firmware is not running now.',
   live: '',
 };
+const NO_MACHINE = 'The official printer firmware is not running in this version yet.';
 const IN_BROWSER = 'The official firmware runs in this browser';
 const OWN_IMAGE = 'The firmware of your image runs in this browser';
 const NATIVE = 'The official firmware runs in QEMU on this computer';
@@ -36,6 +37,9 @@ const TOUCH: Record<OpeningSource, string> = {
   simulated: 'Touch works, but no firmware is there to answer. The picture marks the place.',
   live: 'Touch the display. With the keyboard: arrow keys and Enter.',
 };
+
+/** What stands behind the name of a source that is not live. `machine`: this build can start one. */
+export const detail = (source: OpeningSource, machine: boolean): string => (source === 'simulated' && !machine ? NO_MACHINE : DETAIL[source]);
 
 /** Why door, lid and faults do nothing, or null when they work. */
 export const inactive = (s: OpeningState): string | null => (s.ended ? 'The machine has stopped' : INACTIVE[s.source]);
@@ -219,7 +223,7 @@ export class SourceBar {
 
   private describe(s: OpeningState): string {
     if (s.ended) return '';
-    if (s.source !== 'live') return DETAIL[s.source];
+    if (s.source !== 'live') return detail(s.source, this.machine !== null);
     return `${this.view.kind === 'native' ? NATIVE : this.machine?.own ? OWN_IMAGE : IN_BROWSER}${this.rate}.`;
   }
 

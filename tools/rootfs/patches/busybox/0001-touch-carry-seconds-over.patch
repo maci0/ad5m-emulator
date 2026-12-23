@@ -1,0 +1,33 @@
+Accept more than 60 seconds in "touch -d YYYYMMDDhhmm.ss".
+
+The printer's firmware orders its file lists by modification time. It sets the
+times with "touch -a -m -c -d 202001010101.N FILE" and adds 1 to N for every
+file, without a carry to the minutes. BusyBox 1.29.3 in the factory system
+takes 61 seconds as 1 second of the next minute. 1.38.0 refuses everything
+above 60, so from the 60th file on no time would be set.
+
+The checks of month, day, hour and minute stay. The date applet uses the same
+function. For ad5m-emulator only. Applies to BusyBox 1.38.0, GPL-2.0-only.
+
+--- a/libbb/time.c
++++ b/libbb/time.c
+@@ -5,6 +5,9 @@
+  * Copyright (C) 2007 Denys Vlasenko
+  *
+  * Licensed under GPLv2, see file LICENSE in this source tree.
++ *
++ * Modified for ad5m-emulator on 2026-12-23: parse_datestr() accepts more than
++ * 60 seconds after the dot, and mktime() carries them over.
+  */
+ #include "libbb.h"
+ 
+@@ -250,8 +253,7 @@
+ 		 * It was interpreted as MMDDhhmm, and not bothered by
+ 		 * "month #20" in the least. Prevent such cases:
+ 		 */
+-		if (ptm->tm_sec > 60 /* allow "23:60" leap second */
+-		 || ptm->tm_min > 59
++		if (ptm->tm_min > 59
+ 		 || ptm->tm_hour > 23
+ 		 || ptm->tm_mday > 31
+ 		 || ptm->tm_mon > 11 /* month# is 0..11, not 1..12 */

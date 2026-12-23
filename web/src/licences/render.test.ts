@@ -52,6 +52,36 @@ test("the cut U-Boot archive names its origin", () => {
   expect(html).toContain(`packs-1/${source.file}">our copy</a>`);
 });
 
+test("our own programs name holder, licence text and source directory", () => {
+  const { texts } = reload();
+  const own = data.components.filter((c) => c.source.url === "https://github.com/maci0/ad5m-emulator");
+  expect(own.map((c) => `${c.group} ${c.name}`).sort()).toEqual(["boot ad5m-loader", "pack ad5m-emulator", "page ad5m-emulator", "qemu ad5m machine", "qemu eboard bootloader"]);
+  for (const c of own) expect(c.copyright.join()).toMatch(/Copyright (\(c\) )?2026 Marcel W\. Wysocki/);
+  const boot = part("eboard bootloader");
+  expect(boot).toMatchObject({ licence: "MIT", source: { path: "firmware/eboard_iap" } });
+  expect(texts.get(boot.texts[0]!.file)).toStartWith("MIT License\n\nCopyright (c) 2026 Marcel W. Wysocki\n\nPermission is hereby granted");
+  const backend = texts.get(part("ad5m machine").texts[1]!.file)!;
+  expect(backend).toMatch(/^ \* Tiny Code Generator for QEMU\n \*\n \* Copyright \(c\) 2009, 2011 Stefan Weil\n[\s\S]*\n \* Permission is hereby granted[\s\S]* \* THE SOFTWARE\.\n$/);
+  expect(backend.split("\n").length).toBeLessThan(35);
+});
+
+test("Bun is listed apart from the page, with the text that the executable prints", () => {
+  const { texts } = reload();
+  const bun = part("Bun");
+  expect(bun.group).toBe("local");
+  expect(texts.get(bun.texts[0]!.file)).toBe(readFileSync(join(root, "../tools/local-licences.txt"), "utf8"));
+  // The version and commit that build-local.sh asks for.
+  expect(readFileSync(join(root, "../scripts/build-local.sh"), "utf8")).toContain(`\nwant=${bun.version}\n`);
+  expect(texts.get(bun.texts[0]!.file)).toContain(`Bun ${bun.version}, commit ${bun.source.url.split("/").at(-1)}`);
+  expect(render(data, texts, none)).toContain("The file is not published yet.");
+  expect(render(data, texts, { ...none, release: "packs-1" })).not.toContain("The file is not published yet.");
+});
+
+test("no licence text holds lines of a patch", () => {
+  const { texts } = reload();
+  for (const [file, text] of texts) expect(/^\+?(?:diff --git |@@ |\+\+\+ )/m.test(text) ? file : "").toBe("");
+});
+
 test("our changes to a component are named", () => {
   const { texts } = reload();
   expect(part("klipper").changes?.map((c) => c.path)).toEqual(["tools/rootfs/patches/klipper/0001-move-like-the-factory.patch"]);

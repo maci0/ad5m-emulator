@@ -15,10 +15,10 @@ export interface Ad5mOptions {
 }
 
 /**
- * 2 ns per instruction: with more, Klipper gets too little CPU time. The clock stays at or behind real time; while it is
- * behind, idle time is skipped.
+ * 1 ns per instruction: with 2 ns Klipper is ready too late for the UI, which switches the chamber light on once
+ * (docs/running.md). The clock stays at or behind real time; while it is behind, idle time is skipped.
  */
-export const DEFAULT_ICOUNT = 'shift=1,sleep=on,catchup=on';
+export const DEFAULT_ICOUNT = 'shift=0,sleep=on,catchup=on';
 
 /** A card holds a power of two; the image is shorter and ends in zeros. */
 const CARD_SIZE = '8G';

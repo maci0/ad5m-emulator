@@ -15,12 +15,12 @@ heat until Klipper stops it. The text on the screens is for the reader to check.
 import csv
 import pathlib
 import signal
-import subprocess
 import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/soc"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/soc")]
+import child
 from full_stack import Qmp, touch
 from twin import ENUMS, Twin
 
@@ -45,7 +45,7 @@ def main() -> int:
     for old in (sock, out / "twin"):
         old.unlink(missing_ok=True)
     with open(out / "full_stack.out", "w") as log:
-        machine = subprocess.Popen(
+        machine = child.start(
             [sys.executable, str(ROOT / "tests/soc/full_stack.py"),
              "--out", str(out), "--until", str(FAULT_AT + watch + 40),
              "--limit", "1500", "--query", "5000", "--qemu-arg=-qmp",

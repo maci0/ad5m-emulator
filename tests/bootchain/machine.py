@@ -15,10 +15,13 @@ from pathlib import Path
 from typing import Self
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+import child
+
 QEMU = Path(os.environ.get("AD5M_QEMU", ROOT / "build/native/qemu-system-arm"))
 QEMU_IMG = QEMU.with_name("qemu-img")
 QEMU_IO = QEMU.with_name("qemu-io")
-# The clock of run-native.sh and full_stack.py (docs/running.md), idle time skipped.
+# The clock of full_stack.py (docs/running.md); run-native.sh uses another.
 ICOUNT = os.environ.get("AD5M_ICOUNT", "shift=1,sleep=off")
 
 # A terminated test still leaves its with blocks, so QEMU ends too.
@@ -73,7 +76,7 @@ class Machine:
                 + (",snapshot=on" if snapshot else ""),
             ]
         self._stderr = open(out / "stderr.log", "w+")  # noqa: SIM115
-        self.proc = subprocess.Popen(
+        self.proc = child.start(
             cmd + list(extra), stdin=subprocess.DEVNULL, stderr=self._stderr
         )
         self.start = time.monotonic()
@@ -85,12 +88,7 @@ class Machine:
     def __exit__(self, *_: object) -> None:
         if self._sock:
             self._sock.close()
-        self.proc.terminate()
-        try:
-            self.proc.wait(10)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait(10)
+        child.stop(self.proc)
         self._stderr.close()
 
     def text(self) -> str:

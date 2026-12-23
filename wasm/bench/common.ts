@@ -43,8 +43,11 @@ export function workers(root: number): number {
   let n = 0;
   for (const pid of family(root)) {
     try {
+      // Firefox has workers of its own in its main process.
+      const page = readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('-contentproc');
       for (const t of readdirSync(`/proc/${pid}/task`)) {
-        if (readFileSync(`/proc/${pid}/task/${t}/comm`, 'utf8').startsWith('DedicatedWorker')) n++;
+        const name = readFileSync(`/proc/${pid}/task/${t}/comm`, 'utf8');
+        if (/^(DedicatedWorker|WebCore: Worker)/.test(name) || (page && name.startsWith('DOM Worker'))) n++;
       }
     } catch { /* gone */ }
   }

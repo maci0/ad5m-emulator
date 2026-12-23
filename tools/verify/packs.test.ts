@@ -8,8 +8,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { publishedFirmware, type PublishedPacks } from '../../web/src/disk/published.ts';
-import { type Archives, type Build, checkPublicCommit, fetchPacks, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
+import { packDir, publishedFirmware, type PublishedPacks } from '../../web/src/disk/published.ts';
+import { type Archives, type Build, checkPublicCommit, fetchPacks, machineDir, machineEnv, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
 
 let dir = '';
 let server: ReturnType<typeof Bun.serve>;
@@ -48,7 +48,7 @@ function commit(repo: string, files: Record<string, string>): string {
 }
 const publish = (id: string) => git(at('public'), 'update-ref', 'refs/remotes/origin/main', id);
 
-const SOURCES = { 'qemu/a.c': 'a', 'scripts/b.sh': 'b', 'tools/bootchain/own/loader.c': 'l' };
+const SOURCES = { 'qemu/a.c': 'a', 'scripts/b.sh': 'b', 'tools/bootchain/own/loader.c': 'l', 'tools/rootfs/build.sh': 'r', 'firmware/eboard_iap/a.c': 'f' };
 let build: Build;
 
 beforeEach(() => {
@@ -61,7 +61,7 @@ beforeEach(() => {
   git(at('public'), 'remote', 'add', 'origin', 'https://github.com/maci0/ad5m-emulator.git');
   build = {
     archives, repo: at('local'), publicRepo: at('public'),
-    built: commit('local', { ...SOURCES, 'tools/rootfs/patches/ad5m-decomp/1.patch': 'held back' }),
+    built: commit('local', SOURCES),
     commit: commit('public', { ...SOURCES, 'README.md': 'a snapshot' }),
   };
   publish(build.commit);
@@ -133,40 +133,86 @@ describe('packs', () => {
     expect(existsSync(at('r2', 'published-packs.json'))).toBe(false);
   });
 
-  test('a site with QEMU needs the pinned build and all of its source', async () => {
-    const wasm = at('site', 'vm', 'qemu-system-arm.wasm');
-    mkdirSync(at('site', 'vm'));
-    writeFileSync(wasm, 'wasm');
-    const js = at('site', 'vm', 'qemu-system-arm.js');
-    writeFileSync(js, 'js');
-    await expect(get()).rejects.toThrow('qemu-system-arm.wasm is not the pinned build');
-
-    commit('local', { 'wasm/build.sh': 'w' });
-    build = { ...build, wasm, built: git(at('local'), 'rev-parse', 'HEAD'), commit: commit('public', { 'wasm/build.sh': 'w' }) };
-    publish(build.commit);
-    const stage = (out: string) => stagePacks('packs-1', at(out), at('src'), [['5.2.0', at('a')]], build);
-    writeFileSync(at('src', 'qemu-1.tar.xz'), 'other');
-    expect(() => stage('r1')).toThrow(/qemu-1\.tar\.xz has SHA-256 .*; dtc-1\.tar\.gz is missing/);
+  /** A release with a QEMU build, on the server, and a site that was built for it. */
+  function releaseQemu(): string {
+    for (const [name, text] of [['qemu-system-arm.wasm', 'wasm'], ['qemu-system-arm.js', 'js'], ['eboard_iap_64k.bin', 'boot']] as const) {
+      mkdirSync(at('vm'), { recursive: true });
+      writeFileSync(at('vm', name), text);
+    }
     for (const name of archives.qemu.keys()) writeFileSync(at('src', name), name);
-    list = stage('r2');
-    expect(list.commit).toBe(build.commit);
-    expect(list.qemu).toEqual({ wasm: { size: 4, sha256: hash('wasm') }, js: { size: 2, sha256: hash('js') } });
-    expect(list.sources.find((s) => s.name === ownSource(build.commit))).toEqual(stage('r3').sources.at(-1));
+    build = { ...build, wasm: at('vm', 'qemu-system-arm.wasm'), built: commit('local', { 'wasm/build.sh': 'w' }), commit: commit('public', { 'wasm/build.sh': 'w' }) };
+    publish(build.commit);
+    rmSync(at('release'), { recursive: true });
+    list = stagePacks('packs-1', at('release'), at('src'), [['5.2.0', at('a')]], build);
+    const machine = machineDir(list.qemu!);
+    mkdirSync(at('site', 'assets'), { recursive: true });
+    writeFileSync(at('site', 'assets', 'index.js'), `const m="${machine}";`);
+    return machine;
+  }
 
-    // The server still offers the first release, without the new archives.
-    await expect(get()).rejects.toThrow('HTTP 404');
-    for (const f of readdirSync(at('r2'))) writeFileSync(at('release', f), readFileSync(at('r2', f)));
-    expect(await get()).toHaveLength(1);
-    writeFileSync(wasm, 'newer');
-    await expect(get()).rejects.toThrow('qemu-system-arm.wasm is not the pinned build');
-    writeFileSync(wasm, 'wasm');
-    writeFileSync(js, 'newer');
-    await expect(get()).rejects.toThrow('qemu-system-arm.js is not the pinned build');
-    rmSync(js);
-    await expect(get()).rejects.toThrow('qemu-system-arm.js is not the pinned build');
-    writeFileSync(js, 'js');
+  test('without a QEMU build the site gets no address and no file', async () => {
+    const empty = { release: null, packs: [], sources: [] };
+    expect(machineEnv(empty)).toBe('');
+    expect(machineEnv(list)).toBe('');
+    // No request either: nothing listens there.
+    expect(await fetchPacks(empty, at('site'), archives, 'http://127.0.0.1:1/')).toEqual([]);
+    expect(readdirSync(at('site'))).toEqual([]);
+  });
+
+  test('the QEMU build and the bootloader reach the directory the site was built for', async () => {
+    const machine = releaseQemu();
+    expect(machine).toMatch(/^machine-[0-9a-f]{12}\/$/);
+    expect(machineEnv(list)).toBe(`VITE_MACHINE=${machine}\n`);
+    expect(list.qemu).toEqual({ wasm: { size: 4, sha256: hash('wasm') }, js: { size: 2, sha256: hash('js') }, bootloader: { size: 4, sha256: hash('boot') } });
+    // One of an earlier release goes away.
+    mkdirSync(at('site', 'machine-0123456789ab'));
+    writeFileSync(at('site', 'machine-0123456789ab', 'qemu-system-arm.wasm'), 'old');
+    for (let run = 0; run < 2; run++) {
+      expect(await get()).toEqual([packDir(list.packs[0]!), machine]);
+      expect(readdirSync(at('site')).sort()).toEqual(['assets', 'firmware', machine.slice(0, -1)]);
+      expect(readdirSync(at('site', machine)).sort()).toEqual(['eboard_iap_64k.bin', 'qemu-system-arm.js', 'qemu-system-arm.wasm']);
+      for (const name of readdirSync(at('site', machine))) expect(readFileSync(at('site', machine, name))).toEqual(readFileSync(at('vm', name)));
+    }
+    // A change of any of the three gives another directory.
+    const names = (['js', 'wasm', 'bootloader'] as const).map((part) => machineDir({ ...list.qemu!, [part]: { size: 1, sha256: hash('new') } }));
+    expect(new Set([machine, ...names]).size).toBe(4);
+  });
+
+  test('a wrong part of the QEMU build stops it and leaves nothing', async () => {
+    const machine = releaseQemu();
+    for (const name of ['qemu-system-arm.js', 'qemu-system-arm.wasm', 'eboard_iap_64k.bin']) {
+      const good = readFileSync(at('release', name));
+      writeFileSync(at('release', name), Buffer.alloc(good.length, 'x'));
+      await expect(get()).rejects.toThrow(`${name}: SHA-256 differs`);
+      rmSync(at('release', name));
+      await expect(get()).rejects.toThrow(`${name}: HTTP 404`);
+      writeFileSync(at('release', name), good);
+      expect(readdirSync(at('site'))).toEqual(['assets']);
+    }
+    writeFileSync(at('site', 'assets', 'index.js'), 'built for another one');
+    await expect(get()).rejects.toThrow(`the site was built without VITE_MACHINE=${machine}`);
+    writeFileSync(at('site', 'assets', 'index.js'), machine);
+    writeFileSync(at('site', 'assets', 'qemu-system-arm.wasm'), 'wasm');
+    await expect(get()).rejects.toThrow('not from the release: assets/qemu-system-arm.wasm');
+    rmSync(at('site', 'assets', 'qemu-system-arm.wasm'));
     list.sources = list.sources.filter((s) => s.name !== 'dtc-1.tar.gz');
     await expect(get()).rejects.toThrow('dtc-1.tar.gz is missing');
+    expect(readdirSync(at('site'))).toEqual(['assets']);
+  });
+
+  test('a QEMU build is staged only as a whole and with its source', () => {
+    releaseQemu();
+    const stage = (out: string) => () => stagePacks('packs-1', at(out), at('src'), [['5.2.0', at('a')]], build);
+    writeFileSync(at('src', 'qemu-1.tar.xz'), 'other');
+    rmSync(at('src', 'dtc-1.tar.gz'));
+    expect(stage('r1')).toThrow(/qemu-1\.tar\.xz has SHA-256 .*; dtc-1\.tar\.gz is missing/);
+    for (const name of archives.qemu.keys()) writeFileSync(at('src', name), name);
+    writeFileSync(at('src', 'qemu-system-arm.js'), 'a source with the name of another file');
+    expect(stage('r2')).toThrow('EEXIST');
+    rmSync(at('src', 'qemu-system-arm.js'));
+    rmSync(at('vm', 'eboard_iap_64k.bin'));
+    expect(stage('r3')).toThrow('ENOENT');
+    for (const out of ['r1', 'r2', 'r3']) expect(existsSync(at(out, 'published-packs.json'))).toBe(false);
   });
 
   test('our own source is a public commit with the source that was built', () => {
@@ -175,26 +221,40 @@ describe('packs', () => {
     const listed = Bun.spawnSync(['tar', '-tzf', at('release', ownSource(build.commit))]).stdout.toString();
     expect(listed).toContain('/tools/bootchain/own/loader.c');
     expect(listed).toContain('/README.md');
-    expect(listed).not.toContain('ad5m-decomp');
+    expect(listed).toContain('/tools/rootfs/build.sh');
 
     expect(check({ commit: build.built })).toThrow('has no commit');
     expect(check({ commit: build.commit.slice(0, 12) })).toThrow('not a full commit id');
     expect(check({ publicRepo: at('local'), commit: build.built })).toThrow('is not a clone of');
     expect(check({ wasm: 'x.wasm' })).toThrow('has no wasm/');
-    for (const [name, where] of [['qemu/a.c', 'qemu/'], ['scripts/new.sh', 'scripts/'], ['wasm/x', 'wasm/'], ['tools/bootchain/own/loader.c', 'tools/bootchain/']] as const) {
+    for (const [name, where] of [['qemu/a.c', 'qemu/'], ['scripts/new.sh', 'scripts/'], ['wasm/x', 'wasm/'], ['tools/bootchain/own/loader.c', 'tools/bootchain/'],
+      ['tools/rootfs/build.sh', 'tools/rootfs/'], ['tools/rootfs/patches/busybox/1.patch', 'tools/rootfs/'], ['firmware/eboard_iap/a.c', 'firmware/']] as const) {
       const id = commit('public', { [name]: 'changed' });
       expect(check({ commit: id })).toThrow('is not on the public main branch');
       publish(id);
       expect(check({ commit: id })).toThrow(new RegExp(`differs from ${build.built} in ${where}$`));
       git(at('public'), 'reset', '-q', '--hard', build.commit);
     }
-    // Other directories may differ, held back files may not be there at all.
+    // Other directories may differ.
     const other = commit('public', { 'web/x.ts': 'x' });
     publish(other);
     expect(check({ commit: other })).not.toThrow();
-    const held = commit('public', { 'tools/rootfs/patches/ad5m-decomp/1.patch': 'held back' });
-    publish(held);
-    expect(check({ commit: held })).toThrow('held back: tools/rootfs/patches/ad5m-decomp/1.patch');
+  });
+
+  test('no build script takes files from another repository of ours', () => {
+    const check = (file: string, line: string) => () => {
+      const id = commit('public', { [file]: line });
+      publish(id);
+      checkPublicCommit({ ...build, built: commit('local', { [file]: line }), commit: id });
+    };
+    for (const [file, line] of [
+      ['tools/rootfs/build.sh', 'url=https://github.com/maci0/ad5m-decomp.git'], ['tools/rootfs/build.sh', 'git clone git@github.com:maci0/other'],
+      ['tools/rootfs/Dockerfile', 'ADD https://github.com/maci0/ad5m-decomp.git /src'], ['tools/bootchain/sources.tsv', 'a\thttps://codeload.github.com/maci0/ad5m-decomp/zip/1'],
+    ] as const) {
+      expect(check(file, line)).toThrow(`another repository of ours, which the release lacks: ${file}:${line}`);
+      expect(check(file, '')).not.toThrow();
+    }
+    expect(check('scripts/b.sh', '  # From https://github.com/maci0/ad5m-decomp\ncurl https://github.com/maci0/ad5m-emulator/x')).not.toThrow();
   });
 
   test('the licence page names the archives of U-Boot and QEMU with their hashes', () => {
@@ -219,6 +279,10 @@ describe('packs', () => {
   test('the list needs a release and sources for every pack', () => {
     const text = (change: object) => JSON.stringify({ ...list, ...change });
     expect(() => parsePacks(text({ release: null }))).toThrow('without a release');
+    const part = { size: 1, sha256: hash('x') };
+    const qemu = { js: part, wasm: part, bootloader: part };
+    expect(() => parsePacks(text({ release: null, packs: [], sources: [], qemu }))).toThrow('without a release');
+    expect(() => parsePacks(text({ qemu: { ...qemu, bootloader: undefined } }))).toThrow('bad QEMU entry');
     expect(() => parsePacks(text({ sources: [] }))).toThrow('without their source');
     expect(() => parsePacks(text({ release: '../x' }))).toThrow('without a release');
     expect(() => parsePacks(text({ sources: [{ ...list.sources[0], name: '../x' }] }))).toThrow('bad source');

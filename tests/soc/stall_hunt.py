@@ -17,6 +17,9 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+import child
+
 # T113-S3 user manual, memory map. The GIC is missing: QEMU's model needs a
 # running CPU for each access and crashes on one from the gdb stub.
 REGIONS = {
@@ -48,7 +51,7 @@ def boot(o: argparse.Namespace, n: int) -> str:
     for p in (gdb, con):
         p.unlink(missing_ok=True)
     with open(o.out / f"boot-{n}.err", "w") as err:
-        q = subprocess.Popen(
+        q = child.start(
             [str(o.qemu), "-M", "ad5m", "-kernel", o.kernel, "-dtb", o.dtb,
              "-drive", f"if=sd,index=0,format=raw,snapshot=on,file={o.disk}",
              "-display", "none", "-monitor", "none", "-nic", "none",
@@ -92,12 +95,7 @@ def boot(o: argparse.Namespace, n: int) -> str:
         return "ok" + slow
     finally:
         (o.out / f"boot-{n}.log").write_bytes(text)
-        q.terminate()
-        try:
-            q.wait(10)
-        except subprocess.TimeoutExpired:
-            q.kill()
-            q.wait()
+        child.stop(q)
 
 
 def main() -> int:

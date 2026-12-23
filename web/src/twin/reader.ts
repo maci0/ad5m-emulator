@@ -339,7 +339,8 @@ export class TwinReader {
       let end = nameStart;
       while (end < nameStart + 24 && this.bytes[end] !== 0) end++;
       if (end === nameStart) break;
-      const name = textDecoder.decode(this.bytes.subarray(nameStart, end));
+      // slice() copies: browsers may refuse to decode shared memory.
+      const name = textDecoder.decode(this.bytes.slice(nameStart, end));
       regions.push({
         name,
         base: v.getUint32(off + DescL.base, true),

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run a command in the builder container with the build clone at /work and
+# Run a command in the builder container with the work directory at /work and
 # this directory at /tools. Neutral paths keep the home directory of the
 # builder out of the binaries.
 # usage: enter.sh WORKDIR command [args]

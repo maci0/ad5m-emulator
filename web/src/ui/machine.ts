@@ -86,11 +86,7 @@ export class BrowserMachine {
   own = false;
   /** Why the last start failed, or null. */
   failure: string | null = null;
-  /**
-   * A machine was started on this page. Stopping it does not give its memory
-   * back: Emscripten's Atomics.waitAsync on it stays pending in the browser.
-   * Only a new page does.
-   */
+  /** A machine was shown on this page. OpeningView cannot leave it: another one needs a new page. */
   spent = false;
   private attempt: Attempt | null = null;
 
@@ -171,7 +167,6 @@ export class BrowserMachine {
       mine.made = made;
       mine.machine = machine;
       mine.timer = setInterval(() => this.poll(mine), POLL_MS);
-      this.spent = true;
       await machine.start();
     } catch (err) {
       this.fail(mine, err instanceof Error ? err.message : String(err));
@@ -182,7 +177,7 @@ export class BrowserMachine {
   show(): void {
     const a = this.attempt;
     if (!a?.machine || a.shown) return;
-    a.shown = true;
+    a.shown = this.spent = true;
     this.view.attachLive(a.machine);
     this.onChange?.();
   }
@@ -308,5 +303,5 @@ export function unfit(missing: string): string {
   const what = `The live machine cannot run in this browser. It lacks ${missing}, which the emulator needs.`;
   return missing.startsWith('cross-origin')
     ? `${what} Reload the page once. If this text comes back, use a normal window instead of a private one or one inside another app.`
-    : `${what} An up-to-date Chrome, Edge or other Chromium browser has it.`;
+    : `${what} An up-to-date Chrome, Edge or Firefox has it.`;
 }

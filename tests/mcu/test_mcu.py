@@ -35,6 +35,9 @@ from pathlib import Path
 from gdbremote import GdbRemote
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+import child
+
 HOME = Path.home()
 QEMU = Path(os.environ.get("AD5M_QEMU", ROOT / "build/native/qemu-system-arm"))
 MCU_DIR = Path(
@@ -164,10 +167,16 @@ class Machine:
         for s in socks:
             cmd += ["-serial", f"unix:{s},server=on,wait=on"]
         self.err = open(tmp / "stderr", "w+")  # noqa: SIM115 (closed in close)
-        self.proc = subprocess.Popen(
+        self.socks: list[socket.socket] = []
+        self.proc = child.start(
             [*cmd, *EXTRA_ARGS, *args], stdin=subprocess.DEVNULL, stderr=self.err
         )
-        self.socks = [self.connect(s) for s in socks]
+        try:
+            for s in socks:
+                self.socks.append(self.connect(s))
+        except BaseException:
+            self.close()
+            raise
         self.qtest_path = tmp / "qtest"
         self.link = b""
         self.seq = 0
@@ -180,12 +189,7 @@ class Machine:
     def close(self) -> None:
         for s in self.socks:
             s.close()
-        self.proc.terminate()
-        try:
-            self.proc.wait(5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait(5)
+        child.stop(self.proc, 5)
         self.err.close()
 
     def cpu_seconds(self) -> float:
@@ -400,6 +404,12 @@ def check_dict(info: dict) -> None:
     check(info == want, "identify dictionary differs from identify_dict.json")
 
 
+def uptime(m: Machine) -> int:
+    """Clocks since the start; get_uptime counts the wraps of the counter."""
+    up = m.query("uptime", "get_uptime")
+    return (int(up["high"]) << 32) + int(up["clock"])
+
+
 # ---- cases ----
 
 
@@ -415,10 +425,10 @@ def case_eboard_identify(tmp: Path, m: Machine) -> str:
     """Bootloader handshake, identify, and a warm reset past the bootloader."""
     eboard_boot(m)
     check_dict(m.identify())
-    before = m.query("uptime", "get_uptime")
+    before = uptime(m)
     check(b"Ready" not in warm_reset(m), "bootloader stayed after a warm reset")
-    after = m.query("uptime", "get_uptime")
-    check(int(after["clock"]) < int(before["clock"]), f"{before} {after}")
+    after = uptime(m)
+    check(after < before, f"uptime {before} before the reset, {after} after it")
     check_dict(m.identify())
     # The bootloader takes the flag back: the next reset stays in it.
     hang(m)
@@ -426,10 +436,14 @@ def case_eboard_identify(tmp: Path, m: Machine) -> str:
     return "handshake, dictionary equal, one warm reset skips the bootloader"
 
 
-def case_clock(tmp: Path, m: Machine) -> str:
-    """Two edges 14.4 M clocks apart must be 100 ms of virtual time apart."""
+def case_clock(tmp: Path, m: Machine, up_for: int = 0) -> str:
+    """Two edges 14.4 M clocks apart must be 100 ms of virtual time apart.
+
+    The board first runs for more than `up_for` virtual seconds.
+    """
     m.identify()
-    up = m.query("uptime", "get_uptime")
+    while uptime(m) <= up_for * CLOCK_HZ:
+        time.sleep(0.05)
     p = pin("C14")
     m.configure(
         1,
@@ -438,7 +452,9 @@ def case_clock(tmp: Path, m: Machine) -> str:
             {"oid": 0, "pin": p, "value": 0, "default_value": 0, "max_duration": 0},
         ),
     )
-    start = m.clock() + CLOCK_HZ // 4
+    up = uptime(m)
+    # A board that runs ahead of the host needs more time for the commands.
+    start = up + (5 * CLOCK_HZ if up_for else CLOCK_HZ // 4)
     for i, on in enumerate((1, 0, 1)):
         m.send(
             "queue_digital_out",
@@ -451,8 +467,11 @@ def case_clock(tmp: Path, m: Machine) -> str:
     gaps = [ev[i + 1][0] - ev[i][0] for i in range(2)]
     check(all(abs(g - 100_000_000) < 5_000 for g in gaps), f"gaps in ns: {gaps}")
     check(m.pins("oe", "C14")[0][0] < ev[0][0], "driven before enabled")
-    check(up["high"] == 0 and int(up["clock"]) > 0, f"uptime: {up}")
-    return f"144 MHz: 14.4 M clocks took {gaps} ns"
+    # The clock counts from the reset at virtual time 0, less the start of the
+    # firmware. A wrap too many or too few is 29.8 s.
+    boot = ev[0][0] / 1e9 - start / CLOCK_HZ
+    check(0 <= boot < 10, f"uptime {up / CLOCK_HZ:.3f} s is {boot:.3f} s off")
+    return f"up {up / CLOCK_HZ:.1f} s, 14.4 M clocks took {gaps} ns, boot {boot:.4f} s"
 
 
 def case_stepper(tmp: Path, m: Machine, step: str = "C1", dir_: str = "C0") -> str:
@@ -1178,6 +1197,11 @@ def gdb_mainboard(tmp: Path, extra: Sequence[str] = ()) -> Machine:
     return mainboard(tmp, [*gdb, *extra], log=False)
 
 
+def fast_mainboard(tmp: Path) -> Machine:
+    """A board that runs ahead of the wall clock while it is idle."""
+    return mainboard(tmp, [*IDLE_SKIP, "-icount", "shift=1,sleep=off"])
+
+
 Case = tuple[Callable[[Path], Machine], Callable[[Path, Machine], str]]
 CASES: dict[str, Case] = {
     "iap_flash": (lambda tmp: empty_eboard(tmp, guest_log(tmp)), case_iap_flash),
@@ -1218,6 +1242,8 @@ CASES: dict[str, Case] = {
     "mainboard_identify": (mainboard, case_mainboard_identify),
     "mainboard_rom": (empty_mainboard, case_mainboard_rom),
     "clock": (mainboard, case_clock),
+    "clock_up_30": (fast_mainboard, lambda tmp, m: case_clock(tmp, m, 30)),
+    "clock_up_60": (fast_mainboard, lambda tmp, m: case_clock(tmp, m, 60)),
     "stepper": (mainboard, case_stepper),
     "stepper_burst": (lambda tmp: mainboard(tmp, tim_burst(0)), case_stepper_burst),
     "tick": (

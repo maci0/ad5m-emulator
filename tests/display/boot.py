@@ -29,6 +29,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+import child
+
 P1_OFFSET = 73728 * 512
 UI_TIMEOUT = 150
 STAGE_UI = 6     # AD5M_STAGE_UI
@@ -189,7 +192,7 @@ def main():
     if a.append:
         cmd += ["-append", a.append]
     start = time.monotonic()
-    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
+    proc = child.start(cmd, stdin=subprocess.DEVNULL)
     try:
         qmp = Qmp(qmp_path, proc)
         twin = Twin(twin_path)
@@ -225,11 +228,7 @@ def main():
                   f"{len(stale_rows(qmp, twin, a.out / 'mem'))} stale rows",
                   flush=True)
     finally:
-        proc.terminate()
-        try:
-            proc.wait(10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        child.stop(proc)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 {
   "pack": {
-    "ad5m-emulator": { "copyright": ["Copyright 2026 the authors of the ad5m-emulator repository"] },
+    "ad5m-emulator": { "copyright": ["Copyright 2026 Marcel W. Wysocki"] },
     "boost": { "copyright_from": ["boost/system/error_code.hpp", "libs/random/src/random_device.cpp", "libs/date_time/src/gregorian/greg_month.cpp"] },
     "buildroot": { "copyright_from": ["Makefile"] },
     "busybox": { "copyright_from": ["init/init.c", "shell/ash.c", "libbb/appletlib.c"] },
@@ -30,7 +30,7 @@
         "path": "tools/bootchain/own"
       },
       "copyright": [
-        "Copyright 2026 the authors of the ad5m-emulator repository",
+        "Copyright 2026 Marcel W. Wysocki",
         "(C) Copyright 2007-2013 Allwinner Technology Co., Ltd. (include/private_toc.h and include/private_uboot.h of U-Boot)"
       ],
       "texts": [
@@ -112,6 +112,25 @@
         { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" }
       ]
     },
+    "ad5m machine": {
+      "version": "in-tree",
+      "spdx": "GPL-2.0-or-later",
+      "contains": ["WebAssembly backend of the Tiny Code Generator (MIT)", "coroutines for Emscripten (LGPL-2.1-or-later)"],
+      "note": "The emulated printer inside QEMU: devices in qemu/overlay, patches in qemu/patches, machine list and build script in wasm/. Patch 0100 is the WebAssembly backend by Kohei Tokunaga; its files name the holders below. The text of the LGPL is under QEMU.",
+      "source": { "url": "https://github.com/maci0/ad5m-emulator", "path": "qemu/, wasm/" },
+      "copyright": ["Copyright 2026 Marcel W. Wysocki", "Copyright (c) 2021 Linaro", "Copyright (c) 2009, 2011, 2016 Stefan Weil", "Copyright (C) 2006 Anthony Liguori", "Copyright (C) 2011 Stefan Hajnoczi"],
+      "texts": [
+        { "name": "LICENSE", "path": "LICENSE" },
+        { "name": "tcg/wasm64/tcg-target.c.inc", "path": "qemu/patches/0100-tcg-wasm64-backend.patch", "file": "tcg/wasm64/tcg-target.c.inc", "from": "Tiny Code Generator for QEMU", "to": "THE SOFTWARE." }
+      ]
+    },
+    "eboard bootloader": {
+      "version": "in-tree",
+      "spdx": "MIT",
+      "note": "Start program of the emulated extruder board, a file of its own beside QEMU. Written from the protocol, without code of the original.",
+      "source": { "url": "https://github.com/maci0/ad5m-emulator", "path": "firmware/eboard_iap" },
+      "texts": [{ "name": "LICENSE", "path": "firmware/eboard_iap/LICENSE" }]
+    },
     "libfdt": {
       "version": "b6910bec1161",
       "spdx": "GPL-2.0-or-later OR BSD-2-Clause",
@@ -171,7 +190,7 @@
       "spdx": "GPL-2.0-or-later",
       "note": "The page, the 3D model, the simulated devices and the recordings.",
       "source": { "url": "https://github.com/maci0/ad5m-emulator" },
-      "copyright": ["Copyright 2026 the authors of the ad5m-emulator repository"],
+      "copyright": ["Copyright 2026 Marcel W. Wysocki"],
       "texts": [{ "name": "LICENSE", "path": "LICENSE" }]
     },
     "three.js": {
@@ -219,6 +238,22 @@
       "note": "Small helpers that the build adds to the page.",
       "source": { "url": "https://registry.npmjs.org/rolldown/-/rolldown-1.5.1.tgz" },
       "texts": [{ "name": "LICENSE", "path": "web/node_modules/rolldown/LICENSE" }]
+    }
+  },
+  "local": {
+    "Bun": {
+      "version": "1.5.0",
+      "spdx": "MIT",
+      "contains": [
+        "JavaScriptCore, WTF and bmalloc of WebKit (LGPL version 2), github.com/oven-sh/WebKit at 98ba5155977261a0fdb17431816ab17b7fff031b",
+        "TinyCC (LGPL version 2.1), github.com/oven-sh/tinycc at 05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+        "BoringSSL (Apache-2.0 and others), github.com/oven-sh/boringssl at 3b0ec9f1c48faf732ff266a876053a503da3cb2d",
+        "Highway, simdutf and uSockets (Apache-2.0)",
+        "others, named in the text below"
+      ],
+      "note": "The program that runs tools/local.ts, built in by scripts/build-local.sh. The text below is what ./ad5m-emulator --licences prints: all notices, the address of every source, and how to build the file with a changed JavaScriptCore or TinyCC.",
+      "source": { "url": "https://github.com/oven-sh/bun/tree/9749a871ac9f4fec0bc51eea60116890314e5e37" },
+      "texts": [{ "name": "tools/local-licences.txt", "path": "tools/local-licences.txt" }]
     }
   },
   "credits": [

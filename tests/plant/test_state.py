@@ -11,14 +11,18 @@ import time
 from twin import Twin
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+import child
+
 IMG = pathlib.Path(os.environ.get(
     "MCU_IMAGES", pathlib.Path.home() / "Projects/ad5m-decomp-deps/mcu-rebrew"))
 KEYS = ("vtime_ns", "pos_x", "pos_y", "pos_z", "temp_hotend", "temp_bed",
         "inputs", "faults")
+procs: list[subprocess.Popen] = []
 
 
 def start(tmp: str, name: str, *extra: str):
-    p = subprocess.Popen([
+    procs.append(child.start([
         str(ROOT / "build/native/qemu-system-arm"), "-M",
         (f"ad5m-boards,twin={tmp}/{name},"
          f"eboard-app={IMG}/Eboard-20231012.hex,"
@@ -26,7 +30,7 @@ def start(tmp: str, name: str, *extra: str):
         "-kernel", str(IMG / "Mainboard-20230831.bin"), "-display", "none",
         "-monitor", "none", "-serial", "null", "-serial", "null",
         "-icount", "shift=3,sleep=on",
-        "-qmp", f"unix:{tmp}/{name}.qmp,server,nowait", *extra])
+        "-qmp", f"unix:{tmp}/{name}.qmp,server,nowait", *extra]))
     twin = Twin(f"{tmp}/{name}", timeout=10)
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(20)
@@ -43,7 +47,7 @@ def start(tmp: str, name: str, *extra: str):
                 return r["return"]
     f.readline()
     qmp("qmp_capabilities")
-    return p, twin, qmp
+    return twin, qmp
 
 
 def migrated(qmp) -> None:
@@ -57,10 +61,8 @@ def migrated(qmp) -> None:
 
 
 with tempfile.TemporaryDirectory(dir=ROOT / ".scratch") as tmp:
-    procs = []
     try:
-        p, twin, qmp = start(tmp, "a")
-        procs.append(p)
+        twin, qmp = start(tmp, "a")
         time.sleep(2)
         twin.command("INPUT", 1 << 4, 0)
         twin.command("AMBIENT", f0=40)
@@ -70,8 +72,7 @@ with tempfile.TemporaryDirectory(dir=ROOT / ".scratch") as tmp:
         a = twin.state()
         qmp("migrate", uri=f"file:{tmp}/state")
         migrated(qmp)
-        p, twin, qmp = start(tmp, "b", "-incoming", f"file:{tmp}/state", "-S")
-        procs.append(p)
+        twin, qmp = start(tmp, "b", "-incoming", f"file:{tmp}/state", "-S")
         migrated(qmp)
         qmp("cont")
         time.sleep(0.5)
@@ -84,6 +85,5 @@ with tempfile.TemporaryDirectory(dir=ROOT / ".scratch") as tmp:
         print("state: saved, loaded and running on")
     finally:
         for p in procs:
-            p.terminate()
-            p.wait(10)
+            child.stop(p)
 sys.exit(0)

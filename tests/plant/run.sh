@@ -15,3 +15,6 @@ ${CC:-cc} -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter \
 cases=(thermistor tmc motion limits polling deposit heat sensors adxl)
 printf '%s\n' "${cases[@]}" |
     xargs -P 4 -I{} nice -n 10 timeout 60 "$out/test_models" {}
+${CC:-cc} -shared -fPIC -O2 -Wall -Wextra -I"$root/qemu/overlay/include" \
+    -o "$out/vclock.so" "$root/tests/plant/vclock.c"
+python3 "$root/tests/plant/test_vclock.py" "$out/vclock.so"

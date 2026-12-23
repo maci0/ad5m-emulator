@@ -1,8 +1,9 @@
-// live.ts with a machine from fake-twin.c, and with a QEMU that fails.
+// live.ts with a machine from fake-twin.c, and with a QEMU that fails. The clock
+// that live.ts and run-native.sh give to QEMU.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CLOSE_ENDED, decodeFrame, FrameType } from './protocol.ts';
 import { until } from './roundtrip.ts';
@@ -116,6 +117,32 @@ test('shows what QEMU said when it ends at once', async () => {
   expect(r.stderr.toString()).toContain('QEMU exited with 3: machine ad5m: no such option');
   expect(r.stdout.toString()).toBe('');
 });
+
+test('live.ts and run-native.sh start QEMU with the same clock, and --icount replaces it', () => {
+  const bin = join(dir, 'clock');
+  mkdirSync(bin);
+  const seen = join(bin, 'seen');
+  const files = { 'qemu-system-arm': '#!/bin/sh\nprintf "%s\\n" "$@" > "$SEEN"\nexit 3\n', 'qemu-img': '#!/bin/sh\n' };
+  for (const [name, body] of Object.entries(files)) writeFileSync(join(bin, name), body, { mode: 0o755 });
+  for (const f of ['image', 'uImage', 'sunxi.dtb', 'Mainboard-1.bin', 'Eboard-1.hex', 'iap']) writeFileSync(join(bin, f), '');
+  const at = (name: string) => join(bin, name);
+  const common = ['--mcus', bin, '--kernel', at('uImage'), '--iap', at('iap')];
+  const commands = [
+    ['bun', LIVE, at('image'), ...common, '--qemu', at('qemu-system-arm'), '--site', site],
+    [join(ROOT, 'scripts/run-native.sh'), ...common, '--headless'],
+  ];
+  const clock = (cmd: string[]) => {
+    rmSync(seen, { force: true });
+    Bun.spawnSync(cmd, { timeout: 20_000, env: { ...process.env, SEEN: seen, QEMU: at('qemu-system-arm') } });
+    const args = readFileSync(seen, 'utf8').split('\n');
+    return ['-icount', '-global'].map((name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : [])));
+  };
+  for (const cmd of commands) {
+    expect(clock(cmd)).toEqual([['shift=0,sleep=on,align=on'], ['n32g455-tim.burst-us=200']]);
+    expect(clock([...cmd, '--icount', 'shift=1,sleep=on,align=on'])).toEqual([['shift=1,sleep=on,align=on'], ['n32g455-tim.burst-us=200']]);
+    expect(clock([...cmd, '--icount', 'off'])[0]).toEqual([]);
+  }
+}, 30_000);
 
 test('refuses to start from an image without a boot chain', () => {
   const run = (image: string) => Bun.spawnSync(['bun', LIVE, image, '--mcus', dir, '--flash-boot', '--qemu', '/bin/false', '--site', site], { timeout: 10_000 });

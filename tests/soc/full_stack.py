@@ -26,7 +26,8 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/plant"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/plant")]
+import child
 from twin import DEP_LEN, Twin
 
 # Partition 7, UDISK, of the stock GPT
@@ -175,8 +176,6 @@ def main() -> int:
             "-serial", f"unix:{con},server=on,wait=off",
             *([] if o.icount == "off" else ["-icount", o.icount]),
             *o.qemu_arg]
-    with open(o.out / "qemu.err", "w") as err:
-        q = subprocess.Popen(args, stdin=subprocess.DEVNULL, stderr=err)
     text, state, step = b"", {}, 0
     shots = sorted(o.shot or [o.until - 5])
     cmds = [(float(t), c) for t, _, c in (c.partition(":") for c in o.cmds)]
@@ -196,6 +195,8 @@ def main() -> int:
         touches += [(at, int(x), int(y), True),
                     (at + 0.3, int(x), int(y), False)]
     touches.sort()
+    with open(o.out / "qemu.err", "w") as err:
+        q = child.start(args, stdin=subprocess.DEVNULL, stderr=err)
     start = time.monotonic()
     with (open(o.out / "rate.csv", "w") as rate,
           open(o.out / "console.log", "wb") as console):
@@ -244,12 +245,7 @@ def main() -> int:
                   "M insns/s, "
                   f"exit {q.poll()}")
         finally:
-            q.terminate()
-            try:
-                q.wait(20)
-            except subprocess.TimeoutExpired:
-                q.kill()
-                q.wait()
+            child.stop(q, 20)
     lines = ""
     log = save_log(disk, o.out)
     disk.unlink()

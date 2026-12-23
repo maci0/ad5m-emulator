@@ -8,7 +8,7 @@ hashes, bundled code, licence texts, patches.
 Run it after a change of versions or packages, then read the difference. The
 build does not run it: compose.py only checks the tree against the result.
 
-usage: make_manifest.py --work CLONE --paths LIST
+usage: make_manifest.py --work WORKDIR --paths LIST
 LIST is the output of `compose.py --list-only`.
 """
 
@@ -128,19 +128,21 @@ COLUMNS = ("path", "component", "version", "licence", "source")
 # Changes to upstream code, all in public places.
 PATCHES = [
     {
-        "applies_to": "build recipes (ad5m-decomp d39b115e)",
-        "path": "tools/rootfs/patches/ad5m-decomp/0001-build-stock-opt-libs.patch",
+        "applies_to": "socketio",
+        "path": "tools/rootfs/stage-opt.sh",
+        "change": "namespace sio renamed to ssio and emit to io_emit",
         "url": OWN_URL,
-    },
-    {
-        "applies_to": "/opt libraries",
-        "path": "tools/build/build-stock-opt-libs.sh",
-        "url": "https://github.com/maci0/ad5m-decomp/tree/d39b115ef4d83f279d2498d8c774b8bce77a921e",
     },
     {
         "applies_to": "klipper",
         "path": "tools/rootfs/patches/klipper/0001-move-like-the-factory.patch",
         "change": "lookahead time 0.5 s, no driver checks when a motor is enabled",
+        "url": OWN_URL,
+    },
+    {
+        "applies_to": "busybox",
+        "path": "tools/rootfs/patches/busybox/0001-touch-carry-seconds-over.patch",
+        "change": "touch -d accepts more than 60 seconds and carries them over",
         "url": OWN_URL,
     },
     {
@@ -199,7 +201,10 @@ def buildroot_components(work: Path) -> dict[str, dict[str, object]]:
                 "licence_dir": f"{name}-{version}",
             }
             patches = sorted(
-                p.name for p in (info / "sources" / f"{name}-{version}").glob("*.patch")
+                p.name
+                for p in (info / "sources" / f"{name}-{version}").glob("*.patch")
+                # Ours are listed in PATCHES.
+                if not (HERE / "patches" / name / p.name).is_file()
             )
             if patches:
                 found[name]["buildroot_patches"] = patches
@@ -276,6 +281,8 @@ def main() -> int:
             package = "busybox"
         if path == "lib/udev/hwdb.bin":  # compiled from eudev's hwdb.d
             package = "eudev"
+        if path == "etc/inittab":  # package/busybox/inittab of Buildroot
+            package = "buildroot"
         if package.startswith("toolchain"):
             package = "glibc"
         elif package.startswith(

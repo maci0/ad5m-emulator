@@ -29,7 +29,7 @@
    "licence": "GPL-2.0-or-later",
    "contains": [],
    "copyright": [
-    "Copyright 2026 the authors of the ad5m-emulator repository"
+    "Copyright 2026 Marcel W. Wysocki"
    ],
    "source": {
     "url": "https://github.com/maci0/ad5m-emulator",
@@ -119,7 +119,13 @@
      "file": "b5a136ed67798e51.txt"
     }
    ],
-   "patches": 12
+   "patches": 12,
+   "changes": [
+    {
+     "what": "touch -d accepts more than 60 seconds and carries them over",
+     "path": "tools/rootfs/patches/busybox/0001-touch-carry-seconds-over.patch"
+    }
+   ]
   },
   {
    "group": "pack",
@@ -875,6 +881,12 @@
      "name": "LICENSE",
      "file": "4d0c9045a592ece8.txt"
     }
+   ],
+   "changes": [
+    {
+     "what": "namespace sio renamed to ssio and emit to io_emit",
+     "path": "tools/rootfs/stage-opt.sh"
+    }
    ]
   },
   {
@@ -1137,7 +1149,7 @@
    "licence": "GPL-2.0-or-later",
    "contains": [],
    "copyright": [
-    "Copyright 2026 the authors of the ad5m-emulator repository",
+    "Copyright 2026 Marcel W. Wysocki",
     "(C) Copyright 2007-2013 Allwinner Technology Co., Ltd. (include/private_toc.h and include/private_uboot.h of U-Boot)"
    ],
    "source": {
@@ -1291,6 +1303,64 @@
     }
    ],
    "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). Many files have their own notices; they are in the source archive."
+  },
+  {
+   "group": "qemu",
+   "name": "ad5m machine",
+   "version": "in-tree",
+   "licence": "GPL-2.0-or-later",
+   "contains": [
+    "WebAssembly backend of the Tiny Code Generator (MIT)",
+    "coroutines for Emscripten (LGPL-2.1-or-later)"
+   ],
+   "copyright": [
+    "Copyright 2026 Marcel W. Wysocki",
+    "Copyright (c) 2021 Linaro",
+    "Copyright (c) 2009, 2011, 2016 Stefan Weil",
+    "Copyright (C) 2006 Anthony Liguori",
+    "Copyright (C) 2011 Stefan Hajnoczi",
+    "Copyright (c) 2009, 2011 Stefan Weil",
+    "Copyright (c) 2018 SiFive, Inc",
+    "Copyright (c) 2008-2009 Arnaud Patard <arnaud.patard@rtp-net.org>",
+    "Copyright (c) 2009 Aurelien Jarno <aurelien@aurel32.net>",
+    "Copyright (c) 2008 Fabrice Bellard"
+   ],
+   "source": {
+    "url": "https://github.com/maci0/ad5m-emulator",
+    "path": "qemu/, wasm/"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "bd41c14f6da6700e.txt"
+    },
+    {
+     "name": "tcg/wasm64/tcg-target.c.inc",
+     "file": "6177c0bb27f54ce1.txt"
+    }
+   ],
+   "note": "The emulated printer inside QEMU: devices in qemu/overlay, patches in qemu/patches, machine list and build script in wasm/. Patch 0100 is the WebAssembly backend by Kohei Tokunaga; its files name the holders below. The text of the LGPL is under QEMU."
+  },
+  {
+   "group": "qemu",
+   "name": "eboard bootloader",
+   "version": "in-tree",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2026 Marcel W. Wysocki"
+   ],
+   "source": {
+    "url": "https://github.com/maci0/ad5m-emulator",
+    "path": "firmware/eboard_iap"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "a01c4ad15e6d7721.txt"
+    }
+   ],
+   "note": "Start program of the emulated extruder board, a file of its own beside QEMU. Written from the protocol, without code of the original."
   },
   {
    "group": "qemu",
@@ -1469,7 +1539,7 @@
    "licence": "GPL-2.0-or-later",
    "contains": [],
    "copyright": [
-    "Copyright 2026 the authors of the ad5m-emulator repository"
+    "Copyright 2026 Marcel W. Wysocki"
    ],
    "source": {
     "url": "https://github.com/maci0/ad5m-emulator"
@@ -1611,6 +1681,81 @@
    ],
    "note": "Small helpers that the build adds to the page.",
    "package": "rolldown"
+  },
+  {
+   "group": "local",
+   "name": "Bun",
+   "version": "1.5.0",
+   "licence": "MIT",
+   "contains": [
+    "JavaScriptCore, WTF and bmalloc of WebKit (LGPL version 2), github.com/oven-sh/WebKit at 98ba5155977261a0fdb17431816ab17b7fff031b",
+    "TinyCC (LGPL version 2.1), github.com/oven-sh/tinycc at 05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+    "BoringSSL (Apache-2.0 and others), github.com/oven-sh/boringssl at 3b0ec9f1c48faf732ff266a876053a503da3cb2d",
+    "Highway, simdutf and uSockets (Apache-2.0)",
+    "others, named in the text below"
+   ],
+   "copyright": [
+    "Copyright (C) 2005, 2006, 2007, 2008, 2009 Apple Inc",
+    "Copyright (c) 2009 The Go Authors",
+    "Copyright (C) 2019, Cloudflare, Inc.",
+    "Copyright (c) 2017 - 2026 LiteSpeed Technologies Inc",
+    "Copyright 2015 The Chromium Authors",
+    "Copyright (c) 2018 - 2026 LiteSpeed Technologies Inc",
+    "Copyright (c) 2017 Martijn Rijkeboer <mrr@sru-systems.com>",
+    "Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT",
+    "Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT",
+    "Copyright (c) 2009-2014 Kazuho Oku, Tokuhiro Matsuno, Daisuke Murase, Shigeo Mitsunari",
+    "Copyright © 2018 Fedor Indutny",
+    "Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.",
+    "Copyright (c) 2003-2018 <author(s)>",
+    "Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen",
+    "(C) 1995-2024 Jean-loup Gailly and Mark Adler",
+    "Copyright (c) 1998 Massachusetts Institute of Technology",
+    "Copyright (c) 2007 - 2023 Daniel Stenberg with many contributors, see AUTHORS",
+    "Copyright © 1991-2026 Unicode, Inc.",
+    "Copyright (c) 1995-2016 International Business Machines Corporation and others",
+    "Copyright (C) 2006-2008, Google Inc.",
+    "Copyright (c) 1999 TaBE Project.",
+    "Copyright (c) 1999 Pai-Hsiang Hsiao.",
+    "Copyright (c) 1999 Computer Systems and Communication Lab, Institute of Information Science, Academia",
+    "Copyright 1996 Chih-Hao Tsai @ Beckman Institute, University of Illinois",
+    "Copyright 2000, 2001, 2002, 2003 Nara Institute of Science",
+    "Copyright (C) 2016 and later: Unicode, Inc. and others.",
+    "Copyright (c) 2015 International Business Machines Corporation",
+    "Copyright (C) 2013 Brian Eugene Wilson, Robert Martin Campbell.",
+    "Copyright (c) 2014 International Business Machines Corporation",
+    "Copyright (c) 2013, LeRoy Benjamin Sharon",
+    "Copyright 2006-2011, the V8 project authors",
+    "Copyright (c) 2013-2022 Niels Lohmann",
+    "Copyright © 2004 Scott James Remnant <scott@netsplit.com>.",
+    "Copyright © 2012-2015 Dan Nicholson <dbn.lists@gmail.com>",
+    "Copyright 1991 by the Massachusetts Institute of Technology",
+    "Copyright (c) 1997-date Stuart Langridge",
+    "Copyright (c) 2005-2007, Nick Galbreath",
+    "Copyright (c) 2015-2018, Wojciech Muła",
+    "Copyright (c) 2016-2017, Matthieu Darbois",
+    "Copyright (c) 2013-2022, Alfred Klomp",
+    "Copyright (c) 2015-present libuv project contributors.",
+    "Copyright 2016 Eric Biggers",
+    "Copyright 2024 Google LLC",
+    "Copyright (C) 2009-2026 D. R. Commander<br>",
+    "Copyright (C) 2018-2023 Randy <randy408@protonmail.com>",
+    "Copyright (c) 2018-2026, Randy <randy408@protonmail.com>",
+    "Copyright (c) 2010, Google Inc",
+    "Copyright (c) 2026 Jacob Sandlund",
+    "Copyright (c) 2020 Evan Wallace",
+    "Copyright (c) 2009-2015, Kevin Decker <kpdecker@gmail.com>"
+   ],
+   "source": {
+    "url": "https://github.com/oven-sh/bun/tree/9749a871ac9f4fec0bc51eea60116890314e5e37"
+   },
+   "texts": [
+    {
+     "name": "tools/local-licences.txt",
+     "file": "62feb90743dc2bc7.txt"
+    }
+   ],
+   "note": "The program that runs tools/local.ts, built in by scripts/build-local.sh. The text below is what ./ad5m-emulator --licences prints: all notices, the address of every source, and how to build the file with a changed JavaScriptCore or TinyCC."
   }
  ]
 }

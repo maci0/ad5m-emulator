@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -119,6 +119,26 @@ function makeTestRegion(): ArrayBuffer {
 }
 
 describe('TwinReader', () => {
+  test('reads region names from shared memory', () => {
+    const plain = new Uint8Array(makeTestRegion());
+    const shared = new SharedArrayBuffer(plain.length);
+    new Uint8Array(shared).set(plain);
+    const v = new DataView(shared);
+    const desc = v.getUint32(Ad5mTwinHeaderLayout.off_mmio_desc, true);
+    new Uint8Array(shared).set(new TextEncoder().encode('uart0'), desc + Ad5mMmioDescLayout.name);
+    // Some browsers refuse shared memory here, Bun does not.
+    const decode = spyOn(TextDecoder.prototype, 'decode');
+    try {
+      expect(new TwinReader(shared).mmioRegions()[0]?.name).toBe('uart0');
+      expect(decode).toHaveBeenCalled();
+      for (const [input] of decode.mock.calls) {
+        expect((input as Uint8Array).buffer).not.toBeInstanceOf(SharedArrayBuffer);
+      }
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
   test('reads snapshot, respects odd seqlock, drains rings with overflow, converts fb', () => {
     const buf = makeTestRegion();
     const v = new DataView(buf);

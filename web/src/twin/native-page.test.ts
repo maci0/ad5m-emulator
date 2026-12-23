@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { describe, expect, test } from 'bun:test';
-import { nativeMachine, type PagePlace } from './native-page';
+import { nativeMachine, type PagePlace, tabStorage } from './native-page';
 
 const TOKEN = '0123456789abcdef0123456789abcdef';
 const URL_OK = { url: `ws://127.0.0.1:4321/?token=${TOKEN}` };
@@ -49,4 +49,18 @@ describe('nativeMachine', () => {
       expect(nativeMachine(tab(`http://127.0.0.1/#native=${bad}`).place)).toHaveProperty('refused');
     }
   });
+});
+
+test('a browser that refuses its storage still opens the page', () => {
+  const g = globalThis as { sessionStorage?: unknown };
+  const before = Object.getOwnPropertyDescriptor(g, 'sessionStorage');
+  Object.defineProperty(g, 'sessionStorage', { configurable: true, get: () => { throw new DOMException('refused', 'SecurityError'); } });
+  try {
+    const store = tabStorage();
+    store.setItem('a', 'b');
+    expect(store.getItem('a')).toBeNull();
+  } finally {
+    if (before) Object.defineProperty(g, 'sessionStorage', before);
+    else delete g.sessionStorage;
+  }
 });

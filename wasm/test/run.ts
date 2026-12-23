@@ -24,7 +24,7 @@ export interface Report {
   diskBytes: number;
   events: { deposition: number; uart: number; mmio: number };
   clocks: { vtimeS: number; rtimeS: number; instructions: number } | null;
-  snapshot: { stage: number; vtime: number; ratio: number; fbSeq: number; hotend: number; inputs: number } | null;
+  snapshot: { stage: number; vtime: number; ratio: number; fbSeq: number; hotend: number; inputs: number; light: number; filament: number; z: number } | null;
   regions: number;
   /** Compressed size of the state saved by this page, -1 if that failed. */
   stored: number;
@@ -141,24 +141,71 @@ export async function runVm(o: RunOptions): Promise<boolean> {
     },
   });
   mkdirSync(`${root}.scratch`, { recursive: true });
-  const profile = mkdtempSync(`${root}.scratch/chrome-`);
-  const chrome = Bun.spawn([
-    process.env.CHROME ?? 'chromium', '--headless=new', '--disable-gpu', '--no-first-run',
-    '--disable-extensions', '--disable-background-networking', `--user-data-dir=${profile}`,
-    ...(process.env.CHROME_ARGS?.split(' ') ?? []),
-    `http://127.0.0.1:${server.port}/`,
-  ], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
-  o.onBrowser?.(chrome.pid);
+  const other = process.env.BROWSER;
+  const end = other
+    ? await otherBrowser(other, `http://127.0.0.1:${server.port}/`, (pid) => o.onBrowser?.(pid))
+    : chromium(`http://127.0.0.1:${server.port}/`, (pid) => o.onBrowser?.(pid));
   const timer = setTimeout(() => finish(false), o.limitMs);
   try {
     return await finished;
   } finally {
     clearTimeout(timer);
+    await end();
+    await server.stop(true);
+  }
+}
+
+function chromium(url: string, onPid: (pid: number) => void): () => Promise<void> {
+  const profile = mkdtempSync(`${root}.scratch/chrome-`);
+  const chrome = Bun.spawn([
+    process.env.CHROME ?? 'chromium', '--headless=new', '--disable-gpu', '--no-first-run',
+    '--disable-extensions', '--disable-background-networking', `--user-data-dir=${profile}`,
+    ...(process.env.CHROME_ARGS?.split(' ') ?? []),
+    url,
+  ], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+  onPid(chrome.pid);
+  return async () => {
     chrome.kill();
     await chrome.exited;
     rmSync(profile, { recursive: true, force: true });
-    await server.stop(true);
+  };
+}
+
+/**
+ * Playwright's builds: Firefox from tests/e2e, WebKit in Playwright's container,
+ * because it needs libraries of Ubuntu. See browser.mjs.
+ */
+async function otherBrowser(name: string, url: string, onPid: (pid: number) => void): Promise<() => Promise<void>> {
+  const modules = `${root}tests/e2e/node_modules/`;
+  const container = `ad5m-wasm-webkit-${process.pid}`;
+  let command: string[];
+  if (name === 'firefox') {
+    command = ['node', `${root}wasm/test/browser.mjs`, name, url, `${modules}playwright-core`];
+  } else if (name === 'webkit') {
+    const { version } = await Bun.file(`${modules}playwright-core/package.json`).json() as { version: string };
+    command = ['docker', 'run', '--rm', '-i', '--init', '--name', container, '--network', 'host', '--user', 'pwuser',
+      '-v', `${modules}:/modules:ro`, '-v', `${root}wasm/test/browser.mjs:/browser.mjs:ro`,
+      `mcr.microsoft.com/playwright:v${version}-noble`, 'node', '/browser.mjs', name, url, '/modules/playwright-core'];
+  } else throw new Error(`BROWSER=${name}: firefox or webkit`);
+  const browser = Bun.spawn(command, {
+    stdin: 'pipe', stdout: 'inherit', stderr: 'inherit',
+    env: { ...process.env, ...(name === 'firefox' && { PLAYWRIGHT_BROWSERS_PATH: '0' }) },
+  });
+  onPid(browser.pid);
+  if (name === 'webkit') {
+    let pid = 0;
+    for (let n = 0; n < 40 && !pid; n++) {
+      await Bun.sleep(250);
+      pid = Number(Bun.spawnSync(['docker', 'inspect', '-f', '{{.State.Pid}}', container]).stdout.toString());
+    }
+    onPid(pid);
   }
+  return async () => {
+    await browser.stdin.end();
+    const late = setTimeout(() => browser.kill(), 10_000);
+    await browser.exited;
+    clearTimeout(late);
+  };
 }
 
 /** Binary PPM of an 800x480 RGBA picture. */

@@ -6,7 +6,7 @@ Builds `rootfs.tar`, the open part of the AD5M Pro root filesystem (`p6`). It ho
 tools/rootfs/build.sh ~/.cache/ad5m-emulator/rootfs-build
 ```
 
-Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Results in `WORKDIR/src/rootfs/`:
+Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Results in `WORKDIR/rootfs/`:
 
 | File | Content |
 |---|---|
@@ -17,8 +17,10 @@ Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Resul
 ## Sources
 
 - `sources.tsv`: every archive with version, licence, SHA-256 and URL.
-- `build.sh`: commits of `ad5m-decomp` (recipes for `/opt`) and Buildroot.
-- `patches/`: changes to the recipes and to Klipper, with reasons.
+- `build.sh`: commit of Buildroot, which downloads the archives of its packages itself.
+- `stage-opt.sh`: builds `/opt` except Python and Klipper. `stage-python.sh` builds those.
+- `buildroot_defconfig`, `busybox.fragment`: configuration of the system part.
+- `patches/`: changes to Klipper and BusyBox, with reasons.
 - `overlay/`: our own configuration files.
 - `manifest.tsv`: path globs with component, version, licence and source. The build fails on a file without a row and on a row without a file.
 - `components.json`: archive hashes, bundled code, licence texts and patches per component. GPL and LGPL components need their source offered; this is the list to link or host.
@@ -37,6 +39,7 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 - Klipper is v0.11.0 with two changes, `patches/klipper/0001-move-like-the-factory.patch`: the lookahead time and the driver checks, as in the factory's Klipper, because both change how the machine moves. The other changes of the factory are listed in [Factory Klipper](#factory-klipper). firmwareExe replaces `virtual_sdcard.py` at every start, so the `.pyc` files are checked by source hash.
 - `c_helper.so` is the only part of `/opt` built with `-mfloat-abi=softfp`; the default of the 4.9.4 compiler is soft float. The factory uses the VFP unit in the same place. With soft float klippy needed up to 0.57 s of CPU time for one planning step, and the first print stopped with "Timer too close". The build stops if the library has no VFP code.
 - `/usr/lib/libpython3.7m.so.1.0` is a link to the one in `/opt`. The factory has a second libpython there, so `python3.7` starts in a shell without `LD_LIBRARY_PATH`.
+- BusyBox is 1.38.0 with one change, `patches/busybox/0001-touch-carry-seconds-over.patch`. firmwareExe orders its file lists by modification time and counts the seconds of `touch -d 202001010101.N` up without a carry. The factory's 1.29.3 carries them over; 1.38.0 refuses everything above 60, so from the 60th call on a file would no longer move to the top. No other call of the stock software gives a different result with 1.38.0. `check.py runs` tests the times.
 - The root password is empty (`BR2_TARGET_GENERIC_ROOT_PASSWD=""`). The OTA contains an `/etc/shadow` with the vendor's password; an image that installs it has that password instead.
 - `/init` is a link to BusyBox: the stock U-Boot environment passes `init=/init`.
 - `opt/tslib-1.12/etc/pointercal` is computed for the emulated panel, not taken from a printer. `t113-tpadc.c` delivers about 270 (left) to 3690 (right) and 3410 (top) to 630 (bottom), the means of the corner values. tslib computes `x = (a0 X + a1 Y + a2) / a6` and `y = (a3 X + a4 Y + a5) / a6`, so with a6 = 65536:
@@ -67,13 +70,12 @@ The factory's `/opt/klipper` compared with the v0.11.0 archive (`e02b72560206`).
 
 ```sh
 tools/rootfs/check.py lay libs commands paths runs klippy hashes strings blocks \
-    --out WORKDIR/src/rootfs --src WORKDIR/src/src-dl \
-    --src WORKDIR/src/br-out/legal-info/sources \
-    --src WORKDIR/src/vendor/buildroot/system \
-    --src WORKDIR/src/vendor/buildroot/package \
+    --out WORKDIR/rootfs --src WORKDIR/src-dl \
+    --src WORKDIR/br-out/legal-info/sources \
+    --src WORKDIR/vendor/buildroot/system \
+    --src WORKDIR/vendor/buildroot/package \
     --ota Adventurer5MPro-5.1.9.tgz --ota Adventurer5MPro-5.2.0.tgz \
-    --env WORKDIR/src/br-external/board/ad5m/stock/environment.txt \
     --dump FACTORY_ROOTFS --scanner tools/verify/scan-artifact.ts
 ```
 
-Run `lay` first; the other steps can run in parallel. Needs qemu-user (`qemu-arm-static`), bubblewrap, readelf, ast-grep and Bun. `paths` looks up `init=` of the U-Boot environments (`tools/image` and each `--env`) and every absolute path in the OTA programs. `--dump` is optional; `paths` and `hashes` compare with it. `WORKDIR/src/rootfs/laid/` then holds vendor files and must not be published. `tests/font.cpp` checks that Qt loads the font.
+Run `lay` first; the other steps can run in parallel. Needs qemu-user (`qemu-arm-static`), bubblewrap, readelf, ast-grep and Bun. `paths` looks up `init=` of the U-Boot environments (the one of `tools/image` and each text file given with `--env`) and every absolute path in the OTA programs. `--dump` is optional; `paths` and `hashes` compare with it. `WORKDIR/rootfs/laid/` then holds vendor files and must not be published. `tests/font.cpp` checks that Qt loads the font.

@@ -18,8 +18,22 @@ export async function stateKey(moduleUrl: string, args: readonly string[]): Prom
   return (await hex(new TextEncoder().encode(id))).slice(0, 24);
 }
 
-const directory = async () =>
-  (await navigator.storage.getDirectory()).getDirectoryHandle(DIRECTORY, { create: true });
+/** A private window, or a browser set to store nothing. */
+export class StorageRefused extends Error {
+  constructor(cause?: unknown) {
+    super('This browser window does not let the page store anything. A normal window does.', { cause });
+  }
+}
+
+async function directory(): Promise<FileSystemDirectoryHandle> {
+  let root: FileSystemDirectoryHandle;
+  try {
+    root = await navigator.storage.getDirectory();
+  } catch (e) {
+    throw new StorageRefused(e);
+  }
+  return root.getDirectoryHandle(DIRECTORY, { create: true });
+}
 
 /** Replaces every earlier state. Returns the stored size. */
 export async function storeState(key: string, state: Uint8Array): Promise<number> {

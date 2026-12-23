@@ -70,10 +70,10 @@ thread per virtual second; CPU time is in the text below.
 
 | # | Change | At most, idle / print | Estimate | Measured |
 |---|---|---|---|---|
-| 1 | Copy the eight words of a Cortex-M exception frame in one access. Today each word walks the MPU and the memory map | 15 / 9 % | 11 / 6 % | not built |
-| 2 | End the translation block at an instruction that was seen to access a device. Today icount leaves the block, looks it up under a lock and starts a one-instruction block each time | 8 / 5 % | 7 / 4 % | not built |
+| 1 | Copy the eight words of a Cortex-M exception frame in one access. Today each word walks the MPU and the memory map | 15 / 9 % | 11 / 6 % | dropped, see Timer bursts |
+| 2 | End the translation block at an instruction that was seen to access a device. Today icount leaves the block, looks it up under a lock and starts a one-instruction block each time (patch 0009) | 8 / 5 % | 7 / 4 % | 16.4 / 10.2 %, with bursts 33.4 / 17.6 % |
 | 3 | NVIC: look only at pending and active vectors (patch 0007) | 6 / 4 % | 5 / 3 % | 5.2 / 2.7 % |
-| 4 | Read the next deadline once per scheduler round, without the lock. Today it is read three times | 6.5 / 6 % | 4 / 3.5 % | not built |
+| 4 | Read the next deadline once per scheduler round, without the lock. Today it is read three times | 6.5 / 6 % | 4 / 3.5 % | 2.7 / 3.1 %, with bursts 0.5 / -0.4 %. Not merged |
 | 5 | Display: skip the second TLB pass of a frame under icount | 0.3 / 3 % | 0 / 1 % | 0.3 / 1.5 % |
 | 6 | Controller timer registers without the global lock. Needs a check of every path that touches the timer from the main thread | 6 / 3 % | 4 / 2 % | not built |
 
@@ -93,27 +93,48 @@ The CPU time gain of 5 is inside the spread. Its first form, one clear per frame
 instead of one per run of pages, was based on a wrong guess: 5,000 dirty frames
 had 5,052 runs.
 
+Changes 4 and 2 on `df18521`, three rounds for each burst setting, host load 10
+to 20. Drop in instructions, each round:
+
+| Change | Span | `burst-us=0` | `burst-us=200` |
+|---|---|---|---|
+| 4 against the base | boot | 1.5, 1.5, 1.6 % | 2.2, 1.4, 0.8 % |
+| | idle | 2.7, 2.5, 2.8 % | 0.6, 0.3, 0.6 % |
+| | print | 3.7, 2.7, 2.8 % | 1.5, -3.1, 0.3 % |
+| 2 on top of 4 | boot | 10.1, 11.0, 10.4 % | 15.0, 15.8, 15.6 % |
+| | idle | 16.4, 16.5, 16.4 % | 33.1, 33.4, 33.7 % |
+| | print | 9.9, 10.1, 10.8 % | 19.5, 16.5, 16.7 % |
+
+4 is not merged: with bursts, one print pair shows more instructions, and the
+others gain little. The CPU time of 2 fell by 7 to 20 % without bursts and by 15
+to 44 % with them.
+0009 alone, one round: boot 11.0 %, idle 16.1 %, print 11.7 % fewer without
+bursts, 15.5, 33.1 and 14.2 % with them. In that print pair the CPU time was
+3.7 % higher with 0009.
+
+
 ## Timer bursts
 
 `-global n32g455-tim.burst-us=200` delivers 200 us of the 100 kHz timer
-interrupts back to back. Host instructions of the vCPU thread per virtual second
-and the share of samples in exception stacking, one run each, with 0007:
+interrupts back to back, on both controllers. Host instructions of the vCPU
+thread per virtual second on `df18521`, without 0009, three rounds side by side,
+host load 10 to 19:
 
-| Setting | Idle | Print | Stacking, idle / print |
+| Span | off (default) | 200 | Fewer, each round |
 |---|---|---|---|
-| off (default) | 10.1 G | 16.8 G | 17.6 / 10.1 % |
-| 200 | 7.8 G | 14.1 G | 12.7 / 7.2 % |
-| 200, taking effect on the eboard as well | 4.9 G | 11.1 G | 1.6 / 1.3 % |
+| boot | 14.6 G | 9.6 G | 34.8, 34.6, 33.5 % |
+| idle | 9.8 G | 4.7 G | 52.1, 52.1, 52.1 % |
+| print | 16.1 G | 10.5 G | 35.2, 33.6, 35.1 % |
 
-With 200 only the mainboard controller has bursts. The eboard firmware sets bit 8
-of `TIM4_CTRL2` (source of the external trigger, not in use), and the burst
-condition refuses any bit there. The last row is a scratch build that ignores
-the bit. Its step timing is not tested.
+CPU time fell by 33 to 35 %, 48 to 55 % and 18 to 35 %. An earlier series on
+`c780b8e` with the eboard fix gave 32, 51 and 33 %.
 
-Proposal 1 is therefore not worth building when both controllers have bursts.
-Without bursts it still is. Proposal 2 gains weight: the re-translation is then
-in 13.5 % (idle) and 6.9 % (print) of the samples. The browser build already
-avoids it in its own way (`0113` on `feat/wasm`).
+The motors keep their step times: with 0 and 200 the edges are at most 352 ns
+apart on the extruder (MCU suite), and whole prints with 200 pass
+`compare-motion.ts` (ledger).
+
+Proposal 1 is dropped: with bursts, exception stacking is in 1.6 % (idle) and
+1.3 % (print) of the samples.
 
 ## Misses of the per-CPU block cache
 
@@ -128,5 +149,8 @@ Lookups per virtual second and the share that misses, one run:
 
 On the controllers the one-instruction block of a device access and the normal
 block of the same address push each other out of the slot, half of the misses
-each way. That belongs to proposal 2. On the A7 cores most misses find a slot
+each way. Patch 0009 ends this: up to the
+home screen (130 virtual s, one run each) repeated accesses fell from 53.0 M to
+258 on the mainboard and from 49.5 M to 199 on the eboard, and no slot is lost to
+them any more. On the A7 cores most misses find a slot
 emptied by a flush.

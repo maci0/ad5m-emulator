@@ -22,6 +22,9 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile --cwd web
       - run: bun run --cwd web test
+      # Adds nothing while published-packs.json has no QEMU build.
+      - name: Tell the build where the live machine will be
+        run: bun tools/verify/packs.ts machine >> "$GITHUB_ENV"
       - name: Type check, build and write the site file list
         run: bun run --cwd web build
         env:
@@ -35,7 +38,7 @@ jobs:
         env:
           URL: https://github.com/maci0/ad5m-emulator/releases/download/opening-2/opening.tar
           SHA256: 74a0b5dd9a47484f2f153c2bb35b95a37ae6cb94301a171660408a8bd8627f7c
-      - name: Download the pinned base packs into the site
+      - name: Download the pinned base packs and the QEMU build into the site
         run: |
           bun tools/verify/packs.ts fetch dist
           bun tools/verify/site-files.ts write dist

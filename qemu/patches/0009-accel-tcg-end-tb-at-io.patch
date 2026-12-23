@@ -1,0 +1,85 @@
+Subject: accel/tcg: end a TB at an insn that accesses a device
+
+A device access in the middle of a TB rewinds it and runs the insn again in a
+TB of its own. That happened on every execution, and both TBs share a slot of
+the jump cache, so they also evicted each other. Remember the pc of such insns
+and translate the TB again with the access as its last insn, where it needs no
+recompile.
+
+--- a/accel/tcg/internal-common.h
++++ b/accel/tcg/internal-common.h
+@@ -142,6 +142,8 @@
+ 
+ #ifndef CONFIG_USER_ONLY
+ G_NORETURN void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr);
++/* True if the insn at @pc must be the last one of its TB */
++bool tb_insn_does_io(vaddr pc);
+ #endif /* CONFIG_USER_ONLY */
+ 
+ void tb_phys_invalidate(TranslationBlock *tb, tb_page_addr_t page_addr);
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -566,6 +566,24 @@
+ 
+ #ifndef CONFIG_USER_ONLY
+ /*
++ * Insns that accessed a device in the middle of a TB, by a hash of their pc.
++ * A false match only makes a TB shorter.
++ */
++#define IO_INSN_BITS 16
++static DECLARE_BITMAP(io_insns, 1 << IO_INSN_BITS);
++
++static unsigned io_insn_hash(vaddr pc)
++{
++    pc >>= 1;
++    return (pc ^ (pc >> IO_INSN_BITS)) & ((1 << IO_INSN_BITS) - 1);
++}
++
++bool tb_insn_does_io(vaddr pc)
++{
++    return test_bit(io_insn_hash(pc), io_insns);
++}
++
++/*
+  * Instructions doing device I/Os must happen at the end
+  * of the TB as they can change system state affecting following
+  * instructions. When we detect mid-block IO we trigger a re-compile
+@@ -586,6 +604,12 @@
+     }
+     cpu_restore_state_from_tb(cpu, tb, retaddr);
+ 
++    /* From now on this insn ends its TB, and may do I/O there. */
++    set_bit_atomic(io_insn_hash(cc->get_pc(cpu)), io_insns);
++    mmap_lock();
++    tb_phys_invalidate(tb, -1);
++    mmap_unlock();
++
+     /*
+      * Some guests must re-execute the branch when re-executing a delay
+      * slot instruction.  When this is the case, adjust icount and N
+--- a/accel/tcg/translator.c
++++ b/accel/tcg/translator.c
+@@ -193,6 +193,8 @@
+     db->plugin_enabled = plugin_enabled;
+ 
+     while (true) {
++        vaddr insn_pc = db->pc_next;
++
+         *max_insns = ++db->num_insns;
+         ops->insn_start(db, cpu);
+         db->insn_start = tcg_last_op();
+@@ -239,6 +241,14 @@
+             db->is_jmp = DISAS_TOO_MANY;
+             break;
+         }
++
++#ifndef CONFIG_USER_ONLY
++        /* The last insn may access a device without a recompile. */
++        if (tb_insn_does_io(insn_pc)) {
++            db->is_jmp = DISAS_TOO_MANY;
++            break;
++        }
++#endif
+     }
+ 
+     /* Emit code to exit the TB, as indicated by db->is_jmp.  */

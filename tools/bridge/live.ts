@@ -17,7 +17,8 @@
 //   --direct      start the kernel of IMAGE without boot loader
 //   --kernel FILE start this uImage without boot loader; sunxi.dtb beside it
 //   --iap FILE    eboard bootloader (default: build/iap/eboard_iap_64k.bin)
-//   --icount OPT  QEMU's -icount (default: shift=1,sleep=on,align=on)
+//   --icount OPT  QEMU's -icount (default: shift=0,sleep=on,align=on);
+//                 shift=1 for a slower host, see docs/running.md
 //   --attach TWIN show a machine that already runs, e.g. run-native.sh --twin
 //   --port N      port of the page (default: a free one)
 //   --site DIR    a built page (default: build it into build/live-site)
@@ -40,19 +41,24 @@ const HEADERS = {
   'Cache-Control': 'no-store',
 };
 
-/** Builds the page of this checkout, so that page and bridge fit together. */
-function buildSite(): string {
+/**
+ * Builds the page of this checkout, so that page and bridge fit together.
+ * `config` is another Vite configuration than that of web, `env` its variables.
+ */
+export function buildSite(out = join(ROOT, 'build/live-site'), config?: string, env: Record<string, string> = {}): string {
   const web = join(ROOT, 'web');
-  const out = join(ROOT, 'build/live-site');
   if (!existsSync(join(web, 'node_modules'))) throw new Error('The page needs its packages once: bun install --frozen-lockfile --cwd web');
-  const r = Bun.spawnSync(['bun', 'x', 'vite', 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'error'],
-    { cwd: web, timeout: 120_000, stdout: 'ignore', stderr: 'pipe' });
+  const r = Bun.spawnSync(['bun', 'x', 'vite', 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'error', ...(config ? ['--config', config] : [])],
+    { cwd: web, env: { ...process.env, ...env }, timeout: 120_000, stdout: 'ignore', stderr: 'pipe' });
   if (!r.success) throw new Error(`Building the page failed: ${r.stderr.toString().trim()}`);
   return out;
 }
 
-/** Serves the files of `site`, and only to a browser that asked for this host. */
-export function servePage(site: string, port: number) {
+/**
+ * Serves the files of `site`, and only to a browser that asked for this host.
+ * `more` are files from elsewhere by their path; they answer range requests.
+ */
+export function servePage(site: string, port: number, more: ReadonlyMap<string, Blob> = new Map()) {
   if (!existsSync(join(site, 'index.html'))) throw new Error(`No built page in ${site}`);
   const files = new Set(new Bun.Glob('**/*').scanSync(site));
   return Bun.serve({
@@ -62,6 +68,14 @@ export function servePage(site: string, port: number) {
       const { pathname, host } = new URL(req.url);
       if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return new Response('Forbidden host', { status: 403 });
       const name = pathname.slice(1) || 'index.html';
+      const extra = more.get(name);
+      if (extra) {
+        const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get('range') ?? '');
+        if (!range) return new Response(extra, { headers: HEADERS });
+        const [from, end] = [Number(range[1]), Math.min(Number(range[2]) + 1, extra.size)];
+        if (from >= end) return new Response(null, { status: 416, headers: { ...HEADERS, 'Content-Range': `bytes */${extra.size}` } });
+        return new Response(extra.slice(from, end), { status: 206, headers: { ...HEADERS, 'Content-Range': `bytes ${from}-${end - 1}/${extra.size}` } });
+      }
       if (!files.has(name)) return new Response('Not found', { status: 404 });
       return new Response(Bun.file(join(site, name)), { headers: HEADERS });
     },
@@ -84,7 +98,8 @@ async function startBridge(twin: string, console: string | undefined, pagePort: 
 
 const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
 
-async function main(argv: string[]): Promise<number> {
+/** The command line without the program name. Returns the exit code. */
+export async function main(argv: string[]): Promise<number> {
   const { values: v, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -97,7 +112,7 @@ async function main(argv: string[]): Promise<number> {
       dtb: { type: 'string' },
       iap: { type: 'string', default: join(ROOT, 'build/iap/eboard_iap_64k.bin') },
       qemu: { type: 'string', default: join(ROOT, 'build/native/qemu-system-arm') },
-      icount: { type: 'string', default: 'shift=1,sleep=on,align=on' },
+      icount: { type: 'string', default: 'shift=0,sleep=on,align=on' },
       attach: { type: 'string' },
       console: { type: 'string' },
       port: { type: 'string', default: '0' },
@@ -126,7 +141,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     if (v.attach === undefined) {
       machine = await startMachine({
-        image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount,
+        image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, burstUs: 200,
         boot: v.direct || v.kernel ? { kernel: v.kernel, dtb: v.dtb } : v['flash-boot'] ? 'flash' : { area: v.area ?? join(ROOT, 'build/bootchain-own') },
       });
     }

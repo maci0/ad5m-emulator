@@ -570,6 +570,8 @@ static void test_sensors(void)
 {
     PlantSensors s;
     uint8_t sum = 0;
+    char burst[50];
+    unsigned len;
     bool h1;
 
     plant_sensors_init(&s, 0);
@@ -577,6 +579,14 @@ static void test_sensors(void)
     ask(&s, "H1 ", 123.4, &h1);
     CHECK(h1, "tare not confirmed");
     CHECK(ask(&s, "H7  S500 ", 123.4, &h1) == 0, "weight after tare");
+    /* Two answers without a pause are one burst: the firmware misses H1. */
+    ask(&s, "H7 ", 123.4, &h1);
+    len = s.cell_tx.len;
+    memcpy(burst, s.cell_tx.buf, len);
+    ask(&s, "H1 ", 123.4, &h1);
+    memcpy(burst + len, s.cell_tx.buf, s.cell_tx.len);
+    mcu_parse(burst, len + s.cell_tx.len, &h1);
+    CHECK(!h1, "an H1 behind an H7 in one burst was seen");
     CHECK(ask(&s, "H7 ", 623.4, &h1) == 500, "weight after tare");
     CHECK(!plant_probe_update(&s, 123.4 + 190), "early trip");
     CHECK(plant_probe_update(&s, 123.4 + 201), "no trip");

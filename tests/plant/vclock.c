@@ -4,13 +4,20 @@
  * virtual time of the twin region in AD5M_TWIN. On a slow machine both sides
  * then slow down together. Every other clock is untouched.
  *
- * The main thread leaves the last time it read in the file AD5M_BEAT, so the
- * test can hold the emulator back when this process does not get the CPU.
+ * poll() waits in virtual time as well. Klipper's serial thread holds a command
+ * back until an earlier one is due and sleeps in poll() for that long. With the
+ * emulator at twice the speed of the wall clock it would wake up too late, and
+ * the MCU shuts down with "Timer too close".
+ *
+ * The main thread leaves the last time it read or waited for in the file
+ * AD5M_BEAT, so the test can hold the emulator back when this process does not
+ * get the CPU.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -89,14 +96,38 @@ static int64_t virtual_now(void)
     return t;
 }
 
+/* The same, and a sign of life if this is the main thread. */
+static int64_t alive_now(void)
+{
+    int64_t v = virtual_now();
+
+    if (beat && gettid() == getpid()) {
+        __atomic_store_n(beat, v, __ATOMIC_RELEASE);
+    }
+    return v;
+}
+
+/* Looks at the clock every ms of wall time. */
+int poll(struct pollfd *fds, nfds_t n, int timeout)
+{
+    int64_t end;
+    int ret;
+
+    if (!state || timeout <= 0) {
+        return syscall(SYS_poll, fds, n, timeout);
+    }
+    end = alive_now() + timeout * 1000000LL;
+    do {
+        ret = syscall(SYS_poll, fds, n, 1);
+    } while (!ret && alive_now() < end);
+    return ret;
+}
+
 int clock_gettime(clockid_t id, struct timespec *t)
 {
     if (id == CLOCK_MONOTONIC_RAW && state) {
-        int64_t v = virtual_now();
+        int64_t v = alive_now();
 
-        if (beat && gettid() == getpid()) {
-            __atomic_store_n(beat, v, __ATOMIC_RELEASE);
-        }
         t->tv_sec = v / 1000000000;
         t->tv_nsec = v % 1000000000;
         return 0;

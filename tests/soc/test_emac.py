@@ -57,8 +57,12 @@ class Net(Qtest):
             *args,
             nic=("-netdev", net, "-net", "nic,model=emac,netdev=n"),
         )
-        self.r(STA)  # an answer means that the network exists
-        self.wire.connect(theirs)
+        try:
+            self.r(STA)  # an answer means that the network exists
+            self.wire.connect(theirs)
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         super().close()

@@ -65,13 +65,17 @@ From the fault to the moment Klipper switches the heater off:
 | Bed sensor broken, during heating | 171 s | 1.3 s |
 | Bed sensor broken, at temperature | 2.3 s | 1.3 s |
 | Either sensor broken, heater off | not noticed | 1.0 to 1.2 s |
-| Nozzle sensor loose, before heating | 203 s | 22 s |
-| Nozzle sensor loose, during heating | 200 s | 21 s |
-| Nozzle sensor loose, at temperature | 7.9 s | 8.4 s |
+| Nozzle sensor loose, before heating | 202 s | 22 s |
+| Nozzle sensor loose, during heating | 199 s | 21 s |
+| Nozzle sensor loose, at temperature | 7.9 s | 8.9 s |
 | Nozzle sensor loose, still slightly warmed | 404 s | 22 s |
-| Bed sensor loose, before heating | 203 s | 63 s |
+| Bed sensor loose, before heating | 202 s | 62 s |
 | Bed sensor loose, during heating | 170 s | 59 s |
-| Bed sensor loose, at temperature | 19.9 s | 18.9 s |
+| Bed sensor loose, at temperature | 19.2 s | 18.9 s |
+
+Each case ran four times. The times differ by up to 2 s between runs, except for
+the bed sensor that comes loose during heating with the changed settings: 54 to
+60 s.
 
 "Loose" means still wired but off the part, so it reads the air. At temperature
 other limits decide, which stay as they are.
@@ -89,9 +93,9 @@ A sound printer must not be stopped. In the emulator, from rooms of 15 and 25 °
   needs 91 s to 200 °C.
 - Bed to 110 °C: no false alarm with a bed that needs 50 s to 60 °C.
 - A very slow bed (341 s to 60 °C) reached 110 °C in the room of 25 °C, after
-  22 minutes. In the room of 15 °C Klipper stopped it at 98 °C, after 1299 s.
-  By calculation the stock settings stop the same bed earlier, after 932 s, and
-  for every target from 95 °C up; the new ones only at 110 °C.
+  22 minutes. In the room of 15 °C Klipper stopped it at 99 °C, after about
+  1310 s. By calculation the stock settings stop the same bed earlier, after
+  932 s, and for every target from 95 °C up; the new ones only at 110 °C.
 
 If your bed stops with "Heater heater_bed not heating at expected rate" near its
 highest temperatures, choose a lower target or a warmer room. If it happens at

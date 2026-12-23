@@ -191,6 +191,8 @@ Second wave, after the gates below: local snapshot resume, virtual webcam fed fr
 G1, G2 and G3 passed on 2026-12-22 in the native build. G4, G5 and G9 passed on
 2026-12-23 in the native build with the stock root file system, and on the same day
 with our own. G6 passed on 2026-12-23 in the native build, G7 in headless Chromium.
+On the same day 5.2.0 also printed `Cube-PLA-Test.gx` to its end in headless Chromium,
+within 0.0066 mm of the G-code (ledger).
 
 A gate passes only with a saved log or image and the command that produced it. Results go into `docs/provenance.md`.
 
@@ -204,4 +206,4 @@ A gate passes only with a saved log or image and the command that produced it. R
 | DE2 driver expects U-Boot's display state | direct boot passes no boot display, the driver then programs the panel itself |
 | `auto_run.sh` tries to flash the MCUs at first boot | recipe omits the `Update` flag; real ISP flashing is second wave |
 | Firmware calls vendor clouds | no route out: native user network is `restrict=on`, the browser has no network |
-| GPL duties for the published base pack | built from the pinned sources in `ad5m-decomp`; the page links them |
+| GPL duties for the published base pack | built from the pinned sources in `tools/rootfs/sources.tsv` and Buildroot; the page links them |

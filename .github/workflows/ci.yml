@@ -38,5 +38,5 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile --cwd tools
       - run: bun run --cwd tools typecheck
-      - run: bun test tools/verify tools/bridge
+      - run: bun test tools/verify tools/bridge tools/local.test.ts
       - run: shellcheck tools/verify/gates.sh scripts/*.sh

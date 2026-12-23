@@ -18,7 +18,8 @@ Usage: scripts/run-native.sh [options] [-- QEMU arguments]
                   an unpacked OTA control package
   --iap FILE      eboard bootloader for --mcus
                   (default: build/iap/eboard_iap_64k.bin, see build-iap.sh)
-  --icount OPTS   instruction counting (default: shift=1,sleep=on,align=on);
+  --icount OPTS   instruction counting (default: shift=0,sleep=on,align=on);
+                  shift=1 for a slower host, see docs/running.md;
                   "off" follows the wall clock, and any host stall then
                   shuts the controller boards down
   --gdb           wait for gdb on 127.0.0.1:1234
@@ -39,7 +40,7 @@ qemu=${QEMU:-$root/build/native/qemu-system-arm}
 kernel=$root/.scratch/ota519/x-kernel-2.1.6/uImage
 dtb='' disk='' log='' machine=ad5m snapshot=on net=0 headless=0 mcus=''
 iap=$root/build/iap/eboard_iap_64k.bin
-icount=shift=1,sleep=on,align=on
+icount=shift=0,sleep=on,align=on
 args=()
 
 while (($#)); do
@@ -90,6 +91,8 @@ if [[ -n $mcus ]]; then
     [[ -r $iap ]] || die "eboard bootloader $iap not readable (see --iap)"
     machine+=",mainboard-fw=${main_fw//,/,,},eboard-fw=${eboard_fw//,/,,}"
     machine+=",eboard-boot=${iap//,/,,}"
+    # Bundles the 100 kHz timer interrupts of both controllers.
+    args+=(-global n32g455-tim.burst-us=200)
 fi
 if ((net)); then
     # No route out: the stock firmware calls vendor clouds.

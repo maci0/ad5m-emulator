@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Plugin } from "vite";
 import type { PublishedPacks } from "../disk/published";
 
-export type Group = "pack" | "boot" | "qemu" | "page";
+export type Group = "pack" | "boot" | "qemu" | "page" | "local";
 
 export interface Component {
   group: Group;
@@ -42,8 +42,9 @@ const TITLES: Record<Group, string> = {
   qemu: "Emulator in the browser",
   boot: "Boot loader of the emulated printer",
   pack: "Base system of the emulated printer",
+  local: "Program for Linux",
 };
-const GROUPS: Group[] = ["page", "qemu", "boot", "pack"];
+const GROUPS: Group[] = ["page", "qemu", "boot", "pack", "local"];
 
 const HTML: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 const esc = (text: string): string => text.replace(/[&<>"]/g, (c) => HTML[c]!);
@@ -145,11 +146,14 @@ function intro(group: Group, packs: PublishedPacks): string {
   if (group === "page") return "Loaded with every visit.";
   if (group === "qemu") {
     return packs.sources.some((s) => s.name.startsWith("qemu-"))
-      ? "QEMU and the libraries inside its WebAssembly file."
-      : "QEMU and the libraries inside its WebAssembly file. It is not part of this site yet.";
+      ? "QEMU with the emulated printer, the libraries inside its WebAssembly file, and the start program of the extruder board."
+      : "QEMU with the emulated printer, the libraries inside its WebAssembly file, and the start program of the extruder board. It is not part of this site yet.";
   }
   if (group === "boot") {
     return `Starts the emulated printer when no full dump is loaded. It does not work on a real printer.${packs.packs.length > 0 ? "" : " It is not part of this site yet."}`;
+  }
+  if (group === "local") {
+    return `Only in the file ad5m-emulator for download, which also has the page in it. As a whole that file is under the GNU GPL, version 3 or later: parts of Bun are under the Apache License 2.0, which does not go with version 2. Our own source stays under version 2 or later.${packs.release ? "" : " The file is not published yet."}`;
   }
   return packs.packs.length > 0
     ? "Open software on the emulated printer's storage. FlashForge's own software is not in it: it comes from the firmware package that you choose."

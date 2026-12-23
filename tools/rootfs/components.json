@@ -462,19 +462,21 @@
  },
  "patches": [
   {
-   "applies_to": "build recipes (ad5m-decomp d39b115e)",
-   "path": "tools/rootfs/patches/ad5m-decomp/0001-build-stock-opt-libs.patch",
+   "applies_to": "socketio",
+   "path": "tools/rootfs/stage-opt.sh",
+   "change": "namespace sio renamed to ssio and emit to io_emit",
    "url": "https://github.com/maci0/ad5m-emulator"
-  },
-  {
-   "applies_to": "/opt libraries",
-   "path": "tools/build/build-stock-opt-libs.sh",
-   "url": "https://github.com/maci0/ad5m-decomp/tree/d39b115ef4d83f279d2498d8c774b8bce77a921e"
   },
   {
    "applies_to": "klipper",
    "path": "tools/rootfs/patches/klipper/0001-move-like-the-factory.patch",
    "change": "lookahead time 0.5 s, no driver checks when a motor is enabled",
+   "url": "https://github.com/maci0/ad5m-emulator"
+  },
+  {
+   "applies_to": "busybox",
+   "path": "tools/rootfs/patches/busybox/0001-touch-carry-seconds-over.patch",
+   "change": "touch -d accepts more than 60 seconds and carries them over",
    "url": "https://github.com/maci0/ad5m-emulator"
   },
   {

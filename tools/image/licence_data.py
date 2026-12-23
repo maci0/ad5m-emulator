@@ -6,7 +6,8 @@ Usage:
     --components tools/rootfs/components.json --sources DIR [--sources DIR]...
 
 The base pack part comes from components.json and the licence texts in
-rootfs.tar. The boot area, the browser build of QEMU and the parts of the page come from
+rootfs.tar. The boot area, the browser build of QEMU, the parts of the page and those of the
+executable for Linux come from
 licence-sources.json, their texts from the source archives, which are checked
 by SHA-256, and from web/. Copyright lines are read from the licence texts and
 from the source files named in licence-sources.json. A component without
@@ -34,6 +35,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "web/src/licences"
 LICENCE_DIR = "usr/share/licenses/"
+# Groups of licence-sources.json that are not in components.json.
+HAND_GROUPS = ("boot", "qemu", "page", "local")
 YEAR = re.compile(r"(?:19|20)\d\d")
 NOTICE = re.compile(r"(?:copyright|\(c\)|©).*", re.IGNORECASE)
 # Sentences about copyright, and the holder of the GNU licence texts themselves.
@@ -96,6 +99,14 @@ def read_members(path: Path, patterns: list[str]) -> dict[str, str]:
     return found
 
 
+def added_file(patch: str, name: str) -> str:
+    """Return the content of a file that the patch adds."""
+    found = re.search(rf"^--- /dev/null\n\+\+\+ b/{re.escape(name)}\n@@ .*\n((?:\+.*\n)+)", patch, re.MULTILINE)
+    if not found:
+        raise ValueError(f"the patch does not add {name}")
+    return re.sub(r"^\+", "", found[1], flags=re.MULTILINE)
+
+
 def cut(text: str, part: dict[str, str], name: str) -> str:
     """Return the text from the line with `from` to the line with `to`."""
     lines = text.split("\n")
@@ -116,7 +127,11 @@ class Builder:
 
     def archive(self, source: dict[str, Any]) -> Path:
         name = source.get("file") or source["url"].rsplit("/", 1)[-1]
-        path = next((p for d in self.source_dirs for p in sorted(d.rglob(name)) if p.is_file()), None)
+        # Directly in a directory first: a walk through a build tree is slow.
+        near = (d / name for d in self.source_dirs)
+        path = next((p for p in near if p.is_file()), None) or next(
+            (p for d in self.source_dirs for p in sorted(d.rglob(name)) if p.is_file()), None
+        )
         if path is None:
             raise ValueError(f"source archive {name} not found")
         if path not in self.used.values():
@@ -130,6 +145,8 @@ class Builder:
     def text(self, name: str, content: str) -> dict[str, str]:
         if len(content.strip()) < 100:
             raise ValueError(f"licence text {name} is empty or too short")
+        if re.search(r"^\+?(?:diff --git |@@ |\+\+\+ )", content, re.MULTILINE):
+            raise ValueError(f"licence text {name} holds lines of a patch")
         file = f"{hashlib.sha256(content.encode()).hexdigest()[:16]}.txt"
         self.texts[file] = content
         return {"name": name, "file": file}
@@ -168,7 +185,7 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
     entries: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
     for name, entry in sorted(pack.items()):
         entries.append(("pack", name, entry, hand["pack"].get(name, {})))
-    for group in ("boot", "qemu", "page"):
+    for group in HAND_GROUPS:
         for name, entry in hand[group].items():
             entries.append((group, name, entry, entry))
     for _, _, entry, extra in entries:
@@ -188,6 +205,8 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
         texts = dict(sorted(in_rootfs[name].items())) if group == "pack" else {}
         for part in extra.get("texts", []):
             content = read[part["member"]] if "member" in part else decode((ROOT / part["path"]).read_bytes())
+            if "file" in part:
+                content = added_file(content, part["file"])
             texts[part["name"]] = cut(content, part, name) if "from" in part else content
         lines = dict.fromkeys(extra.get("copyright", []))
         for text in texts.values():
@@ -252,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.collect:
         args.collect.mkdir(parents=True, exist_ok=True)
         hand = json.loads(args.hand.read_text())
-        for entry in (e for group in ("boot", "qemu", "page") for e in hand[group].values()):
+        for entry in (e for group in HAND_GROUPS for e in hand[group].values()):
             if entry.get("offer"):
                 path = builder.archive(entry["source"])
                 shutil.copyfile(path, args.collect / path.name)

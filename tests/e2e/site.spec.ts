@@ -89,6 +89,9 @@ test('the memory map counts accesses', async ({ page }) => {
   const map = page.getByRole('region', { name: 'Memory Map', exact: true });
   // Blocks with accesses in the last second or so.
   await expect.poll(async () => Number(await map.getAttribute('data-active'))).toBeGreaterThan(0);
+  // The simulated run has no DRAM traffic to measure.
+  await expect(map.getByText('This source reports no DRAM traffic.')).toBeVisible();
+  await expect(map.getByRole('img', { name: /Recent traffic in DRAM/ })).toBeHidden();
 });
 
 test('a fault toggle reaches the backend', async ({ page }) => {

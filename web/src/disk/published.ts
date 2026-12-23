@@ -17,10 +17,12 @@ export interface PublishedPack {
   pack: PinnedFile;
 }
 
-/** The QEMU build that the site may hold. The two files work only as a pair. */
+/** What a live machine loads. `wasm` and `js` work only as a pair. */
 export interface PublishedQemu {
   wasm: PinnedFile;
   js: PinnedFile;
+  /** eboard_iap_64k.bin, built from firmware/. */
+  bootloader: PinnedFile;
 }
 
 export interface PublishedPacks {

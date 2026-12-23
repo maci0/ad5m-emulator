@@ -1,3 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 Marcel W. Wysocki
+#
+# yescrypt needs explicit_bzero(), which came with glibc 2.25. Ours is 2.21.
+# CONFIG_USE_BB_CRYPT_YES is not set
 # firmwareExe starts "udhcpd -I 192.168.0.240" for the printer's own hotspot.
 CONFIG_UDHCPD=y
 # Longest line typed on the console. The factory's shell accepts more than the

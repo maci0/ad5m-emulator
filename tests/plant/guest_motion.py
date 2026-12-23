@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 
-from klippy_e2e import ROOT, SCENARIOS, Rig
+from klippy_e2e import ROOT, SCENARIOS, Rig, child
 from twin import Twin
 
 RELAY = pathlib.Path(__file__).with_name("guest_relay.py")
@@ -57,14 +57,15 @@ class Guest(Rig):
             self.console = self.connect(self.dir / "con")
             self.twin = Twin(str(self.dir / "twin"), timeout=10)
             self.login()
+            self.sock, self.inner = socket.socketpair()
+            self.governor.start()
+            self.call("gcode/subscribe_output",
+                      response_template={"output": 1})
         except BaseException:
-            self.qemu.kill()
-            self.qemu.wait()
+            self.closing = True
+            child.stop(self.qemu)
             print(f"logs kept in {self.dir}")
             raise
-        self.sock, self.inner = socket.socketpair()
-        self.governor.start()
-        self.call("gcode/subscribe_output", response_template={"output": 1})
 
     def connect(self, path: pathlib.Path) -> socket.socket:
         s = socket.socket(socket.AF_UNIX)

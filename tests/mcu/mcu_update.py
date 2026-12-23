@@ -61,18 +61,17 @@ class Printer:
         cmd += ["-drive", f"if=sd,index=0,format=raw,snapshot=on,file={DISK}"]
         self.err = open(tmp / "stderr", "w+")  # noqa: SIM115 (closed in close)
         env = {**os.environ, "TMPDIR": str(tmp)}
-        self.proc = subprocess.Popen(
+        self.proc = t.child.start(
             cmd, stdin=subprocess.DEVNULL, stderr=self.err, env=env
         )
-        self.tty = self.connect("tty")
+        try:
+            self.tty = self.connect("tty")
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
-        self.proc.terminate()
-        try:
-            self.proc.wait(10)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait(10)
+        t.child.stop(self.proc)
         self.err.close()
 
     def connect(self, name: str) -> socket.socket:

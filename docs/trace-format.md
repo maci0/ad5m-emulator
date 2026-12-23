@@ -122,7 +122,7 @@ The opening recording, from power on to the end of the first print, takes one
 command. `AREA` is the output of `tools/bootchain/build.sh`:
 
 ```sh
-bun tools/bridge/record-boot.ts IMAGE .scratch/opening --mcus DIR --area AREA --icount shift=1,sleep=off
+bun tools/bridge/record-boot.ts IMAGE .scratch/opening --mcus DIR --area AREA --icount shift=0,sleep=off
 bun tools/bridge/thin-trace.ts .scratch/opening/trace .scratch/opening/thin
 bun tools/bridge/inspect-trace.ts .scratch/opening/thin .scratch/opening/look --private FILE
 bun tools/bridge/trace-size.ts .scratch/opening/thin
@@ -131,7 +131,8 @@ bun tools/bridge/trace-size.ts .scratch/opening/thin
 The first command compares the recording with the live run: first and last state
 field by field, and the screen after 15 seeks. It exits 1 on a difference.
 Without `--area` or `--flash-boot` it starts the kernel directly. Without
-`--icount` a busy host leaves gaps in the virtual time.
+`--icount` a busy host leaves gaps in the virtual time. At `shift=1` the chamber
+light stays off after the start ([running.md](running.md)).
 
 `thin-trace.ts` leaves states, deposition, console text and UART bytes as they
 are. It keeps 5 pictures per second and a keyframe per minute, and rounds UART

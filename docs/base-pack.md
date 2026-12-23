@@ -1,55 +1,179 @@
 # The published base pack
 
-Nothing is published yet. This list is for the owner's decision. The table is
-from the final root file system of 2026-12-23 (`rootfs.tar` `1702afb5`, merged
-in `bb38cf1`) and the boot area of `tools/bootchain/own` (`6772dca9`). Regenerate
+Nothing is published yet. The owner agreed to the release on 2026-12-23: base
+packs, the browser build of QEMU and their source archives, but not the original
+boot loaders and not the uncut `uboot-src.zip`. The executable for Linux may go
+with them, with links to the source of Bun and its libraries instead of copies. The table is
+from the final root file system of 2026-12-23 (`rootfs.tar` `913919c0`, merged
+in `7f93fae`) and the boot area of `tools/bootchain/own` (`6772dca9`). Regenerate
 it with `tools/image/component_list.py` when that changes.
 
-## Way into the page
+## Release, step by step
 
-1. `build_disk.py --boot-area` and `make_recipe.py --boot-area` build
-   `recipe.json` and `base.pack` per firmware version.
-2. `component_list.py --collect SRC` gathers the source archives and patches of
-   the pack. `licence_data.py --collect SRC` adds those of QEMU, and without
-   `--check` it writes the data of the licence page.
-3. `bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE
-   --commit COMMIT --built COMMIT --qemu WASM 5.2.0=DIR 5.1.9=DIR` puts the
-   release files into `OUT`, with `published-packs.json`. See "Our own source".
-4. By hand: create release `TAG` with these files, then commit
-   `published-packs.json` to `web/src/disk/`.
-5. The Pages workflow runs `packs.ts fetch dist`. It compares size and SHA-256
-   with the list, refuses `local_only` recipes, and stops if the release lacks
-   a source file. A pack needs the U-Boot archive of the licence page with the
-   same SHA-256, and our own source. A `qemu*.wasm` in the site, with its `.js`, has to be the
-   build pinned in the list, and needs every archive of the QEMU group and our
-   own source. Then the file list is written and the scanner runs over the whole
+Only step 10 changes the public site. With the empty list of today the Pages
+workflow sets nothing, downloads nothing and builds the same files as before.
+
+`D` is `~/.cache/ad5m-emulator`, `WORK` a new directory outside the repository,
+`R` is `$WORK/rootfs`, `TAG` for example `machine-1`. Names in capitals are yours
+to choose, output directories have to be new. The commands are for bash.
+
+1. Check that "Open before anything is published" has no open point.
+2. Commit everything. `BUILT=$(git rev-parse HEAD)`. Build from this commit:
+
+       tools/rootfs/build.sh $WORK           # $R/rootfs.tar
+       tools/bootchain/own/build.sh AREA
+       wasm/build.sh                         # build/wasm/qemu-system-arm.{js,wasm}
+       scripts/build-iap.sh                  # build/iap/eboard_iap_64k.bin
+       mkdir QEMU && cp build/wasm/qemu-system-arm.{js,wasm} build/iap/eboard_iap_64k.bin QEMU/
+
+   If the hash of the bootloader is new, it needs a row in `tools/verify/reviewed-files.tsv`.
+3. Per firmware version `V` with its official package `OTA`:
+
+       uv run tools/image/build_disk.py --rootfs $R/rootfs.tar --ota OTA --ota-version V --boot-area AREA --out V.img
+       uv run tools/image/make_recipe.py --disk V.img --ota OTA --out-dir PACK/V --manifest $R/rootfs-manifest.tsv --boot-area AREA > sum-V.json
+       uv run tools/image/verify_recipe.py --disk V.img --recipe-dir PACK/V --ota OTA
+       bun tools/verify/scan-artifact.ts PACK/V
+
+4. Collect the source archives in `SRC`:
+
+       SOURCES="--sources $WORK/src-dl --sources $WORK/br-out/legal-info/sources --sources $D/upstream"
+       python3 tools/image/component_list.py --summary sum-5.2.0.json --components tools/rootfs/components.json $SOURCES --sources $D/bootchain --collect SRC > list.md
+       uv run tools/image/licence_data.py --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --collect SRC --check
+
+   If `--check` finds a difference, run it without `--check` and commit the result.
+5. Publish the snapshot of the repository on the public `main`. The list is still
+   empty, so the site stays as it is. Update a clone of the public repository:
+   `git -C CLONE fetch origin`, `COMMIT=$(git -C CLONE rev-parse origin/main)`.
+6. Collect and check the release. This uploads nothing:
+
+       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
+
+7. Make the executable in a clean clone of the public commit, with the list from
+   step 6. `stage` does not compare `web/` and `tools/local.ts` with the public
+   commit, so a build from another tree could lack source. Needs Bun 1.5.0:
+
+       git clone https://github.com/maci0/ad5m-emulator LOCAL && git -C LOCAL checkout $COMMIT
+       cp OUT/published-packs.json LOCAL/web/src/disk/
+       LOCAL/scripts/build-local.sh          # LOCAL/build/ad5m-emulator
+       mkdir EXE && cp LOCAL/build/ad5m-emulator EXE/
+       bun tools/verify/scan-artifact.ts EXE # two notices for openssl, see tools/verify/README.md
+       cp EXE/ad5m-emulator OUT/ && sha256sum OUT/ad5m-emulator
+
+   Write the hash into `NOTES`. The list cannot pin this file, since the file
+   contains the list. QEMU must never be embedded in it: QEMU is GPL-2.0-only as a
+   whole, and Bun has parts under Apache-2.0, which only go with version 3.
+   `build-local.sh` stops if it finds a `.wasm` among the files to embed.
+8. Upload as a draft, look at it, then publish it. The workflow cannot read a
+   draft:
+
+       gh release create TAG OUT/* --repo maci0/ad5m-emulator --target $COMMIT --draft --title TAG --notes-file NOTES
+       gh release view TAG --repo maci0/ad5m-emulator --json assets --jq '.assets[] | "\(.size) \(.name)"'
+       gh release edit TAG --repo maci0/ad5m-emulator --draft=false
+
+9. Try the site with the published release:
+
+       cp OUT/published-packs.json web/src/disk/
+       bun tools/verify/packs.ts machine     # VITE_MACHINE=machine-.../
+       env $(bun tools/verify/packs.ts machine) bun run --cwd web build
+       bun tools/verify/packs.ts fetch dist
+       bun tools/verify/site-files.ts write dist
+       bun tools/verify/scan-artifact.ts dist
+
+10. Commit `web/src/disk/published-packs.json`, and nothing else, to the public
+    `main`. The Pages workflow does the rest.
+11. Check the live page:
+
+        bun tools/verify/site-files.ts fetch https://maci0.github.io/ad5m-emulator/ LIVE
+        bun tools/verify/scan-artifact.ts LIVE
+        curl -sD- -o /dev/null -H 'Range: bytes=100-611' https://maci0.github.io/ad5m-emulator/firmware/DIR/base.pack
+
+    The last one has to say 206, `content-range: bytes 100-611/SIZE` with the size
+    of the pack, and no `content-encoding`. Then start the live machine in a
+    browser until Klipper is ready, once per version, and look at the points in
+    "Only on the public site".
+
+To take it back, revert the commit of step 10.
+
+### What the workflow does with the list
+
+1. `packs.ts machine` writes `VITE_MACHINE=machine-HASH/` for the build of the
+   site. `HASH` depends on the `.js`, the `.wasm` and the bootloader, so a cached
+   file never meets one of another build.
+2. After the build, `packs.ts fetch dist` downloads packs and QEMU build. It
+   compares size and SHA-256 with the list, refuses `local_only` recipes, and
+   stops if the release lacks a source file. A pack needs the U-Boot archive of
+   the licence page with the same SHA-256, QEMU every archive of its group, and
+   both our own source. It also stops if the site has another `qemu*.wasm` or was
+   built without the address of step 1. Files are written after all are checked.
+3. The file list is written and compared, and the scanner runs over the whole
    site.
 
 `publishedFirmware()` in `web/src/disk/published.ts` gives the source picker its
-`firmware` option. With an empty list the workflow adds nothing.
+`firmware` option.
+
+### Files of a live machine
+
+A site built with `VITE_MACHINE=DIR/` needs three files in `DIR`:
+
+| File | From |
+|---|---|
+| `qemu-system-arm.js`, `qemu-system-arm.wasm` | one run of `wasm/build.sh`; they work only as a pair |
+| `eboard_iap_64k.bin` | `scripts/build-iap.sh` |
+
+`stage --qemu DIR/qemu-system-arm.wasm` takes all three from `DIR` into the
+release and pins them in `published-packs.json`.
+
+The scanner cannot look into the bootloader. It passes by its row in
+`tools/verify/reviewed-files.tsv`, which names the commit of `firmware/eboard_iap`.
+Every change of that program needs a new row, with the hash of a build in an
+empty directory.
+
+The steps of the workflow ran locally on 2026-12-23, with a local server for the
+release. With the empty list the site has the same 108 files, byte for byte, as
+with the workflow before this change. With both packs and the QEMU build
+(`.wasm` `61cea950`, `.js` `300f4ed6`, bootloader `952ecb5d`) it has 115 files and
+passes the scan. In Chromium, from a server that compresses and answers ranges
+like Pages, Klipper of 5.2.0 was ready 54 s after the start.
+
+With the packs of the table below, both versions print the stock
+`Cube-PLA-Test.gx` to "Printing completed", in the native QEMU and in Chromium
+with `.wasm` `61cea950`, the way a visitor starts it:
+
+| Run | Printer time | Wall time | Largest error, printing | Travel |
+|---|---:|---:|---:|---:|
+| native, 5.2.0 | 900 s | 1041 s | 0.0066 mm | 0.0070 mm |
+| native, 5.1.9 | 900 s | 1035 s | 0.0064 mm | 0.0080 mm |
+| browser, 5.2.0 | 885 s | 1814 s | 0.0065 mm | 0.0084 mm |
+| browser, 5.1.9 | 885 s | 1812 s | 0.0066 mm | 0.0071 mm |
+
+Printer time counts from power on, the browser's wall time from the click on
+"Download". All runs end some time after the last plastic, the browser runs 45 s
+after it. Two to four of them ran at once, at host loads of 18 to 49, so a quiet
+computer is faster: the print itself went at 0.27 to 0.47 times the real speed in
+the browser.
 
 ## Our own source
 
 The release holds this repository as `ad5m-emulator-COMMIT.tar.gz`. `COMMIT` is
 one of the public repository, since nobody else can find a local one. A public
-commit is a snapshot, so `stage` compares contents: `qemu/`, `scripts/`, `wasm/`
-and `tools/bootchain/` must have the same git tree there and in the local commit
-that the binaries were built from (`--built`). It also stops if the commit is not
-on the public `main`, or has a file of `tools/rootfs/patches/ad5m-decomp`, which
-is held back until the owner decides. `--public` names a clone; `stage` does not
-fetch, so update it first.
+commit is a snapshot, so `stage` compares contents: `qemu/`, `scripts/`, `wasm/`,
+`tools/bootchain/`, `tools/rootfs/` and `firmware/` must have the same files there
+and in the local commit that the binaries were built from (`--built`). It also
+stops if the commit is not on the public `main`, or if a build script takes files
+from another repository of ours: the release would lack them. `--public` names a
+clone; `stage` does not fetch, so update it first.
 
-`tools/rootfs` is not compared. As long as its patches are held back, no public
-commit has the complete build scripts of the pack.
+`stage` cannot see whether `--built` really is the commit that `rootfs.tar`, boot
+area and QEMU came from.
 
 ## Sizes and time
 
 | | 5.2.0 | 5.1.9 |
 |---|---:|---:|
 | Raw base data | 119,628,800 | 119,628,800 |
-| `base.pack` | 44,216,219 | 44,215,892 |
+| `base.pack` | 44,216,260 | 44,215,933 |
 | `recipe.json` | 77,035 | 77,035 |
-| `recipe.json` with gzip | 28,477 | 28,438 |
+| `recipe.json` with gzip | 28,471 | 28,452 |
 
 `verify_recipe.py` finds no wrong sector in either, and the scanner passes both.
 
@@ -68,16 +192,40 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 47 files, 769 MB without the WebAssembly file, which goes to the site | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 52 files, 830 MB with the executable | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 42 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
-| "Published GitHub Pages sites may be no larger than 1 GB" | 96 MB with both packs, without the WebAssembly file | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
-| Soft limit of 100 GB per month | about 2,200 visitors who read a whole pack | same page |
-| Deployment stops after 10 minutes | not measured with the packs | same page |
+| "Published GitHub Pages sites may be no larger than 1 GB" | 111 MB with both packs, the QEMU build and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
+| Soft limit of 100 GB per month | about 2,800 starts of the machine: 34 MB of the pack until 20 s after Klipper is ready, and 2 MB for QEMU | same page |
+| Deployment stops after 10 minutes | today 8 s for 12 MB; with the packs the artifact has about 102 MB, not measured | same page |
+| The artifact has to be "under 10GB", 1 GB recommended, without links | about 102 MB with gzip, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
 
-Range requests work on the live site: `Range: bytes=100-611` gave 206 and 512
-bytes for a PNG. For HTML with `Accept-Encoding: gzip` the range counted the
-compressed bytes. Browsers send `Accept-Encoding: identity` with a range, and
-every chunk is checked by hash. A `.pack` file on Pages was not tested.
+### How Pages delivers the files
+
+Measured on the live site on 2026-12-23, with files that are there today:
+
+- **Ranges:** a `.glb` with `Accept-Encoding: identity` gives 206 and counts the
+  bytes of the file. With `gzip` the range counts the compressed bytes. Browsers
+  send `identity` with a range (seen in Chromium for all 186 ranges of a start),
+  and every chunk is checked by hash, so a wrong range is an error and not wrong
+  data.
+- **Compression:** `.glb` and `.js` come with gzip, `.bin.gz` without. For `.wasm`
+  both are fine: the page then shows no total while it loads.
+- **Content type:** Pages takes it from [mime-db](https://github.com/jshttp/mime-db),
+  which has `application/wasm` for `.wasm` and nothing for `.pack`. The page does
+  not depend on either: it wraps the `.wasm` in an answer with the right type and
+  reads packs as bytes. The `.js` needs a JavaScript type and has one.
+- **Cache:** `max-age=600` for everything. For up to ten minutes after a release a
+  browser can hold the old page, which asks for directories that are gone. The
+  same happens to a machine that runs during a deployment: it reads the pack while
+  it runs. Loading the page again helps.
+
+### Only on the public site
+
+- Type, compression and ranges of a `.pack` file. If Pages compressed a range in
+  spite of `identity`, the machine would stop with a hash error.
+- Speed of about 190 range requests per start, and whether Pages limits them.
+- Duration of upload and deployment with 102 MB.
+- What an open page shows during a deployment.
 
 ## What has to go with it
 
@@ -93,7 +241,7 @@ A reading of the licences, not legal advice.
   "complete source", in the same release: 17 archives, 448,782,898 bytes. Qt
   alone is 242 MB.
 - **Build scripts of the pack:** `tools/rootfs` of this repository, Buildroot,
-  and the files of `ad5m-decomp` listed below.
+  whose commit `tools/rootfs/build.sh` names.
 
 ### Loader and U-Boot
 
@@ -126,7 +274,7 @@ site points to needs the complete source of the WebAssembly file:
 | QEMU 11.2.0, 183,816,732 bytes | `qemu-11.2.0.tar.xz` |
 | libfdt, 205,556 bytes | `dtc-b6910bec1161.tar.gz`. The QEMU archive lacks it; the build clones this commit |
 | glib 2.84.0, 5,613,328 bytes | `glib-2.84.0.tar.xz` |
-| Our patches, devices and build scripts | `ad5m-emulator-COMMIT.tar.gz`, see "Our own source" |
+| Our patches, devices and build scripts, and the eboard bootloader (MIT) | `ad5m-emulator-COMMIT.tar.gz`, see "Our own source" |
 
 zlib 1.3.2 and Emscripten 5.0.2 (with musl, compiler-rt and dlmalloc) do not ask
 for source. Their archives, 36 MB, go along so that the build can be repeated.
@@ -135,48 +283,19 @@ The list of linked parts comes from the linker trace of `feat/wasm` on
 Emscripten base image by tag, so the archives are the same versions, but not
 proven to be the same bytes.
 
-### Files needed from `ad5m-decomp`
+### Files from `ad5m-decomp`
 
-Commit `d39b115e`. That repository has no licence file, and it holds
-reconstructed vendor code, so it cannot go into the release as a whole. Nothing
-was copied from it for this list; the patch in `tools/rootfs/patches`
-(`feat/rootfs`) quotes some lines of the script as context. Its history names only the owner as author of these files.
+The build of the root file system comes from ten files of that repository
+(commit `d39b115e`), which has no licence file. The owner put these ten, and
+nothing else of it, under GPL-2.0-or-later. The build needs three of them, now in
+`tools/rootfs`: `stage-opt.sh`, `buildroot_defconfig` and a line in
+`busybox.fragment`. Nothing is cloned from `ad5m-decomp`, and `stage` refuses a
+build script that does it.
 
-A rebuild with `tools/rootfs/build.sh` needs two files for their content:
-
-| File | What it does | Vendor code |
-|---|---|---|
-| `tools/build/build-stock-opt-libs.sh`, 970 lines | Downloads, configures and compiles tslib, OpenSSL 1.0.2d, curl, Boost, socket.io, x264, FFmpeg, mjpg-streamer and Qt for `/opt`. `tools/rootfs/patches` changes it | None. Facts taken from the vendor's binaries: library versions, install paths, compiler flags, sonames, and that the vendor renamed `sio` to `ssio` and `emit` to `io_emit` in socket.io. Its optional check reads `firmwareExe` if the file is there; our build has none |
-| `br-external/configs/ad5m_stock_abi_defconfig`, 61 lines | Buildroot configuration: processor, compiler, package list. `stock_abi.fragment` overrides part of it | None. Facts: processor, C library type, serial port, and the host name `kunos`, which we override |
-
-Buildroot reads eight more because the configuration sits in an external tree:
-
-| File | What it does | Vendor code |
-|---|---|---|
-| `br-external/board/ad5m/stock/busybox.fragment`, 3 lines | Turns off yescrypt, which glibc 2.21 cannot build | None |
-| `br-external/external.desc`, 2 lines | Name of the external tree | None |
-| `br-external/external.mk`, 4 lines | Includes the package files; sets a C++ flag for a greenlet package that we do not build | None |
-| `br-external/Config.in`, 4 lines | Lists the two packages below | None |
-| `br-external/package/ad5m-tools/Config.in`, 18 lines | Menu entry of helper programs that we switch off | None; describes what the vendor's helpers do |
-| `br-external/package/ad5m-tools/ad5m-tools.mk`, 38 lines | Build rule of the same, read but not run | None; names vendor paths |
-| `br-external/package/ad5m-klipper/Config.in`, 15 lines | Menu entry of a Klipper package that we switch off | None |
-| `br-external/package/ad5m-klipper/ad5m-klipper.mk`, 69 lines | Build rule of the same, read but not run | None |
-
-Not needed: the overlay `rootfs-overlay/`, which has configuration derived from
-the factory files, the device trees, the sources of the helper programs and the
-greenlet patch. The build clones the repository, but reads none of them.
-
-This is from reading the scripts and the ten files, not from a build with only
-these ten.
-
-Choices for the owner:
-
-1. Put a licence on these ten files in `ad5m-decomp` and add them to the release.
-2. Copy the first two and the BusyBox fragment into `tools/rootfs` under
-   GPL-2.0-or-later. With our own Buildroot configuration the external tree, and
-   so the other seven files, falls away. This is the smaller result and the
-   release no longer refers to the other repository. It needs one new build to
-   prove that the root file system stays the same.
+They hold no vendor code. The script for the libraries in `/opt` has facts from
+the vendor's binaries: library versions, install paths, compiler flags, sonames,
+and that `sio` is named `ssio` and `emit` `io_emit` in socket.io. The Buildroot
+configuration has the processor, the C library type and the serial port.
 
 ### The C library
 
@@ -196,12 +315,11 @@ needed to name the source.
 
 ### Open before anything is published
 
-1. The owner's choice about the ten files above.
-2. The WebAssembly file and the commit that built it have to be fixed, and a
-   public commit with the same sources has to exist. `18b2777` differs in
-   `qemu/`, `scripts/` and `tools/bootchain/`.
-3. No file of this repository names a copyright holder. The licence page says
-   "the authors of the ad5m-emulator repository"; the owner may want a name.
+A public commit with the same sources as the binaries has to exist. `18b2777`
+differs in `qemu/`, `scripts/` and `tools/bootchain/`.
+
+The copyright holder of this repository is Marcel W. Wysocki, by the owner's
+answer of 2026-12-23.
 
 ## Components
 

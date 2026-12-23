@@ -6,7 +6,7 @@ Usage: tests/usb/test_usb.py IMAGE [--qemu PATH] [--keep DIR]
 IMAGE comes from tools/image/build_disk.py; it is opened with a temporary
 overlay. The kernel and device tree are read from its first partition with
 mtools. init=/bin/sh gives a shell on the console, so no controller boards and
-no klippy take part. Needs mtools, dosfstools and sfdisk.
+no klippy take part. Needs mtools, dosfstools, sfdisk and setpriv.
 
   plug      the partition appears, mounts as firmwareExe mounts it, and a file
             reads back with the right MD5 sum
@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -30,9 +31,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/display"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/display")]
+import child
 from boot import P1_OFFSET, Qmp, Twin
 
 STICK = "/machine/usb-stick"
@@ -55,7 +58,16 @@ def make_stick(path, mib, files):
                        input=data, check=True)
 
 
+# A terminated test still leaves its with and finally blocks.
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+
+
 class Machine:
+    """One QEMU with the shell of the image on its console."""
+
+    running: ClassVar[list[subprocess.Popen]] = []
+    stopping = False
+
     def __init__(self, qemu, image, tmp, *args):
         for name in ("uImage", "sunxi.dtb"):
             if not (tmp / name).exists():
@@ -64,7 +76,7 @@ class Machine:
         for name in ("qmp", "con", "twin"):
             (tmp / name).unlink(missing_ok=True)
         self.trace = tmp / "trace.log"
-        self.proc = subprocess.Popen(
+        self.proc = child.start(
             [qemu, "-M", f"ad5m,twin={tmp}/twin", "-display", "none",
              "-nic", "none", "-kernel", tmp / "uImage",
              "-dtb", tmp / "sunxi.dtb",
@@ -79,7 +91,10 @@ class Machine:
              "-trace", "usb_ehci_state", *args],
             # Unlike a -D file, stderr is not buffered.
             stdin=subprocess.DEVNULL, stderr=self.trace.open("wb"))
+        self.running.append(self.proc)
         try:
+            if self.stopping:
+                raise RuntimeError("the test is ending")
             self.qmp = Qmp(tmp / "qmp", self.proc)
             self.twin = Twin(tmp / "twin")
             self.con = socket.socket(socket.AF_UNIX)
@@ -102,8 +117,14 @@ class Machine:
             raise
 
     def close(self):
-        self.proc.kill()
-        self.proc.wait(10)
+        child.stop(self.proc)
+
+    @classmethod
+    def stop_all(cls):
+        """End the machines of other threads, whose tests then fail."""
+        cls.stopping = True
+        for proc in cls.running:
+            proc.terminate()
 
     def expect(self, what, seconds):
         out = b""

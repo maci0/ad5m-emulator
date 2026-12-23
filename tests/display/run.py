@@ -20,7 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/plant"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/plant")]
+import child
 from twin import Twin
 
 QEMU = sys.argv[1] if len(sys.argv) > 1 else ROOT / "build/native/qemu-system-arm"
@@ -52,27 +53,27 @@ class Machine:
             servers[name].bind(str(self.tmp / name))
             servers[name].listen(1)
             servers[name].settimeout(TIMEOUT)
-        self.proc = subprocess.Popen(
+        self.proc = child.start(
             [QEMU, "-M", f"ad5m,twin={self.twin}", "-display", "none",
              "-serial", "null", "-accel", "qtest",
              "-qtest", f"unix:{self.tmp}/qtest", "-qtest-log", "/dev/null",
              "-qmp", f"unix:{self.tmp}/qmp", *args],
             stdin=subprocess.DEVNULL)
-        files = {}
-        for name, srv in servers.items():
-            conn, _ = srv.accept()
-            conn.settimeout(TIMEOUT)
-            files[name] = conn.makefile("rw", newline="\n")
-        self.qt, self.qmpf = files["qtest"], files["qmp"]
-        self.qmpf.readline()
-        self.qmp("qmp_capabilities")
+        try:
+            files = {}
+            for name, srv in servers.items():
+                conn, _ = srv.accept()
+                conn.settimeout(TIMEOUT)
+                files[name] = conn.makefile("rw", newline="\n")
+            self.qt, self.qmpf = files["qtest"], files["qmp"]
+            self.qmpf.readline()
+            self.qmp("qmp_capabilities")
+        except BaseException:
+            self.close()
+            raise
 
     def close(self):
-        self.proc.terminate()
-        try:
-            self.proc.wait(TIMEOUT)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
+        child.stop(self.proc, TIMEOUT)
 
     def cmd(self, line):
         self.qt.write(line + "\n")

@@ -90,7 +90,7 @@ async function report(): Promise<void> {
     phase: backend.status().phase, clocks: backend.clocks(),
     snapshot: s && {
       stage: s.bootStage, vtime: Number(s.vtimeNs) / 1e9, ratio: s.timeRatio, fbSeq: s.fbSeq,
-      hotend: s.temp.hotend, inputs: s.inputs,
+      hotend: s.temp.hotend, inputs: s.inputs, light: s.ledChamber, filament: s.filamentMm, z: s.pos[2],
     },
     regions: backend.mmioRegions().length, stored, resumed: saved !== null,
     echoes, stillMs, stopped, usb,

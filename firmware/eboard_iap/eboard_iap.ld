@@ -7,7 +7,8 @@
  * Source: https://github.com/maci0/ad5m-decomp, lab/mcu-rebrew/linker, commit
  * d47a4efd6957e920a47c188ee636cd4ace9bdab2. Changed here: .ramfunc in RAM.
  *
- * License: MIT
+ * Copyright (c) 2026 Marcel W. Wysocki
+ * SPDX-License-Identifier: MIT
  */
 
 ENTRY(Reset_Handler)

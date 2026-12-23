@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { Picker } from '../disk/source-state';
-import { dropState } from '../vm/state-store';
+import { dropState, StorageRefused } from '../vm/state-store';
 import { button, clock } from './controls';
 import type { BrowserMachine } from './machine';
 import { dropPlastic } from './plastic-store';
@@ -26,7 +26,28 @@ export interface Saved {
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-export function readSaved(store: Store = localStorage): Saved | null {
+/** For a browser that refuses even to hand out its storage. */
+const NOTHING: Store = {
+  getItem: () => null,
+  setItem: () => { throw new StorageRefused(); },
+  removeItem: () => {},
+};
+
+export function pageStore(): Store {
+  try {
+    return localStorage;
+  } catch {
+    return NOTHING;
+  }
+}
+
+/** What the visitor reads when a save failed. The machine has gone on by then. */
+export function notSaved(err: unknown): string {
+  if (err instanceof StorageRefused) return `The machine was not saved, but it goes on running. ${err.message}`;
+  return `The machine was not saved: ${(err instanceof Error ? err.message : String(err)).replace(/\.?$/, '.')}`;
+}
+
+export function readSaved(store: Store = pageStore()): Saved | null {
   try {
     const v = JSON.parse(store.getItem(KEY) ?? 'null') as Partial<Record<keyof Saved, unknown>> | null;
     if (typeof v !== 'object' || v === null) return null;
@@ -62,7 +83,7 @@ export class SavedView {
   private readonly save: HTMLButtonElement;
   private picker: Picker | null = null;
 
-  constructor(private readonly machine: BrowserMachine, private readonly store: Store = localStorage) {
+  constructor(private readonly machine: BrowserMachine, private readonly store: Store = pageStore()) {
     this.saved = readSaved(store);
     const title = document.createElement('h3');
     title.textContent = 'Continue where you stopped';
@@ -88,7 +109,7 @@ export class SavedView {
     this.offer.append(title, this.about, this.again, row);
     this.save = button('Save this machine', () => void this.keepIt());
     this.said.setAttribute('role', 'status');
-    this.said.textContent = 'To go on from here on your next visit. It is kept in this browser.';
+    this.said.textContent = 'To go on from here on your next visit. It is kept in this browser; a private window forgets it when it closes.';
     this.keep.append(this.save, this.said);
     this.offer.className = 'saved';
     this.keep.className = 'saved';
@@ -157,7 +178,7 @@ export class SavedView {
       this.write({ version: p?.phase === 'ready' ? p.version : null, at: Date.now(), own, bytes, build: await this.machine.build() });
       this.said.textContent = `Saved at ${clock(own)} of its own clock. It takes ${megabytes(bytes)} in this browser. On your next visit choose "Continue the live machine".`;
     } catch (err) {
-      this.said.textContent = `The machine was not saved: ${(err instanceof Error ? err.message : String(err)).replace(/\.?$/, '.')}`;
+      this.said.textContent = notSaved(err);
     } finally {
       this.busy = false;
       this.update();

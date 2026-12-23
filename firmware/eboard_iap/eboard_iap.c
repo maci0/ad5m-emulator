@@ -43,7 +43,8 @@
  * waiting for a byte, PRIMASK clear at the jump to the application, and the
  * wire behaviour of the factory bootloader.
  *
- * License: MIT
+ * Copyright (c) 2026 Marcel W. Wysocki
+ * SPDX-License-Identifier: MIT
  */
 
 #include <stdint.h>

@@ -9,6 +9,7 @@ The path comparison for gate G5 is described in `docs/path-comparison.md`.
 - PNG pictures are also compared as a bottom-up BGR bitmap and a BGRA framebuffer, the layouts of the stock boot images. A scaled, cropped or recoloured picture does not match.
 - GLB buffers with meshopt compression need `web/node_modules/three`; without it such a GLB fails.
 - It reports private keys and Wi-Fi credentials. `ssid="%s"`, exactly so, is a format string of `wpa_supplicant` and passes.
+- It reports paths below `/home/NAME/` and `/Users/NAME/`, which name the user of the build computer. Emscripten's `/home/web_user` and the examples in NumPy pass.
 - A link without a target fails.
 - `uImage`, `8821cu.ko` and the Klipper MCU images are GPL-derived and give a NOTICE.
 
@@ -31,6 +32,8 @@ FlashForge's and NetEase's binaries include open-source code, so a match alone d
 | u-boot 2018.05 | the boot area that `tools/bootchain/own/build.sh` builds from the archive, pinned by SHA-256 |
 
 The built libraries come from `AD5M_ROOTFS_TAR` and the boot area from `AD5M_OWN_AREA` the first time; both are then kept in the cache. If a rebuild changes one, update its hash in the table only after `tools/rootfs` shows why.
+
+The executable of `scripts/build-local.sh` gives two NOTICEs for openssl, 1.0.2d and 1.1.1w. All four blocks lie in `kObjectData`, 6,308 bytes of `crypto/obj/obj_dat.h` in the BoringSSL that Bun 1.5.0 contains (`3b0ec9f1`), which inherited the start of this table from OpenSSL. They need no row.
 
 ## Approved screen recordings
 

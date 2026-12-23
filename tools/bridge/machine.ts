@@ -6,6 +6,7 @@
 import { closeSync, existsSync, openSync, readSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
+import { AD5M_TWIN_MAGIC, HEADER_OFF } from './layout.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 /** Boot partition of the stock eMMC layout, as in tests/display/boot.py. */
@@ -31,6 +32,8 @@ export interface MachineOptions {
   iap: string;
   /** Of QEMU's -icount; `off` follows the wall clock. */
   icount: string;
+  /** Timer interrupts of the controllers that are bundled, in us; default none. */
+  burstUs?: number;
 }
 
 export interface Machine {
@@ -64,6 +67,18 @@ function holdsBootChain(image: string): boolean {
       readSync(fd, magic, 0, magic.length, offset + 4);
       return magic.toString('latin1') === BOOT0_MAGIC;
     });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** QEMU stores the magic last, after the rest of the header (twin.c). */
+function hasTwinHeader(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const fd = openSync(path, 'r');
+  try {
+    const magic = Buffer.alloc(4);
+    return readSync(fd, magic, 0, 4, HEADER_OFF.magic) === 4 && magic.readUInt32LE() === AD5M_TWIN_MAGIC;
   } finally {
     closeSync(fd);
   }
@@ -105,6 +120,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
       return quote(join(o.mcus!, name));
     };
     machine += `,mainboard-fw=${pick('Mainboard-*.bin')},eboard-fw=${pick('Eboard-*.{hex,bin}')},eboard-boot=${quote(need(o.iap, 'Eboard bootloader (scripts/build-iap.sh)'))}`;
+    if (o.burstUs) args.push('-global', `n32g455-tim.burst-us=${o.burstUs}`);
   }
   if (o.icount !== 'off') args.push('-icount', o.icount);
 
@@ -125,7 +141,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
   };
   const errors = () => text.trim();
   try {
-    for (const end = Date.now() + 10_000; !['qmp', 'console', 'twin.bin'].every((f) => existsSync(at(f))); await Bun.sleep(50)) {
+    for (const end = Date.now() + 10_000; !(['qmp', 'console'].every((f) => existsSync(at(f))) && hasTwinHeader(at('twin.bin'))); await Bun.sleep(50)) {
       if (qemu.exitCode !== null) {
         await Promise.race([reading, Bun.sleep(1000)]);
         throw new Error(`QEMU exited with ${qemu.exitCode}: ${errors()}`);

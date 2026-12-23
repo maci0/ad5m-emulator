@@ -31,6 +31,8 @@ import safety
 from twin import Twin
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+import child
 
 # Klipper's clock error times the homing speed is the homing error.
 PERIOD_NS = int(os.environ.get("PERIOD_NS", "100000"))
@@ -76,27 +78,28 @@ class Rig:
         try:
             self.twin = Twin(str(self.dir / "twin"), timeout=10)
             self.start_eboard()
+            (self.dir / "beat").write_bytes(bytes(8))
+            with open(self.dir / "beat", "r+b") as f:
+                self.beat = mmap.mmap(f.fileno(), 8)
+            self.closing = False
+            self.governor = threading.Thread(target=self.govern, daemon=True)
+            self.governor.start()
+            self.klippy = self.spawn("klippy", [
+                os.environ["KLIPPY_PYTHON"],
+                os.environ["KLIPPER"] + "/klippy/klippy.py",
+                str(self.dir / "printer.cfg"),
+                "-l", str(self.dir / "klippy.log"),
+                "-a", str(self.dir / "uds"),
+                # The default, /tmp/printer, is shared by every instance.
+                "-I", str(self.dir / "tty")],
+                {"LD_PRELOAD": os.environ["VCLOCK"],
+                 "AD5M_TWIN": f"{self.dir}/twin",
+                 "AD5M_BEAT": f"{self.dir}/beat",
+                 "AD5M_TWIN_PERIOD": str(PERIOD_NS)})
         except BaseException:
-            self.qemu.kill()            # nobody calls close() yet
-            self.qemu.wait()
+            for p in self.procs:        # nobody calls close() yet
+                child.stop(p, 5)
             raise
-        (self.dir / "beat").write_bytes(bytes(8))
-        with open(self.dir / "beat", "r+b") as f:
-            self.beat = mmap.mmap(f.fileno(), 8)
-        self.closing = False
-        self.governor = threading.Thread(target=self.govern, daemon=True)
-        self.governor.start()
-        self.klippy = self.spawn("klippy", [
-            os.environ["KLIPPY_PYTHON"],
-            os.environ["KLIPPER"] + "/klippy/klippy.py",
-            str(self.dir / "printer.cfg"), "-l", str(self.dir / "klippy.log"),
-            "-a", str(self.dir / "uds"),
-            # The default, /tmp/printer, is shared by every instance.
-            "-I", str(self.dir / "tty")],
-            {"LD_PRELOAD": os.environ["VCLOCK"],
-             "AD5M_TWIN": f"{self.dir}/twin",
-             "AD5M_BEAT": f"{self.dir}/beat",
-             "AD5M_TWIN_PERIOD": str(PERIOD_NS)})
         self.sock = None
         self.buf = b""
         self.next_id = 0
@@ -106,9 +109,9 @@ class Rig:
     def spawn(self, name: str, argv: list[str],
               env: dict[str, str] | None = None) -> subprocess.Popen:
         with open(self.dir / f"{name}.out", "wb") as out:
-            p = subprocess.Popen(argv, stdout=out, stderr=out,
-                                 stdin=subprocess.DEVNULL,
-                                 env={**os.environ, **(env or {})})
+            p = child.start(argv, stdout=out, stderr=out,
+                            stdin=subprocess.DEVNULL,
+                            env={**os.environ, **(env or {})})
         self.procs.append(p)
         return p
 
@@ -178,12 +181,7 @@ class Rig:
         self.closing = True
         self.governor.join(10)
         for p in reversed(self.procs):
-            p.terminate()
-            try:
-                p.wait(5)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+            child.stop(p, 5)
         if keep:
             print(f"logs kept in {self.dir}")
         else:
@@ -474,6 +472,25 @@ def adxl(r: Rig) -> None:
     assert abs(math.sqrt(x * x + y * y + z * z) - 9806) < 1500
 
 
+def tare(r: Rig) -> int:
+    """Send "H1" until the load cell confirms, as the stock UI does.
+
+    One request can go without an answer. The mainboard also asks for the
+    weight every 200 ms ("H7"). When the answer to H1 follows that weight
+    without a pause, both are one burst on UART5, and UART5_IRQHandler() looks
+    only at its start. checkLevelPinStatus() in firmwareExe therefore makes ten
+    attempts of two requests each, with these pauses.
+    """
+    for attempt in range(1, 11):
+        for value in (0, 1, 0, 1):
+            r.gcode(f"SET_PIN PIN=level_h1 VALUE={value}")
+            r.sleep(0.5)
+        if r.query("gcode_button check_level_pin")["state"] == "PRESSED":
+            return attempt
+        r.sleep(1)
+    raise AssertionError("no answer to level_h1 in ten attempts")
+
+
 def sensors(r: Rig) -> None:
     from twin import ENUMS
 
@@ -484,9 +501,7 @@ def sensors(r: Rig) -> None:
     r.wait("runout", lambda: not filament(), 3)
     r.twin.command("INPUT", ENUMS["AD5M_IN_FILAMENT"], 1)
     r.wait("filament back", filament, 3)
-    r.gcode("SET_PIN PIN=level_h1 VALUE=1")
-    r.wait("level_h1 answer", lambda: r.query(
-        "gcode_button check_level_pin")["state"] == "PRESSED", 5)
+    tare(r)
     r.gcode("SET_PIN PIN=level_h1 VALUE=0\nSET_PIN PIN=level_clear VALUE=1")
     r.wait("level_clear", lambda: r.query(
         "gcode_button check_level_pin")["state"] == "RELEASED", 5)

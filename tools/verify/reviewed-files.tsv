@@ -1,4 +1,5 @@
-# Files the scanner cannot look into (WebP, KTX2, JPEG, audio), accepted by hash.
+# Files the scanner cannot look into (WebP, KTX2, JPEG, audio, firmware), accepted by hash.
 # Add a row only for a file whose origin you know: the script or release it comes
 # from, and its licence. Vendor matches in the file still fail.
 sha256	name	origin	licence
+952ecb5de63d0d3c26fb0642ae170ba9cf6abd2641b5d06a36a966f642e5b1ce	eboard_iap_64k.bin	own eboard bootloader, firmware/eboard_iap at bc90da4, built by scripts/build-iap.sh with Arm GCC 10.3-2021.10	MIT

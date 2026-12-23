@@ -373,7 +373,8 @@ export const memoryMapPanel: Panel = {
       const mmc = map.find(SMHC0);
       emmc.update(rates.known && mmc ? { read: rates.reads[mmc.index]!, write: rates.writes[mmc.index]! } : null);
       path.update((base) => rate({ core: 0, base }), rates.known, fps === null ? null : Math.max(0, fps), seen.get(0, IOMMU_TTB)?.value ?? null);
-      if (frames++ % 2 === 0) dram.update(twin.dramHeat());
+      // The simulated run fills its grid at random.
+      if (frames++ % 2 === 0) dram.update(twin.kind === 'synthetic' ? null : twin.dramHeat());
       root.dataset['active'] = String(regions.reduce((n, _, i) => n + ((rates.reads[i] ?? 0) + (rates.writes[i] ?? 0) > 0 ? 1 : 0), 0));
     };
     raf = requestAnimationFrame(frame);

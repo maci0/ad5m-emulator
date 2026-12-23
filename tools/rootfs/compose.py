@@ -6,7 +6,7 @@ development files, strips ELF files, compiles the Python library and writes a
 sorted tar with root ownership and fixed times. Every file must match exactly
 one component in manifest.tsv, or the build fails.
 
-usage: compose.py --work CLONE --out DIR
+usage: compose.py --work WORKDIR --out DIR
 """
 
 from __future__ import annotations

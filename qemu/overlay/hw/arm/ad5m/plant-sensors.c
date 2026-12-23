@@ -13,6 +13,10 @@
  *   every 200 ms     sends "H7 ", read the weight, once a reply has come in.
  *   level_clear = 1  clears the check_level flag inside the MCU.
  *
+ * The firmware does not wait for an answer before the next request, and it reads
+ * only the first reply of a burst. An H1 within about 20 ms after an H7 is
+ * therefore lost. The stock UI repeats it, up to 20 times.
+ *
  * Requests are always ten bytes, with leftovers after the text. The parser
  * needs "H7" or "H1" at offset 8 of a reply and takes the second number after
  * it as grams. The first eight bytes and the other two numbers are guesses.

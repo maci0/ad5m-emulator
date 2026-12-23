@@ -12,11 +12,8 @@ const State = { requested: 1, done: 2, error: 3 } as const;
 
 export type DiskRead = (offset: number, length: number) => Promise<Uint8Array>;
 
-type WaitAsync = (array: Int32Array, index: number, value: number, timeout: number) =>
+type WaitAsync = (array: Int32Array, index: number, value: number) =>
   { async: false; value: string } | { async: true; value: Promise<string> };
-// Firefox before 145 lacks it.
-const waitAsync = (Atomics as unknown as { waitAsync?: WaitAsync }).waitAsync;
-
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -35,6 +32,8 @@ export async function serveDisk(
   if (words[ring + Ring.magic] !== MAGIC) throw new Error('No disk ring at this address');
   const slots = words[ring + Ring.slots] ?? 0;
   const busy = new Map<number, Promise<void>>();
+  // Firefox before 145 lacks it.
+  const { waitAsync } = Atomics as unknown as { waitAsync?: WaitAsync };
   signal?.addEventListener('abort', () => { Atomics.notify(words, ring + Ring.doorbell); });
 
   const serve = async (n: number): Promise<void> => {
@@ -66,7 +65,9 @@ export async function serveDisk(
       }
     }
     if (waitAsync) {
-      const w = waitAsync(words, ring + Ring.doorbell, bell, 1000);
+      // No timeout: WebKit 27.2 forgets the waiter when one ends. None is
+      // needed, QEMU changes the doorbell after the request and before the wake.
+      const w = waitAsync(words, ring + Ring.doorbell, bell);
       if (w.async) await w.value;
     } else if (busy.size > 0) {
       await sleep(1);

@@ -45,6 +45,10 @@ const SECRET_PATTERNS: { name: string; re: RegExp }[] = [
   { name: 'wpa-psk', re: /psk\s*=\s*"[^"]{8,}"/ },
   // "%s" alone is the format string of wpa_supplicant, not a name.
   { name: 'wifi-ssid', re: /ssid\s*=\s*"(?!%s")[^"]{2,}"/ },
+  // Names the user of the computer that built the file. web_user is the home
+  // directory in Emscripten's own file system; the others are the examples in
+  // NumPy's lib/_datasource.py and lib/utils.py.
+  { name: 'build-path', re: /\/(?:home|Users)\/(?!web_user\/|guido\/|alex\/(?:home\/guido\/|\n)|user\/(?:data\/dir\/|\.ssh\/id_dsa))[\w.-]+\// },
 ];
 
 /** Files no decoder here can read, accepted by hash: SHA-256 -> origin. */

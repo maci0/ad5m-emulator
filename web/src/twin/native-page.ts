@@ -37,8 +37,17 @@ export function nativeMachine({ location, history, storage }: PagePlace): { url:
   return { url: `ws://127.0.0.1:${m[1]}/?token=${m[2]}` };
 }
 
+/** The storage of the tab, or none where the browser refuses to hand it out. */
+export function tabStorage(): PagePlace['storage'] {
+  try {
+    return sessionStorage;
+  } catch {
+    return { getItem: () => null, setItem: () => {} };
+  }
+}
+
 /** Starts `view` with the source that the address asks for. */
-export function openSource(view: OpeningView, place: PagePlace = { location, history, storage: sessionStorage }): void {
+export function openSource(view: OpeningView, place: PagePlace = { location, history, storage: tabStorage() }): void {
   const machine = nativeMachine(place);
   if (machine && 'url' in machine) {
     view.attachLive(new NativeTwinBackend(machine.url));

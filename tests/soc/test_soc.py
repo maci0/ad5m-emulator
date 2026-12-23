@@ -23,7 +23,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/plant"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/plant")]
+import child
 from twin import Twin
 
 QEMU = os.environ.get("AD5M_QEMU", str(ROOT / "build/native/qemu-system-arm"))
@@ -78,7 +79,7 @@ class Qtest:
         listener.bind(path)
         listener.listen(1)
         listener.settimeout(30)
-        self.proc = subprocess.Popen(
+        self.proc = child.start(
             [QEMU, "-M", "ad5m", "-accel", "qtest", "-qtest", f"unix:{path}",
              "-qtest-log", "none",
              "-display", "none", "-monitor", "none", *nic, *args],
@@ -92,8 +93,7 @@ class Qtest:
     def close(self) -> None:
         self.file.close()
         self.sock.close()
-        self.proc.terminate()
-        self.proc.wait(30)
+        child.stop(self.proc, 30)
         self.dir.cleanup()
 
     def cmd(self, line: str) -> list[str]:
@@ -409,7 +409,7 @@ class Boot(unittest.TestCase):
     @unittest.skipUnless(KERNEL, "AD5M_KERNEL not set")
     def test_start_script_shows_the_console(self) -> None:
         script = ROOT / "scripts/run-native.sh"
-        with subprocess.Popen(
+        with child.start(
                 [script, "--headless", "--kernel", KERNEL,
                  "--icount", "shift=1,sleep=off"],
                 env=os.environ | {"QEMU": QEMU}, stdin=subprocess.DEVNULL,
@@ -431,9 +431,10 @@ class Boot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             log = Path(d) / "console"
             log.touch()
-            proc = subprocess.Popen(
+            proc = child.start(
                 [ROOT / "scripts/run-native.sh", "--kernel", KERNEL,
-                 "--disk", DISK, "--headless", "--log", log],
+                 "--disk", DISK, "--headless", "--log", log,
+                 "--icount", "shift=1,sleep=on,align=on"],
                 stdin=subprocess.DEVNULL, env={**os.environ, "QEMU": QEMU},
             )
             try:
@@ -445,8 +446,7 @@ class Boot(unittest.TestCase):
                     time.sleep(0.5)
                 self.assertNotIn(b"kernel BUG", log.read_bytes())
             finally:
-                proc.terminate()
-                proc.wait(30)
+                child.stop(proc, 30)
 
 
 if __name__ == "__main__":

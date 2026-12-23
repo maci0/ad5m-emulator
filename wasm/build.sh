@@ -3,6 +3,8 @@
 # Usage: wasm/build.sh [jit|tci]   default jit
 # Output: build/wasm/ (jit) or build/wasm-tci/ (interpreter only).
 # JOBS caps parallelism (default 8). QEMU_SRC skips the source preparation.
+# The container sees the source as /src and the objects as /obj, and file names
+# lose that prefix, so the output does not depend on where the build ran.
 set -euo pipefail
 
 variant=${1:-jit}
@@ -17,7 +19,11 @@ tci) out=${BUILD_DIR:-$root/build/wasm-tci}; args=(--enable-tcg-interpreter) ;;
 esac
 
 obj=$out/obj
-mkdir -p "$obj" "$root/.scratch/emcache"
+# Objects configured for other paths cannot be used again.
+if [[ -f $obj/build.ninja ]] && ! grep -q ' \.\./src/' "$obj/build.ninja"; then
+    rm -rf "$obj"
+fi
+mkdir -p "$obj"
 mak=$src/configs/devices/arm-softmmu/ad5m-wasm.mak
 drop='^$'
 # a tree without our overlay, for comparisons
@@ -26,12 +32,16 @@ drop='^$'
 grep -v "$drop" "$root/wasm/devices.mak" | cmp -s - "$mak" ||
     grep -v "$drop" "$root/wasm/devices.mak" >"$mak"
 
+# The source tree links to the overlay by its path on the host. The cross file
+# of QEMU overrides --extra-cflags, so the flags go to emcc. decodetree.py
+# writes sets in hash order.
 docker run --rm --init --name "ad5m-wasm-build-$$" --user "$(id -u):$(id -g)" \
-    -v "$root:$root" -v "$src:$src" -w "$obj" \
-    -e EM_CACHE="$root/.scratch/emcache" -e HOME=/tmp -e JOBS="${JOBS:-8}" \
-    -e SRC="$src" "$tag" bash -euo pipefail -c '
+    -v "$src:/src" -v "$obj:/obj" -w /obj \
+    -v "$root/qemu/overlay:$root/qemu/overlay:ro" \
+    -e EMCC_CFLAGS="-ffile-prefix-map=../src/= -ffile-prefix-map=/src/=" \
+    -e PYTHONHASHSEED=0 -e HOME=/tmp -e JOBS="${JOBS:-8}" "$tag" bash -euo pipefail -c '
         if [[ ! -f build.ninja ]]; then
-            emconfigure "$SRC/configure" --static --cpu=wasm64 \
+            emconfigure ../src/configure --static --cpu=wasm64 \
                 --target-list=arm-softmmu --without-default-features \
                 --without-default-devices --with-devices-arm=ad5m-wasm \
                 --enable-system --enable-fdt=internal --disable-tools \
@@ -41,5 +51,6 @@ docker run --rm --init --name "ad5m-wasm-build-$$" --user "$(id -u):$(id -g)" \
         ninja -k0 -j"$JOBS" qemu-system-arm.js
     ' build "${args[@]}"
 
+"$root/wasm/check-paths.sh" "$obj"/qemu-system-arm.{js,wasm}
 cp "$obj"/qemu-system-arm.js "$obj"/qemu-system-arm.wasm "$out/"
 ls -l "$out"/qemu-system-arm.*

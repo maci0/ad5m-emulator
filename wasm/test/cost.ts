@@ -20,7 +20,7 @@ const [warm, span] = [Number(env.WARM ?? 5), Number(env.SPAN ?? 30)];
 
 let browser = 0;
 let start = -1;
-let from: { v: number; t: number; cpu: number; insns: number } | null = null;
+let from: { v: number; t: number; cpu: number; insns: number; mm: number } | null = null;
 let line = '';
 let log = '';
 await runVm({
@@ -38,9 +38,10 @@ await runVm({
     const v = r.clocks.vtimeS;
     if (start < 0) start = v;
     if (v - start < warm) return undefined;
+    const mm = r.snapshot?.filament ?? 0;
     const { tid, cpu } = busiestThread(browser);
     if (!from) {
-      from = { v, t: r.t, cpu, insns: r.clocks.instructions };
+      from = { v, t: r.t, cpu, insns: r.clocks.instructions, mm };
       if (env.PERF) {
         Bun.spawn(['perf', 'record', '-q', '-g', '-F', '999', '-t', tid, '-o', env.PERF, '--', 'sleep', '15'],
           { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
@@ -51,7 +52,8 @@ await runVm({
     if (d < span) return undefined;
     line = `from ${from.v.toFixed(1)} s, ${d.toFixed(1)} s virtual: ${((cpu - from.cpu) / d).toFixed(3)} host CPU s per ` +
       `virtual s, ratio ${(d / (r.t - from.t) * 1000).toFixed(2)}, ` +
-      `${((r.clocks.instructions - from.insns) / d / 1e6).toFixed(0)} M instructions per virtual s, load ${loadavg()[0]?.toFixed(0)}`;
+      `${((r.clocks.instructions - from.insns) / d / 1e6).toFixed(0)} M instructions per virtual s, ` +
+      `filament ${from.mm.toFixed(1)} + ${(mm - from.mm).toFixed(1)} mm at z ${(r.snapshot?.z ?? 0).toFixed(2)}, load ${loadavg()[0]?.toFixed(0)}`;
     return 'stop';
   },
 });

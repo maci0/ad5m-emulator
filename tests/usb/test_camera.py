@@ -57,11 +57,14 @@ class Camera:
         self.file = tmp / "frame.jpg"
         self.m = Machine(qemu, image, tmp, "-trace", "usb_packet_state_change",
                          *args)
-        code = base64.encodebytes(
-            (Path(__file__).with_name("guest_capture.py")).read_bytes()).decode()
-        self.m.sh(f"base64 -d > /tmp/cap.py <<'EOF'\n{code}EOF\ntrue")
-        size = Path(__file__).with_name("guest_capture.py").stat().st_size
-        assert self.m.sh("wc -c < /tmp/cap.py") == str(size), "no program"
+        data = Path(__file__).with_name("guest_capture.py").read_bytes()
+        code = base64.encodebytes(data).decode()
+        try:
+            self.m.sh(f"base64 -d > /tmp/cap.py <<'EOF'\n{code}EOF\ntrue")
+            assert self.m.sh("wc -c < /tmp/cap.py") == str(len(data)), "no program"
+        except BaseException:
+            self.m.close()
+            raise
 
     def get(self, name):
         return self.m.qmp("qom-get", path=CAMERA, property=name)["return"]
@@ -194,8 +197,9 @@ def pull(c):
         c.capture(99, 30)
         n = c.transfers()
         c.feed(picture(LIMIT, seed=i))
+        deadline = time.monotonic() + 20
         while c.transfers() - n < 3:
-            pass
+            assert time.monotonic() < deadline, "no transfers"
         c.set("attached", False)
         middle += (c.transfers() - n) % whole != 0
         assert not c.get("wanted")
@@ -304,7 +308,12 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d, \
             ThreadPoolExecutor(2) as pool:
         jobs = [pool.submit(group, n, a, Path(d) / n) for n in a.only]
-        return any([j.result() for j in jobs])  # noqa: C419, every group has to finish
+        try:
+            return any([j.result() for j in jobs])  # noqa: C419, every group has to finish
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            Machine.stop_all()
+            raise
 
 
 if __name__ == "__main__":

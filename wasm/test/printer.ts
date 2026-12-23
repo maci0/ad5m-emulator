@@ -1,6 +1,6 @@
 // Gate G7: the printer boots in headless Chromium to its home screen with both
-// controller boards, klippy gets ready and stays ready, and a touch changes
-// the page. Vendor files stay local.
+// controller boards, klippy gets ready and stays ready, the UI switches the
+// chamber light on, and a touch changes the page. Vendor files stay local.
 // Usage: bun wasm/test/printer.ts DISK X,Y [-- QEMU arguments]
 //   DISK is a raw eMMC image whose root account has no password, because klippy
 //   is asked for its state through the console. X,Y is what to touch on the home
@@ -185,6 +185,11 @@ const steps: Step[] = [
   { name: 'klippy ready', until: () => states.at(-1) === 'ready' },
   { name: 'real time from here', send: () => ({ do: 'turbo', on: false }), until: (r) => { realFrom = r; return true; } },
   wait('home screen settled', 20),
+  // At shift=1 and above the UI sends its command before Klipper is ready (docs/running.md).
+  ...(env.ICOUNT ? [] : [{ name: 'light checked', until: () => {
+    if (!light) throw new Error('the chamber light is off');
+    return true;
+  } }]),
   shot('home'),
   ...(extra.includes('cost') ? [cost('idle')] : []),
   { name: 'touch', send: () => ({ do: 'touch', x, y, down: true }), until: () => true },
@@ -202,6 +207,9 @@ const steps: Step[] = [
 ];
 
 let step = 0;
+/** The lamp in the twin region, not the button on the screen. */
+let light = false;
+let picture = false;
 let sent = false;
 /** 'klippy ready' polls with this step. */
 let polling: { step: Step; sent: boolean } | null = null;
@@ -222,6 +230,10 @@ await runVm({
     everything += text;
     log += r.log;
     last = r;
+    if (!picture && (r.snapshot?.fbSeq ?? 0) > 0) { picture = true; mark('first picture', r); }
+    const now = (r.snapshot?.light ?? 0) > 0;
+    if (now !== light) mark(`chamber light ${now ? 'on' : 'off'}`, r);
+    light = now;
     if (r.phase === 'error') { failure = 'QEMU stopped'; return 'stop'; }
     const s = steps[step];
     if (!s) return 'stop';
@@ -256,6 +268,7 @@ if (c && !(last as Report | null)!.resumed) {
     `${(c.instructions / wall / 1e6).toFixed(0)} M instructions/s`);
 }
 console.log(`klippy: ${states.join(' ')}`);
+console.log(`chamber light at the end: ${light ? 'on' : 'off'}`);
 const from = realFrom as Report | null;
 if (from?.clocks && c) {
   const wall = ((last as Report | null)!.t - from.t) / 1000;

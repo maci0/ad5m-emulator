@@ -533,9 +533,43 @@ def step_paths(args: argparse.Namespace, ota: Path) -> bool:
     return good
 
 
+def touch_seconds(laid: Path) -> list[str]:
+    """Name what differs from the touch calls that firmwareExe relies on.
+
+    Config::updateFileModifyTime counts seconds past 59 and expects that they
+    carry over. See patches/busybox.
+    """
+    probe = laid / "data/.touch-check"
+    base = 1577840460  # 2020-01-01 01:01:00 UTC
+    old = 1600000000
+    wrong = []
+    try:
+        for stamp, want in (
+            ("202001010101.60", base + 60),
+            ("202001010101.61", base + 61),
+            ("202001010101.114", base + 114),
+            ("202013010101.05", None),
+        ):
+            probe.write_text("x")
+            os.utime(probe, (old, old))
+            argv = ["/bin/busybox", "touch", "-a", "-m", "-c", "-d", stamp]
+            done = target(laid, [*argv, "/data/.touch-check"], {"TZ": "UTC0"})
+            got = int(probe.stat().st_mtime)
+            refused = done.returncode != 0 and "invalid date" in done.stderr
+            if (want is None and not (refused and got == old)) or (
+                want is not None and (done.returncode != 0 or got != want)
+            ):
+                wrong.append(f"{stamp}: status {done.returncode}, time {got}")
+    finally:
+        probe.unlink(missing_ok=True)
+    return wrong
+
+
 def step_runs(args: argparse.Namespace) -> bool:
     laid = laid_dir(args, args.ota[-1])
-    good = True
+    wrong = touch_seconds(laid)
+    good = not wrong
+    print(f"  {'FAIL' if wrong else 'ok  '} touch -d: {'; '.join(wrong) or 'as stock'}")
     env: dict[str, str] = {"LD_LIBRARY_PATH": LIB_PATH}
     runs: list[tuple[list[str], str]] = [
         (["/bin/busybox", "ls", "/etc/fstab"], "/etc/fstab"),

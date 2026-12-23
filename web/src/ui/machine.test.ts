@@ -190,22 +190,21 @@ test('a saved machine goes on at once; the machine runs again after it was saved
   expect(f.calls).toEqual(['read', 'replace', 'keep', 'resume']);
 });
 
-test('a page that has started a machine needs to be replaced after it', async () => {
+test('only a machine that was shown uses the page up', async () => {
   const f = fake();
-  let give = (_: Made) => {};
-  const { m } = page(() => new Promise<Made>((done) => (give = done)));
+  const { m, attached, look } = page(async () => f.made);
   void m.start(DISK);
   await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
+  look();
   await m.stop();
-  give(f.made);
-  await settle();
   expect(f.calls).toEqual(['dispose']);
   expect(m.spent).toBe(false);
   void m.start(DISK);
   await settle();
-  give(f.made);
-  await settle();
-  expect(m.spent).toBe(true);
+  f.run(Ad5mBootStage.AD5M_STAGE_UI);
+  look();
+  expect(attached).toEqual([f.machine]);
   await m.stop();
   expect(m.spent).toBe(true);
 });
@@ -236,6 +235,6 @@ test('an earlier saved machine stays when the new state cannot be read', async (
 });
 
 test('a browser without the features gets a reason and a way out', () => {
-  expect(unfit('WebAssembly tail calls')).toContain('Chrome');
+  expect(unfit('WebAssembly tail calls')).toContain('Chrome, Edge or Firefox');
   expect(unfit('cross-origin isolation (SharedArrayBuffer)')).toContain('Reload the page');
 });

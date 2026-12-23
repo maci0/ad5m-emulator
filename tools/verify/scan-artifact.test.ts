@@ -135,6 +135,16 @@ describe('scan-artifact', () => {
     expect(await scan('broken.gz', noise(500, 'q'))).toContain('fail unchecked broken.gz cannot be decompressed');
   });
 
+  test('a path of the build computer fails, known examples pass', async () => {
+    const fail = (name: string) => [`fail secret-string ${name} build-path`];
+    for (const path of ['/home/builder/src/a.c', '/Users/jo.doe/a.c', '-I/home/x/include', '/home/user/src/a.c', '/home/alex/src/a.c', '/home/web_user2/a']) {
+      expect([path, ...(await scan('a.wasm.txt', Buffer.from(`x\0/home/web_user/\0${path}\0`)))]).toEqual([path, ...fail('a.wasm.txt')]);
+    }
+    const known = ["'/home/web_user'", '/home/web_user/x', '/home/guido/foobar.txt', 'destpath = /home/alex/', '/home/alex/home/guido/datafile.txt', '/home/user/data/dir/', '/home/user/.ssh/id_dsa', '/home/', 'at home/page/x'];
+    expect(await scan('a.wasm.txt', Buffer.from(known.join('\n')))).toEqual([]);
+    expect(await scan('a.gz', gzipSync('/home/builder/src/a.c'))).toEqual(fail('a.gz#gzip@0'));
+  });
+
   test('only the exact format string is not a network name', async () => {
     expect(await scan('a.txt', Buffer.from('P2P ssid="%s" freq=%d\n\tssid="%s"\n'))).toEqual([]);
     for (const value of ['%s-guest', 'x%s', '%s%s', '%d', '%s ', ' %s', 'backhaul']) {

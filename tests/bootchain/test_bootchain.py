@@ -16,6 +16,7 @@ AD5M_QEMU selects the binary (default: build/native/qemu-system-arm).
 
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -381,4 +382,6 @@ class OwnBoot(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # unittest goes on with the next case after the SystemExit of machine.py.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     unittest.main(verbosity=2)

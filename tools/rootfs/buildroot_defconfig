@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright 2026 Marcel W. Wysocki
+#
+# Buildroot configuration of the system part. Processor and C library type are
+# those of the factory system: Allwinner T113-S3, soft-float EABI and
+# /lib/ld-linux.so.3.
+BR2_arm=y
+BR2_cortex_a7=y
+BR2_ARM_EABI=y
+BR2_ARM_SOFT_FLOAT=y
+BR2_ARM_INSTRUCTIONS_ARM=y
+
+# Linaro GCC 5.3.1 with glibc 2.21, unpacked by build.sh.
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
+BR2_TOOLCHAIN_EXTERNAL_PATH="/work/vendor/toolchains/gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="arm-linux-gnueabi"
+BR2_TOOLCHAIN_EXTERNAL_GCC_5=y
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_4_0=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_GLIBC=y
+BR2_TOOLCHAIN_EXTERNAL_CXX=y
+BR2_TOOLCHAIN_EXTERNAL_FORTRAN=y
+BR2_TOOLCHAIN_EXTERNAL_OPENMP=y
+
+BR2_REPRODUCIBLE=y
+BR2_JLEVEL=2
+# One directory per package name.
+BR2_GLOBAL_PATCH_DIR="/tools/patches"
+
+BR2_TARGET_GENERIC_HOSTNAME="ad5m-twin"
+BR2_TARGET_GENERIC_ISSUE="AD5M twin, open base system"
+# An empty root password: the console of an emulated machine is local.
+BR2_TARGET_GENERIC_ROOT_PASSWD=""
+BR2_INIT_BUSYBOX=y
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
+BR2_TARGET_GENERIC_GETTY=y
+BR2_TARGET_GENERIC_GETTY_PORT="ttyS3"
+BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
+# firmwareExe reads /usr/share/zoneinfo.
+BR2_TARGET_TZ_INFO=y
+BR2_TARGET_LOCALTIME="Etc/UTC"
+
+# The visitor's OTA supplies ffstartup-arm, NationsCommand, IAPCommand, play,
+# zip, ntpclient, iwlist and wifi_reconnect, so no replacement is built.
+# Klipper and its Python are built by stage-python.sh. The files of
+# tools/rootfs/overlay are installed by compose.py.
+BR2_PACKAGE_BUSYBOX=y
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="/tools/busybox.fragment"
+BR2_PACKAGE_EUDEV=y
+BR2_PACKAGE_TINYALSA=y
+# tinymix, tinyplay and tinycap.
+BR2_PACKAGE_TINYALSA_TOOLS=y
+BR2_PACKAGE_WPA_SUPPLICANT=y
+BR2_PACKAGE_WPA_SUPPLICANT_CLI=y
+BR2_PACKAGE_WPA_SUPPLICANT_NL80211=y
+BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT=y
+BR2_PACKAGE_WPA_SUPPLICANT_WEP=y
+BR2_PACKAGE_WPA_SUPPLICANT_PASSPHRASE=y
+BR2_PACKAGE_WPA_SUPPLICANT_CTRL_IFACE=y
+BR2_PACKAGE_HOSTAPD=y
+BR2_PACKAGE_HOSTAPD_DRIVER_NL80211=y
+BR2_PACKAGE_E2FSPROGS=y
+BR2_PACKAGE_E2FSPROGS_FSCK=y
+BR2_PACKAGE_OPENSSL=y
+BR2_PACKAGE_LIBOPENSSL=y
+# firmwareExe calls the openssl and curl commands from /opt.
+# BR2_PACKAGE_LIBOPENSSL_BIN is not set
+BR2_PACKAGE_CA_CERTIFICATES=y
+
+BR2_TARGET_ROOTFS_TAR=y
