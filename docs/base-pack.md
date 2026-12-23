@@ -1,17 +1,18 @@
 # The published base pack
 
-Nothing is published yet. The owner agreed to the release on 2026-12-23: base
-packs, the browser build of QEMU and their source archives, but not the original
-boot loaders and not the uncut `uboot-src.zip`. The executable for Linux may go
-with them, with links to the source of Bun and its libraries instead of copies. The table is
-from the final root file system of 2026-12-23 (`rootfs.tar` `913919c0`, merged
+Published as [`machine-1`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1)
+on 2026-12-23, from the public commit `11c7017`. The owner agreed on the same day
+to base packs, the browser build of QEMU and their source archives, but not to the
+original boot loaders and the uncut `uboot-src.zip`. The executable for Linux goes
+with them, with links to the source of Bun and its libraries instead of copies.
+The table is from the final root file system of 2026-12-23 (`rootfs.tar` `913919c0`, merged
 in `7f93fae`) and the boot area of `tools/bootchain/own` (`6772dca9`). Regenerate
 it with `tools/image/component_list.py` when that changes.
 
 ## Release, step by step
 
-Only step 10 changes the public site. With the empty list of today the Pages
-workflow sets nothing, downloads nothing and builds the same files as before.
+Only step 10 changes the public site. Until then the Pages workflow goes on with
+the release of the present list.
 
 `D` is `~/.cache/ad5m-emulator`, `WORK` a new directory outside the repository,
 `R` is `$WORK/rootfs`, `TAG` for example `machine-1`. Names in capitals are yours
@@ -41,8 +42,8 @@ to choose, output directories have to be new. The commands are for bash.
        uv run tools/image/licence_data.py --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --collect SRC --check
 
    If `--check` finds a difference, run it without `--check` and commit the result.
-5. Publish the snapshot of the repository on the public `main`. The list is still
-   empty, so the site stays as it is. Update a clone of the public repository:
+5. Publish the snapshot of the repository on the public `main`, with the old list,
+   so that the machine of the site stays as it is. Update a clone of the public repository:
    `git -C CLONE fetch origin`, `COMMIT=$(git -C CLONE rev-parse origin/main)`.
 6. Collect and check the release. This uploads nothing:
 
@@ -79,8 +80,8 @@ to choose, output directories have to be new. The commands are for bash.
        bun tools/verify/site-files.ts write dist
        bun tools/verify/scan-artifact.ts dist
 
-10. Commit `web/src/disk/published-packs.json`, and nothing else, to the public
-    `main`. The Pages workflow does the rest.
+10. Commit `web/src/disk/published-packs.json`, and nothing but texts with it, to
+    the public `main`. The Pages workflow does the rest.
 11. Check the live page:
 
         bun tools/verify/site-files.ts fetch https://maci0.github.io/ad5m-emulator/ LIVE
@@ -315,8 +316,8 @@ needed to name the source.
 
 ### Open before anything is published
 
-A public commit with the same sources as the binaries has to exist. `18b2777`
-differs in `qemu/`, `scripts/` and `tools/bootchain/`.
+Nothing. The public commit `11c7017` has the same sources as the binaries of
+`machine-1`.
 
 The copyright holder of this repository is Marcel W. Wysocki, by the owner's
 answer of 2026-12-23.

@@ -6,8 +6,15 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
 
 ## Run it
 
-1. **Public page:** <https://maci0.github.io/ad5m-emulator/>. Needs a browser. It opens with a recording: the official firmware in the native build, from power on to a finished print. It does not run live there yet.
-2. **In your browser, from your computer:** QEMU runs as WebAssembly in the page. Needs Linux, git and [Bun](https://bun.sh) 1.5, no build.
+1. **Public page:** <https://maci0.github.io/ad5m-emulator/>. Needs a browser. It opens with a recording: the official firmware in the native build, from power on to a finished print. "Live machine" starts the firmware in your browser, with a download of about 120 MB.
+2. **One file, from your computer:** the same page, with QEMU as WebAssembly in your browser. Needs Linux on x86-64, nothing to install. Download `ad5m-emulator` from the [release](https://github.com/maci0/ad5m-emulator/releases), then:
+
+   ```sh
+   chmod +x ad5m-emulator
+   ./ad5m-emulator
+   ```
+
+3. **The same from a clone:** needs Linux, git and [Bun](https://bun.sh) 1.5, no build.
 
    ```sh
    git clone https://github.com/maci0/ad5m-emulator && cd ad5m-emulator
@@ -15,7 +22,7 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
    bun tools/local.ts --browser
    ```
 
-3. **Native QEMU, shown in your browser:** needs also the [packages for the build](docs/running.md#packages-for-the-native-build).
+4. **Native QEMU, shown in your browser:** needs also the [packages for the build](docs/running.md#packages-for-the-native-build).
 
    ```sh
    git clone https://github.com/maci0/ad5m-emulator && cd ad5m-emulator
@@ -26,10 +33,10 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
 
 Open the address that the last command prints. The first start downloads about 120 MB, among it the official package from FlashForge or a public archive; later starts need no network. `5.1.9` at the end starts that firmware instead of 5.2.0. More in [docs/running.md](docs/running.md).
 
-Ways 2 and 3 take the open-source part of the disk from a release of this repository. While none is published, the command says so and stops.
+All ways take the open-source part of the disk from a [release](https://github.com/maci0/ad5m-emulator/releases) of this repository, which also has the source code of these parts.
 
 Tests of the heater faults showed that the stock settings let a heater run for minutes after its sensor has failed. [docs/safer-heater-settings.md](docs/safer-heater-settings.md) lists changed settings for a real printer, measured in the emulator.
 
-The repository contains no FlashForge software. The emulator reads the official OTA package that you supply, or that `tools/local.ts` or the page fetches from FlashForge or the public archive.
+The repository contains no FlashForge software. The emulator reads the official OTA package that you supply, or that `ad5m-emulator`, `tools/local.ts` or the page fetches from FlashForge or the public archive.
 
 Hardware facts come from [ad5m-decomp](https://github.com/maci0/ad5m-decomp). This project is not affiliated with FlashForge. Copyright 2026 Marcel W. Wysocki. Licence: [GPL-2.0-or-later](LICENSE); the eboard bootloader in `firmware/eboard_iap` is under the [MIT licence](firmware/eboard_iap/LICENSE).

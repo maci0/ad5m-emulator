@@ -1,4 +1,14 @@
-# Running the machine natively
+# Running the machine on your computer
+
+## One file
+
+    chmod +x ad5m-emulator
+    ./ad5m-emulator
+
+`ad5m-emulator` is in the [release](https://github.com/maci0/ad5m-emulator/releases),
+with its SHA-256 in the notes. It runs on Linux on x86-64, needs nothing
+installed, and prints the address of the page. Choose "Live machine" there.
+Ctrl-C ends it. More under [As one executable](#as-one-executable).
 
 ## From a clone
 
