@@ -386,6 +386,20 @@ test('a machine that cannot be saved runs on', async () => {
   expect(m.progress()!.restored).toBeNull();
 });
 
+test('the note of a saved machine is due before its print is stored', async () => {
+  const f = fake();
+  const print = Promise.withResolvers<void>();
+  const { m } = page(async () => ({ ...f.made, keep: async (_, stored) => { stored(60); await print.promise; return 61; } }));
+  void m.start(DISK);
+  await settle();
+  const heard: number[] = [];
+  const saved = m.save(({ bytes }) => heard.push(bytes));
+  await settle();
+  expect(heard).toEqual([60]);
+  print.resolve();
+  expect((await saved).bytes).toBe(61);
+});
+
 test('nothing is stored when the state cannot be read', async () => {
   const f = fake();
   const { m } = page(async () => ({ ...f.made, read: () => Promise.reject(new Error('Take the USB stick out')) }));

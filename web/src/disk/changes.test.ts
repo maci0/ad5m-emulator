@@ -197,6 +197,24 @@ test('a damaged index is refused or read up to the damage, never more', async ()
   }
 });
 
+test('a computer that lost its power with the end of the data not written goes back to an earlier write', async () => {
+  const files = new Files();
+  const disk = files.open();
+  disk.write(0, new Uint8Array(4096).fill(1));
+  disk.flush();
+  const before = await whole(disk);
+  const length = files.content[0].length;
+  disk.write(8192, new Uint8Array(4096).fill(2));
+  disk.commit();
+  // The index has reached the medium, the end of the data has not.
+  files.content[0] = files.content[0].slice(0, length + 2048);
+  const after = files.open();
+  expect(await whole(after)).toEqual(before);
+  after.write(8192, new Uint8Array(4096).fill(3));
+  after.commit();
+  expect((await whole(files.open())).subarray(8192, 12288)).toEqual(new Uint8Array(4096).fill(3));
+});
+
 test('erased space reads as zeros, needs no room and gives its slots back', async () => {
   const size = 16 * 2 ** 20;
   const files = new Files();

@@ -156,7 +156,7 @@ export class StickControl {
     const note = document.createElement('p');
     note.append(
       'Your own stick for the printer\'s USB port, with files to print or an update package. The printer looks for updates only while it starts. Another firmware: ',
-      Object.assign(document.createElement('a'), { href: FORGE_X, rel: 'noreferrer', textContent: 'releases of Forge-X' }), '.',
+      Object.assign(document.createElement('a'), { href: FORGE_X, target: '_blank', rel: 'noreferrer', textContent: 'releases of Forge-X' }), '.',
     );
     this.choice.append(legend, note, print(), before.toggle, files(), before.text, before.question);
     this.opened = open();

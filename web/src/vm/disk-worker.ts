@@ -7,7 +7,7 @@ import { type BootFiles, readBootFiles } from './boot-files';
 import { BridgeWord } from './bridge';
 import { type DiskRead, type DiskWrite, serveDisk } from './disk-ring';
 import { type DiskSource, openDisk } from './disk-source';
-import { openChanges } from './disk-store';
+import { DiskDeleted, openChanges, whyFailed } from './disk-store';
 
 export interface StoreStart {
   /** Name of the disk in disk-store.ts. The page holds its lock. */
@@ -53,6 +53,8 @@ export type DiskWorkerMessage =
   | { type: 'stored'; bytes: number }
   /** A write found no room. The machine stands still until `retry` succeeds, which `stored` tells. */
   | { type: 'full' }
+  /** The stored disk is not there any more. The machine stands still for good. */
+  | { type: 'gone'; message: string }
   | { type: 'pinned'; moment: Moment | null; error?: string }
   /** One request failed; the guest sees an I/O error. */
   | { type: 'error'; message: string }
@@ -87,12 +89,14 @@ async function readPadded(
 const stop = new AbortController();
 let served: Promise<void> = Promise.resolve();
 let changes: DiskChanges | null = null;
+/** Name of the disk of `changes`. */
+let stored = '';
 let retry: () => void = () => {};
 const net = new Patience((trouble) => post({ type: 'trouble', trouble }), stop.signal, BY_ITSELF_MS);
 const loaded = (bytes: number) => post({ type: 'loaded', bytes });
 
 /** `waits`: the machine stands still while there is no room. Else the write fails. */
-function writer(store: DiskChanges, waits: boolean): DiskWrite {
+function writer(id: string, store: DiskChanges, waits: boolean): DiskWrite {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let told = -REPORT_MS;
   let waiting = false;
@@ -121,7 +125,8 @@ function writer(store: DiskChanges, waits: boolean): DiskWrite {
         full = true;
         waiting = true;
         const again = new Promise<void>((r) => { retry = r; });
-        post({ type: 'full' });
+        const why = await whyFailed(id, e);
+        post(why instanceof DiskDeleted ? { type: 'gone', message: why.message } : { type: 'full' });
         await again;
         waiting = false;
       }
@@ -191,9 +196,10 @@ async function serve({ memory, bridge, slot, source, store }: DiskWorkerStart): 
       const opened = await open(store, slot);
       close = opened.close;
       const mine = changes = opened.changes;
+      stored = store.id;
       read = (offset, length) => mine.read(offset, length, base);
       // A full browser is no reason to stop the printer for its stick.
-      write = writer(mine, slot === 'emmc');
+      write = writer(store.id, mine, slot === 'emmc');
       current = read;
       post({ type: 'stored', bytes: mine.stored });
     }
@@ -247,7 +253,8 @@ self.onmessage = async (ev: MessageEvent<DiskWorkerRequest>) => {
       try {
         post({ type: 'pinned', moment: changes?.pin() ?? null });
       } catch (e) {
-        post({ type: 'pinned', moment: null, error: e instanceof Error ? e.message : String(e) });
+        const why = await whyFailed(stored, e);
+        post({ type: 'pinned', moment: null, error: why instanceof Error ? why.message : String(why) });
       }
       break;
     case 'release':

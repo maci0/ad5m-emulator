@@ -120,6 +120,7 @@ function startDisk(bridge: VmBridge, slot: 'emmc' | 'usb', source: DiskSource, o
     else if (ev.data.type === 'trouble') on.onTrouble?.(ev.data.trouble);
     else if (ev.data.type === 'stored') on.onDiskStored?.(ev.data.bytes);
     else if (ev.data.type === 'full') on.onDiskFull?.();
+    else if (ev.data.type === 'gone') on.onExit?.(ev.data.message);
     else if (ev.data.type === 'error') on.onLog?.(`disk: ${ev.data.message}`);
     else if (ev.data.type === 'failed') on.onExit?.(`the disk cannot be opened: ${ev.data.message}`);
   };

@@ -70,6 +70,16 @@ test('the page asks what to show, and plays on meanwhile', async ({ page }) => {
   expect(asked.parts).toBe(0);
 });
 
+test('no link takes the place of the page, where it would switch off a printer that runs', async ({ page }) => {
+  await open(page);
+  await real(page).click();
+  await expect(page.locator('#start')).toBeVisible();
+  const links = await page.locator('a[href]').evaluateAll((all) => all.map((a) => [a.textContent, (a as HTMLAnchorElement).target]));
+  expect(links.map(([text]) => text)).toEqual(expect.arrayContaining(['Licences and source code', 'releases of Forge-X']));
+  // A package of the maker is saved as a file.
+  expect(links.filter(([text, target]) => target !== '_blank' && !text?.startsWith('Download '))).toEqual([]);
+});
+
 test('the real firmware starts from the choice, and the switch tells how far it is', async ({ page }) => {
   await open(page);
   await card(page).getByRole('button', { name: /^Run the real firmware/ }).click();

@@ -83,8 +83,8 @@ export interface Made {
   plastic: TimedRecords | null;
   /** Its present state. The machine is paused after it and may be after a failure. */
   read: () => Promise<SavedState>;
-  /** Stores that state for a later visit in place of an earlier one and returns the size. */
-  keep: (state: SavedState) => Promise<number>;
+  /** Stores that state for a later visit in place of an earlier one and returns the size. `stored`: a later visit finds it from now on. */
+  keep: (state: SavedState, stored: (bytes: number) => void) => Promise<number>;
   disk: DiskUse;
   run: Run;
 }
@@ -258,14 +258,14 @@ export class BrowserMachine {
     return this.attempt?.shown ? this.attempt.machine : null;
   }
 
-  /** Keep the machine for a later visit, in place of an earlier one, which stays if this fails. It stands still meanwhile. */
-  async save(): Promise<{ bytes: number; own: number }> {
+  /** Keep the machine for a later visit, in place of an earlier one, which stays if this fails. It stands still meanwhile. `stored` as in Made.keep(). */
+  async save(stored: (as: { bytes: number; own: number }) => void = () => {}): Promise<{ bytes: number; own: number }> {
     const a = this.attempt;
     if (!a?.made) throw new Error('No printer is running.');
     const { machine, read, keep } = a.made;
     try {
-      const bytes = await keep(await read());
-      return { bytes, own: Number((machine.snapshot()?.vtimeNs ?? 0n) / 1_000_000n) / 1000 };
+      const as = (bytes: number) => ({ bytes, own: Number((machine.snapshot()?.vtimeNs ?? 0n) / 1_000_000n) / 1000 });
+      return as(await keep(await read(), (bytes) => stored(as(bytes))));
     } finally {
       machine.resume();
     }
@@ -530,8 +530,9 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
         restored: lasting.restored,
         plastic: lasting.restored ? await loadPlastic() : null,
         read: () => machine.saveState(),
-        keep: async (state) => {
+        keep: async (state, stored) => {
           const bytes = await lasting.keep(state, machine.history(), (kept) => machine.releaseDisk(kept));
+          stored(bytes);
           // The machine is saved. Without its print the bed is empty when it goes on, which is no reason to refuse it.
           return bytes + await storePlastic(plastic()).catch((e: unknown) => {
             console.warn('The print on the bed was not saved:', e);

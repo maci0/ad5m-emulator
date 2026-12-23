@@ -160,6 +160,22 @@ async function look(dir: FileSystemDirectoryHandle, id: string): Promise<StoredD
   return { id, version, recipe, forgeX, ...(!noted && { unnoted: true }), used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
 }
 
+/** Someone deleted the data of this site while a page had the disk. No write succeeds any more, and no visit finds it again. */
+export class DiskDeleted extends Error {
+  constructor() { super('this browser has deleted what the page had stored, and the disk of the printer with it. The next start makes a new one'); }
+}
+
+/** For a failed write or pin: what is really wrong if it is not the lack of room that the browser's answer looks like. */
+export async function whyFailed(id: string, e: unknown): Promise<unknown> {
+  if (!(e instanceof StorageFull)) return e;
+  try {
+    await (await (await root(false)).getDirectoryHandle(id)).getFileHandle(INDEX);
+    return e;
+  } catch (gone) {
+    return gone instanceof DOMException && gone.name === 'NotFoundError' ? new DiskDeleted() : e;
+  }
+}
+
 /** Back to the factory state. No machine may run on it: hold its lock. */
 export async function resetDisk(id: string): Promise<void> {
   const all = await root(true);

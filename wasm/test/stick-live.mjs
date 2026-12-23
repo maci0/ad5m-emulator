@@ -2,7 +2,7 @@
 // what it wrote is listed once the stick is out, and downloads whole.
 // Usage: node wasm/test/stick-live.mjs chromium|firefox URL DISK PATH_OF_PLAYWRIGHT_CORE [write|erase|restart]
 //   DISK is a raw eMMC image whose root account has no password, opened as the
-//   visitor's own. `erase` instead saves the machine, continues it on a new page,
+//   visitor's own. `erase` instead saves the printer, continues it on a new page,
 //   trims its eMMC there, and then starts the printer from its disk alone.
 //   `restart` takes a version such as 5.1.9 for DISK, whose package comes from the
 //   public archive: home screen, stick in and out, restart, home screen.
@@ -70,14 +70,20 @@ async function login(page) {
     return /login: *$/m.test((await screen(page)).trimEnd());
   }, 4 * LIMIT);
   await page.keyboard.type('root\n');
-  await until('root shell', async () => /# *$/.test((await screen(page)).trimEnd()));
+  await until('root shell', async () => {
+    if (/# *$/.test((await screen(page)).trimEnd())) return true;
+    // What the printer's program writes can stand behind the prompt.
+    await sleep(1500);
+    await page.keyboard.press('Enter');
+    return false;
+  }, 2 * LIMIT);
   await shell(page, 'dmesg -n 1');
 }
 async function begin(page) {
   await start(page, false);
   await page.getByRole('button', { name: 'Watch it start' }).click({ timeout: LIMIT });
 }
-const boards = (page) => until('Klipper has the boards', async () => /Stage\s+Klipper/.test(await page.locator('body').innerText()) || await page.getByRole('button', { name: 'Save this machine' }).isVisible(), 5 * LIMIT);
+const boards = (page) => until('Klipper has the boards', async () => await page.locator('.boot-steps li[data-done]').count() >= 4, 5 * LIMIT);
 
 const parts = {
   async write(page) {
@@ -149,12 +155,12 @@ const parts = {
     await login(page);
     await boards(page);
     if (await page.locator('#start').isHidden()) await page.locator('[aria-controls="start"]').click();
-    await page.getByRole('button', { name: 'Save this machine' }).click({ timeout: LIMIT });
+    await page.getByRole('button', { name: 'Save now' }).click({ timeout: LIMIT });
     await until('saved', async () => (await text(page)).includes('Saved at'));
     await page.close();
     const next = await open();
     await start(next, true);
-    await until('it goes on from the save', async () => (await next.locator('#start').textContent()).includes('The saved machine goes on'));
+    await until('it goes on from the save', async () => (await next.locator('#start').textContent()).includes('The saved printer goes on'));
     await tab(next, 'Console');
     await next.locator('.xterm-helper-textarea').waitFor({ state: 'attached' });
     await shell(next, 'dd if=/dev/urandom of=/data/kept bs=1M count=5 2>/dev/null; md5sum /data/kept > /data/kept.md5; sync');
@@ -171,7 +177,7 @@ const parts = {
     const last = stops && process.env.SAME === '1' ? next : await open();
     if (last === next) {
       if (await last.locator('#start').isHidden()) await last.locator('[aria-controls="start"]').click();
-      await last.getByRole('button', { name: /source again|another source/ }).first().click();
+      await last.getByRole('button', { name: /another firmware/ }).first().click();
       await last.locator('#start .source-picker input[type=file]').last().waitFor({ state: 'attached', timeout: LIMIT });
     } else if (stops) await next.close();
     await begin(last);

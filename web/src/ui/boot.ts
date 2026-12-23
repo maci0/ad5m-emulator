@@ -96,7 +96,7 @@ export class BootView {
     }));
     const last = p.steps.findLast((q) => q.at !== null)?.name ?? '';
     if (this.said.textContent !== last) this.said.textContent = last;
-    const other = p.restored === false ? 'The saved state belongs to another image or to an earlier version of this page, so the printer starts from power on. ' : '';
+    const other = p.restored === false ? 'The saved state cannot go on: it is damaged, or belongs to another image or to an earlier version of this page. So the printer starts from power on. ' : '';
     this.own.textContent = other + (p.done || (stands && !p.own) ? '' : p.own ? `Its own clock: ${clock(p.own.time)}, now at ${speedText(p.own.speed)}.` : `${doing}.`);
   }
 }

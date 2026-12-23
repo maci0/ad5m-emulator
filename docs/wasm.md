@@ -325,9 +325,13 @@ whose root account has no password.
     STATE=FILE bun wasm/test/repeat.ts record DISK OUT.json 5,6,9,14
     STATE=FILE bun wasm/test/repeat.ts replay DISK OUT.json   # goes on from FILE
     node wasm/test/share-page.mjs chromium URL PLAYWRIGHT_CORE
+    node wasm/test/saved-build.mjs OLD NEXT ALONE PLAYWRIGHT_CORE
 
 `share-page.mjs` makes a link on the built page and opens it in a second browser
 with empty storage. It downloads the firmware package from the public archive.
+`saved-build.mjs` saves a printer on the page of one release and opens it on two
+pages of the next: one that still has the earlier emulator, where the printer
+goes on in it, and one that does not, where it starts from its kept disk.
 
 `EXTRA=camera` compares three pictures of the chamber camera in the guest with
 those the page made.

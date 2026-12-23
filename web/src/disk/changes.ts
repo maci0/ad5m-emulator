@@ -178,6 +178,8 @@ export class DiskChanges {
       const entries = new Uint32Array(count * 2);
       const bytes = new Uint8Array(entries.buffer);
       if (this.index.read(bytes, { at: this.end + 8 }) !== bytes.length || crc32(bytes, this.sum) !== sum) break;
+      // The computer lost its power before the data was on the medium.
+      if (entries[0] !== ERASE && !this.holds(entries)) break;
       this.end += 8 + bytes.length;
       this.sum = sum;
       if (entries[0] === ERASE) {
@@ -188,6 +190,13 @@ export class DiskChanges {
       }
       for (let i = 0; i < entries.length; i += 2) this.apply(entries[i] ?? 0, entries[i + 1] ?? 0);
     }
+  }
+
+  /** The data file has the slots that these entries name. */
+  private holds(entries: Uint32Array): boolean {
+    const slots = Math.floor(this.data.getSize() / BLOCK);
+    for (let i = 0; i < entries.length; i += 2) if ((entries[i] ?? 0) < ERASE && (entries[i + 1] ?? 0) >>> 4 >= slots) return false;
+    return true;
   }
 
   private apply(block: number, value: number): void {

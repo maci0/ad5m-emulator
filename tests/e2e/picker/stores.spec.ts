@@ -2,11 +2,12 @@
 // middle, several tabs at once.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { fileURLToPath } from 'node:url';
 import { type BrowserContext, expect, type Page, test } from '@playwright/test';
 import { PICKER } from '../run.ts';
 import type { Stores } from './stores.ts';
 
-declare const window: { stores: Stores; goOn(): Promise<string | null>; stick?: ReturnType<Stores['StickStore']['open']> };
+declare const window: { stores: Stores; disk?: Worker; goOn(): Promise<string | null>; stick?: ReturnType<Stores['StickStore']['open']> };
 const NOTE = (startTime: number) => ({ startTime, disk: null, history: [] });
 const DISK = 'a'.repeat(64);
 
@@ -60,6 +61,22 @@ test('one that an earlier version of the page stored goes on, and makes way for 
   expect(await save(page, 8)).toBeNull();
   expect(await kept(page)).toBe(8);
   expect(await files(page)).toBe(2);
+});
+
+test('a state whose end a power loss took is not loaded, and makes way for the next', async ({ context }) => {
+  const page = await tab(context);
+  expect(await save(page, 1, 100_000)).toBeNull();
+  await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-vm');
+    for await (const name of dir.keys()) if (name.endsWith('.part')) {
+      const out = await (await dir.getFileHandle(name)).createWritable({ keepExistingData: true });
+      await out.truncate(50_000);
+      await out.close();
+    }
+  });
+  expect(await kept(page)).toBeNull();
+  expect(await save(page, 2)).toBeNull();
+  expect(await kept(page)).toBe(2);
 });
 
 /** Begins a save that stands still after its first bytes. `window.goOn()` lets it end. */
@@ -134,6 +151,38 @@ test('the stick of a full browser stays as it was, and that of a deleted store a
   await session.send('Storage.overrideQuotaForOrigin', { origin });
   await session.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' });
   expect(await add('b.gcode', 10)).toEqual([expect.stringContaining('Reload the page'), ['a.gcode']]);
+});
+
+test('a disk that was deleted while its printer runs is not taken for a full browser', async ({ context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium lets a test delete the data.');
+  const page = await tab(context);
+  const session = await context.newCDPSession(page);
+  const origin = new URL(PICKER.url).origin;
+  // As the worker of a running printer has it.
+  const write = (n: number) => page.evaluate(async ([id, value, base]) => {
+    window.disk ??= new Worker(URL.createObjectURL(new Blob([`
+      let store, disk;
+      onmessage = async ({ data: [id, value, from] }) => {
+        try {
+          store ??= await import(from);
+          disk ??= (await store.openChanges(id, 1 << 20)).changes;
+          disk.write(0, new Uint8Array(value * 4096).fill(value));
+          disk.flush();
+          const [first] = await disk.read(0, 512, () => { throw new Error('not written'); });
+          postMessage(first);
+        } catch (e) { postMessage((await store.whyFailed(id, e)).message); }
+      };`], { type: 'text/javascript' })), { type: 'module' });
+    const { disk } = window;
+    const said = new Promise((r) => { disk.onmessage = (e) => r(e.data); });
+    disk.postMessage([id, value, base]);
+    return said;
+  }, [DISK, n, new URL('/' + PICKER.base.split('/')[1] + '/@fs' + fileURLToPath(new URL('../../../web/src/vm/disk-store.ts', import.meta.url)), PICKER.url).href] as const);
+  expect(await write(1)).toBe(1);
+  await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
+  expect(await write(200)).toBe('The browser has no space left for the printer\'s disk.');
+  await session.send('Storage.overrideQuotaForOrigin', { origin });
+  await session.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' });
+  expect(await write(2)).toContain('this browser has deleted what the page had stored');
 });
 
 test('a disk with a damaged note is not taken for that of an own image', async ({ context }) => {

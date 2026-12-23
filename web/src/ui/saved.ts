@@ -269,8 +269,12 @@ export class SavedView {
     this.update();
     try {
       const p = this.picker?.state();
-      const { bytes, own } = await this.machine.save();
-      this.write({ version: p?.phase === 'ready' ? p.version : null, at: Date.now(), own, bytes, build: await this.machine.build(), recipe: this.machine.disk?.recipe ?? null });
+      const about = { version: p?.phase === 'ready' ? p.version : null, build: await this.machine.build(), recipe: this.machine.disk?.recipe ?? null };
+      const note = (as: { bytes: number; own: number }) => this.write({ ...about, ...as, at: Date.now() });
+      // A page that closes while the print is stored must not leave the note of the state before.
+      const as = await this.machine.save(note);
+      note(as);
+      const { bytes, own } = as;
       this.said.textContent = `Saved at ${clock(own)} of its own clock. It takes ${megabytes(bytes)} in this browser. Your next visit can continue from here.`;
     } catch (err) {
       this.said.textContent = notSaved(err);
