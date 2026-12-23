@@ -73,12 +73,13 @@ export class SavedView {
   readonly keep = document.createElement('section');
   /** The next disk is for the saved machine. */
   wanted = false;
-  onChange: (() => void) | null = null;
   private saved: Saved | null;
   /** The emulator is another one than the saved machine ran in. */
   private outdated = false;
   /** The printer wrote to its disk after the save. */
   private later = false;
+  /** Settles when it is known whether the saved machine fits the emulator of this page. */
+  private compared: Promise<void> = Promise.resolve();
   private busy = false;
   /** How the last save went. */
   private readonly said = document.createElement('p');
@@ -95,12 +96,7 @@ export class SavedView {
       h.textContent = text;
       return h;
     };
-    this.go = button('Continue', () => {
-      const { picker, saved } = this;
-      if (!picker || !saved || saved.version === null) return;
-      this.wanted = true;
-      void picker.download(saved.version, picker.stored()?.version === saved.version);
-    });
+    this.go = button('Continue', () => this.resume());
     this.go.className = 'go';
     const file = document.createElement('input');
     file.type = 'file';
@@ -127,8 +123,27 @@ export class SavedView {
     this.update();
   }
 
-  get has(): boolean {
-    return this.saved !== null;
+  /** The saved machine, if it can go on here as far as is known and nothing that was written later is lost by it. */
+  get next(): Saved | null {
+    const s = this.saved;
+    return s && !this.later && this.offered(s) ? s : null;
+  }
+
+  private offered(s: Saved): boolean {
+    return !this.outdated && (s.version === null || this.picker?.firmware().some((f) => f.version === s.version) === true);
+  }
+
+  /** Leads to the button that saves the machine that runs. */
+  focus(): void {
+    this.save.focus();
+  }
+
+  /** Go on with it. An own image has to be chosen in the panel. */
+  resume(): void {
+    const { picker, saved } = this;
+    if (!picker || !saved || saved.version === null) return;
+    this.wanted = true;
+    void picker.download(saved.version, picker.stored()?.version === saved.version);
   }
 
   attach(picker: Picker): void {
@@ -138,10 +153,9 @@ export class SavedView {
       this.update();
     });
     this.update();
-    // The answer can cost the download of the emulator.
     if (!this.saved) return;
-    // Without one the machine is offered, and refused later if it does not fit.
-    void this.machine.build().then((build) => {
+    // Without an answer the machine is offered, and refused later if it does not fit.
+    this.compared = this.machine.build().then((build) => {
       this.outdated = this.saved !== null && this.saved.build !== build;
       this.update();
     }, () => {});
@@ -151,7 +165,7 @@ export class SavedView {
     const s = this.saved;
     this.offer.hidden = s === null || this.picker?.state().phase !== 'choose';
     if (s) {
-      const offered = !this.outdated && (s.version === null || this.picker?.firmware().some((f) => f.version === s.version) === true);
+      const offered = this.offered(s);
       const why = this.outdated
         ? ' It cannot go on: the emulator on this page has changed since, and a saved machine only runs in the one that saved it. Start a new machine below.'
         : offered ? '' : ' This page does not offer that firmware at the moment.';
@@ -170,6 +184,7 @@ export class SavedView {
     const [{ keptState }, { storedDisks, writtenAfter }] = await Promise.all([import('../vm/state-store'), import('../vm/disk-store')]);
     const note = await keptState();
     if (!note) this.write(null);
+    await this.compared;
     const disk = note?.disk;
     const now = disk ? (await storedDisks()).find((d) => d.id === disk.id) : undefined;
     this.later = disk !== null && disk !== undefined && now !== undefined && writtenAfter(now, disk.moment);
@@ -187,7 +202,6 @@ export class SavedView {
     if (s) this.store.setItem(KEY, JSON.stringify(s));
     else this.store.removeItem(KEY);
     this.update();
-    this.onChange?.();
   }
 
   private async keepIt(): Promise<void> {

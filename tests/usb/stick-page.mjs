@@ -50,7 +50,7 @@ const stored = () => page.evaluate(async () => {
 try {
   page.on('pageerror', (e) => say(false, `error on the page: ${e.message}`));
   await page.goto(url);
-  await page.getByRole('button', { name: /ive machine$/ }).click({ timeout: 90_000 });
+  await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 });
   const stick = page.locator('#start .stick');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), stick.getByRole('button', { name: 'USB stick in' }).click()]);
   await chooser.setFiles(pack);

@@ -3,6 +3,7 @@
 // wants to see the start.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { publishedWasm } from '../disk/published';
 import type { PickedDisk } from '../disk/recipe-disk';
 import { fetchBytes } from '../fetch-bytes';
 import { STAGES } from '../panels/stages';
@@ -13,8 +14,8 @@ import type { SharedMachine } from '../twin/share-link';
 import type { Obstacle, StateDigest } from '../twin/wasm-backend';
 import { Ad5mBootStage as Stage } from '../twin/layout.gen';
 import type { DiskRead } from '../vm/disk-ring';
-import type { SavedState } from '../vm/machine';
-import { stateKey } from '../vm/state-store';
+import { missingFeature, type SavedState } from '../vm/machine';
+import { keyOf, stateKey } from '../vm/state-store';
 import { loadPlastic, storePlastic } from './plastic-store';
 import type { OpeningView } from '../twin/opening';
 import type { UsbPort } from './stick';
@@ -397,7 +398,10 @@ async function diskName(disk: PickedDisk, read: DiskRead): Promise<string> {
 export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Array>, plastic: () => TimedRecords | null): Maker {
   const moduleIn = (dir: string) => `${dir}qemu-system-arm.js`;
   return {
-    build: () => stateKey(moduleIn(own), []),
+    build: async () => {
+      const known = await publishedWasm(own);
+      return known === null ? stateKey(moduleIn(own), []) : keyOf(known, []);
+    },
     async make(disk, restore, version, shared) {
       const dir = shared?.dir ?? own;
       // Only visitors who start a machine load its code.
@@ -441,10 +445,30 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
   };
 }
 
+const CANNOT = 'The real firmware cannot run in this browser.';
+
 /** Why the machine cannot run here, in words for someone who does not know the feature. */
 export function unfit(missing: string): string {
-  const what = `The live machine cannot run in this browser. It lacks ${missing}, which the emulator needs.`;
+  const what = `${CANNOT} It lacks ${missing}, which the emulator needs.`;
   return missing.startsWith('cross-origin')
     ? `${what} Reload the page once. If this text comes back, use a normal window instead of a private one or one inside another app.`
     : `${what} A current Chrome, Edge or Firefox has it.`;
+}
+
+/** The emulator takes its whole memory at its start: TOTAL_MEMORY in qemu/patches/0111-wasm-without-asyncify.patch. */
+const PAGES = 2 ** 31 / 65536;
+const givesMemory = (): boolean => {
+  try {
+    // The browser takes it back when it needs the room, at the latest for the emulator.
+    return new WebAssembly.Memory({ initial: PAGES, maximum: PAGES, shared: true }).buffer.byteLength > 0;
+  } catch {
+    return false;
+  }
+};
+
+/** Why no machine can run here, or null. */
+export function obstacle(missing = missingFeature, memory = givesMemory): string | null {
+  const feature = missing();
+  if (feature !== null) return unfit(feature);
+  return memory() ? null : `${CANNOT} The emulator needs 2 GB of memory in one piece, and the browser did not give it. Close other tabs and programs and reload the page, or use a computer with a current Chrome, Edge or Firefox.`;
 }

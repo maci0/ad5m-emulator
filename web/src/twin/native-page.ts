@@ -47,13 +47,14 @@ export function tabStorage(): PagePlace['storage'] {
   }
 }
 
-/** Starts `view` with the source that the address asks for. */
-export function openSource(view: OpeningView, place: PagePlace = { location, history, storage: tabStorage() }): void {
+/** Starts `view` with the source that the address asks for. Whether that is a machine on this computer. */
+export function openSource(view: OpeningView, place: PagePlace = { location, history, storage: tabStorage() }): boolean {
   const machine = nativeMachine(place);
   if (machine && 'url' in machine) {
     view.attachLive(new NativeTwinBackend(machine.url, machine.addOns));
-    return;
+    return true;
   }
   if (machine) view.report(machine.refused);
   void view.start();
+  return false;
 }

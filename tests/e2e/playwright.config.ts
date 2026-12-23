@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, firefox } from '@playwright/test';
-import { PICKER, RESULTS_DIR, SITE } from './run.ts';
+import { MACHINE, PICKER, RESULTS_DIR, SITE } from './run.ts';
 
 const external = process.env.E2E_BASE_URL;
 
@@ -26,7 +26,7 @@ export default defineConfig({
   use: { baseURL: external ?? SITE.url },
   projects: [
     // The firmware source picker has a test page of its own, not on the site.
-    { name: 'chromium', use: { browserName: 'chromium' }, testIgnore: external ? /picker/ : [] },
+    { name: 'chromium', use: { browserName: 'chromium' }, testIgnore: external ? /picker|choice/ : [] },
     // One worker: Firefox can take 25 s to start on a busy host.
     ...(!external && existsSync(firefox.executablePath())
       ? [{ name: 'firefox', use: { browserName: 'firefox' as const }, testMatch: /picker\.spec/, workers: 1, timeout: 90_000, expect: { timeout: 20_000 } }]
@@ -50,6 +50,14 @@ export default defineConfig({
             url: PICKER.url,
             reuseExistingServer: false,
             timeout: 20_000,
+          },
+          {
+            command: `node_modules/.bin/vite build --config ../tests/e2e/machine/vite.config.ts --logLevel error --bypass-lock && node_modules/.bin/vite preview --config ../tests/e2e/machine/vite.config.ts --base ${MACHINE.base} --host 127.0.0.1 --port ${MACHINE.port} --strictPort --bypass-lock`,
+            cwd: web,
+            env: { VITE_MACHINE: 'machine-000000000000/' },
+            url: MACHINE.url,
+            reuseExistingServer: false,
+            timeout: 60_000,
           },
         ],
       }),

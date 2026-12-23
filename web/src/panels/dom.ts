@@ -21,7 +21,7 @@ export function section(name: string, title: string | null, ...beside: Node[]): 
 }
 
 /** The same words as the label at the top of the page. */
-const SOURCE: Record<BackendKind, string> = { replay: 'Recording', synthetic: 'Simulated run', native: 'Live machine', wasm: 'Live machine' };
+const SOURCE: Record<BackendKind, string> = { replay: 'Recording', synthetic: 'Simulated run', native: 'Real firmware', wasm: 'Real firmware' };
 
 /** Says in `tag`, beside the heading of an instrument, where its numbers come from. */
 export function tellSource(tag: HTMLElement, twin: TwinBackend): void {

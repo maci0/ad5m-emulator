@@ -6,7 +6,7 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
 
 ## Run it
 
-1. **Public page:** <https://maci0.github.io/ad5m-emulator/>. Needs a browser. It opens with a recording: the official firmware in the native build, from power on to a finished print. "Live machine" starts the firmware in your browser, with a download of about 120 MB.
+1. **Public page:** <https://maci0.github.io/ad5m-emulator/>. Needs a browser. It plays a recording, the official firmware in the native build from power on to a finished print, and asks whether to watch that or to run the real firmware in your browser, with a download of up to 119 MB. <https://maci0.github.io/ad5m-emulator/#run> starts it at once, `#run=5.1.9` that version.
 2. **One file, from your computer:** the same page, with QEMU as WebAssembly in your browser. Needs Linux on x86-64, nothing to install. Download `ad5m-emulator` from the [release](https://github.com/maci0/ad5m-emulator/releases), then:
 
    ```sh
@@ -41,6 +41,7 @@ The native machine keeps what it writes to its disk until `--reset`, takes files
 
 These work on the public page and in ways 2 and 3:
 
+- **"Recording" or "Real firmware":** the switch in the header shows which one is on. A printer that you have in this browser is offered first when the page opens. Going back to the recording switches the printer off, after a question.
 - **USB stick:** files, a folder or an image go into the printer's USB port, for example an update package or [Forge-X](docs/running.md#forge-x).
 - **The disk is kept** in your browser, so an installed update or Forge-X is there at the next visit. "Reset to factory state" deletes the changes.
 - **"Save this machine"** keeps the running printer with its memory, to go on from there later.

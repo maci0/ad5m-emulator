@@ -58,7 +58,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
   // selected survives an attempt.
   let choice: { view: HTMLElement; error: HTMLElement; refresh(): void; focus(): void } | null = null;
 
-  const heading = h("h2", { id, tabIndex: -1 }, "Start the live machine");
+  const heading = h("h2", { id, tabIndex: -1 }, "Start the real firmware");
   const body = h("div", { className: "sp-view" });
   const status = h("p", { className: "sr" });
   status.setAttribute("role", "status");
@@ -256,7 +256,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
       if (entered && hadFocus) target?.focus();
     };
     const running = ["connect", "download", "check", "unpack"].includes(state.phase);
-    heading.textContent = state.phase !== "ready" ? "Start the live machine" : ended ? ended.title : "Live machine";
+    heading.textContent = state.phase !== "ready" ? "Start the real firmware" : ended ? ended.title : "Real firmware";
     if (!running) step = null;
     if (state.phase !== "ready") {
       ended = null;
@@ -271,7 +271,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         moveTo(heading);
         return;
       case "unavailable": {
-        const text = "The live machine is not available yet. Until it is, this page shows a simulated printer.";
+        const text = "The real firmware is not available here yet. Until it is, this page shows a simulated printer.";
         body.replaceChildren(h("p", {}, text));
         say(text);
         moveTo(heading);

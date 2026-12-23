@@ -1,5 +1,5 @@
 // The built page in Playwright's browsers, served without isolation headers as
-// on GitHub Pages: the service worker must isolate it, the live machine must be
+// on GitHub Pages: the service worker must isolate it, the real firmware must be
 // offered, and a browser that lacks a feature must be told before any download.
 // Usage: node wasm/test/site.mjs firefox|webkit|chromium URL PATH_OF_PLAYWRIGHT_CORE
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -40,7 +40,7 @@ for (const lacking of [false, true]) {
   const isolated = await page.waitForFunction(() => window.crossOriginIsolated, undefined, { timeout: 40_000 }).then(() => true, () => false);
   if (!lacking) check(isolated, 'isolated through the service worker');
   await page.waitForLoadState('load');
-  await page.getByRole('button', { name: 'Live machine' }).click({ timeout: 40_000 });
+  await page.getByRole('button', { name: 'Real firmware' }).click({ timeout: 40_000 });
   const text = (await page.locator('#start').innerText()).replaceAll(/\s+/g, ' ');
   const refused = text.includes('cannot run in this browser');
   check(refused === lacking, `${lacking ? 'without tail calls' : 'as it is'}: ${text.slice(0, 260)}`);

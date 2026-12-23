@@ -109,16 +109,19 @@ test.use({ viewport: { width: 480, height: 640 }, reducedMotion: 'reduce' });
 /** Opens the page on `machine` and waits until it shows it. */
 async function openLive(page: Page, machine: Machine): Promise<void> {
   await page.goto(`./#native=${machine.address}`);
-  await expect(page.locator('#source')).toContainText('Live machine, native', { timeout: 60_000 });
+  await expect(page.locator('#source')).toContainText('Real firmware, native', { timeout: 60_000 });
 }
 
 test('connects, hides the token, shows the speed and touches the machine', async ({ page, machine }) => {
   await openLive(page, machine);
   expect(page.url()).toBe(SITE.url);
   await expect(page.locator('#source')).toContainText(/at \d+\.\d\d times the real speed\. Its clock: \d+:\d\d/, { timeout: 20_000 });
-  await expect(page.getByRole('button', { name: 'Live machine', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Real firmware', exact: true })).toBeHidden();
+  // Nor a choice: what the visitor asked for runs.
+  await expect(page.locator('.choice')).toBeHidden();
+  await expect(page.locator('.tag:visible')).toHaveCount(1);
   await expect(page.locator('.ended')).toBeHidden();
-  await expect(page.locator('.tag[data-live]')).toBeVisible();
+  await expect(page.locator('.tag[data-live]:visible')).toBeVisible();
 
   const controls = page.getByRole('button', { name: 'Controls', exact: true });
   await controls.click();
@@ -136,7 +139,7 @@ test('connects, hides the token, shows the speed and touches the machine', async
   await expect.poll(() => machine.commands()).toBe(before + 2);
 
   await page.getByRole('button', { name: 'Instruments', exact: true }).click();
-  await expect(page.locator('.inst-tag[data-live]')).toHaveText('Live machine');
+  await expect(page.locator('.inst-tag[data-live]')).toHaveText('Real firmware');
 });
 
 const RESTART = { name: 'Restart the printer', includeHidden: true } as const;
@@ -173,7 +176,7 @@ test('shows and takes out a stick that the page did not put in', async ({ page, 
   await machine.again();
   await expect(page.locator('.ended')).toBeVisible();
   await page.reload();
-  await expect(page.locator('#source')).toContainText('Live machine, native', { timeout: 60_000 });
+  await expect(page.locator('#source')).toContainText('Real firmware, native', { timeout: 60_000 });
   await expect(stick).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -215,7 +218,7 @@ for (const [name, signal, text] of [
     machine.bridge.kill(signal);
     await expect(page.locator('.ended')).toContainText(text);
     await expect(page.locator('#source')).toContainText('Machine stopped');
-    await expect(page.locator('.tag:not([data-live])')).toBeVisible();
+    await expect(page.locator('.tag:not([data-live]):visible')).toBeVisible();
     await page.getByRole('button', { name: 'Screen', exact: true }).click();
     await expect(page.locator('#hint')).toHaveText('The machine has stopped. It does not react to touch.');
     await expect(page.getByRole('button', { name: 'Door open', includeHidden: true })).toHaveAttribute('aria-disabled', 'true');
@@ -232,7 +235,7 @@ for (const [name, signal, text] of [
 
 test('a machine that is not there is reported, and the page still works', async ({ page }) => {
   await page.goto(`./#native=1:${TOKEN}`);
-  await expect(page.locator('#source')).toContainText('Live machine: ', { timeout: 60_000 });
+  await expect(page.locator('#source')).toContainText('Real firmware: ', { timeout: 60_000 });
   await expect(page.locator('#source')).toContainText('Simulated run');
 });
 

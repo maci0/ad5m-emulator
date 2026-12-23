@@ -34,9 +34,9 @@ const LABEL: Record<OpeningSource, string> = {
   loading: 'Loading the recording',
   recording: 'Recording',
   simulated: 'Simulated run, no firmware',
-  live: 'Live machine',
+  live: 'Real firmware',
 };
-const NATIVE = 'Live machine, native';
+const NATIVE = 'Real firmware, native';
 
 /** "kernel" lasts until the menu of the printer is drawn, so it holds the whole start of Linux and Klipper. */
 const CHAPTER_LABEL: Record<ChapterId, string> = {
@@ -297,7 +297,7 @@ export class OpeningView implements TwinBackend {
 
   /** Say why no live machine is shown. */
   report(why: string): void {
-    this.problem = `Live machine: ${why}`;
+    this.problem = `Real firmware: ${why}`;
     this.changed();
   }
 

@@ -108,6 +108,12 @@ test('the open controls of a phone take a side, unless too little is left', () =
   expect(at(320, 386, 0, 205, 320)).toEqual({ right: 0, bottom: 205 });
   expect(at(390, 330, 0, 190, 390)).toEqual({ right: 0, bottom: 0 });
   expect(at(1280, 640, 0, 200, 270)).toEqual({ right: 0, bottom: 0 });
+  // The choice of the opening page lies in the middle below the printer, and at the right only in a low, wide picture.
+  const choice = (w: number, h: number, below: number, beside: number) => taken(w, h, { above: 0, below, beside, middle: true });
+  expect(choice(1366, 680, 180, 950)).toEqual({ right: 0, bottom: 180 });
+  expect(choice(844, 300, 280, 330)).toEqual({ right: 330, bottom: 0 });
+  expect(choice(390, 700, 240, 380)).toEqual({ right: 0, bottom: 240 });
+  expect(choice(320, 400, 230, 310)).toEqual({ right: 0, bottom: 230 });
   expect(hasNames(390, 650)).toBe(true);
   expect(hasNames(390, 650, { above: 0, below: 190, beside: 390 })).toBe(false);
 });

@@ -1,0 +1,116 @@
+// What the page asks when it opens: watch the recording, or run the real
+// firmware. It lies over the lower part of the picture and blocks nothing:
+// Escape and a click elsewhere mean the recording.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import type { Firmware } from '../disk/source-state';
+import type { StoredDisk } from '../vm/disk-store';
+import { button } from './controls';
+import { dateText } from './disks';
+import type { Saved } from './saved';
+
+/** What a start loads, in bytes. `more`: a part of unknown size comes on top. `local`: none of it over the internet. */
+export interface Load { bytes: number; more: boolean; local: boolean }
+
+/** `stored`: bytes of the package that this browser has. `machine`: size of the emulator, if it is known. */
+export function loadOf({ recipe }: Pick<Firmware, 'recipe'>, stored: number, machine: number | undefined): Load {
+  return {
+    bytes: recipe.ota.size - stored + recipe.base.pack_size + (machine ?? 0),
+    more: machine === undefined,
+    local: recipe.ota.sources.every((s) => s.kind === 'local'),
+  };
+}
+
+const TIME = 'takes about two minutes on a fast computer';
+const loads = (l: Load | null): string => (l ? `${l.more ? 'more than' : 'up to'} ${Math.round(l.bytes / 1e6)}\u00a0MB` : 'the firmware and the emulator');
+
+/** The way to the real firmware that suits this visitor. */
+export interface Real {
+  title: string;
+  text: string;
+  /** The machine that is kept, the visitor's printer with its changed disk, or a new one. */
+  kind: 'saved' | 'printer' | 'new';
+  /** null: the visitor has to choose the image of the own printer again. */
+  version: string | null;
+}
+
+/**
+ * What a visitor has here comes first. `saved` and `printer` only if they can
+ * go on, `saved` only if nothing is lost by it. `load` is for `version`.
+ */
+export function realWay(version: string, load: Load | null, saved: Saved | null, printer: StoredDisk | null): Real {
+  const own = 'Choose the image of your printer again to go on.';
+  const start = load?.local ? `Everything comes from this computer. The start ${TIME}.` : `This start downloads ${loads(load)}, then ${TIME}.`;
+  if (saved) {
+    const then = load?.local ? 'Everything comes from this computer.' : `It downloads ${loads(load)} first.`;
+    return {
+      kind: 'saved', version: saved.version, title: `Go on where you stopped, ${saved.version === null ? 'with your own image' : `firmware ${saved.version}`}`,
+      text: `The real firmware, saved on ${dateText(saved.at)}. ${saved.version === null ? own : then}`,
+    };
+  }
+  if (printer) {
+    return {
+      kind: 'printer', version: printer.version, title: `Go on with your printer, ${printer.version === null ? 'your own image' : `firmware ${printer.version}`}`,
+      text: `The real firmware, with ${printer.forgeX === null ? 'the disk' : `Forge-X ${printer.forgeX} and the disk`} as you left it. ${printer.version === null ? own : start}`,
+    };
+  }
+  return {
+    kind: 'new', version, title: 'Run the real firmware',
+    text: `FlashForge's own software runs in this browser. ${load?.local ? start : `The first start downloads ${loads(load)}, then ${TIME}.`}`,
+  };
+}
+
+const OTHER = {
+  recording: ['Watch the recording', 'The same firmware in this emulator, recorded from power on to a finished print. It is not running now.'],
+  simulated: ['Watch the simulated run', 'The printer moves as in a print. No firmware is running.'],
+} as const;
+
+export class Choice {
+  readonly root = document.createElement('section');
+
+  /** `closed`: gets the focus if the card had it. */
+  constructor(private readonly plays: keyof typeof OTHER, private readonly closed: () => void) {
+    this.root.className = 'choice';
+    this.root.hidden = true;
+    this.root.setAttribute('aria-label', 'What this page shows');
+    document.addEventListener('pointerdown', (e) => {
+      if (e.target instanceof Node && !this.root.contains(e.target)) this.close();
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.close();
+    });
+  }
+
+  /** `real`: the way to the real firmware, or why this browser has none. `more` leads to all other ways. */
+  show(real: Real | string, run: () => void, more: () => void): void {
+    const way = (kind: 'other' | 'real' | 'none', title: string, text: string, act?: () => void) => {
+      const e = act ? button('', act) : document.createElement('div');
+      e.className = 'way';
+      e.dataset['way'] = kind;
+      e.append(Object.assign(document.createElement('strong'), { textContent: title }), Object.assign(document.createElement('span'), { textContent: text }));
+      return e;
+    };
+    const leave = (act: () => void) => () => {
+      this.root.hidden = true;
+      act();
+    };
+    const [title, about] = OTHER[this.plays];
+    const other = way('other', title, about, () => this.close());
+    if (typeof real === 'string') this.root.replaceChildren(other, way('none', 'Run the real firmware', real));
+    else {
+      const go = way('real', real.title, real.text, leave(run));
+      const all = button('Another version, a file or your own image', leave(more));
+      all.className = 'other-ways';
+      this.root.replaceChildren(...(real.kind === 'new' ? [other, go] : [go, other]), all);
+    }
+    this.root.hidden = false;
+  }
+
+  /** The recording it is. */
+  close(): void {
+    if (this.root.hidden) return;
+    const held = this.root.contains(document.activeElement);
+    this.root.hidden = true;
+    if (held) this.closed();
+  }
+}

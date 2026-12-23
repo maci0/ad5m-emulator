@@ -103,7 +103,7 @@ to choose, output directories have to be new. The commands are for bash.
         curl -sD- -o /dev/null -H 'Range: bytes=100-611' https://maci0.github.io/ad5m-emulator/firmware/DIR/base.pack
 
     The last one has to say 206, `content-range: bytes 100-611/SIZE` with the size
-    of the pack, and no `content-encoding`. Then start the live machine in a
+    of the pack, and no `content-encoding`. Then start the real firmware in a
     browser until Klipper is ready, once per version, and look at the points in
     "Only on the public site".
 
@@ -149,7 +149,7 @@ take the oldest entry out of `earlier`; its links then stop working.
 `publishedFirmware()` in `web/src/disk/published.ts` gives the source picker its
 `firmware` option.
 
-### Files of a live machine
+### Files of a machine
 
 A site built with `VITE_MACHINE=DIR/` needs three files in `DIR`:
 

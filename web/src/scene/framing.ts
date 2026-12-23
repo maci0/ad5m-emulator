@@ -116,6 +116,8 @@ export interface Covered {
   below: number;
   /** Width of the controls. */
   beside: number;
+  /** In place of the controls the choice of the opening page: in the middle of the lower edge, in a low, wide picture at the right. */
+  middle?: boolean;
 }
 const NOTHING: Covered = { above: 0, below: 0, beside: 0 };
 /** Width or height that is enough for the printer, px. */
@@ -127,7 +129,7 @@ const ENOUGH = 160;
  * there: one can see through them. 0 for a larger picture.
  */
 export function taken(w: number, h: number, c: Covered): { right: number; bottom: number } {
-  if (c.beside > w * 0.9) return { right: 0, bottom: h - c.below > ENOUGH ? c.below : 0 };
+  if (c.middle ? h >= LOW || w < 480 : c.beside > w * 0.9) return { right: 0, bottom: h - c.below > ENOUGH ? c.below : 0 };
   return { right: h < LOW && w - c.beside - VIEWS > ENOUGH ? c.beside : 0, bottom: 0 };
 }
 

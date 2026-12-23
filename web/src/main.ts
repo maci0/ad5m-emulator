@@ -43,7 +43,7 @@ const NO_RECORDING = 'data:application/json,{}#';
 /**
  * Directory with qemu-system-arm.js, its .wasm and eboard_iap_64k.bin
  * (scripts/build-iap.sh); set when the site is built. One build of QEMU per
- * name. Without it the page has no live machine.
+ * name. Without it the page cannot run the real firmware.
  */
 const MACHINE: unknown = import.meta.env['VITE_MACHINE'];
 
@@ -120,7 +120,7 @@ async function run(): Promise<void> {
     fit();
   };
   /** What the legend, the notes and the controls lie over in the view. */
-  const covered = { above: 0, left: 0, below: 0, beside: 0 };
+  const covered = { above: 0, left: 0, below: 0, beside: 0, middle: false };
   /** What lies over the edges of the picture: the note, on a low screen the views, on a phone the open controls. */
   const inset = (w: number, h: number): Inset => {
     const side = Math.max(12, w * 0.04);
@@ -449,17 +449,18 @@ async function run(): Promise<void> {
   const notes = new ResizeObserver(() => {
     const shown = [legend, alerts.list].filter((e) => e.offsetHeight > 0);
     const above = Math.max(0, ...shown.map((e) => e.offsetTop + e.offsetHeight));
-    const [all, box] = [view.getBoundingClientRect(), extra.getBoundingClientRect()];
-    const [below, beside] = extra.hidden ? [0, 0] : [all.bottom - box.top, all.right - box.left];
+    const middle = !source.choice.root.hidden;
+    const [all, box] = [view, middle ? source.choice.root : extra].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+    const [below, beside] = extra.hidden && !middle ? [0, 0] : [all.bottom - box.top, all.right - box.left];
     // Beside notes across nearly all that the controls leave, nothing is free.
     const across = Math.max(0, ...shown.map((e) => e.offsetLeft + e.offsetWidth));
     const left = across < (all.width - beside) * 0.8 ? across : 0;
-    if (above === covered.above && left === covered.left && below === covered.below && beside === covered.beside) return;
-    Object.assign(covered, { above, left, below, beside });
+    if (above === covered.above && left === covered.left && below === covered.below && beside === covered.beside && middle === covered.middle) return;
+    Object.assign(covered, { above, left, below, beside, middle });
     stage.stale = true;
     fit();
   });
-  for (const e of [legend, alerts.list, extra]) notes.observe(e);
+  for (const e of [legend, alerts.list, extra, source.choice.root]) notes.observe(e);
 
   const names: HTMLElement[] = [];
   const rows = ['Layer', 'Nozzle', 'Bed', 'Height'].map((k) => {
@@ -612,7 +613,7 @@ async function run(): Promise<void> {
     if (took !== null && frames > 40 && (demo?.progress ?? 1) === 1 && quality.frame(took)) applyQuality();
     if (frames >= 20 && free) document.body.dataset['ready'] = '1';
   };
-  /** For the emulated USB camera, once a live machine asks for pictures. */
+  /** For the emulated USB camera, once a machine asks for pictures. */
   const chamberPicture = () => {
     // No animation frames come while the tab is hidden, so nothing else follows the machine.
     if (document.hidden) {
@@ -627,7 +628,7 @@ async function run(): Promise<void> {
       growth.update(page ? showing : line.now, S.temp.chamber, view, height);
     });
   };
-  openSource(twin);
+  if (!openSource(twin)) source.greet();
   requestAnimationFrame(frame);
   if (import.meta.env.DEV) Object.assign(window, { applyQuality, chamberPicture, sound, stage, growth, rig, line, twin, quality, go, SHOTS, link, setRoom, setThermal, dock });
 }

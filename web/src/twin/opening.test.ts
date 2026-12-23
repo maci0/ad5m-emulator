@@ -265,7 +265,7 @@ describe('falling back to the simulated run', () => {
   });
 });
 
-describe('handing over to a live machine', () => {
+describe('handing over to a machine', () => {
   async function playing() {
     const o = open(good);
     const started = o.view.start();
@@ -321,7 +321,7 @@ describe('handing over to a live machine', () => {
     expect(view.state().source).toBe('recording');
     live.put(5, -100);
     view.snapshot();
-    expect(view.state()).toMatchObject({ source: 'live', label: 'Live machine, native', switching: true, interactive: true, playing: true, recording: null });
+    expect(view.state()).toMatchObject({ source: 'live', label: 'Real firmware, native', switching: true, interactive: true, playing: true, recording: null });
     expect(view.kind).toBe('native');
     view.send({ op: 'touch', x: 1, y: 1, down: true });
     expect(live.sent).toBe(1);
@@ -383,13 +383,13 @@ describe('handing over to a live machine', () => {
     view.attachLive(live);
     live.set({ phase: 'error', message: 'no memory' });
     expect(ms(view)).toBe(100);
-    expect(view.state()).toMatchObject({ source: 'recording', problem: 'Live machine: no memory' });
+    expect(view.state()).toMatchObject({ source: 'recording', problem: 'Real firmware: no memory' });
     expect(live.disposed).toBe(true);
     const next = new Machine();
     next.start = () => Promise.reject(new Error('refused'));
     view.attachLive(next);
     await until('the refusal', () => view.state().problem !== null);
-    expect(view.state()).toMatchObject({ source: 'recording', problem: 'Live machine: refused' });
+    expect(view.state()).toMatchObject({ source: 'recording', problem: 'Real firmware: refused' });
   });
 
   test('a machine that fails later is reported and stays the source', async () => {
@@ -400,7 +400,7 @@ describe('handing over to a live machine', () => {
     view.snapshot();
     live.set({ phase: 'error', message: 'stopped' });
     expect(view.status()).toEqual({ phase: 'error', message: 'stopped' });
-    expect(view.state()).toMatchObject({ source: 'live', label: 'Machine stopped', playing: false, interactive: false, ended: true, problem: 'Live machine: stopped' });
+    expect(view.state()).toMatchObject({ source: 'live', label: 'Machine stopped', playing: false, interactive: false, ended: true, problem: 'Real firmware: stopped' });
   });
 
   test('a machine that is ready before the recording has loaded wins', async () => {

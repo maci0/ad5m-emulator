@@ -17,7 +17,8 @@ export interface StateNote {
   history: readonly Input[] | Obstacle;
 }
 
-const hex = async (data: BufferSource) =>
+/** SHA-256. */
+export const hex = async (data: BufferSource) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 /** A file of the emulator. The browser's own words for a dead connection do not say what is missing. */
@@ -37,8 +38,12 @@ export async function emulatorFile(url: string, signal?: AbortSignal): Promise<R
  */
 export async function stateKey(moduleUrl: string, args: readonly string[]): Promise<string> {
   const wasm = await emulatorFile(moduleUrl.replace(/\.js$/, '.wasm'));
-  const id = [await hex(await wasm.arrayBuffer()), ...args].join('\0');
-  return (await hex(new TextEncoder().encode(id))).slice(0, 24);
+  return keyOf(await hex(await wasm.arrayBuffer()), args);
+}
+
+/** The same for a .wasm whose SHA-256 is known. */
+export async function keyOf(wasm: string, args: readonly string[]): Promise<string> {
+  return (await hex(new TextEncoder().encode([wasm, ...args].join('\0')))).slice(0, 24);
 }
 
 /** A private window, or a browser set to store nothing. */

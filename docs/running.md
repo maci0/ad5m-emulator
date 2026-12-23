@@ -7,7 +7,7 @@
 
 `ad5m-emulator` is in the [release](https://github.com/maci0/ad5m-emulator/releases),
 with its SHA-256 in the notes. It runs on Linux on x86-64, needs nothing
-installed, and prints the address of the page. Choose "Live machine" there.
+installed, and prints the address of the page. Choose "Run the real firmware" there.
 Ctrl-C ends it. The next start shows the same printers, if you use the
 [same port and browser](#the-port-of-the-page). More under
 [As one executable](#as-one-executable).
@@ -25,8 +25,9 @@ Ctrl-C ends all of it. `bun tools/local.ts 5.1.9` starts that firmware instead o
 
 `bun tools/local.ts --browser` needs no `build-native.sh`: it serves the page of
 the public site from this computer, and QEMU runs as WebAssembly in the browser.
-Choose "Live machine" there. Before that the page shows its simulated run; the
-recording of the public site is not included.
+Choose "Run the real firmware" there, or add `#run` to the address: the start then
+begins at once. Before that the page shows its simulated run; the recording of the
+public site is not included.
 
 | Part | From | Size |
 |---|---|---|
@@ -225,7 +226,7 @@ the disk are discarded.
 - The machine starts from power on with the boot area of
   [bootchain-own.md](bootchain-own.md). `--flash-boot` uses the boot chain that
   the image holds, `--direct` or `--kernel FILE` starts the kernel without one.
-- The page names the machine "Live machine, native" and shows its own time and
+- The page names the machine "Real firmware, native" and shows its own time and
   how many of its seconds pass per second. Below 1 the host is too slow for real
   time; the printer does not notice.
 - When the machine ends or the connection is lost, the page says so over the last

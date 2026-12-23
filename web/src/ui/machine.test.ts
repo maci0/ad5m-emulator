@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage } from '../twin/layout.gen';
-import { BrowserMachine, fromPowerOn, type Machine, type Made, unfit } from './machine';
+import { BrowserMachine, fromPowerOn, type Machine, type Made, obstacle, unfit } from './machine';
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
 
@@ -298,4 +298,11 @@ test('an earlier saved machine stays when the new state cannot be read', async (
 test('a browser without the features gets a reason and a way out', () => {
   expect(unfit('WebAssembly tail calls')).toContain('Chrome, Edge or Firefox');
   expect(unfit('cross-origin isolation (SharedArrayBuffer)')).toContain('Reload the page');
+});
+
+test('a browser that gives too little memory is named before anything is downloaded', () => {
+  expect(obstacle(() => null, () => true)).toBeNull();
+  expect(obstacle(() => null, () => false)).toContain('2 GB of memory in one piece');
+  // The feature first: without isolation there is no shared memory either.
+  expect(obstacle(() => 'WebAssembly tail calls', () => false)).toBe(unfit('WebAssembly tail calls'));
 });

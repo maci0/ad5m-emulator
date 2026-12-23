@@ -23,7 +23,7 @@ jobs:
       - run: bun install --frozen-lockfile --cwd web
       - run: bun run --cwd web test
       # Adds nothing while published-packs.json has no QEMU build.
-      - name: Tell the build where the live machine will be
+      - name: Tell the build where the emulator will be
         run: bun tools/verify/packs.ts machine >> "$GITHUB_ENV"
       - name: Type check, build and write the site file list
         run: bun run --cwd web build

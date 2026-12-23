@@ -1,9 +1,34 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
-import { detail } from './source';
+import { detail, leaveText, told } from './source';
 
 test('a page that can start a machine does not say that this version cannot', () => {
   expect(detail('simulated', false)).toBe('The official printer firmware is not running in this version yet.');
   expect(detail('simulated', true)).toBe('The official printer firmware is not running now.');
   expect(detail('recording', true)).toBe(detail('recording', false));
+});
+
+const STEPS = (n: number) => ['kernel', 'system', 'display', 'klipper'].map((name, i) => ({ name, at: i < n ? i : null }));
+const words = (t: ReturnType<typeof told>) => [t.brief.join(''), t.act, t.share];
+
+test('the switch tells how far the real firmware is', () => {
+  const idle = { source: 'recording', ended: false } as const;
+  expect(words(told(idle, null, null, null))).toEqual(['', null, null]);
+  expect(words(told(idle, null, null, { phase: 'choose', error: null }))).toEqual(['', null, null]);
+  expect(words(told(idle, null, null, { phase: 'connect', version: '5.2.0' }))).toEqual(['loading', 'Progress', 0]);
+  expect(words(told(idle, null, null, { phase: 'download', version: '5.2.0', source: { id: 'a', label: 'a', url: '', kind: 'archive' }, vendorRefused: true, done: 17e6, total: 68e6 }))).toEqual(['loading, 25 %', 'Progress', 0.25]);
+  // It starts while the recording goes on, then is shown before it is ready.
+  const starting = { done: false, ended: null, waited: 43.7, steps: STEPS(2) };
+  expect(words(told(idle, starting, null, null))).toEqual(['starting, 0:43', 'Progress', 0.5]);
+  const live = { source: 'live', ended: false } as const;
+  expect(words(told(live, starting, null, null))).toEqual(['starting', 'Progress', 0.5]);
+  const rate = { x: 0.834, atNs: 83_000_000_000n };
+  expect(words(told(live, starting, rate, null))).toEqual(['starting, 0.83×, 1:23', 'Progress', 0.5]);
+  expect(words(told(live, { ...starting, done: true, steps: STEPS(4) }, rate, null))).toEqual(['0.83× speed, 1:23', 'Save or stop', null]);
+  expect(words(told({ source: 'live', ended: true }, { ...starting, ended: 'it aborted' }, null, null))).toEqual(['stopped', 'Start again', null]);
+});
+
+test('the question before the recording says what is lost', () => {
+  expect(leaveText(true, true)).toBe('This switches the printer off. Its disk stays in this browser. What it does at the moment, for example a print, is lost, unless you save it first.');
+  expect(leaveText(false, false)).toBe('This switches the printer off. Nothing of it is kept.');
 });

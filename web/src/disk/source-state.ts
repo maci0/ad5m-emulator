@@ -272,7 +272,7 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
     download: (which, keep) =>
       attempt(async (signal, show) => {
         const chosen = typeof which === "string" ? firmware.find((f) => f.version === which) : await loadOne(which);
-        if (!chosen) throw new Error(`No recipe for ${typeof which === "string" ? which : which.recipeUrl}`);
+        if (!chosen) throw new Refusal(`This page does not offer firmware ${typeof which === "string" ? which : which.version}. Choose another one.`);
         const { version } = chosen;
         const { ota } = chosen.recipe;
         const parts: Uint8Array<ArrayBuffer>[] = [];

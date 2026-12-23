@@ -75,7 +75,7 @@ storage. Safari was not tested, nor was a phone or a tablet.
   or without the Cache API: tried from power on with firmware 5.1.9 in WebKit,
   in Firefox's private mode, and in Firefox with both stores refused.
 - A browser set to block all storage gets no service worker, hence no isolation
-  and no live machine. The page says which feature is missing.
+  and no machine. The page says which feature is missing.
 - WebKit never ends an `Atomics.waitAsync` whose timeout is over. The disk
   worker therefore waits without one.
 - Firefox warns on its console that the `try` instruction is deprecated in favour

@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { writtenAfter } from '../vm/disk-store';
 import { noteText, readNote } from '../vm/state-store';
-import { diskText, doneText, megabytes, resetText } from './disks';
+import { diskText, doneText, lastUsed, megabytes, resetText } from './disks';
 
 const DISK = { id: 'd', version: '5.1.9', forgeX: '1.4.2', used: new Date(2026, 11, 23, 10, 2).getTime(), bytes: 994e6, length: 1000 };
 
@@ -34,6 +34,16 @@ test('an own image is never said to be in its factory state', () => {
 test('a disk with a few files is not called a megabyte', () => {
   expect(megabytes(120e3)).toBe('less than 1\u00a0MB');
   expect(megabytes(1.4e6)).toBe('1\u00a0MB');
+});
+
+test('the printer to go on with is the one used last that this page can start', () => {
+  const at = (id: string, version: string | null, used: number) => ({ ...DISK, id, version, used });
+  const all = [at('a', '5.1.9', 10), at('b', '5.2.0', 30), at('c', '4.0.0', 90), at('d', null, 20)];
+  const offered = [{ version: '5.2.0' }, { version: '5.1.9' }];
+  expect(lastUsed(all, offered)?.id).toBe('b');
+  expect(lastUsed(all, [{ version: '5.1.9' }])?.id).toBe('d');
+  expect(lastUsed([at('c', '4.0.0', 90)], offered)).toBeNull();
+  expect(lastUsed([], offered)).toBeNull();
 });
 
 test('an installed Forge-X is named only when it was found', () => {

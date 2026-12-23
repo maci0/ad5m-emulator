@@ -1,18 +1,21 @@
 // Says what drives the picture, and holds everything that changes it: the
-// controls of a recording and the way to a live machine.
+// switch between the recording and the real firmware, the choice between them
+// when the page opens, the controls of a recording and the start of a machine.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { machineBytes, publishedFirmware } from '../disk/published';
 import { type Again, mountSourcePicker, type SourcePicker } from '../disk/source-picker';
+import type { PickerState } from '../disk/source-state';
 import { isShared } from '../twin/share-link';
 import type { OpeningSource, OpeningState, OpeningView } from '../twin/opening';
-import { missingFeature } from '../vm/machine';
 import type { Note } from './alerts';
 import { BootView, speedText } from './boot';
+import { Choice, loadOf, type Real, realWay } from './choice';
 import { button, clock, sentence } from './controls';
 import { DisksView } from './disks';
-import { drawn } from './icon';
-import { type BrowserMachine, unfit } from './machine';
+import { drawn, icon } from './icon';
+import { type BrowserMachine, obstacle, type Progress } from './machine';
+import { runAddress } from './run-address';
 import { SavedView } from './saved';
 import { type Place, ShareView } from './share';
 import { TimeBar } from './timebar';
@@ -54,7 +57,7 @@ export const touchHint = (s: OpeningState, finger = false): string => {
   return finger && s.source === 'live' ? 'Touch the display.' : TOUCH[s.source];
 };
 
-/** Only a recording and the simulated run have a speed to choose; a live machine runs as fast as it can. */
+/** Only a recording and the simulated run have a speed to choose; a machine runs as fast as it can. */
 export const hasSpeed = (s: OpeningState): boolean => s.source !== 'live';
 
 function text(words: string): HTMLParagraphElement {
@@ -65,38 +68,81 @@ function text(words: string): HTMLParagraphElement {
 
 const seconds = (ns: bigint) => Number(ns / 1_000_000n) / 1000;
 
-/** State of the page's history entry: open the start panel after a reload, and start this firmware. */
-interface Choose { choose: true; start?: string }
+/** What "Real firmware" in the switch says beside its name. */
+export interface Told {
+  /** `unit` is left out where the header has no room for it. */
+  brief: readonly [text: string, unit: string, rest: string];
+  /** What a click leads to, or null where it leads to the start. */
+  act: string | null;
+  /** How far a start is, 0 to 1, or null. */
+  share: number | null;
+}
+
+/** `rate`: speed and clock of the machine that is shown. `load`: the state of the firmware picker. */
+export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
+  const [x, at] = rate ? [`${rate.x.toFixed(2)}×`, `, ${clock(seconds(rate.atNs))}`] : ['', ''];
+  const share = p && p.steps.filter((q) => q.at !== null).length / p.steps.length;
+  if (s.source === 'live') {
+    if (s.ended) return { brief: ['stopped', '', ''], act: 'Start again', share: null };
+    if (p && !p.done) return { brief: [`starting${x && `, ${x}`}`, '', at], act: 'Progress', share };
+    return { brief: [x, x && ' speed', at], act: 'Save or stop', share: null };
+  }
+  if (p && p.ended === null) return { brief: [`starting, ${clock(p.waited)}`, '', ''], act: 'Progress', share };
+  if (load && 'done' in load && load.total > 0) return { brief: [`loading, ${Math.floor((load.done / load.total) * 100)} %`, '', ''], act: 'Progress', share: load.done / load.total };
+  if (load && ['connect', 'check', 'unpack'].includes(load.phase)) return { brief: ['loading', '', ''], act: 'Progress', share: 0 };
+  return { brief: ['', '', ''], act: null, share: null };
+}
+
+/** What leaving a machine that runs costs. `kept`: its disk stays in this browser. `savable`: with its memory too. */
+export const leaveText = (kept: boolean, savable: boolean): string =>
+  `This switches the printer off. ${kept ? 'Its disk stays in this browser. What it does at the moment, for example a print, is lost' : 'Nothing of it is kept'}${savable ? ', unless you save it first' : ''}.`;
+
+/** State of the page's history entry: open the start panel after a reload, and start this firmware; or show the recording without asking. */
+interface Choose { choose?: true; start?: string; watch?: true }
 
 export class SourceBar {
-  /** One line in the header; the whole sentence opens from it. */
+  /** The recording or the simulated run in the switch; of a machine on this computer, the machine itself. */
   private readonly tag: HTMLButtonElement;
   private readonly name = document.createElement('strong');
   private readonly brief = document.createElement('span');
   /** Left out where the header has no room for it. */
   private readonly unit = document.createElement('span');
+  /** The real firmware in the switch; opens and closes the start panel. */
+  private readonly open: HTMLButtonElement;
   private readonly about = document.createElement('div');
   private readonly detail = document.createElement('span');
   private readonly problem = document.createElement('p');
+  /** The question before a machine is stopped for the recording. */
+  private readonly quit = document.createElement('div');
   /** Opened by a click or by a problem, so it stays when the mouse leaves. */
   private pinned = false;
   private readonly playing = button('Pause', () => (this.view.state().playing ? this.view.pause() : void this.view.play()));
   private readonly bar: TimeBar;
   private chapterCount = -1;
   private readonly ended = document.createElement('p');
-  private readonly open: HTMLButtonElement;
-  /** The speed of a live machine that the words tell. */
+  /** The speed of a machine that the words tell. */
   private rate: ReturnType<OpeningView['liveRate']> = null;
   private readonly boot: BootView | null;
   private readonly saved: SavedView | null;
   /** null without a machine. */
   readonly disks: DisksView | null;
   readonly share: ShareView | null;
+  /** What the page asks when it opens. */
+  readonly choice: Choice;
   /** The start panel has opened. */
   onShow: (() => void) | null = null;
   /** Closes the start panel and leaves the focus where it is. */
   readonly shut: () => void;
+  private readonly show: (on: boolean) => void;
+  /** Fills the start panel. Returns why this browser cannot run a machine, or null. */
+  private readonly fill: () => string | null;
   private sources: SourcePicker | null = null;
+  /** Waits for the list of firmware. */
+  private next: (() => void) | null = null;
+  /** The machine is stopped for the recording. */
+  private back = false;
+  /** The visitor has chosen the recording before this page was loaded again. */
+  private readonly asked: boolean;
   /** What the start panel is called, once its first heading has scrolled away. */
   private readonly named = text('');
 
@@ -118,25 +164,47 @@ export class SourceBar {
     this.about.className = 'about';
     this.about.id = 'source-about';
     this.about.append(this.detail, this.problem);
-    this.tag = button('', () => this.tell(!this.pinned, true));
-    this.tag.className = 'tag';
+    this.tag = button('', () => this.other());
+    this.unit.className = 'unit';
     this.unit.textContent = ' speed';
-    this.tag.append(this.name, this.brief);
-    this.tag.setAttribute('aria-controls', this.about.id);
-    label.replaceChildren(this.tag, this.about);
+    // One line of text: beside each other in the button they would be read with a pause.
+    const line = document.createElement('span');
+    line.append(this.name, this.brief);
+    this.tag.append(line);
+    this.brief.className = 'brief';
+    this.open = button('', () => this.show(panel.hidden !== false));
+    this.open.setAttribute('aria-expanded', 'false');
+    this.open.setAttribute('aria-controls', panel.id);
+    const both = document.createElement('fieldset');
+    both.className = 'switch';
+    both.setAttribute('aria-label', 'What this page shows');
+    both.append(this.tag, this.open);
+    this.quit.className = 'about quit';
+    this.quit.id = 'source-quit';
+    this.quit.hidden = true;
+    label.replaceChildren(both, this.about, this.quit);
     this.tell(false);
-    label.addEventListener('pointerenter', (e) => {
-      if (e.pointerType === 'mouse') this.tell(true);
-    });
+    for (const b of [this.tag, this.open]) {
+      b.classList.add('tag');
+      // The sentence is about what is on.
+      b.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'mouse' && b.ariaPressed === 'true' && panel.hidden) this.tell(true);
+      });
+    }
     label.addEventListener('pointerleave', () => {
       if (!this.pinned) this.tell(false);
     });
     label.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') this.tell(false, true);
+      if (e.key !== 'Escape') return;
+      if (this.quit.contains(document.activeElement)) this.tag.focus();
+      this.ask(false);
+      this.tell(false, true);
     });
     document.addEventListener('pointerdown', (e) => {
+      if (!(e.target instanceof Node) || label.contains(e.target)) return;
+      this.ask(false);
       // A problem stays until it is closed.
-      if (this.pinned && this.problem.hidden && e.target instanceof Node && !label.contains(e.target)) this.tell(false, true);
+      if (this.pinned && this.problem.hidden) this.tell(false, true);
     });
 
     this.bar = new TimeBar((at) => {
@@ -145,28 +213,23 @@ export class SourceBar {
     });
     transport.append(this.playing, this.bar.root, this.bar.time);
 
-    const open = button('Live machine', () => show(panel.hidden !== false));
-    open.setAttribute('aria-expanded', 'false');
-    open.setAttribute('aria-controls', panel.id);
-    label.after(open);
-    this.open = open;
+    this.choice = new Choice(expected ? 'recording' : 'simulated', () => this.tag.focus());
+    panel.before(this.choice.root);
     this.named.className = 'named';
     this.named.ariaHidden = 'true';
     const boot = (this.boot = machine && new BootView(machine));
-    if (boot) open.after(boot.line);
     this.saved = machine && new SavedView(machine);
-    this.disks = machine && new DisksView(machine, () => show(true));
+    this.disks = machine && new DisksView(machine, () => this.show(true));
     if (this.disks) panel.before(this.disks.full);
-    this.share = machine && place && new ShareView(machine, place, () => show(true));
-    if (this.share) open.after(this.share.line);
-    if (this.saved) this.saved.onChange = () => this.call();
+    this.share = machine && place && new ShareView(machine, place, () => this.show(true));
+    if (this.share) label.after(this.share.line);
     this.ended.className = 'ended stopped';
     this.ended.setAttribute('role', 'alert');
     this.ended.hidden = true;
     panel.before(this.ended);
-    const close = drawn(button('', () => show(false)), 'close', 'Close');
+    const close = drawn(button('', () => this.show(false)), 'close', 'Close');
     close.classList.add('shut');
-    let mounted = false;
+    let mounted: { why: string | null } | null = null;
     let wasShown = false;
     /** A start that goes on stands first; of a machine that runs what can be done with it, and the way to stop it below. */
     const order = () => {
@@ -211,14 +274,15 @@ export class SourceBar {
       if (machine.shown && !wasShown && !panel.hidden) {
         const inside = panel.contains(document.activeElement);
         this.shut();
-        if (inside) open.focus();
+        if (inside) this.open.focus();
       }
       wasShown = machine.shown;
     };
     // Under its button, as far as the picture reaches.
     const align = () => {
-      const [b, p] = [open.getBoundingClientRect(), panel.parentElement!.getBoundingClientRect()];
-      panel.style.setProperty('--at', `${Math.round(Math.max(12, Math.min(b.left - p.left, p.width - panel.offsetWidth - 12)))}px`);
+      const [b, p] = [this.open.getBoundingClientRect(), panel.parentElement!.getBoundingClientRect()];
+      // The notes beside it end there too.
+      panel.parentElement!.style.setProperty('--at', `${Math.round(Math.max(12, Math.min(b.left - p.left, p.width - panel.offsetWidth - 12)))}px`);
     };
     const moved = new ResizeObserver(() => !panel.hidden && align());
     // The button moves when the words before it change.
@@ -227,60 +291,130 @@ export class SourceBar {
     panel.addEventListener('scroll', () => panel.toggleAttribute('data-scrolled', panel.scrollTop > 0), { passive: true });
     this.shut = () => {
       panel.hidden = true;
-      open.setAttribute('aria-expanded', 'false');
+      this.open.setAttribute('aria-expanded', 'false');
     };
-    const after = history.state as Choose | null;
-    const show = (on: boolean) => {
+    this.fill = () => {
+      if (mounted) return mounted.why;
+      const why = machine && obstacle();
+      mounted = { why };
+      panel.append(this.named, close);
+      const shows = expected ? 'a recording of a real run' : 'a simulated run';
+      const { saved, disks } = this;
+      if (!machine || !boot || !saved || !disks) panel.append(text(`The real firmware is not available here yet. Until it is, this page shows ${shows}.`));
+      else if (why !== null) panel.append(text(`${why} The page goes on with ${shows}.`));
+      else {
+        if (this.share) panel.append(this.share.offer);
+        panel.append(saved.offer, disks.list);
+        const { picker } = this.mount(panel, machine, saved);
+        saved.attach(picker);
+        this.share?.attach(picker);
+        order();
+        disks.onReset = (d, ran) => {
+          void saved.refresh();
+          if (ran) this.reload({ choose: true, ...(d.version !== null && { start: d.version }) });
+        };
+        picker.subscribe((s) => {
+          this.call();
+          const go = this.next;
+          if (s.phase !== 'choose' || !go) return;
+          this.next = null;
+          // After this report has reached everyone.
+          queueMicrotask(go);
+        });
+      }
+      return why;
+    };
+    this.show = (on) => {
       panel.hidden = !on;
-      open.setAttribute('aria-expanded', String(on));
+      this.open.setAttribute('aria-expanded', String(on));
       if (!on) {
-        open.focus();
+        this.open.focus();
         return;
       }
       this.tell(false, true);
+      this.ask(false);
+      this.choice.root.hidden = true;
+      this.fill();
       void this.disks?.refresh();
       void this.saved?.refresh();
-      if (!mounted) {
-        mounted = true;
-        panel.append(this.named, close);
-        const missing = missingFeature();
-        const shows = this.expected ? 'a recording of a real run' : 'a simulated run';
-        const { saved, disks } = this;
-        if (!machine || !boot || !saved || !disks) panel.append(text(`The live machine is not available yet. Until it is, this page shows ${shows}.`));
-        else if (missing) panel.append(text(`${unfit(missing)} The page goes on with ${shows}.`));
-        else {
-          if (this.share) panel.append(this.share.offer);
-          panel.append(saved.offer, disks.list);
-          const { picker } = this.mount(panel, machine, saved);
-          saved.attach(picker);
-          this.share?.attach(picker);
-          order();
-          disks.onReset = (d, ran) => {
-            void saved.refresh();
-            if (ran) this.reload(d.version);
-          };
-          let start = after?.start;
-          picker.subscribe((s) => {
-            if (start === undefined || s.phase !== 'choose') return;
-            const version = start;
-            start = undefined;
-            // After this report has reached everyone.
-            if (picker.firmware().some((f) => f.version === version)) queueMicrotask(() => void picker.download(version, picker.stored()?.version === version));
-          });
-        }
-      }
       align();
       this.onShow?.();
       close.focus();
     };
     panel.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') show(false);
+      if (e.key === 'Escape') this.show(false);
     });
     this.changed(view.state());
-    if (after?.choose) history.replaceState(null, '');
-    if (after?.choose || this.share?.opened) show(true);
-    // A link pasted into the address bar of this page changes only the fragment.
-    addEventListener('hashchange', () => { if (isShared(location.hash)) location.reload(); });
+    const after = history.state as Choose | null;
+    if (after?.choose || after?.watch) history.replaceState(null, '');
+    this.asked = after?.watch === true;
+    if (after?.start !== undefined) this.run(after.start);
+    else if (after?.choose || this.share?.opened) this.show(true);
+    // An address typed over the one of this page can change only the fragment.
+    addEventListener('hashchange', () => {
+      if (isShared(location.hash)) location.reload();
+      else if (this.view.kind !== 'native') this.follow();
+    });
+  }
+
+  /** For a page that shows no machine of this computer: starts the firmware if the address says so, else asks what the visitor wants. */
+  greet(): void {
+    if (this.follow() || !this.machine || this.asked || this.open.ariaExpanded === 'true') return;
+    const why = this.fill();
+    if (why !== null) this.choice.show(why, () => {}, () => {});
+    else void this.offer();
+  }
+
+  /** The address asks for the real firmware: #run. */
+  private follow(): boolean {
+    const version = runAddress(location.hash);
+    if (version === undefined) return false;
+    const p = this.machine?.progress();
+    if (p?.ended != null) location.reload();
+    else if (p || this.sources?.picker.state().phase === 'download') this.show(true);
+    else this.run(version);
+    return true;
+  }
+
+  /** Opens the panel and starts this firmware there, or the one offered first. */
+  private run(version: string | null): void {
+    this.next = () => {
+      const { picker } = this.sources!;
+      const which = version ?? picker.firmware()[0]?.version;
+      if (which !== undefined && picker.firmware().length > 0) void picker.download(which, picker.stored()?.version === which);
+    };
+    this.show(true);
+    if (this.sources?.picker.state().phase !== 'choose') return;
+    const go = this.next;
+    this.next = null;
+    go();
+  }
+
+  /** Asks as soon as it is known what the visitor has here and what a start loads. */
+  private async offer(): Promise<void> {
+    const { picker } = this.sources!;
+    const list = new Promise<void>((done) => {
+      const off = picker.subscribe((s) => {
+        if (s.phase === 'loading') return;
+        off();
+        done();
+      });
+    });
+    const known = Promise.all([list, this.disks?.refresh(), this.saved?.refresh()]).catch(() => {});
+    await Promise.race([known, new Promise((r) => setTimeout(r, 3000))]);
+    if (this.open.ariaExpanded === 'true' || this.machine?.progress()) return;
+    const all = picker.firmware();
+    const way = (load: Parameters<typeof realWay>[1]) => realWay(all[0]?.version ?? '', load, this.saved?.next ?? null, this.disks?.last(all) ?? null);
+    const { version } = way(null);
+    const firmware = all.find((f) => f.version === version);
+    const real: Real = way(firmware ? loadOf(firmware, picker.storedBytes(firmware.version), machineBytes()) : null);
+    this.choice.show(real, () => {
+      // The panel says why there is none, or takes the image.
+      if (real.version === null || real.version === '') return this.show(true);
+      if (real.kind !== 'saved') return this.run(real.version);
+      this.show(true);
+      this.saved?.resume();
+    }, () => this.show(true));
   }
 
   /** Whether the firmware on offer can take Forge-X, before a machine is started from it. */
@@ -308,7 +442,7 @@ export class SourceBar {
     });
     this.sources = mounted;
     mounted.picker.subscribe((s) => {
-      if (machine.spent && s.phase === 'choose') this.reload(null);
+      if (machine.spent && s.phase === 'choose') this.reload(this.back ? { watch: true } : { choose: true });
     });
     return mounted;
   }
@@ -317,41 +451,92 @@ export class SourceBar {
   private again(): Again | null {
     if (this.share?.opening) return { text: 'Open the link again', go: () => location.reload() };
     const s = this.sources?.picker.state();
-    return s?.phase === 'ready' && s.way === 'official' ? { text: `Start firmware ${s.version} again`, go: () => this.reload(s.version) } : null;
+    return s?.phase === 'ready' && s.way === 'official' ? { text: `Start firmware ${s.version} again`, go: () => this.reload({ choose: true, ...(s.version !== null && { start: s.version }) }) } : null;
   }
 
-  /** Another machine needs a new page. It starts this firmware by itself. */
-  private reload(version: string | null): void {
-    history.replaceState({ choose: true, ...(version !== null && { start: version }) } satisfies Choose, '',
-      this.share?.opened ? location.pathname + location.search : undefined);
+  /** Another source needs a new page. The address of a link or of a start is left behind. */
+  private reload(state: Choose): void {
+    history.replaceState(state, '', location.pathname + location.search);
     location.reload();
+  }
+
+  /** The recording in the switch: says what it is, or leads back to it. */
+  private other(): void {
+    const s = this.view.state();
+    if (s.source !== 'live' || this.view.kind === 'native') this.tell(!this.pinned, true);
+    else if (s.ended) this.leave();
+    else this.ask(this.quit.hidden !== false);
+  }
+
+  private leave(): void {
+    this.back = true;
+    void this.sources?.picker.change();
+  }
+
+  /** Asks before a machine that runs is stopped. */
+  private ask(on: boolean): void {
+    if (this.quit.hidden !== on) return;
+    this.quit.hidden = !on;
+    this.tag.setAttribute('aria-expanded', String(on));
+    if (!on) return;
+    this.tell(false, true);
+    const { machine, saved } = this;
+    const savable = saved?.keep.hidden === false;
+    const stay = button('Keep it running', () => {
+      this.ask(false);
+      this.tag.focus();
+    });
+    const save = button('Save it first', () => {
+      this.show(true);
+      saved?.focus();
+    });
+    const buttons = document.createElement('div');
+    buttons.className = 'buttons';
+    buttons.append(stay, ...(savable ? [save] : []), button('Switch it off', () => this.leave()));
+    this.quit.replaceChildren(text(leaveText(machine?.disk?.stores === true && !machine.disk.shared, savable)), buttons);
+    // Not on the button that stops it.
+    stay.focus();
   }
 
   /** Open or close the whole sentence; `pin` keeps it open or lets it go. */
   private tell(on: boolean, pin = false): void {
     if (pin) this.pinned = on;
     this.about.hidden = !on;
-    this.tag.setAttribute('aria-expanded', String(on));
+    this.tag.setAttribute('aria-expanded', String(on || !this.quit.hidden));
   }
 
-  /** The button says what its panel holds. The yellow tag already names a live machine. */
+  /** What the real firmware does at the moment, in the switch. */
   private call(): void {
-    const s = this.view.state();
-    const p = this.machine?.progress() ?? null;
-    const words = s.source === 'live' ? (s.ended ? ['Start again'] : p?.done ? ['Save or stop'] : ['Progress']) : this.saved?.has && p === null ? ['Continue', ' the live machine'] : ['Live machine'];
-    if (this.open.textContent === words.join('')) return;
-    this.named.textContent = words.join('');
-    // A phone has room for the first word only; its name stays whole.
-    this.open.replaceChildren(...words.map((t, i) => Object.assign(document.createElement('span'), { textContent: t, className: i ? 'rest' : '' })));
+    const { brief: [first, unit, rest], act, share } = told(this.view.state(), this.machine?.progress() ?? null, this.rate, this.sources?.picker.state() ?? null);
+    this.named.textContent = act ?? 'Real firmware';
+    this.open.toggleAttribute('data-starts', share !== null);
+    this.open.style.setProperty('--done', `${Math.round((share ?? 0) * 100)}%`);
+    const words = `Real firmware${first && ` ${first}`}${unit}${rest}${act === null ? '' : ` ${act}`}`;
+    if (this.open.textContent === words) return;
+    const part = (className: string, ...children: (string | Node)[]) => {
+      const e = document.createElement('span');
+      e.className = className;
+      e.append(...children);
+      return e;
+    };
+    const name = document.createElement('strong');
+    name.textContent = 'Real firmware';
+    this.open.replaceChildren(name, ...(first ? [' ', part('now', first, part('unit', unit), rest)] : []), ...(act === null ? [] : [' ', part('act', act), icon('more')]));
   }
 
   /** Everything but the position; call on every OpeningView state. */
   changed(s: OpeningState): void {
-    this.call();
-    this.tag.toggleAttribute('data-live', s.source === 'live' && !s.ended);
-    this.name.textContent = s.label;
+    const [live, native] = [s.source === 'live', this.view.kind === 'native'];
+    this.open.hidden = live && native;
+    this.open.toggleAttribute('data-live', !s.ended);
+    this.open.setAttribute('aria-pressed', String(live));
+    this.tag.setAttribute('aria-pressed', String(!live || native));
+    this.tag.toggleAttribute('data-live', live && native && !s.ended);
+    this.tag.setAttribute('aria-controls', live && !native ? this.quit.id : this.about.id);
+    if (live) this.choice.root.hidden = true;
+    if (!live || native) this.name.textContent = native && live ? s.label : s.source === 'simulated' ? 'Simulated run' : 'Recording';
+    if (!live || s.ended) this.ask(false);
     this.words(s);
-    this.open.hidden = s.source === 'live' && this.view.kind === 'native';
     const why = s.problem !== null && (this.expected || !s.problem.startsWith('Recording')) ? sentence(s.problem) : '';
     if (this.problem.textContent !== why) {
       this.problem.textContent = why;
@@ -361,7 +546,7 @@ export class SourceBar {
     }
     this.problem.hidden = why === '';
     if (this.ended.hidden === s.ended) {
-      this.ended.textContent = s.ended ? `${sentence((s.problem ?? s.label).replace(/^Live machine: /, ''))} This is the last picture.` : '';
+      this.ended.textContent = s.ended ? `${sentence((s.problem ?? s.label).replace(/^Real firmware: /, ''))} This is the last picture.` : '';
       this.ended.hidden = !s.ended;
     }
     const r = s.recording;
@@ -384,9 +569,10 @@ export class SourceBar {
   }
 
   private words(s: OpeningState): void {
+    this.call();
     const live = s.source === 'live' && !s.ended;
-    if (live && this.rate) this.brief.replaceChildren(`${this.rate.x.toFixed(2)}×`, this.unit, `, ${clock(seconds(this.rate.atNs))}`);
-    else this.brief.textContent = s.source === 'recording' ? 'not live' : '';
+    if (live && this.view.kind === 'native' && this.rate) this.brief.replaceChildren(` ${this.rate.x.toFixed(2)}×`, this.unit, `, ${clock(seconds(this.rate.atNs))}`);
+    else this.brief.textContent = { loading: ', loading', recording: ', not live', simulated: ', no firmware', live: '' }[s.source];
     this.detail.textContent = this.describe(s);
   }
 

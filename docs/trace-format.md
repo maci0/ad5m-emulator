@@ -178,7 +178,7 @@ twin.attachLive(new NativeTwinBackend(url));
 ```
 
 - Always show `state().label`. It is "Recording", "Simulated run, no
-  firmware" or "Live machine".
+  firmware", "Real firmware" or "Real firmware, native".
 - A recording that is missing, malformed, or fails while it plays is replaced by
   the simulated run; `problem` holds the reason.
 - `attachLive` starts the machine and takes over with its first state while

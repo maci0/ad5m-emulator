@@ -13,7 +13,7 @@ type Hooked = Window & { hooks: PickerTestHooks };
 
 async function open(page: Page, name = 'ok', more = ''): Promise<void> {
   await page.goto(`${PICKER.url}?case=${name}${more}`);
-  await expect(page.getByRole('heading', { name: 'Start the live machine' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start the real firmware' })).toBeVisible();
 }
 const read = (page: Page, offset: number, length: number) =>
   page.evaluate(([o, n]) => (window as unknown as Hooked).hooks.read(o, n), [offset, length] as const);
@@ -205,7 +205,7 @@ test('a machine that stopped by itself: the reason, and the way on takes the foc
   const choice = page.getByRole('button', { name: 'Choose the source again' });
   await expect(choice).toBeFocused();
   await choice.click();
-  await expect(page.getByRole('heading', { name: 'Start the live machine' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start the real firmware' })).toBeVisible();
 
   // The next machine has not stopped.
   await giveImage(page, 'mine.img', small());
@@ -286,11 +286,11 @@ test('keyboard: tab order, arrow keys between the ways, focus follows the steps'
   await expect(page.getByLabel('Update package (.tgz)')).toBeFocused();
 });
 
-test('a page without a live machine shows a notice and nothing to start', async ({ page }) => {
+test('a page without a machine shows a notice and nothing to start', async ({ page }) => {
   const asked: string[] = [];
   page.on('request', (r) => { if (r.url().includes('/fw/')) asked.push(r.url()); });
   await open(page, 'nomachine');
-  await expect(page.getByText(/^The live machine is not available yet/).first()).toBeVisible();
+  await expect(page.getByText(/^The real firmware is not available here yet/).first()).toBeVisible();
   await expect(page.locator('.source-picker :is(button, input, select)')).toHaveCount(0);
   expect(asked).toEqual([]);
 });
@@ -403,7 +403,7 @@ test('a refusal is brought into view in a low window', async ({ page }) => {
   // Twice: the second file is refused with the same words.
   for (const name of ['one.img', 'two.img']) {
     await input.evaluate((e) => { e.scrollIntoView({ block: 'start' }); });
-    await expect(page.getByRole('heading', { name: 'Start the live machine' })).not.toBeInViewport();
+    await expect(page.getByRole('heading', { name: 'Start the real firmware' })).not.toBeInViewport();
     await input.setInputFiles(file(name, Buffer.from('no image')));
     await expect(page.getByRole('alert')).toBeInViewport({ ratio: 0.98 });
   }

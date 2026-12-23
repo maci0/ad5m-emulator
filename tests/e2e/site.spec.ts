@@ -165,7 +165,7 @@ test('the note about the project is in view whatever is open', async ({ page }) 
   const note = page.locator('#note');
   for (const size of [{ width: 1280, height: 720 }, { width: 390, height: 780 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(size);
-    for (const name of ['Controls', 'Instruments', 'Live machine']) {
+    for (const name of ['Controls', 'Instruments', 'Real firmware']) {
       const open = page.getByRole('button', { name, exact: true });
       await open.click();
       await expect(open).toHaveAttribute('aria-expanded', 'true');
@@ -190,12 +190,12 @@ test('the note about the project is in view whatever is open', async ({ page }) 
   }
 });
 
-test('the way to a live machine says that there is none yet', async ({ page }) => {
+test('the way to the real firmware says that there is none yet', async ({ page }) => {
   await openIsolated(page, './');
   await expect(page.getByRole('button', { name: 'Simulated run, no firmware' })).toBeVisible({ timeout: 25_000 });
-  const open = page.getByRole('button', { name: 'Live machine' });
+  const open = page.getByRole('button', { name: 'Real firmware' });
   await open.click({ timeout: 15_000 });
-  await expect(page.locator('#start').getByText('The live machine is not available yet. Until it is, this page shows a simulated run.')).toBeVisible();
+  await expect(page.locator('#start').getByText('The real firmware is not available here yet. Until it is, this page shows a simulated run.')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#start')).toBeHidden();
   await expect(open).toBeFocused();
@@ -255,7 +255,7 @@ test('no note is half behind the start panel', async ({ page }) => {
   await page.getByLabel(/Bed sensor: hangs loose/).check();
   await page.locator('#dock').getByRole('button', { name: 'Close' }).click();
   const notes = page.locator('.alerts');
-  const open = page.getByRole('button', { name: 'Live machine' });
+  const open = page.getByRole('button', { name: 'Real firmware' });
   for (const [width, height, beside] of [[1280, 720, true], [1024, 768, false], [768, 1024, false], [844, 390, false]] as const) {
     await page.setViewportSize({ width, height });
     await expect(notes).toBeVisible();
@@ -329,13 +329,13 @@ test('on a phone the start panel and the controls do not lie over each other', a
   // As high as it is on a page with a machine.
   await page.addStyleTag({ content: '#start { min-height: 200px; }' });
   const [start, controls] = [page.locator('#start'), page.locator('#extra')];
-  await page.getByRole('button', { name: 'Live machine' }).click();
+  await page.getByRole('button', { name: 'Real firmware' }).click();
   await expect(start).toBeVisible();
   await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await expect(controls).toBeVisible();
   await expect(start).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Live machine' })).toHaveAttribute('aria-expanded', 'false');
-  await page.getByRole('button', { name: 'Live machine' }).click();
+  await expect(page.getByRole('button', { name: 'Real firmware' })).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('button', { name: 'Real firmware' }).click();
   await expect(start).toBeVisible();
   await expect(controls).toBeHidden();
 });
@@ -364,7 +364,7 @@ for (const [width, height] of [[1366, 560], [390, 844], [844, 390]] as const) {
     // The printer has a few red dots of its own.
     const own = await holes();
     expect(own).toBeLessThan(200);
-    for (const name of ['Live machine', 'Controls']) {
+    for (const name of ['Real firmware', 'Controls']) {
       await page.getByRole('button', { name, exact: true }).click();
       await page.waitForTimeout(500);
       expect(await holes(), name).toBeLessThan(own + 200);
@@ -532,7 +532,7 @@ test('mouse and keyboard touch the display in panel pixels', async ({ page }) =>
   const hint = page.locator('#hint');
   await expect(hint).toBeVisible();
   // The open start panel would cover half of it.
-  const start = page.getByRole('button', { name: 'Live machine' });
+  const start = page.getByRole('button', { name: 'Real firmware' });
   await start.click();
   await expect(hint).toBeHidden();
   await start.click();

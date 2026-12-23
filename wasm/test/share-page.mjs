@@ -71,12 +71,12 @@ try {
   let link = given;
   if (!link) {
     let page = await open(url, process.env.TB);
-    await page.getByRole('button', { name: /ive machine$/ }).click({ timeout: 90_000 });
+    await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 });
     await page.getByRole('button', { name: /[Dd]ownload/ }).first().click({ timeout: 90_000 });
     await page.getByRole('button', { name: 'Watch it start' }).click({ timeout: 240_000 });
     if (savedAt) {
       await until(`its clock is at ${savedAt} s`, async () => await seconds(page) >= savedAt, 400_000);
-      if (await page.locator('#start').isHidden()) await page.getByRole('button', { name: /ive machine$/ }).click();
+      if (await page.locator('#start').isHidden()) await page.getByRole('button', { name: /^Real firmware/ }).click();
       await page.getByRole('button', { name: 'Save this machine' }).click({ timeout: 90_000 });
       await until('saved', async () => (await text(page)).includes('Saved at'), 90_000);
       const next = await page.context().newPage();
@@ -84,7 +84,7 @@ try {
       page = next;
       page.on('pageerror', (e) => check(false, `error on the page: ${e.message}`));
       await page.goto(url);
-      await page.getByRole('button', { name: 'Continue the live machine' }).click({ timeout: 90_000 });
+      await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 });
       await page.locator('#start .saved').getByRole('button', { name: 'Continue', exact: true }).click({ timeout: 90_000 });
       await until('it goes on from the save', async () => await seconds(page) > savedAt, 90_000);
     }

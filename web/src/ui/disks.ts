@@ -24,6 +24,12 @@ export const resetText = (d: StoredDisk, withSaved: boolean, ran: boolean): stri
 /** An own image is not the factory's: the reset leads back to the image. */
 export const doneText = (d: StoredDisk): string => `${printerName(d.version)} is ${d.version === null ? 'back to that image' : 'as it came from the factory'}.`;
 
+/** The printer that was used last, of those that a page with the firmware `offered` can start. */
+export function lastUsed(disks: readonly StoredDisk[], offered: readonly { version: string }[]): StoredDisk | null {
+  const all = disks.filter((d) => d.version === null || offered.some((f) => f.version === d.version));
+  return all.reduce<StoredDisk | null>((a, d) => (a && a.used >= d.used ? a : d), null);
+}
+
 /** The parts of vm/disk-store.ts and vm/stored-machine.ts that are used. */
 export interface DiskStore {
   list(): Promise<StoredDisk[]>;
@@ -61,6 +67,8 @@ export class DisksView {
   private readonly saidRunning = document.createElement('p');
   private safe = true;
   private seen = '';
+  /** The rows in view, as text. */
+  private drawn = '';
 
   constructor(private readonly machine: BrowserMachine, open: () => void, private readonly store: DiskStore = browserDisks) {
     this.list.className = this.running.className = 'saved';
@@ -97,6 +105,10 @@ export class DisksView {
     this.update();
   }
 
+  last(offered: readonly { version: string }[]): StoredDisk | null {
+    return lastUsed(this.disks, offered);
+  }
+
   /** On every change of the machine. */
   update(): void {
     const d = this.machine.disk;
@@ -122,6 +134,10 @@ export class DisksView {
     const rows = this.disks.filter((d) => d.id !== this.machine.disk?.id);
     // What became of the last one is still said.
     this.list.hidden = rows.length === 0 && this.said.textContent === '';
+    // New rows would take away a question that was asked while the disks were read again.
+    const drawn = JSON.stringify(rows);
+    if (drawn === this.drawn) return;
+    this.drawn = drawn;
     this.rows.replaceChildren(...rows.map((d) => {
       const row = document.createElement('div');
       const text = document.createElement('p');

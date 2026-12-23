@@ -1,0 +1,210 @@
+// What the page asks when it opens, the switch in its header and the address
+// that starts the real firmware. No emulator is behind this site: the starts
+// end with the download.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { expect, type Page, test } from '@playwright/test';
+import { recipe, type Version } from './picker/fixtures.ts';
+import { MACHINE, REMOTE } from './run.ts';
+
+// Software rendering keeps a CI runner busy for 10 to 20 s per load.
+test.describe.configure({ timeout: 90_000 });
+test.use({ viewport: { width: 900, height: 640 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
+
+/** Opens the page. FlashForge's server refuses, and the archive stalls after the first of 6.5 MB. Counts the parts that were asked for. */
+async function open(page: Page, hash = ''): Promise<{ parts: number }> {
+  const asked = { parts: 0 };
+  await page.route(/\/firmware\/([\d.]+)-\w+\/recipe\.json$/, async (route) => {
+    const version = /\/firmware\/([\d.]+)-/.exec(route.request().url())![1] as Version;
+    const at = (server: string) => `${REMOTE.url}${server}/slow/${version}.tgz`;
+    await route.fulfill({ json: recipe(version, { vendor: at('vendor'), archive: at('archive') }, false) });
+  });
+  page.on('request', (r) => { if (r.url().startsWith(REMOTE.url)) asked.parts++; });
+  await page.goto(MACHINE.url + hash);
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
+  return asked;
+}
+
+const card = (page: Page) => page.getByRole('region', { name: 'What this page shows' });
+const both = (page: Page) => page.getByRole('group', { name: 'What this page shows' });
+const real = (page: Page) => both(page).getByRole('button', { name: /^Real firmware/ });
+
+test('the page asks what to show, and plays on meanwhile', async ({ page }) => {
+  const asked = await open(page);
+  await expect(card(page).getByRole('button')).toHaveText([/^Watch the simulated run/, /^Run the real firmware/, 'Another version, a file or your own image']);
+  // 6.5 MiB of the package, a small pack, and the pinned emulator.
+  await expect(card(page)).toContainText(/runs in this browser\. The first start downloads up to 1[23]\sMB, then takes about two minutes/);
+  await expect(both(page).getByRole('button')).toHaveText(['Simulated run, no firmware', 'Real firmware']);
+  await expect(both(page).getByRole('button', { name: 'Simulated run' })).toHaveAttribute('aria-pressed', 'true');
+
+  // The printer stands above it and can be turned, which is an answer too.
+  const [view, box] = [(await page.locator('#view').boundingBox())!, (await card(page).boundingBox())!];
+  expect(box.y).toBeGreaterThan(view.y + view.height * 0.5);
+  const camera = () => page.locator('#view').getAttribute('data-camera');
+  await expect.poll(camera).toBeTruthy();
+  const before = await camera();
+  await page.mouse.move(view.x + 200, view.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(view.x + 300, view.y + 100, { steps: 4 });
+  await page.mouse.up();
+  await expect(card(page)).toBeHidden();
+  await expect.poll(camera).not.toBe(before);
+
+  // Escape is one, from anywhere.
+  await page.reload();
+  await expect(card(page)).toBeVisible({ timeout: 60_000 });
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toBeHidden();
+  await expect(page.locator('#start')).toBeHidden();
+
+  // The button is the plain way, also with the keyboard.
+  await page.reload();
+  await card(page).getByRole('button', { name: /^Watch/ }).press('Enter', { timeout: 60_000 });
+  await expect(card(page)).toBeHidden();
+  await expect(both(page).getByRole('button', { name: 'Simulated run' })).toBeFocused();
+  expect(asked.parts).toBe(0);
+});
+
+test('the real firmware starts from the choice, and the switch tells how far it is', async ({ page }) => {
+  await open(page);
+  await card(page).getByRole('button', { name: /^Run the real firmware/ }).click();
+  await expect(card(page)).toBeHidden();
+  const panel = page.locator('#start');
+  await expect(panel.getByRole('heading', { name: 'Start the real firmware' })).toBeVisible();
+  await expect(panel).toContainText('Downloading firmware 5.2.0');
+  await expect(real(page)).toHaveText(/^Real firmware loading, \d+ % Progress$/);
+  await expect(real(page)).toHaveAttribute('aria-pressed', 'false');
+  // It goes on behind the closed panel.
+  await real(page).click();
+  await expect(panel).toBeHidden();
+  await expect(real(page)).toHaveText(/loading, \d+ %/);
+  await real(page).click();
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await expect(real(page)).toHaveText('Real firmware');
+  await expect(panel.getByRole('button', { name: /^Download \d+ MB and start$/ })).toBeVisible();
+});
+
+test('the card is whole and leaves the printer in view on every screen', async ({ page }) => {
+  await open(page);
+  for (const [width, height] of [[1920, 1080], [1366, 768], [1024, 600], [844, 390], [390, 844], [360, 640], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    const at = `${width}x${height}`;
+    await expect.poll(async () => {
+      const [view, box] = [(await page.locator('#view').boundingBox())!, (await card(page).boundingBox())!];
+      return box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
+    }, at).toBe(true);
+    // Text that is wider than its button, or a header wider than the page.
+    expect(await page.locator('.choice, .choice button, .head, .switch .tag').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className)), at).toEqual([]);
+    // The note about the project shows beside it.
+    await page.locator('#note').click({ trial: true, timeout: 5000 });
+    const free = await page.evaluate(() => {
+      const [v, c] = ['#view', '.choice'].map((q) => document.querySelector(q)!.getBoundingClientRect()) as [DOMRect, DOMRect];
+      return Math.max((c.top - v.top) / v.height, (c.left - v.left) / v.width);
+    });
+    // Only on the smallest one does the printer stand behind the card.
+    if (width > 320) expect(free, at).toBeGreaterThan(0.4);
+  }
+});
+
+test('all other ways to start stand behind one button', async ({ page }) => {
+  await open(page);
+  await card(page).getByRole('button', { name: /^Another version/ }).click();
+  await expect(card(page)).toBeHidden();
+  await expect(page.locator('#start').getByRole('combobox', { name: 'Version' })).toBeVisible();
+  await expect(page.locator('#start').getByText('Image of your own printer')).toBeVisible();
+});
+
+test('an address starts the real firmware, with the download in view', async ({ page }) => {
+  const asked = await open(page, '#run=5.1.9');
+  const panel = page.locator('#start');
+  await expect(panel).toContainText('Downloading firmware 5.1.9');
+  await expect(panel.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await expect(card(page)).toBeHidden();
+  expect(page.url()).toBe(`${MACHINE.url}#run=5.1.9`);
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await expect(panel.getByRole('button', { name: /^Download/ })).toBeVisible();
+
+  // Typed over the address of the open page: a version that is not offered.
+  const parts = asked.parts;
+  await page.evaluate(() => { location.hash = '#run=4.0.0'; });
+  await expect(panel.getByRole('alert')).toHaveText('This page does not offer firmware 4.0.0. Choose another one.');
+  expect(asked.parts).toBe(parts);
+  await page.evaluate(() => { location.hash = '#run'; });
+  await expect(panel).toContainText('Downloading firmware 5.2.0');
+});
+
+/** Leaves the disk of a printer in this browser, without its contents, and opens the page again. */
+async function withPrinter(page: Page): Promise<void> {
+  await open(page);
+  await page.evaluate(async () => {
+    const all = await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks', { create: true });
+    const disk = await all.getDirectoryHandle('a'.repeat(64), { create: true });
+    for (const [name, text] of [['data', 'x'], ['index', 'x'], ['note.json', '{"version":"5.1.9","forgeX":"1.4.2"}']] as const) {
+      const out = await (await disk.getFileHandle(name, { create: true })).createWritable();
+      await out.write(text);
+      await out.close();
+    }
+  });
+  await page.reload();
+}
+
+test('a printer from an earlier visit comes first', async ({ page }) => {
+  await withPrinter(page);
+  await expect(card(page).getByRole('button').first()).toHaveText(/^Go on with your printer, firmware 5\.1\.9.*with Forge-X 1\.4\.2 and the disk as you left it/, { timeout: 60_000 });
+  await card(page).getByRole('button').first().click();
+  await expect(page.locator('#start')).toContainText('Downloading firmware 5.1.9');
+});
+
+test('a question about a stored printer stays while the disks are read again', async ({ page }) => {
+  await withPrinter(page);
+  await expect(card(page)).toBeVisible({ timeout: 60_000 });
+  // The panel reads them when it opens. Hold that reading until the question is there.
+  await page.evaluate(() => {
+    const own = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
+    const held = new Promise<void>((go) => addEventListener('release', () => go(), { once: true }));
+    FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function (name, options) {
+      if (name === 'ad5m-disks') await held;
+      const dir = await own.call(this, name, options);
+      if (name === 'ad5m-disks') setTimeout(() => { document.body.dataset.read = '1'; }, 300);
+      return dir;
+    };
+  });
+  await real(page).click();
+  const panel = page.locator('#start');
+  await panel.getByRole('button', { name: 'Reset to factory state' }).click();
+  await expect(panel.locator('.question')).toContainText('firmware 5.1.9 has written to its disk');
+  await page.evaluate(() => dispatchEvent(new Event('release')));
+  await expect(page.locator('body')).toHaveAttribute('data-read', '1');
+  await expect(panel.locator('.question')).toBeVisible();
+});
+
+test('a link to a state is opened as before, without a choice', async ({ page }) => {
+  const asked = await open(page, '#state=AAAA');
+  const panel = page.locator('#start');
+  await expect(panel.getByRole('heading', { name: 'A machine from a link' })).toBeVisible();
+  await expect(panel).not.toContainText('Reading the link.');
+  await page.waitForTimeout(500);
+  await expect(card(page)).toBeHidden();
+  expect(asked.parts).toBe(0);
+});
+
+for (const [name, take, reason] of [
+  ['a feature', () => {
+    const own = WebAssembly.validate;
+    // No module with return_call, opcode 18, is valid.
+    WebAssembly.validate = (b) => !new Uint8Array(b as ArrayBuffer).includes(18) && own(b);
+  }, 'It lacks WebAssembly tail calls, which the emulator needs. A current Chrome, Edge or Firefox has it.'],
+  ['memory', () => {
+    WebAssembly.Memory = class { constructor() { throw new RangeError('could not allocate memory'); } } as unknown as typeof WebAssembly.Memory;
+  }, 'The emulator needs 2 GB of memory in one piece, and the browser did not give it. Close other tabs'],
+] as const) {
+  test(`a browser that lacks ${name} is told in the choice, not by a dead button`, async ({ page }) => {
+    await page.addInitScript(take);
+    const asked = await open(page);
+    await expect(card(page)).toContainText(`The real firmware cannot run in this browser. ${reason}`);
+    await expect(card(page).getByRole('button')).toHaveText([/^Watch the simulated run/]);
+    await real(page).click();
+    await expect(page.locator('#start')).toContainText(reason);
+    expect(asked.parts).toBe(0);
+  });
+}

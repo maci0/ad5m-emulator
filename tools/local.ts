@@ -339,7 +339,8 @@ async function browser(source: Source, version: string, { dir, site }: Place, po
     process.on('SIGINT', () => done());
     process.on('SIGTERM', () => done());
   });
-  console.log(`Open http://127.0.0.1:${page.port}/ and choose "Live machine".\nCtrl-C ends the server.`);
+  const url = `http://127.0.0.1:${page.port}/`;
+  console.log(`Open ${url} and choose "Run the real firmware". ${url}#run starts it at once.\nCtrl-C ends the server.`);
   await signalled;
   await page.stop(true);
   return 0;

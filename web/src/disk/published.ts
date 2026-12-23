@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import list from "./published-packs.json";
+import { hex } from "../vm/state-store";
 import type { FirmwareRef } from "./source-state";
 
 /** The page that everyone can open. It has the released machines and packs that links name. */
@@ -45,6 +46,14 @@ export const packDirOf = (version: string, recipe: string): string => `firmware/
 /** What a visitor loads for the emulator, in bytes; not known of one that is not published. */
 export function machineBytes({ qemu }: PublishedRelease = list): number | undefined {
   return qemu && qemu.wasm.size + qemu.js.size + qemu.bootloader.size;
+}
+
+/** SHA-256 of the emulator in this directory if it is the published one, else null. */
+export async function publishedWasm(dir: string, { qemu }: PublishedRelease = list): Promise<string | null> {
+  if (!qemu) return null;
+  // As machineDir() in tools/verify/packs.ts names it.
+  const name = await hex(new TextEncoder().encode([qemu.js, qemu.wasm, qemu.bootloader].map((f) => f.sha256).join("\n")));
+  return dir === `machine-${name.slice(0, 12)}/` ? qemu.wasm.sha256 : null;
 }
 
 /** The current release, which the picker offers, and those kept for old links. */

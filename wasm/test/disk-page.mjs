@@ -1,5 +1,6 @@
 // The lasting disk on the built page, as a visitor meets it: a second tab, a
-// save and what comes after it, no room, the closed tab and the reset.
+// save and what comes after it, no room, the way back to the recording, the
+// closed tab and the reset.
 // Usage: node wasm/test/disk-page.mjs chromium|firefox URL DISK PATH_OF_PLAYWRIGHT_CORE [PART]
 //   DISK is a raw eMMC image, opened as the visitor's own. PART is one of
 //   tabs, save, full, restart, private, all. `full` needs Chromium, which can
@@ -24,7 +25,7 @@ async function open() {
   const page = await context.newPage();
   page.on('pageerror', (e) => check(false, `error on the page: ${e.message}`));
   await page.goto(url);
-  await page.getByRole('button', { name: /ive machine$/ }).click({ timeout: LIMIT });
+  await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: LIMIT });
   await page.locator('#start .source-picker input[type=file]').last().waitFor({ state: 'attached', timeout: LIMIT });
   return page;
 }
@@ -116,17 +117,28 @@ try {
 
   if (part === 'save' || part === 'all') {
     await until('Klipper has the boards', async () => await page.getByRole('button', { name: 'Save this machine' }).isVisible(), 3 * LIMIT);
-    check(/^Save this printer .*Share this printer .*USB stick .*The disk of this printer .*Live machine The firmware of your image runs\. .*Stop and choose another source .*The machine has started/.test(await text(page)),
+    check(/^Save this printer .*Share this printer .*USB stick .*The disk of this printer .*Real firmware The firmware of your image runs\. .*Stop and choose another source .*The machine has started/.test(await text(page)),
       'once it runs: save, share, stick, disk, stop, and the start last');
     const wide = page.viewportSize();
     await page.setViewportSize({ width: 320, height: 568 });
-    check(await page.locator('.tag strong').evaluate((e) => e.scrollWidth <= e.clientWidth), 'on 320 px the header names the source in full');
+    check(await page.locator('.tag[aria-pressed="true"]').evaluate((e) => e.scrollWidth <= e.clientWidth), 'on 320 px the header names the source in full');
     await page.setViewportSize(wide);
     await page.getByRole('button', { name: 'Save this machine' }).click();
     await until('saved', async () => (await text(page)).includes('Saved at'));
     const size = total(await files(page));
     await until('it writes more', async () => total(await files(page)) > size);
   }
+
+  // Back to what the page shows without the firmware.
+  const other = page.getByRole('button', { name: /^(Recording|Simulated run)/ });
+  const question = page.locator('#source-quit');
+  await other.click();
+  check((await question.innerText()).includes('Its disk stays in this browser.'), 'the way back asks before the printer is switched off');
+  await question.getByRole('button', { name: 'Keep it running' }).click();
+  check(await question.isHidden() && await other.getAttribute('aria-pressed') === 'false', 'the answer can be no');
+  await other.click();
+  await question.getByRole('button', { name: 'Switch it off' }).click();
+  await until('switched off, without another question', async () => await other.getAttribute('aria-pressed') === 'true' && await page.locator('.choice').isHidden() && await page.locator('#start').isHidden());
 
   await page.close();
   const next = await open();
@@ -144,8 +156,8 @@ try {
   await last.locator('.question').first().waitFor({ timeout: LIMIT });
   await new Promise((r) => setTimeout(r, 500));
   check(await last.locator('.question').count() === 1, 'two clicks ask one question');
-  const question = await last.locator('.question').innerText();
-  check(/Delete everything .* own image .*\sMB, last used on .*\?/.test(question), `the question: ${question.split('\n')[0]}`);
+  const asked = await last.locator('.question').innerText();
+  check(/Delete everything .* own image .*\sMB, last used on .*\?/.test(asked), `the question: ${asked.split('\n')[0]}`);
   await last.getByRole('button', { name: 'Delete the changes' }).click();
   await until('after the reset nothing is left', async () => total(await files(last)) === 0 && !(await text(last)).includes('Continue where'));
   check((await text(last)).includes('your own image is back to that image'), 'the page says so');

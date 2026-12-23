@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { packDir, publishedFirmware, type PublishedPacks } from '../../web/src/disk/published.ts';
+import { packDir, publishedFirmware, type PublishedPacks, publishedWasm } from '../../web/src/disk/published.ts';
 import { type Archives, type Build, checkPublicCommit, fetchPacks, MAX_SITE, machineDir, machineEnv, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
 
 let dir = '';
@@ -166,6 +166,9 @@ describe('packs', () => {
     const machine = releaseQemu();
     expect(machine).toMatch(/^machine-[0-9a-f]{12}\/$/);
     expect(machineEnv(list)).toBe(`VITE_MACHINE=${machine}\n`);
+    // The page knows its emulator by this name, without loading it.
+    expect(await publishedWasm(machine, list)).toBe(hash('wasm'));
+    expect(await publishedWasm('machine-0123456789ab/', list)).toBeNull();
     expect(list.qemu).toEqual({ wasm: { size: 4, sha256: hash('wasm') }, js: { size: 2, sha256: hash('js') }, bootloader: { size: 4, sha256: hash('boot') } });
     // One of an earlier release goes away.
     mkdirSync(at('site', 'machine-0123456789ab'));
@@ -317,6 +320,9 @@ describe('packs', () => {
     expect(list.earlier).toEqual([old]);
     expect(machine).not.toBe(oldMachine);
     expect(machineEnv(list)).toBe(`VITE_MACHINE=${machine}\n`);
+    // The page knows its emulator by this name, without loading it.
+    expect(await publishedWasm(machine, list)).toBe(hash('wasm'));
+    expect(await publishedWasm('machine-0123456789ab/', list)).toBeNull();
     expect(publishedFirmware(list).length).toBe(2);
     expect(await get()).toEqual([packDir(list.packs[0]!), packDir(list.packs[1]!), machine, oldMachine]);
     expect(readFileSync(at('site', oldMachine, 'eboard_iap_64k.bin'), 'utf8')).toBe('boot');
