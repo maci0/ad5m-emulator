@@ -1,14 +1,29 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
 import { StorageRefused } from '../vm/state-store';
-import { notSaved, pageStore, readSaved, type Saved } from './saved';
+import { knownPacks, machineDirs } from '../disk/published';
+import { stateKey } from '../vm/state-store';
+import { emulatorOf, notSaved, pageStore, readSaved, type Saved } from './saved';
 
 const store = (text: string | null) => ({ getItem: () => text, setItem: () => {}, removeItem: () => {} });
-const SAVED: Saved = { version: '5.2.0', at: 1_000, own: 90.5, bytes: 6e7, build: 'b1' };
+const SAVED: Saved = { version: '5.2.0', at: 1_000, own: 90.5, bytes: 6e7, build: 'b1', recipe: 'a1c63b1568eb' };
 
 test('a remembered machine is read back', () => {
   expect(readSaved(store(JSON.stringify(SAVED)))).toEqual(SAVED);
   expect(readSaved(store(JSON.stringify({ ...SAVED, version: null })))?.version).toBeNull();
+});
+
+test('one that an earlier version of this page saved has no recipe', () => {
+  const { recipe: _, ...old } = SAVED;
+  expect(readSaved(store(JSON.stringify(old)))).toEqual({ ...SAVED, recipe: null });
+});
+
+test('the emulator that saved a machine is found by its build among all that the site has', async () => {
+  const dirs = await machineDirs();
+  expect(dirs[0]).toMatch(/^machine-[0-9a-f]{12}\/$/);
+  expect(await emulatorOf(await stateKey(`${dirs[0]}qemu-system-arm.js`, []))).toBe(dirs[0]!);
+  expect(await emulatorOf('0'.repeat(24))).toBeNull();
+  expect(knownPacks().filter((p) => p.offered).length).toBeGreaterThan(0);
 });
 
 test('nothing is offered for a missing or damaged note', () => {

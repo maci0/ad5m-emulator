@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createOtaReader, OtaUnavailableError, sha256Hex, type OtaSource, type RecipeOta } from "./ota-source";
 
 const CHUNK = 1024;
+const quick = { retryAfterMs: [1, 1], silentMs: 60, behindOthersMs: 120 };
 const pkg = Uint8Array.from({ length: CHUNK * 2 + 100 }, (_, i) => (i * 7 + (i >> 8)) & 0xff);
 const vendor: OtaSource = { id: "flashforge", label: "FlashForge server", url: "https://vendor.test/p.tgz", kind: "vendor" };
 const archive: OtaSource = { id: "archive", label: "Archive", url: "https://archive.test/p.tgz", kind: "archive" };
@@ -35,7 +36,7 @@ const corsRefusal: Handler = () => {
 describe("createOtaReader", () => {
   test("a CORS refusal falls through and is remembered", async () => {
     const net = fakeFetch({ [vendor.url]: corsRefusal, [archive.url]: good });
-    const reader = createOtaReader(await ota(), { fetch: net.fetch });
+    const reader = createOtaReader(await ota(), { fetch: net.fetch, limits: quick });
     const seen: (string | null)[] = [];
     reader.subscribe((s) => seen.push(s.active?.id ?? null));
 
@@ -54,10 +55,10 @@ describe("createOtaReader", () => {
   test("wrong bytes from the first source are rejected and the second is used", async () => {
     const wrong: Handler = (a, b) => new Response(pkg.slice(a, b).map((v) => v ^ 1), { status: 206 });
     const net = fakeFetch({ [vendor.url]: wrong, [archive.url]: good });
-    const reader = createOtaReader(await ota(), { fetch: net.fetch });
+    const reader = createOtaReader(await ota(), { fetch: net.fetch, limits: quick });
     expect(await reader.readChunk(1)).toEqual(pkg.slice(CHUNK, CHUNK * 2));
     expect(reader.status().active?.id).toBe("archive");
-    expect(reader.status().refused[0]?.reason).toContain("differs from the official package");
+    expect(reader.status().refused[0]?.reason).toContain("is not that of the original file");
   });
 
   test("a server without range support is refused before the body is read", async () => {
@@ -65,7 +66,7 @@ describe("createOtaReader", () => {
     const whole: Handler = () =>
       new Response(new ReadableStream({ cancel: () => void (cancelled = true) }), { status: 200 });
     const net = fakeFetch({ [vendor.url]: whole, [archive.url]: good });
-    const reader = createOtaReader(await ota(), { fetch: net.fetch });
+    const reader = createOtaReader(await ota(), { fetch: net.fetch, limits: quick });
     await reader.readChunk(0);
     expect(cancelled).toBe(true);
     expect(reader.status().refused[0]?.reason).toContain("HTTP 200");
@@ -74,18 +75,18 @@ describe("createOtaReader", () => {
   test("one dropped connection is retried", async () => {
     let requests = 0;
     const flaky: Handler = (a, b) => {
-      if (++requests === 2) throw new TypeError("network error"); // 1 is the probe
+      if (++requests === 1) throw new TypeError("network error");
       return good(a, b);
     };
     const net = fakeFetch({ [vendor.url]: flaky });
-    const reader = createOtaReader(await ota([vendor]), { fetch: net.fetch });
+    const reader = createOtaReader(await ota([vendor]), { fetch: net.fetch, limits: quick });
     expect(await reader.readChunk(0)).toEqual(pkg.slice(0, CHUNK));
     expect(reader.status().refused).toEqual([]);
   });
 
   test("the error names every source, and a local file then works", async () => {
     const net = fakeFetch({});
-    const reader = createOtaReader(await ota(), { fetch: net.fetch });
+    const reader = createOtaReader(await ota(), { fetch: net.fetch, limits: quick });
     const err = await reader.readChunk(0).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OtaUnavailableError);
     expect(String(err)).toContain("FlashForge server");
@@ -100,7 +101,7 @@ describe("createOtaReader", () => {
 
   test("a truncated or foreign local file is refused with a clear error", async () => {
     const net = fakeFetch({ [archive.url]: good });
-    const reader = createOtaReader(await ota([archive]), { fetch: net.fetch });
+    const reader = createOtaReader(await ota([archive]), { fetch: net.fetch, limits: quick });
     await reader.readChunk(0);
     expect(reader.useFile(new Blob([pkg.slice(0, 1500)]), "part.tgz")).rejects.toThrow(
       `part.tgz is incomplete or another version: it has 1500 bytes, the official package has ${pkg.length}`,
@@ -115,7 +116,7 @@ describe("createOtaReader", () => {
     const bad = pkg.slice();
     bad[CHUNK + 5]! ^= 1;
     const net = fakeFetch({ [archive.url]: good });
-    const reader = createOtaReader(await ota([archive]), { fetch: net.fetch });
+    const reader = createOtaReader(await ota([archive]), { fetch: net.fetch, limits: quick });
     await reader.useFile(new Blob([bad]), "bad.tgz");
     expect(await reader.readChunk(1)).toEqual(pkg.slice(CHUNK, CHUNK * 2));
     expect(reader.status().refused[0]?.source.label).toBe("bad.tgz");
@@ -124,9 +125,8 @@ describe("createOtaReader", () => {
   test("retry gives refused sources another chance", async () => {
     let up = false;
     const net = fakeFetch({ [archive.url]: (a, b) => (up ? good(a, b) : corsRefusal(a, b)) });
-    const reader = createOtaReader(await ota([archive]), { fetch: net.fetch });
-    expect(reader.readChunk(0)).rejects.toThrow("Archive");
-    await reader.readChunk(0).catch(() => undefined);
+    const reader = createOtaReader(await ota([archive]), { fetch: net.fetch, limits: quick });
+    await expect(reader.readChunk(0)).rejects.toThrow("Archive");
     up = true;
     reader.retry();
     expect(await reader.readChunk(0)).toEqual(pkg.slice(0, CHUNK));

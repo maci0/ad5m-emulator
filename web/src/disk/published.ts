@@ -3,8 +3,8 @@
 // into the site.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import list from "./published-packs.json";
-import { hex } from "../vm/state-store";
+import list from "./published-packs.json" with { type: "json" };
+import { sha256Hex } from "../fetch-bytes";
 import type { FirmwareRef } from "./source-state";
 
 /** The page that everyone can open. It has the released machines and packs that links name. */
@@ -19,6 +19,8 @@ export interface PublishedPack {
   version: string;
   recipe: PinnedFile;
   pack: PinnedFile;
+  /** The recipe as tools/local.ts serves it, with the package from this computer. */
+  served?: PinnedFile;
 }
 
 /** What a live machine loads. `wasm` and `js` work only as a pair. */
@@ -48,17 +50,9 @@ export function machineBytes({ qemu }: PublishedRelease = list): number | undefi
   return qemu && qemu.wasm.size + qemu.js.size + qemu.bootloader.size;
 }
 
-/** SHA-256 of the emulator in this directory if it is the published one, else null. */
-export async function publishedWasm(dir: string, { qemu }: PublishedRelease = list): Promise<string | null> {
-  if (!qemu) return null;
-  // As machineDir() in tools/verify/packs.ts names it.
-  const name = await hex(new TextEncoder().encode([qemu.js, qemu.wasm, qemu.bootloader].map((f) => f.sha256).join("\n")));
-  return dir === `machine-${name.slice(0, 12)}/` ? qemu.wasm.sha256 : null;
-}
-
 /** The current release, which the picker offers, and those kept for old links. */
 export interface PublishedPacks extends PublishedRelease {
-  /** The site serves their directories too, so a link to a saved state still works. */
+  /** The site serves their directories too, for links to a state and for the printers that visitors keep in their browser. */
   earlier?: PublishedRelease[];
 }
 
@@ -79,6 +73,57 @@ export function offeredRecipe(version: string, from: PublishedPacks = list): str
   return pack ? recipeName(pack) : null;
 }
 
-export function publishedFirmware(from: PublishedPacks = list): FirmwareRef[] {
-  return from.packs.map((pack) => ({ version: pack.version, recipeUrl: `${packDir(pack)}recipe.json` }));
+export function publishedFirmware(from: PublishedRelease = list): FirmwareRef[] {
+  return from.packs.map((pack) => ({ version: pack.version, recipeUrl: `${packDir(pack)}recipe.json`, recipe: pack.served ?? pack.recipe }));
 }
+
+/** A pack whose files this site has. */
+export interface KnownPack extends FirmwareRef {
+  /** As recipeName(). */
+  name: string;
+  /** The release that first listed it from the top of the list down. */
+  release: string | null;
+  /** The source picker offers it: new printers are made with it. */
+  offered: boolean;
+  /** It came with an earlier release than the present one. */
+  old: boolean;
+  /** Size of the pack. */
+  bytes: number;
+}
+
+export function knownPacks(from: PublishedPacks = list): KnownPack[] {
+  const found = new Map<string, KnownPack>();
+  for (const one of [from, ...(from.earlier ?? [])]) {
+    const refs = publishedFirmware(one);
+    one.packs.forEach((p, i) => {
+      const name = recipeName(p);
+      if (!found.has(name)) found.set(name, { ...refs[i]!, name, release: one.release, offered: one === from, old: one.release !== from.release, bytes: p.pack.size });
+    });
+  }
+  return [...found.values()];
+}
+
+/** The recipe that a pack at this URL belongs to, as recipeName(). */
+export const recipeAt = (packUrl: string): string | null => /\/firmware\/[^/]+-([0-9a-f]{12})\/base\.pack$/.exec(packUrl)?.[1] ?? null;
+
+/** Directory of an emulator, as machineDir() in tools/verify/packs.ts. */
+async function machineDirOf(qemu: PublishedQemu): Promise<string> {
+  const name = await sha256Hex(new TextEncoder().encode([qemu.js, qemu.wasm, qemu.bootloader].map((f) => f.sha256).join("\n")));
+  return `machine-${name.slice(0, 12)}/`;
+}
+
+/** The directories of all emulators that this site has, the present one first. */
+export const machineDirs = (from: PublishedPacks = list): Promise<string[]> =>
+  Promise.all([from, ...(from.earlier ?? [])].flatMap(({ qemu }) => (qemu ? [machineDirOf(qemu)] : [])));
+
+/** The pins of the emulator in this directory of the site, or null for a build that is not published. */
+export async function pinsOf(dir: string, from: PublishedPacks = list): Promise<PublishedQemu | null> {
+  const name = /machine-[0-9a-f]{12}\/$/.exec(dir)?.[0];
+  for (const { qemu } of name === undefined ? [] : [from, ...(from.earlier ?? [])]) {
+    if (qemu && await machineDirOf(qemu) === name) return qemu;
+  }
+  return null;
+}
+
+/** SHA-256 of the emulator in this directory if it is a published one, else null. */
+export const publishedWasm = async (dir: string, from: PublishedPacks = list): Promise<string | null> => (await pinsOf(dir, from))?.wasm.sha256 ?? null;

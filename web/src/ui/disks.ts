@@ -3,9 +3,12 @@
 // notice when there is no room for more.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import type { StoredDisk } from '../vm/disk-store';
+import { type StoredDisk, storedDisks } from '../vm/disk-store';
+import { keptState } from '../vm/state-store';
+import { resetToBase } from '../vm/stored-machine';
 import { button } from './controls';
 import type { BrowserMachine } from './machine';
+import { type Base, isPack, lastUsed, PackFinder, type Printer } from './printers';
 
 export const megabytes = (bytes: number): string => (bytes < 1e6 ? 'less than 1\u00a0MB' : `${Math.round(bytes / 1e6)}\u00a0MB`);
 /** The day stays with its month. */
@@ -13,22 +16,27 @@ export const dateText = (ms: number): string => new Date(ms).toLocaleString('en-
 
 export const printerName = (version: string | null): string => (version === null ? 'The printer with your own image' : `The printer with firmware ${version}`);
 
-export const diskText = (d: StoredDisk): string =>
-  `${printerName(d.version)} has changes on its disk: last used on ${dateText(d.used)}, ${megabytes(d.bytes)} in this browser.${d.forgeX === null ? '' : ` Forge-X ${d.forgeX} was on it at its last start.`} It starts with them.`;
+/** What a new release means for this printer. */
+function baseText(base: Base): string {
+  if (base === null) return 'It starts with them when you choose the same image again.';
+  if (base === 'unread') return 'The page cannot start it yet: it is still looking for the files that this printer was made with. If this stays, reload the page.';
+  if (base === 'gone') return 'It cannot start: the files that it was made with are no longer here, and others would damage its disk. The disk stays in this browser until you delete it.';
+  return base.old ? `It was made with an earlier release of this page (${base.release}) and goes on with the files of that one. A new printer gets the present ones.` : 'It starts with them.';
+}
+
+export const diskText = (d: Printer): string =>
+  `${printerName(d.version)} has changes on its disk: last used on ${dateText(d.used)}, ${megabytes(d.bytes)} in this browser.${d.forgeX === null ? '' : ` Forge-X ${d.forgeX} was on it at its last start.`} ${baseText(d.base)}`;
+
+/** The factory state of such a printer is one that a new printer no longer has. */
+const outdated = (base: Base): boolean => base === 'gone' || (isPack(base) && base.old);
 
 /** `ran`: the printer on this page. Its present size stands above the question; the stored one is older. */
-export const resetText = (d: StoredDisk, withSaved: boolean, ran: boolean): string =>
+export const resetText = (d: Printer, withSaved: boolean, ran: boolean): string =>
   `Delete everything that ${printerName(d.version).replace('The', 'the')} has written to its disk since ${d.version === null ? 'its first start here' : 'it was new'}${ran ? '' : `, ${megabytes(d.bytes)}, last used on ${dateText(d.used)}`}?` +
   `${withSaved ? ' The saved machine needs this disk and is deleted too.' : ''} This cannot be undone.`;
 
 /** An own image is not the factory's: the reset leads back to the image. */
-export const doneText = (d: StoredDisk): string => `${printerName(d.version)} is ${d.version === null ? 'back to that image' : 'as it came from the factory'}.`;
-
-/** The printer that was used last, of those that a page with the firmware `offered` can start. */
-export function lastUsed(disks: readonly StoredDisk[], offered: readonly { version: string }[]): StoredDisk | null {
-  const all = disks.filter((d) => d.version === null || offered.some((f) => f.version === d.version));
-  return all.reduce<StoredDisk | null>((a, d) => (a && a.used >= d.used ? a : d), null);
-}
+export const doneText = (d: Printer): string => outdated(d.base) ? `${printerName(d.version)} is deleted.` : `${printerName(d.version)} is ${d.version === null ? 'back to that image' : 'as it came from the factory'}.`;
 
 /** The parts of vm/disk-store.ts and vm/stored-machine.ts that are used. */
 export interface DiskStore {
@@ -40,11 +48,10 @@ export interface DiskStore {
   safe(): Promise<boolean>;
 }
 
-/** Loads the code of the store with the first use. */
 export const browserDisks: DiskStore = {
-  list: async () => (await import('../vm/disk-store')).storedDisks(),
-  reset: async (id) => (await import('../vm/stored-machine')).resetToBase(id),
-  savedNeeds: async (id) => (await (await import('../vm/state-store')).keptState())?.disk?.id === id,
+  list: () => storedDisks(),
+  reset: (id) => resetToBase(id),
+  savedNeeds: async (id) => (await keptState())?.disk?.id === id,
   safe: async () => (await navigator.storage.persisted?.().catch(() => false)) ?? false,
 };
 
@@ -58,8 +65,12 @@ export class DisksView {
   /** Always in view while the machine stands still. */
   readonly full = document.createElement('div');
   /** A disk was reset. `ran`: it was that of the machine on this page. */
-  onReset: ((disk: StoredDisk, ran: boolean) => void) | null = null;
-  private disks: StoredDisk[] = [];
+  onReset: ((disk: Printer, ran: boolean) => void) | null = null;
+  /** The visitor wants this one to go on. Its base is a pack. */
+  onStart: ((disk: Printer) => void) | null = null;
+  /** The printers or what is known of their bases changed. */
+  onChange: (() => void) | null = null;
+  private disks: Printer[] = [];
   private readonly rows = document.createElement('div');
   private readonly about = document.createElement('p');
   private readonly actions = document.createElement('div');
@@ -70,7 +81,7 @@ export class DisksView {
   /** The rows in view, as text. */
   private drawn = '';
 
-  constructor(private readonly machine: BrowserMachine, open: () => void, private readonly store: DiskStore = browserDisks) {
+  constructor(private readonly machine: BrowserMachine, open: () => void, private readonly store: DiskStore = browserDisks, private readonly packs = new PackFinder()) {
     this.list.className = this.running.className = 'saved';
     this.list.hidden = this.running.hidden = true;
     const title = (text: string) => {
@@ -98,15 +109,36 @@ export class DisksView {
   }
 
   /** Read again what is stored. */
-  async refresh(): Promise<void> {
-    this.disks = await this.store.list().catch(() => []);
+  private async read(): Promise<void> {
+    const disks = await this.store.list().catch(() => []);
+    this.disks = disks.map((d) => ({ ...d, base: this.packs.now(d) }));
     this.safe = await this.store.safe();
     this.draw();
     this.update();
+    this.onChange?.();
   }
 
-  last(offered: readonly { version: string }[]): StoredDisk | null {
-    return lastUsed(this.disks, offered);
+  /** The same, and settles when the base of each is known, which can need the network. */
+  async refresh(): Promise<void> {
+    await this.read();
+    const { disks } = this;
+    if (disks.every((d) => d.base !== 'unread')) return;
+    const all = await Promise.all(disks.map(async (d) => ({ ...d, base: await this.packs.find(d) })));
+    // Read again meanwhile.
+    if (this.disks !== disks) return;
+    this.disks = all;
+    this.draw();
+    this.onChange?.();
+  }
+
+  /** The printer to go on with, of this firmware or of any. */
+  last(version?: string): Printer | null {
+    return lastUsed(this.disks, version);
+  }
+
+  /** Printers with this firmware that are kept here. */
+  of(version: string): readonly Printer[] {
+    return this.disks.filter((d) => d.version === version);
   }
 
   /** On every change of the machine. */
@@ -118,8 +150,8 @@ export class DisksView {
     if ((d?.id ?? '') !== this.seen) {
       this.seen = d?.id ?? '';
       this.said.textContent = '';
-      this.draw();
     }
+    this.draw();
     if (!d) return;
     this.about.textContent = d.shared
       ? 'This printer came from a link. What it writes to its disk is gone when the page is closed. Your own printers are not touched.'
@@ -135,7 +167,8 @@ export class DisksView {
     // What became of the last one is still said.
     this.list.hidden = rows.length === 0 && this.said.textContent === '';
     // New rows would take away a question that was asked while the disks were read again.
-    const drawn = JSON.stringify(rows);
+    const idle = this.machine.progress() === null;
+    const drawn = JSON.stringify([idle, rows]);
     if (drawn === this.drawn) return;
     this.drawn = drawn;
     this.rows.replaceChildren(...rows.map((d) => {
@@ -144,21 +177,22 @@ export class DisksView {
       text.textContent = diskText(d);
       const buttons = document.createElement('div');
       buttons.className = 'buttons';
-      buttons.append(button('Reset to factory state', (b) => void this.ask(d, buttons, b, this.said, false)));
+      if (idle && isPack(d.base)) buttons.append(button('Start this printer', () => this.onStart?.(d)));
+      buttons.append(button(outdated(d.base) ? 'Delete this printer' : 'Reset to factory state', (b) => void this.ask(d, buttons, b, this.said, false)));
       row.append(text, buttons);
       return row;
     }));
   }
 
   private async askRunning(from: HTMLButtonElement): Promise<void> {
-    await this.refresh();
+    await this.read();
     const d = this.disks.find((q) => q.id === this.machine.disk?.id);
     if (d) await this.ask(d, this.actions, from, this.saidRunning, true);
     else this.saidRunning.textContent = 'This printer has nothing on its disk that could be deleted.';
   }
 
   /** One question in place of the buttons. */
-  private async ask(d: StoredDisk, buttons: HTMLElement, from: HTMLButtonElement, said: HTMLElement, ran: boolean): Promise<void> {
+  private async ask(d: Printer, buttons: HTMLElement, from: HTMLButtonElement, said: HTMLElement, ran: boolean): Promise<void> {
     const needs = await this.store.savedNeeds(d.id).catch(() => false);
     // After the wait: a second click can come during it.
     if (buttons.parentElement?.querySelector('.question')) return;
@@ -174,7 +208,7 @@ export class DisksView {
       close();
       from.focus();
     });
-    const go = button('Delete the changes', () => void (async () => {
+    const go = button(outdated(d.base) ? 'Delete the printer' : 'Delete the changes', () => void (async () => {
       close();
       said.textContent = 'Deleting.';
       try {

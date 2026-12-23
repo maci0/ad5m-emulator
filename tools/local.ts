@@ -2,14 +2,16 @@
 // Runs the emulated printer with the official firmware on this computer, from
 // nothing but a clone of this repository. Ctrl-C ends it.
 //
-// Usage: bun tools/local.ts [--browser] [VERSION] [--fresh] [--reset]
-//          [--usb PATH]... [--net] [--ota FILE] [--release DIR] [--port N]
+// Usage: bun tools/local.ts [--browser] [VERSION] [--printer NAME | --new]
+//          [--fresh] [--reset] [--usb PATH]... [--net] [--ota FILE] [--release DIR] [--port N]
 //
 //   VERSION       firmware: 5.2.0 (default) or 5.1.9
 //   --browser     run QEMU as WebAssembly in the browser; without it in the
 //                 native build, which scripts/build-native.sh makes
+//   --printer NAME  go on with this kept printer of the version, see below
+//   --new         start a new printer beside the kept ones
 //   --fresh       start from the factory state and keep nothing
-//   --reset       delete what earlier starts of this version kept, then start
+//   --reset       delete the kept printer, then start. Of several: --printer
 //   --usb PATH    USB stick in the port at power on: files or folders, or one
 //                 raw .img; what the printer writes to it is discarded
 //   --net         network of the printer, without a way out: this computer
@@ -24,20 +26,22 @@
 // The parts we built come from the release that published-packs.json pins, the
 // package from FlashForge or the public archive. All are checked and kept in
 // build/local, so that the next start needs no network.
-// What the native machine writes to its disk is kept there too, for the next
-// start of the same version.
+// What the native machine writes to its disk is kept there too: the next start
+// of the same version goes on with the printer that was used last. A printer
+// belongs to the recipe that it was made with and is named by its first 12
+// digits. A new release does not touch it: a new printer gets the new recipe.
 // tools/local-executable.ts is the same program as one file.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createOtaReader, type RecipeOta } from '../web/src/disk/ota-source.ts';
-import { packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu } from '../web/src/disk/published.ts';
+import { packDir, recipeName, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../web/src/disk/published.ts';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { type BootFiles, readBootFiles } from '../web/src/vm/boot-files.ts';
 import { buildSite, main as live, servePage } from './bridge/live.ts';
@@ -101,7 +105,7 @@ async function startsLikeOurs(answer: Response): Promise<boolean> {
 }
 
 const usage = ({ command, site }: Place): string =>
-  `Usage: ${command} ${site === undefined ? '[--browser] ' : ''}[VERSION] ${site === undefined ? '[--fresh] [--reset] [--usb PATH]... [--net] ' : ''}[--ota FILE] [--release DIR] [--port N]${site === undefined ? '' : `\n       ${command} --licences`}
+  `Usage: ${command} ${site === undefined ? '[--browser] ' : ''}[VERSION] ${site === undefined ? '[--printer NAME | --new] [--fresh] [--reset] [--usb PATH]... [--net] ' : ''}[--ota FILE] [--release DIR] [--port N]${site === undefined ? '' : `\n       ${command} --licences`}
 --port: ${site === undefined ? `with --browser ${BROWSER_PORT}, else a free one` : BROWSER_PORT}, if not given. The browser keeps your printers per port, so use the same one each time.`;
 
 const mb = (bytes: number): string => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.ceil(bytes / 1e6)} MB`);
@@ -183,18 +187,24 @@ export interface Files {
   ota: string;
 }
 
+const getAsset = (base: string, name: string, want: PinnedFile, dir: string): Promise<string> => keep(join(dir, name), want, async (part) => {
+  needSpace(dir, want.size + SPARE_BYTES);
+  console.log(`Getting ${name}, ${mb(want.size)}`);
+  writeFileSync(part, await download(base + name, want, DOWNLOAD_MS));
+});
+
+async function getRecipe({ base }: Source, pack: PublishedPack, dir: string): Promise<DiskRecipe> {
+  mkdirSync(dir, { recursive: true });
+  return JSON.parse(readFileSync(await getAsset(base, recipeAsset(pack.version), pack.recipe, dir), 'utf8')) as DiskRecipe;
+}
+
 /** Recipe, base pack and package of a version in `dir`, from there or downloaded. */
 export async function getFiles({ list, base }: Source, version: string, dir: string, ota?: string): Promise<Files> {
   const pack = list.packs.find((p) => p.version === version);
   if (!pack) throw new Error(`Firmware ${version} is not in the release. It has ${list.packs.map((p) => p.version).join(' and ')}.`);
   mkdirSync(dir, { recursive: true });
-  const get = (name: string, want: PinnedFile) => keep(join(dir, name), want, async (part) => {
-    needSpace(dir, want.size + SPARE_BYTES);
-    console.log(`Getting ${name}, ${mb(want.size)}`);
-    writeFileSync(part, await download(base + name, want, DOWNLOAD_MS));
-  });
-  const recipePath = await get(recipeAsset(version), pack.recipe);
-  const basePack = await get(packAsset(version), pack.pack);
+  const recipePath = await getAsset(base, recipeAsset(version), pack.recipe, dir);
+  const basePack = await getAsset(base, packAsset(version), pack.pack, dir);
   const text = readFileSync(recipePath);
   checkPair(text, readFileSync(basePack));
   const recipe = JSON.parse(text.toString()) as DiskRecipe;
@@ -246,13 +256,32 @@ export async function getDisk({ pack, recipe, basePack, ota }: Files, dir: strin
   return path;
 }
 
-/** The disk that a version writes to. The name has the recipe of the factory disk it was made from. */
-export const keptDisk = (dir: string, { version, recipe }: PublishedPack): string =>
-  join(dir, `kept-${version}-${recipe.sha256.slice(0, 12)}.img`);
+/** The disk that a printer writes to. The name has the recipe of the factory disk it was made from. */
+export const keptDisk = (dir: string, pack: PublishedPack): string => join(dir, `kept-${pack.version}-${recipeName(pack)}.img`);
 
-/** All of a version, also those made from an earlier release. */
+/** All of a version, also those made from an earlier release. The one used last comes first. */
 export const keptDisks = (dir: string, version: string): string[] =>
-  existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(`kept-${version}-`) && f.endsWith('.img')).sort().map((f) => join(dir, f)) : [];
+  existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(`kept-${version}-`) && f.endsWith('.img')).map((f) => join(dir, f))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs) : [];
+
+const nameOf = (path: string): string => /-([^-]+)\.img$/.exec(path)![1]!;
+
+/** The disk to start with: the one that is asked for, else that of the printer used last, else a new one for `pack`. Of several, a reset needs the name. */
+export function choosePrinter(dir: string, pack: PublishedPack, want: { printer?: string | undefined; anew?: boolean; reset?: boolean }): string {
+  const all = keptDisks(dir, pack.version);
+  const own = keptDisk(dir, pack);
+  if (want.anew) {
+    if (all.includes(own)) throw new Error(`A printer from this release is kept already, from ${describe(own)}. One release has one kept printer per version.\nGo on with it: --printer ${nameOf(own)}. Delete it and start anew: --printer ${nameOf(own)} --reset`);
+    return own;
+  }
+  if (want.printer === undefined) {
+    if (want.reset && all.length > 1) throw new Error(`Several printers with firmware ${pack.version} are kept. Name the one to delete:${all.map((p) => `\n  --printer ${nameOf(p)} --reset   from ${describe(p)}`).join('')}`);
+    return all[0] ?? own;
+  }
+  const found = all.find((p) => nameOf(p) === want.printer);
+  if (!found) throw new Error(`No printer ${want.printer} with firmware ${pack.version} is kept in ${dir}.${all.length > 0 ? ` There is ${all.map(nameOf).join(' and ')}.` : ''}`);
+  return found;
+}
 
 /** Date of the last change and size, for the user. */
 export function describe(path: string): string {
@@ -262,14 +291,48 @@ export function describe(path: string): string {
   return `${day} ${two(mtime.getHours())}:${two(mtime.getMinutes())}, ${mb(blocks * 512)}`;
 }
 
-/** Back to the factory state. Says what it deletes. */
-export function reset(dir: string, version: string): void {
-  const kept = keptDisks(dir, version);
-  if (kept.length === 0) console.log(`Firmware ${version} has no kept disk.`);
-  for (const path of kept) {
-    console.log(`Deleting the kept disk of firmware ${version} from ${describe(path)}: ${path}`);
-    rmSync(path);
+/** Deletes one printer, and says which. */
+export function reset(path: string, version: string): void {
+  if (!existsSync(path)) return console.log(`Firmware ${version} has no kept disk.`);
+  console.log(`Deleting the kept disk of firmware ${version} from ${describe(path)}: ${path}`);
+  rmSync(path);
+}
+
+/** A pack that the program can still get, and where from. */
+export interface Older {
+  source: Source;
+  pack: PublishedPack;
+  /** For its files, whose names are the same in every release. */
+  dir: string;
+}
+
+/** All packs of the list but `pack`: those of its other versions, then those of earlier releases. */
+export function others({ list, base }: Source, pack: PublishedPack, dir: string): Older[] {
+  const { earlier = [], ...now } = list;
+  const seen = new Set([recipeName(pack)]);
+  const all: Older[] = [];
+  for (const one of [now, ...earlier]) {
+    const from = one === now ? { source: { list: now, base }, dir } : { source: { list: one, base: `${RELEASES}${one.release}/` }, dir: join(dir, String(one.release)) };
+    for (const p of one.packs) {
+      if (seen.has(recipeName(p))) continue;
+      seen.add(recipeName(p));
+      all.push({ ...from, pack: p });
+    }
   }
+  return all;
+}
+
+/** The recipe of the base that a kept disk was made from, or null with words for the user if it cannot be had. */
+export async function recipeOf(path: string, { pack, recipe }: Pick<Files, 'pack' | 'recipe'>, older: readonly Older[]): Promise<DiskRecipe | null> {
+  if (nameOf(path) === recipeName(pack)) return recipe;
+  const from = older.find((o) => o.pack.version === pack.version && recipeName(o.pack) === nameOf(path));
+  try {
+    if (from) return await getRecipe(from.source, from.pack, from.dir);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+  }
+  console.error('The recipe of this disk could not be had. It runs, but the page cannot tell what add-ons its base system takes, and refuses them.');
+  return null;
 }
 
 /**
@@ -314,27 +377,84 @@ export async function controllerWarning(loaded: Controllers, read: () => Promise
   return other.length === 0 ? null : `Warning: the kept disk holds other firmware for the ${other.join(' and the ')} than the factory disk. The boards start with the old one of the factory disk, which may not fit the software on the kept disk.`;
 }
 
-/** The files that the page finds beside it, by path. local.js is for tools/local-site.config.ts. */
-export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Record<string, string>, list: PublishedPacks): Map<string, Blob> {
-  const dir = machineDir(list.qemu!);
+type SiteFile = Blob | (() => Promise<Blob>);
+
+/** Runs once for all who wait, and again after a failure. */
+function once<T>(make: () => Promise<T>): () => Promise<T> {
+  let made: Promise<T> | null = null;
+  return () => made ??= make().catch((e: unknown) => {
+    made = null;
+    throw e;
+  });
+}
+
+/** The recipe as the page gets it. It names the disks in the browser, so it must stay the same for a pack, byte for byte. */
+function localRecipe(pack: PublishedPack, recipe: DiskRecipe): { text: Blob; entry: PublishedPack; otaPath: string } {
   const otaPath = `ota/${pack.version}.tgz`;
   const sources = [{ id: 'local', label: 'This computer', url: otaPath, kind: 'local' as const }];
   const local: DiskRecipe = { ...recipe, ota: { ...recipe.ota, sources } };
-  const release = JSON.stringify({ list: { ...list, packs: [pack] }, machine: dir });
-  return new Map<string, Blob>([
-    ['local.js', new Blob([`${LOCAL_JS}${release};\n`], { type: 'text/javascript' })],
-    [`${packDir(pack)}recipe.json`, new Blob([JSON.stringify(local)], { type: 'application/json' })],
+  const text = Buffer.from(JSON.stringify(local));
+  // The page knows the disk by the recipe of the release, and checks the one it gets.
+  const served = { size: text.length, sha256: createHash('sha256').update(text).digest('hex') };
+  return { text: new Blob([text], { type: 'application/json' }), entry: { ...pack, served }, otaPath };
+}
+
+/**
+ * The files that the page finds beside it, by path. local.js is for tools/local-site.config.ts. `older` with their
+ * recipes are for printers that the browser keeps: the page does not offer them, and the rest is loaded when it asks.
+ */
+export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Record<string, string>, list: PublishedPacks,
+  older: readonly { from: Older; recipe: DiskRecipe }[] = []): Map<string, SiteFile> {
+  const dir = machineDir(list.qemu!);
+  const own = localRecipe(pack, recipe);
+  const files = new Map<string, SiteFile>([
+    [`${packDir(pack)}recipe.json`, own.text],
     [`${packDir(pack)}base.pack`, Bun.file(basePack)],
-    [otaPath, Bun.file(ota)],
+    [own.otaPath, Bun.file(ota)],
     ...Object.entries(machine).map(([name, path]): [string, Blob] => [dir + name, Bun.file(path)]),
   ]);
+  const earlier = new Map<string | null, PublishedRelease>();
+  for (const { from, recipe: old } of older) {
+    const { source, pack: p } = from;
+    const local = localRecipe(p, old);
+    const get = once(() => {
+      const have = p.version === pack.version ? ota : undefined;
+      return getFiles(source, p.version, from.dir, have);
+    });
+    files.set(`${packDir(p)}recipe.json`, local.text);
+    files.set(`${packDir(p)}base.pack`, async () => Bun.file((await get()).basePack));
+    if (!files.has(local.otaPath)) files.set(local.otaPath, async () => Bun.file((await get()).ota));
+    const { release, qemu } = source.list;
+    const one = earlier.get(release) ?? { release, packs: [], sources: [], ...(qemu && { qemu }) };
+    one.packs.push(local.entry);
+    earlier.set(release, one);
+    if (!qemu || machineDir(qemu) === dir) continue;
+    const parts = once(() => getMachine(source, ['js', 'wasm', 'bootloader'], from.dir));
+    for (const name of Object.values(QEMU_FILES)) files.set(machineDir(qemu) + name, async () => Bun.file((await parts())[name]!));
+  }
+  const release = JSON.stringify({ list: { ...list, packs: [own.entry], earlier: [...earlier.values()] }, machine: dir });
+  files.set('local.js', new Blob([`${LOCAL_JS}${release};\n`], { type: 'text/javascript' }));
+  return files;
+}
+
+/** The recipes of `all`. One that cannot be had is left out with words for the user: only a printer in the browser may miss it. */
+async function recipesOf(all: readonly Older[]): Promise<{ from: Older; recipe: DiskRecipe }[]> {
+  const found = await Promise.all(all.map(async (from) => {
+    try {
+      return [{ from, recipe: await getRecipe(from.source, from.pack, from.dir) }];
+    } catch (e) {
+      console.error(`Printers with firmware ${from.pack.version} from release ${from.source.list.release} cannot start this time: ${e instanceof Error ? e.message : String(e)}`);
+      return [];
+    }
+  }));
+  return found.flat();
 }
 
 async function browser(source: Source, version: string, { dir, site }: Place, port: number, ota?: string): Promise<number> {
   const files = await getFiles(source, version, dir, ota);
   const machine = await getMachine(source, ['js', 'wasm', 'bootloader'], dir);
   const built = site ?? buildSite(join(dir, 'site'), join(import.meta.dir, 'local-site.config.ts'));
-  const page = servePage(built, port, siteFiles(files, machine, source.list));
+  const page = servePage(built, port, siteFiles(files, machine, source.list, await recipesOf(others(source, files.pack, dir))));
   const signalled = new Promise<void>((done) => {
     process.on('SIGINT', () => done());
     process.on('SIGTERM', () => done());
@@ -350,7 +470,7 @@ async function main(argv: string[], place: Place): Promise<number> {
   const text = { type: 'string' } as const;
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { browser: { type: 'boolean', default: false }, fresh: { type: 'boolean', default: false }, reset: { type: 'boolean', default: false }, usb: { ...text, multiple: true }, net: { type: 'boolean', default: false }, ota: text, release: text, port: text, help: { type: 'boolean', short: 'h', default: false } } });
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { browser: { type: 'boolean', default: false }, fresh: { type: 'boolean', default: false }, reset: { type: 'boolean', default: false }, new: { type: 'boolean', default: false }, printer: text, usb: { ...text, multiple: true }, net: { type: 'boolean', default: false }, ota: text, release: text, port: text, help: { type: 'boolean', short: 'h', default: false } } });
   } catch (e) {
     console.error(`${(e as Error).message}\n${usage(place)}`);
     return 2;
@@ -365,7 +485,8 @@ async function main(argv: string[], place: Place): Promise<number> {
   }
   // What the user has to do comes before any download.
   const source = openSource(v.release, place.list);
-  if (inBrowser && (v.fresh || v.reset || v.usb || v.net)) throw new Error('--fresh, --reset, --usb and --net are for the native machine.');
+  if (inBrowser && (v.fresh || v.reset || v.new || v.printer !== undefined || v.usb || v.net)) throw new Error('--fresh, --reset, --new, --printer, --usb and --net are for the native machine.');
+  if (v.new && (v.printer !== undefined || v.fresh || v.reset) || v.printer !== undefined && v.fresh) throw new Error('--new, --printer and --fresh exclude each other, and a new printer needs no --reset.');
   if (inBrowser) await needPort(port);
   if (place.site !== undefined) return browser(source, version, place, port, v.ota);
   if (!v.browser && !existsSync(join(ROOT, 'build/native/qemu-system-arm'))) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
@@ -373,7 +494,15 @@ async function main(argv: string[], place: Place): Promise<number> {
   const { dir } = place;
   if (v.browser) return browser(source, version, place, port, v.ota);
   if (!v.fresh || v.reset) await hold(dir, version);
-  if (v.reset) reset(dir, version);
+  const pack = source.list.packs.find((p) => p.version === version);
+  let kept: string | null = null;
+  if (pack && (!v.fresh || v.reset)) {
+    kept = choosePrinter(dir, pack, { printer: v.printer, anew: v.new, reset: v.reset });
+    if (v.reset) {
+      reset(kept, version);
+      kept = choosePrinter(dir, pack, {});
+    }
+  }
   const files = await getFiles(source, version, dir, v.ota);
   const { [QEMU_FILES.bootloader]: iap } = await getMachine(source, ['bootloader'], dir);
   const disk = await getDisk(files, dir);
@@ -384,20 +513,24 @@ async function main(argv: string[], place: Place): Promise<number> {
   writeFileSync(join(mcus, 'Mainboard-0.bin'), controllers.mainboard);
   writeFileSync(join(mcus, 'Eboard-0.hex'), controllers.eboard);
   const keep: string[] = [];
-  if (!v.fresh) {
-    const kept = keptDisk(dir, files.pack);
-    for (const old of keptDisks(dir, version)) {
-      if (old !== kept) console.log(`Not used, because it was made from another release: the disk from ${describe(old)} in ${old}. --reset deletes it.`);
+  let recipe: DiskRecipe | null = files.recipe;
+  if (!v.fresh && kept !== null) {
+    for (const other of keptDisks(dir, version)) {
+      if (other !== kept) console.log(`Also kept: the printer from ${describe(other)}. Go on with it: --printer ${nameOf(other)}`);
     }
     if (existsSync(kept)) {
-      console.log(`Going on with the disk from ${describe(kept)}. Factory state: --reset`);
+      const own = kept === keptDisk(dir, files.pack);
+      console.log(`Going on with the disk from ${describe(kept)}, printer ${nameOf(kept)}. ${own ? 'Factory state: --reset' : 'It was made from another release and keeps its base. A new printer from the present one: --new'}`);
+      // Used last, even if it writes nothing.
+      utimesSync(kept, new Date(), new Date());
+      recipe = await recipeOf(kept, files, others(source, files.pack, dir));
       const warning = await controllerWarning(controllers, () => readControllers(kept));
       if (warning) console.error(warning);
     } else console.log(`What the printer writes is kept in ${kept}. Factory state: --reset`);
     needSpace(dir, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
     keep.push('--keep', kept);
   }
-  return live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(files.recipe.add_ons === true ? [] : ['--no-add-ons']), ...(files.recipe.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p])]);
+  return live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p])]);
 }
 
 /** Runs the command line and ends the process. */

@@ -29,7 +29,7 @@ export default defineConfig({
     { name: 'chromium', use: { browserName: 'chromium' }, testIgnore: external ? /picker|choice/ : [] },
     // One worker: Firefox can take 25 s to start on a busy host.
     ...(!external && existsSync(firefox.executablePath())
-      ? [{ name: 'firefox', use: { browserName: 'firefox' as const }, testMatch: /picker\.spec/, workers: 1, timeout: 90_000, expect: { timeout: 20_000 } }]
+      ? [{ name: 'firefox', use: { browserName: 'firefox' as const }, testMatch: /picker\/.*\.spec/, workers: 1, timeout: 90_000, expect: { timeout: 20_000 } }]
       : []),
   ],
   ...(external

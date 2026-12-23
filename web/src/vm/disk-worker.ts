@@ -1,6 +1,7 @@
 // Dedicated worker that feeds the ad5m-chunk block driver.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { Patience, type Trouble } from '../fetch-bytes';
 import { type DiskChanges, type Moment, SECTOR, StorageFull } from '../disk/changes';
 import { type BootFiles, readBootFiles } from './boot-files';
 import { BridgeWord } from './bridge';
@@ -33,7 +34,7 @@ export type DiskWorkerRequest =
   | { type: 'boot'; disk?: { source: DiskSource; store: StoreStart } }
   /** Ends the service. Answered with `stopped` after the last request. */
   | { type: 'stop' }
-  /** Try the write again that found no room. */
+  /** Try the write again that found no room, and the downloads that failed. */
   | { type: 'retry' }
   /** Keep the present state of the disk. Answered with `pinned`. The machine must be paused. */
   | { type: 'pin' }
@@ -41,6 +42,10 @@ export type DiskWorkerRequest =
 export type DiskWorkerMessage =
   | { type: 'boot'; files: BootFiles | null; error?: string }
   | { type: 'read'; bytes: number }
+  /** Bytes of the disk that came over the network. */
+  | { type: 'loaded'; bytes: number }
+  /** What keeps a download from going on, or null. A read waits for it, and the machine with it. */
+  | { type: 'trouble'; trouble: Trouble | null }
   /** Writes are taken from now on. */
   | { type: 'stored'; bytes: number }
   /** A write found no room. The machine stands still until `retry` succeeds, which `stored` tells. */
@@ -51,6 +56,9 @@ export type DiskWorkerMessage =
   /** The source cannot be opened. Nothing will be answered. */
   | { type: 'failed'; message: string }
   | { type: 'stopped' };
+
+/** A machine that runs may be alone: a download that finally failed is tried again without the visitor. */
+const BY_ITSELF_MS = 30_000;
 
 const post = (m: DiskWorkerMessage) => { self.postMessage(m); };
 
@@ -77,6 +85,8 @@ const stop = new AbortController();
 let served: Promise<void> = Promise.resolve();
 let changes: DiskChanges | null = null;
 let retry: () => void = () => {};
+const net = new Patience((trouble) => post({ type: 'trouble', trouble }), stop.signal, BY_ITSELF_MS);
+const loaded = (bytes: number) => post({ type: 'loaded', bytes });
 
 function writer(store: DiskChanges): DiskWrite {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -145,7 +155,7 @@ async function boot(other?: { source: DiskSource; store: StoreStart }): Promise<
   try {
     let read = current;
     if (other) {
-      const disk = await openDisk(other.source);
+      const disk = await openDisk(other.source, net, loaded);
       const opened = await open(other.store);
       close = opened.close;
       read = (offset, length) => opened.changes.read(offset, length, (o, n) => readPadded(disk, o, n));
@@ -162,7 +172,7 @@ async function boot(other?: { source: DiskSource; store: StoreStart }): Promise<
 async function serve({ memory, bridge, slot, source, store }: DiskWorkerStart): Promise<void> {
   let close = () => {};
   try {
-    const disk = await openDisk(source);
+    const disk = await openDisk(source, net, loaded);
     const base: DiskRead = (offset, length) => readPadded(disk, offset, length);
     let read = base;
     let write: DiskWrite | undefined;
@@ -209,6 +219,7 @@ self.onmessage = async (ev: MessageEvent<DiskWorkerRequest>) => {
       break;
     case 'retry':
       retry();
+      net.again();
       break;
     case 'pin':
       try {

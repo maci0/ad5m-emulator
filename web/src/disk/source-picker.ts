@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import "./source-picker.css";
+import type { Trouble } from "../fetch-bytes";
 import { createPicker, type Firmware, type Picker, type PickerOptions, type PickerState, type Way } from "./source-state";
 
 export type { PickedDisk } from "./recipe-disk";
@@ -19,6 +20,8 @@ export interface SourcePicker {
   readonly picker: Picker;
   /** What stands in the container. Its `data-phase` is that of the picker; `data-runs` while the machine runs. */
   readonly root: HTMLElement;
+  /** PickerOptions.about has something new to say. */
+  refresh(): void;
   /** How far the machine is that was made from the source. Until the first call its power is off. */
   power(now: "starting" | "on"): void;
   /** The machine ended by itself or did not start: tells why and offers what comes next. The first call counts. */
@@ -106,11 +109,14 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     }));
     const select = h("select", {}, ...all.map((f) => h("option", { value: f.version }, versionName(f.version, all, options.firmware))));
     const loads = quiet();
+    const about = quiet();
     const refresh = () => {
       const recipe = all.find((f) => f.version === version)?.recipe;
       const total = recipe?.ota.size ?? 0;
       const missing = total - picker.storedBytes(version);
       if (recipe) loads.textContent = loadsText(recipe, missing === 0);
+      about.textContent = options.about?.(version) ?? "";
+      about.hidden = about.textContent === "";
       start.textContent = missing > 0 ? `Download ${size(missing)} and start` : `Start with firmware ${version}`;
       const stored = picker.stored();
       storedBox.hidden = stored === null;
@@ -139,6 +145,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     const ways: [Way, string, Child[]][] = [
       ["official", "Official firmware", [
         all.length > 1 ? h("label", {}, "Version", select) : h("p", {}, `Version ${version}`),
+        about,
         loads,
         storedBox,
         keepBox,
@@ -157,18 +164,19 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     ];
 
     if (picker.packs() !== "ready") {
-      const failed = picker.packs() === "failed";
+      const gone = picker.packs() === "gone";
+      const failed = gone || picker.packs() === "failed";
       const error = h("p", { className: "sp-error", hidden: true });
       error.setAttribute("role", "alert");
       const [, title, content] = ways[2]!;
       const part = h("div", { className: "sp-body sp-only" }, ...content);
       const why = failed
-        ? "The official firmware cannot be offered now, because the list of versions could not be loaded."
+        ? `The official firmware cannot be offered now. ${picker.packsError() ?? ""}`
         : "The official firmware is not offered yet, because the open-source files it needs beside it are not published yet.";
       way = "image";
       if (failed) lead(part.querySelector("input")!, false);
       return {
-        view: h("div", { className: "sp-view" }, h("p", {}, why), ...(failed ? [buttons(lead(button("Try again", () => void picker.load())))] : []), error, h("h3", {}, title), part),
+        view: h("div", { className: "sp-view" }, h("p", {}, why), ...(failed ? [buttons(lead(gone ? button("Reload the page", () => location.reload()) : button("Try again", () => void picker.load())))] : []), error, h("h3", {}, title), part),
         error,
         refresh: () => {},
         focus: () => part.querySelector("input")?.focus(),
@@ -216,9 +224,24 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     const amount = h("p", { className: "sp-amount" });
     const detail = quiet();
     const cancel = button(cancelText, () => picker.cancel());
-    body.replaceChildren(title, bar, amount, detail, buttons(cancel));
+    const again = lead(button("Try again", () => picker.again()));
+    const trouble = h("p", { className: "sp-error", hidden: true });
+    trouble.setAttribute("role", "alert");
+    const waits = quiet();
+    again.hidden = waits.hidden = true;
+    body.replaceChildren(title, bar, amount, trouble, waits, detail, buttons(again, cancel));
     return {
       cancel,
+      /** What keeps the download from going on. */
+      hinder(t: Trouble | null) {
+        const stopped = t !== null && t.state !== "again";
+        const had = document.activeElement === again;
+        trouble.textContent = stopped ? t.text : "";
+        waits.textContent = t && !stopped ? t.text : "";
+        trouble.hidden = again.hidden = !stopped;
+        waits.hidden = !t || stopped;
+        if (had && !stopped) cancel.focus();
+      },
       show(text: string, done: number, total: number, more: string, unpacking: boolean) {
         title.textContent = text;
         if (total > 0) {
@@ -266,7 +289,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
 
     switch (state.phase) {
       case "loading":
-        body.replaceChildren(quiet("Looking for available firmware."));
+        body.replaceChildren(quiet("Looking for available firmware."), ...(state.trouble ? [quiet(state.trouble.text)] : []));
         choice = null;
         moveTo(heading);
         return;
@@ -337,6 +360,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         step ??= buildStep("Cancel");
         const { text, done, total, detail } = describe(state);
         step.show(text, done, total, detail, state.phase === "unpack");
+        step.hinder(state.phase === "download" ? state.trouble : null);
         // Quarters, so a screen reader is not flooded.
         const quarter = Math.floor(percent(done, total) / 25) * 25;
         say(`${text}${quarter > 0 ? ` ${quarter} %.` : ""}`);
@@ -398,6 +422,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
   return {
     picker,
     root,
+    refresh: () => choice?.refresh(),
     power(now) {
       if (power === now || picker.state().phase !== "ready") return;
       power = now;

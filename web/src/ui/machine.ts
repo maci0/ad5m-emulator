@@ -3,19 +3,22 @@
 // wants to see the start.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { publishedWasm } from '../disk/published';
-import type { PickedDisk } from '../disk/recipe-disk';
-import { fetchBytes } from '../fetch-bytes';
+import { recipeAt } from '../disk/published';
+import { type PickedDisk, recipeId } from '../disk/recipe-disk';
+import { impatient, Patience, type Trouble } from '../fetch-bytes';
 import { STAGES } from '../panels/stages';
 import type { TimedRecords } from '../scene/timeline';
 import type { TwinBackend } from '../twin/backend';
 import type { Input } from '../twin/command-ring';
 import type { SharedMachine } from '../twin/share-link';
-import type { Obstacle, StateDigest } from '../twin/wasm-backend';
+import { type Obstacle, type StateDigest, WasmBackend } from '../twin/wasm-backend';
 import { Ad5mBootStage as Stage } from '../twin/layout.gen';
 import type { DiskRead } from '../vm/disk-ring';
+import { openDisk } from '../vm/disk-source';
+import { loadEmulator } from '../vm/emulator';
 import { missingFeature, type SavedState } from '../vm/machine';
-import { keyOf, stateKey } from '../vm/state-store';
+import { stateKey } from '../vm/state-store';
+import { storedMachine } from '../vm/stored-machine';
 import { loadPlastic, storePlastic } from './plastic-store';
 import type { OpeningView } from '../twin/opening';
 import type { UsbPort } from './stick';
@@ -23,6 +26,8 @@ import type { UsbPort } from './stick';
 /** By Ad5mBootStage. */
 const POLL_MS = 500;
 const LOG_BYTES = 1 << 20;
+/** For a start that is cancelled before it has a machine. */
+const LET_GO_MS = 1000;
 
 /** Boot stages that the twin takes from the guest. The last one is not yet "ready"; no event tells that. */
 const STEPS: readonly (readonly [stage: number, name: string])[] = [
@@ -43,6 +48,8 @@ export interface Machine extends Omit<TwinBackend, 'dispose'>, Omit<UsbPort, 'sn
 export interface DiskUse {
   /** Hash of its base. */
   id: string;
+  /** The recipe of its base, as recipeName() names it. null: an own image. */
+  recipe: string | null;
   /** What the printer writes is kept in this browser. */
   stores: boolean;
   /** Instead, the window could, but the machine of a link leaves the visitor's printers alone. */
@@ -101,11 +108,24 @@ export interface Repeat {
   same: boolean | null;
 }
 
+/** What a start loads and what keeps it from going on. */
+export interface Loading {
+  /** The start is no longer wanted. */
+  signal: AbortSignal;
+  /** Bytes of the emulator so far, or of the open software for the disk, whose sum is not known. */
+  onBytes(what: 'emulator' | 'disk', done: number, total: number): void;
+  /** null: nothing any more. `again` tries once more what has failed. */
+  onTrouble(t: Trouble | null, again: () => void): void;
+}
+
 export interface Maker {
-  /** With `shared`, repeats that run. With `restore`, from the saved state if that belongs to this disk. `version` is null for an own image. */
-  make(disk: PickedDisk, restore: boolean, version: string | null, shared: SharedRun | null): Promise<Made>;
+  /**
+   * With `shared`, repeats that run. With `restore`, from the saved state if that belongs to this disk. `version` is null
+   * for an own image. `emulator`: directory of another emulator than that of the page.
+   */
+  make(disk: PickedDisk, restore: boolean, version: string | null, shared: SharedRun | null, on: Loading, emulator: string | null): Promise<Made>;
   /** Names the build of the emulator; a saved state only fits its own. */
-  build(): Promise<string>;
+  build(emulator: string | null): Promise<string>;
 }
 
 interface Attempt {
@@ -117,9 +137,16 @@ interface Attempt {
   /** Wall time in ms at which each of STEPS was seen. */
   seen: number[];
   doing: string;
+  /** Ends the downloads of the start. */
+  abort: AbortController;
+  /** Settles when the maker is done with the disk. */
+  making: Promise<unknown>;
+  trouble: { is: Trouble; again: () => void } | null;
   shown: boolean;
   timer: ReturnType<typeof setInterval> | null;
   shared: SharedRun | null;
+  /** Directory of its emulator, or null for that of the page. */
+  emulator: string | null;
   same: boolean | null;
   /** When and why it stopped by itself after it was shown. */
   ended: { at: number; why: string } | null;
@@ -128,6 +155,8 @@ interface Attempt {
 /** A start, as far as it has got. Times are in seconds. */
 export interface Progress {
   doing: string;
+  /** A file does not come: the start, or the machine that runs, waits for it. */
+  trouble: Trouble | null;
   waited: number;
   steps: readonly { name: string; at: number | null }[];
   /** The machine's own clock and its speed against ours, once it runs. */
@@ -159,6 +188,8 @@ export class BrowserMachine {
   /** A machine was shown on this page. OpeningView cannot leave it: another one needs a new page. */
   spent = false;
   private attempt: Attempt | null = null;
+  /** The start before this one, which may still hold the disk. */
+  private leaving: Promise<unknown> | null = null;
 
   constructor(
     private readonly view: Pick<OpeningView, 'attachLive' | 'report' | 'liveRate'>,
@@ -174,6 +205,7 @@ export class BrowserMachine {
     const told = (a.shown && this.view.liveRate()) || (s && { atNs: s.vtimeNs, x: s.timeRatio });
     return {
       doing: a.doing,
+      trouble: a.trouble?.is ?? null,
       waited: ((a.ended?.at ?? this.now()) - a.since) / 1000,
       steps: STEPS.map(([, name], i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
       own: told && { time: Number(told.atNs / 1_000_000n) / 1000, speed: told.x },
@@ -198,8 +230,14 @@ export class BrowserMachine {
     return plastic;
   }
 
+  /** The build of the machine that runs, else that of the page. */
   build(): Promise<string> {
-    return this.maker.build();
+    return this.maker.build(this.emulator);
+  }
+
+  /** Directory of the emulator if the machine runs in another one than that of the page. */
+  get emulator(): string | null {
+    return this.attempt?.shared?.dir ?? this.attempt?.emulator ?? null;
   }
 
   /** Where a USB stick goes, if the page shows this machine. */
@@ -225,10 +263,10 @@ export class BrowserMachine {
     }
   }
 
-  /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. */
-  async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null): Promise<void> {
+  /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. `emulator` as in Maker.make(). */
+  async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null, emulator: string | null = null): Promise<void> {
     await this.stop();
-    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], doing: 'Reading the disk', shown: false, timer: null, shared, same: null, ended: null };
+    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, ended: null };
     this.attempt = mine;
     this.failure = null;
     this.own = disk.kind === 'blob';
@@ -236,7 +274,24 @@ export class BrowserMachine {
     this.forgeXReads = disk.kind === 'blob' || disk.recipe.forge_x_usb === true;
     this.onChange?.();
     try {
-      const made = await this.maker.make(disk, restore, version, shared);
+      // A cancelled start gives the disk back at once.
+      if (this.leaving) await Promise.race([this.leaving, new Promise((r) => setTimeout(r, LET_GO_MS))]);
+      if (this.attempt !== mine) return;
+      const making = this.maker.make(disk, restore, version, shared, {
+        signal: mine.abort.signal,
+        onBytes: (what, done, total) => {
+          // Of a machine that runs, its own steps are of more interest.
+          if (mine.machine && mine.machine.status().phase !== 'loading') return;
+          mine.doing = what === 'emulator' ? `Loading the emulator${amount(done, total)}` : `Reading the disk, ${megabytes(done)} loaded for it`;
+          this.changed(mine);
+        },
+        onTrouble: (is, again) => {
+          mine.trouble = is && { is, again };
+          this.changed(mine);
+        },
+      }, emulator);
+      mine.making = making.catch(() => {});
+      const made = await making;
       const { machine } = made;
       if (this.attempt !== mine) return void (await machine.dispose());
       mine.made = made;
@@ -257,6 +312,15 @@ export class BrowserMachine {
     } catch (err) {
       this.fail(mine, err instanceof Error ? err.message : String(err));
     }
+  }
+
+  private changed(mine: Attempt): void {
+    if (this.attempt === mine) this.onChange?.();
+  }
+
+  /** The visitor wants another try of the download that has stopped. */
+  retryDownload(): void {
+    this.attempt?.trouble?.again();
   }
 
   private arrived(mine: Attempt, d: StateDigest): void {
@@ -310,8 +374,10 @@ export class BrowserMachine {
     if (!a) return;
     this.attempt = null;
     if (a.timer !== null) clearInterval(a.timer);
+    a.abort.abort();
     this.onEnd?.();
     this.onChange?.();
+    this.leaving = a.making;
     await a.machine?.dispose();
   }
 
@@ -356,9 +422,10 @@ const finished = (a: Attempt): boolean => a.seen.length === STEPS.length;
 /** The server may send the file compressed; then only what has arrived is known, and `total` equals `done`. */
 function amount(done: number, total: number): string {
   if (total <= 1) return '';
-  const mb = (bytes: number) => (bytes / 1e6).toFixed(1);
-  return done < total ? `, ${mb(done)} of ${mb(total)} MB` : `, ${mb(done)} MB`;
+  return done < total ? `, ${(done / 1e6).toFixed(1)} of ${megabytes(total)}` : `, ${megabytes(done)}`;
 }
+
+const megabytes = (bytes: number): string => `${(bytes / 1e6).toFixed(1)} MB`;
 
 /** Lets the first listener of the console have what was printed before it came. */
 export function fromPowerOn(machine: Pick<Machine, 'onConsole'>): void {
@@ -383,16 +450,14 @@ export function fromPowerOn(machine: Pick<Machine, 'onConsole'>): void {
  * ext4 keeps the time and count of its last use (Linux, fs/ext4/ext4.h).
  */
 async function diskName(disk: PickedDisk, read: DiskRead): Promise<string> {
+  if (disk.kind === 'recipe') return recipeId(disk.recipe);
   const parts: Uint8Array[] = [];
-  if (disk.kind === 'recipe') parts.push(new TextEncoder().encode(JSON.stringify(disk.recipe)));
-  else {
-    const table = await read(0, 34 * 512);
-    parts.push(table);
-    const v = new DataView(table.buffer, table.byteOffset, table.byteLength);
-    for (let at = 2 * 512; at < table.length; at += 128) {
-      const first = Number(v.getBigUint64(at + 32, true)) * 512;
-      if (first > 0) parts.push(await read(first, 4096));
-    }
+  const table = await read(0, 34 * 512);
+  parts.push(table);
+  const v = new DataView(table.buffer, table.byteOffset, table.byteLength);
+  for (let at = 2 * 512; at < table.length; at += 128) {
+    const first = Number(v.getBigUint64(at + 32, true)) * 512;
+    if (first > 0) parts.push(await read(first, 4096));
   }
   const hash = await crypto.subtle.digest('SHA-256', await new Blob(parts as Uint8Array<ArrayBuffer>[]).arrayBuffer());
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -406,22 +471,26 @@ async function diskName(disk: PickedDisk, read: DiskRead): Promise<string> {
 export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Array>, plastic: () => TimedRecords | null): Maker {
   const moduleIn = (dir: string) => `${dir}qemu-system-arm.js`;
   return {
-    build: async () => {
-      const known = await publishedWasm(own);
-      return known === null ? stateKey(moduleIn(own), []) : keyOf(known, []);
-    },
-    async make(disk, restore, version, shared) {
-      const dir = shared?.dir ?? own;
-      // Only visitors who start a machine load its code.
-      const [{ WasmBackend }, { storedMachine }, { openDisk }, eboardBoot] = await Promise.all([
-        import('../twin/wasm-backend'), import('../vm/stored-machine'), import('../vm/disk-source'), fetchBytes(`${dir}eboard_iap_64k.bin`),
-      ]);
+    build: (emulator) => stateKey(moduleIn(emulator ?? own), [], impatient()),
+    async make(disk, restore, version, shared, on, emulator) {
+      const dir = shared?.dir ?? emulator ?? own;
+      const net: Patience = new Patience((t) => on.onTrouble(t, () => net.again()), on.signal);
+      const eboardBoot = await loadEmulator(dir, net, (done, total) => on.onBytes('emulator', done, total));
+      let loaded = 0;
+      const onDiskLoaded = (bytes: number) => on.onBytes('disk', loaded += bytes, 0);
+      on.onBytes('disk', 0, 0);
       const id = await diskName(disk, (await openDisk(disk)).read);
-      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), disk, id, version, eboardBoot: new Uint8Array(eboardBoot), restore,
+      const recipe = disk.kind === 'recipe' ? recipeAt(disk.packUrl) : null;
+      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), disk, id, version, recipe, eboardBoot, restore,
+        on: { signal: on.signal, onDiskLoaded, onTrouble: on.onTrouble.bind(on) },
         ...(shared && { repeat: { startTime: shared.startTime, replay: { inputs: shared.inputs, until: shared.until } } }) });
-      const use: DiskUse = { id, stores: lasting.stores, shared: shared !== null, startedOnce: lasting.startedOnce, get forgeX() { return lasting.forgeX; }, bytes: 0, full: false, onChange: null };
-      const machine = new WasmBackend({
-        fastBoot: true, chamberPicture, ...lasting.options,
+      const use: DiskUse = {
+        id, recipe, stores: lasting.stores, shared: shared !== null, startedOnce: lasting.startedOnce,
+        get forgeX() { return lasting.forgeX; }, bytes: 0, full: false, onChange: null,
+      };
+      const machine: WasmBackend = new WasmBackend({
+        fastBoot: true, chamberPicture, ...lasting.options, onDiskLoaded,
+        onTrouble: (t) => on.onTrouble(t, () => machine.retryDisk()),
         onDiskStored: (bytes) => {
           use.bytes = bytes;
           use.full = false;

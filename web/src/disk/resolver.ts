@@ -46,7 +46,8 @@ export interface PersistentChunkCache {
 
 export interface DiskFetchers {
   ota: Pick<OtaReader, "readChunk">;
-  fetchBaseRange: (offset: number, length: number) => Promise<Uint8Array>;
+  /** `sha256` is that of the range, which is checked here as well. */
+  fetchBaseRange: (offset: number, length: number, sha256: string) => Promise<Uint8Array>;
   decompressGzip?: (data: Uint8Array) => Promise<Uint8Array>;
   persistentCache?: PersistentChunkCache;
   maxCacheEntries?: number;
@@ -127,7 +128,7 @@ export function createResolver(recipe: DiskRecipe, fetchers: DiskFetchers): Disk
     const meta = recipe.base.chunks[id];
     if (meta === undefined) return Promise.reject(new Error(`Missing base chunk ${id}`));
     return cached(meta.raw_sha256, async () => {
-      const comp = await fetchers.fetchBaseRange(meta.off, meta.comp_len);
+      const comp = await fetchers.fetchBaseRange(meta.off, meta.comp_len, meta.comp_sha256);
       if ((await sha256Hex(comp)) !== meta.comp_sha256) {
         throw new Error(`Base chunk ${id}: compressed SHA-256 mismatch`);
       }

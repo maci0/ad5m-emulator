@@ -3,18 +3,20 @@
 // when the page opens, the controls of a recording and the start of a machine.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { machineBytes, publishedFirmware } from '../disk/published';
+import { type KnownPack, machineBytes, offeredRecipe, publishedFirmware, recipeAt } from '../disk/published';
 import { type Again, mountSourcePicker, type SourcePicker } from '../disk/source-picker';
 import type { PickerState } from '../disk/source-state';
 import { isShared } from '../twin/share-link';
 import type { OpeningSource, OpeningState, OpeningView } from '../twin/opening';
 import type { Note } from './alerts';
+import type { Trouble } from '../fetch-bytes';
 import { BootView, speedText } from './boot';
 import { Choice, loadOf, type Real, realWay } from './choice';
 import { button, clock, sentence } from './controls';
 import { DisksView } from './disks';
 import { drawn, icon } from './icon';
 import { type BrowserMachine, obstacle, type Progress } from './machine';
+import { isPack, PackFinder, type Printer } from './printers';
 import { runAddress } from './run-address';
 import { SavedView } from './saved';
 import { type Place, ShareView } from './share';
@@ -78,12 +80,17 @@ export interface Told {
   share: number | null;
 }
 
+const stuck = (t: Trouble | null | undefined | false): boolean => !!t && t.state !== 'again';
+
 /** `rate`: speed and clock of the machine that is shown. `load`: the state of the firmware picker. */
-export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
+export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> & Partial<Pick<Progress, 'trouble'>>) | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
   const [x, at] = rate ? [`${rate.x.toFixed(2)}×`, `, ${clock(seconds(rate.atNs))}`] : ['', ''];
   const share = p && p.steps.filter((q) => q.at !== null).length / p.steps.length;
-  if (s.source === 'live') {
-    if (s.ended) return { brief: ['stopped', '', ''], act: 'Start again', share: null };
+  const live = s.source === 'live';
+  if (live && s.ended) return { brief: ['stopped', '', ''], act: 'Start again', share: null };
+  // The panel can be shut, and nothing goes on without the visitor.
+  if (stuck(p?.ended === null ? !p.done && p.trouble : load && 'trouble' in load ? load.trouble : null)) return { brief: ['waiting', ' for a file', ''], act: 'Progress', share };
+  if (live) {
     if (p && !p.done) return { brief: ['starting', x && `, ${x}`, at], act: 'Progress', share };
     return { brief: [x, x && ' speed', at], act: 'Save or stop', share: null };
   }
@@ -97,10 +104,24 @@ export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: Pick<Progress
 export const leaveText = (kept: boolean, savable: boolean): string =>
   `This switches the printer off. ${kept ? 'Its disk stays in this browser. What it does at the moment, for example a print, is lost' : 'Nothing of it is kept'}${savable ? ', unless you save it first' : ''}.`;
 
-/** State of the page's history entry: open the start panel after a reload, and start this firmware; or show the recording without asking. */
-interface Choose { choose?: true; start?: string; watch?: true }
+/** State of the page's history entry: open the start panel after a reload, and start this firmware with the pack of this recipe; or show the recording without asking. */
+interface Choose { choose?: true; start?: string; recipe?: string | null; watch?: true }
+
+/** Beside the button that starts firmware from the offered pack: what that means for the printers here that have it. */
+export function aboutStart(version: string, printers: readonly Printer[]): string | null {
+  if (printers.length === 0) return null;
+  const goesOn = printers.some((p) => isPack(p.base) && p.base.offered);
+  const kept = printers.length === 1 ? 'The one that you have stays as it is, see above.' : 'Those that you have stay as they are, see above.';
+  return goesOn ? `Your printer with firmware ${version} goes on with its disk as you left it.` : `This starts a new printer. ${kept}`;
+}
+
+/** How long a start waits for what is known of the printers here. */
+const LOOK_MS = 3000;
 
 export class SourceBar {
+  private readonly packs: PackFinder;
+  /** Recipe of the disk that was started last. */
+  private recipe: string | null = null;
   /** The recording or the simulated run in the switch; of a machine on this computer, the machine itself. */
   private readonly tag: HTMLButtonElement;
   private readonly name = document.createElement('strong');
@@ -220,9 +241,11 @@ export class SourceBar {
     this.named.className = 'named';
     this.named.ariaHidden = 'true';
     const boot = (this.boot = machine && new BootView(machine));
-    this.saved = machine && new SavedView(machine);
-    this.disks = machine && new DisksView(machine, () => this.show(true));
+    const packs = this.packs = new PackFinder();
+    this.saved = machine && new SavedView(machine, undefined, packs);
+    this.disks = machine && new DisksView(machine, () => this.show(true), undefined, packs);
     if (this.disks) panel.before(this.disks.full);
+    if (boot) panel.before(boot.notice);
     this.share = machine && place && new ShareView(machine, place, () => this.show(true));
     if (this.share) label.after(this.share.line);
     this.ended.className = 'ended stopped';
@@ -313,8 +336,11 @@ export class SourceBar {
         order();
         disks.onReset = (d, ran) => {
           void saved.refresh();
-          if (ran) this.reload({ choose: true, ...(d.version !== null && { start: d.version }) });
+          const recipe = d.version === null ? null : offeredRecipe(d.version);
+          if (ran) this.reload({ choose: true, ...(d.version !== null && recipe !== null && { start: d.version, recipe }) });
         };
+        disks.onStart = (d) => this.goOn(d);
+        disks.onChange = () => this.sources?.refresh();
         picker.subscribe((s) => {
           this.call();
           const go = this.next;
@@ -350,7 +376,7 @@ export class SourceBar {
     const after = history.state as Choose | null;
     if (after?.choose || after?.watch) history.replaceState(null, '');
     this.asked = after?.watch === true;
-    if (after?.start !== undefined) this.run(after.start);
+    if (after?.start !== undefined) this.run(after.start, after.recipe ?? null);
     else if (after?.choose || this.share?.opened) this.show(true);
     // An address typed over the one of this page can change only the fragment.
     addEventListener('hashchange', () => {
@@ -378,18 +404,40 @@ export class SourceBar {
     return true;
   }
 
-  /** Opens the panel and starts this firmware there, or the one offered first. */
-  private run(version: string | null): void {
-    this.next = () => {
+  /**
+   * Opens the panel and starts this firmware there, or the one offered first: the printer that has the recipe, else the
+   * one used last, else a new one.
+   */
+  private run(version: string | null, recipe: string | null = null): void {
+    this.next = () => void (async () => {
       const { picker } = this.sources!;
       const which = version ?? picker.firmware()[0]?.version;
-      if (which !== undefined && picker.firmware().length > 0) void picker.download(which, picker.stored()?.version === which);
-    };
+      if (which === undefined || picker.firmware().length === 0) return;
+      const pack = this.packs.known.find((p) => p.name === recipe && p.version === which);
+      if (pack) return this.load(pack);
+      await Promise.race([this.disks?.refresh(), new Promise((r) => setTimeout(r, LOOK_MS))]);
+      // Something else was chosen meanwhile.
+      if (picker.state().phase !== 'choose') return;
+      const mine = this.disks?.last(which);
+      if (mine) this.goOn(mine);
+      // Not a new printer in place of one that cannot be told yet.
+      else if (this.disks?.of(which).some((p) => p.base === 'unread') !== true) void picker.download(which, picker.stored()?.version === which);
+    })();
     this.show(true);
     if (this.sources?.picker.state().phase !== 'choose') return;
     const go = this.next;
     this.next = null;
     go();
+  }
+
+  /** Starts a printer that is kept here. */
+  private goOn({ base }: Printer): void {
+    if (isPack(base)) this.load(base);
+  }
+
+  private load(pack: KnownPack): void {
+    const { picker } = this.sources!;
+    void picker.download(pack.offered ? pack.version : pack, picker.stored()?.version === pack.version);
   }
 
   /** Asks as soon as it is known what the visitor has here and what a start loads. */
@@ -403,19 +451,22 @@ export class SourceBar {
       });
     });
     const known = Promise.all([list, this.disks?.refresh(), this.saved?.refresh()]).catch(() => {});
-    await Promise.race([known, new Promise((r) => setTimeout(r, 3000))]);
+    await Promise.race([known, new Promise((r) => setTimeout(r, LOOK_MS))]);
     if (this.open.ariaExpanded === 'true' || this.machine?.progress()) return;
     const all = picker.firmware();
-    const way = (load: Parameters<typeof realWay>[1]) => realWay(all[0]?.version ?? '', load, this.saved?.next ?? null, this.disks?.last(all) ?? null);
-    const { version } = way(null);
+    const printer = this.disks?.last() ?? null;
+    const way = (load: Parameters<typeof realWay>[1]) => realWay(all[0]?.version ?? '', load, this.saved?.next ?? null, printer);
+    const { version, kind } = way(null);
     const firmware = all.find((f) => f.version === version);
-    const real: Real = way(firmware ? loadOf(firmware, picker.storedBytes(firmware.version), machineBytes()) : null);
+    const real: Real = way(firmware ? loadOf(firmware, picker.storedBytes(firmware.version), machineBytes(),
+      kind === 'printer' && printer && isPack(printer.base) ? printer.base.bytes : undefined) : null);
     this.choice.show(real, () => {
       // The panel says why there is none, or takes the image.
       if (real.version === null || real.version === '') return this.show(true);
-      if (real.kind !== 'saved') return this.run(real.version);
+      if (real.kind === 'new') return this.run(real.version);
       this.show(true);
-      this.saved?.resume();
+      if (real.kind === 'saved') this.saved?.resume();
+      else if (printer) this.goOn(printer);
     }, () => this.show(true), () => this.onPrint?.());
   }
 
@@ -446,8 +497,10 @@ export class SourceBar {
       onDisk: (disk) => {
         const s = mounted.picker.state();
         const version = s.phase === 'ready' ? s.version : null;
-        void machine.start(disk, saved.wanted, version, this.share?.take(version) ?? null);
+        this.recipe = disk.kind === 'recipe' ? recipeAt(disk.packUrl) : null;
+        void machine.start(disk, saved.wanted, version, this.share?.take(version) ?? null, saved.wanted ? saved.emulator : null);
       },
+      about: (version) => aboutStart(version, this.disks?.of(version) ?? []),
       onRelease: () => machine.stop(),
       keeps: () => this.share?.opening !== true,
     });
@@ -462,7 +515,7 @@ export class SourceBar {
   private again(): Again | null {
     if (this.share?.opening) return { text: 'Open the link again', go: () => location.reload() };
     const s = this.sources?.picker.state();
-    return s?.phase === 'ready' && s.way === 'official' ? { text: `Start firmware ${s.version} again`, go: () => this.reload({ choose: true, ...(s.version !== null && { start: s.version }) }) } : null;
+    return s?.phase === 'ready' && s.way === 'official' ? { text: `Start firmware ${s.version} again`, go: () => this.reload({ choose: true, ...(s.version !== null && { start: s.version, recipe: this.recipe }) }) } : null;
   }
 
   /** Another source needs a new page. The address of a link or of a start is left behind. */

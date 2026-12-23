@@ -3,13 +3,13 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
-import type { PinnedFile } from '../web/src/disk/published.ts';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
+import { knownPacks, type PinnedFile, type PublishedPacks } from '../web/src/disk/published.ts';
 import { servePage } from './bridge/live.ts';
-import { BROWSER_PORT, cacheDir, controllerWarning, keptDisk, describe as describeFile, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, reset, siteFiles, type Source } from './local.ts';
+import { BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
 
 const VERSION = '5.2.0';
 const SECTOR = 512;
@@ -123,7 +123,8 @@ for (const file of [`recipe-${VERSION}.json`, `base-${VERSION}.pack`, 'eboard_ia
     served.set(file, wrong);
     await expect(start()).rejects.toThrow(/SHA-256|No source/);
     expect(readdirSync(out).filter((f) => f === file || (file === 'ota.tgz' && f.startsWith('ota')) || f.endsWith('.part') || f.startsWith('disk'))).toEqual([]);
-  });
+    // The package is asked for five times, 15 s in all.
+  }, 40_000);
 }
 
 test('a half-written or damaged disk is written again, from the files that are there', async () => {
@@ -189,7 +190,8 @@ test('the page gets its files from this computer only, isolated and by ranges', 
   try {
     const at = (path: string, range?: string) => fetch(`http://127.0.0.1:${page.port}/${path}`, range ? { headers: { Range: range } } : {});
     const paths = [...more.keys()];
-    const recipe = await (await at(paths.find((p) => p.endsWith('recipe.json'))!)).json() as DiskRecipe;
+    const text = await (await at(paths.find((p) => p.endsWith('recipe.json'))!)).text();
+    const recipe = JSON.parse(text) as DiskRecipe;
     expect(recipe.ota.sources.map((s) => [s.kind, s.url])).toEqual([['local', 'ota/5.2.0.tgz']]);
     const part = await at('ota/5.2.0.tgz', 'bytes=4096-4099');
     expect([part.status, part.headers.get('content-range'), part.headers.get('cross-origin-embedder-policy')]).toEqual([206, `bytes 4096-4099/${ota.length}`, 'require-corp']);
@@ -199,7 +201,8 @@ test('the page gets its files from this computer only, isolated and by ranges', 
     expect((await at('ota/other')).status).toBe(404);
     const script = await (await at('local.js')).text();
     const told = JSON.parse(script.slice(script.indexOf('{'), script.lastIndexOf('}') + 1)) as { list: unknown; machine: string };
-    expect(told.list).toEqual(source.list);
+    const served = { size: text.length, sha256: createHash('sha256').update(text).digest('hex') };
+    expect(told.list).toEqual({ ...source.list, packs: source.list.packs.map((p) => ({ ...p, served })), earlier: [] });
     expect(paths).toContain(`${told.machine}qemu-system-arm.wasm`);
   } finally {
     await page.stop(true);
@@ -269,28 +272,86 @@ test('the executable keeps its files in the cache directory of the user', () => 
   for (const none of [undefined, '', 'relative']) expect(cacheDir(none, '/h')).toBe('/h/.cache/ad5m-emulator/local');
 });
 
-test('the kept disk belongs to one version and one recipe, and only a reset deletes them, by name', async () => {
+test('a new release strands no kept printer: the one used last goes on, a new one is asked for, a reset deletes one', async () => {
   const { files } = await start();
-  const now = keptDisk(out, files.pack);
-  const older = keptDisk(out, { ...files.pack, recipe: { size: 1, sha256: 'f'.repeat(64) } });
-  const other = keptDisk(out, { ...files.pack, version: '5.1.9' });
+  const { pack } = files;
+  const now = keptDisk(out, pack);
+  const older = keptDisk(out, { ...pack, recipe: { size: 1, sha256: 'f'.repeat(64) } });
+  const other = keptDisk(out, { ...pack, version: '5.1.9' });
   expect(new Set([now, older, other]).size).toBe(3);
-  for (const f of [now, older, other]) writeFileSync(f, 'x'.repeat(5000));
+  expect(choosePrinter(out, pack, {})).toBe(now);
+  for (const f of [older, other]) writeFileSync(f, 'x'.repeat(5000));
+  utimesSync(older, 1000, 1000);
   await start();
-  expect(keptDisks(out, VERSION)).toEqual([now, older].sort());
+  expect(choosePrinter(out, pack, {})).toBe(older);
+  expect(choosePrinter(out, pack, { anew: true })).toBe(now);
+  writeFileSync(now, 'x'.repeat(5000));
+  expect(keptDisks(out, VERSION)).toEqual([now, older]);
+  expect(choosePrinter(out, pack, {})).toBe(now);
+  expect(choosePrinter(out, pack, { printer: 'f'.repeat(12) })).toBe(older);
+  expect(() => choosePrinter(out, pack, { printer: 'e'.repeat(12) })).toThrow(`There is ${pack.recipe.sha256.slice(0, 12)} and ffffffffffff.`);
+  expect(() => choosePrinter(out, pack, { anew: true })).toThrow('is kept already');
+  // The one used last may not be the one that is meant.
+  expect(() => choosePrinter(out, pack, { reset: true })).toThrow(/Name the one to delete:\n  --printer \w{12} --reset .*\n  --printer f{12} --reset/);
+  expect(choosePrinter(out, pack, { printer: 'f'.repeat(12), reset: true })).toBe(older);
   const said: string[] = [];
   const log = spyOn(console, 'log').mockImplementation((text: string) => void said.push(text));
-  const text = describeFile(now);
+  const text = describeFile(older);
   try {
-    reset(out, VERSION);
-    reset(out, VERSION);
+    reset(older, VERSION);
+    reset(older, VERSION);
   } finally {
     log.mockRestore();
   }
   expect(text).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d, \d+ kB$/);
-  expect(said).toContain(`Deleting the kept disk of firmware ${VERSION} from ${text}: ${now}`);
-  expect(said.at(-1)).toBe(`Firmware ${VERSION} has no kept disk.`);
-  expect([now, older, other].map((f) => existsSync(f))).toEqual([false, false, true]);
+  expect(said).toEqual([`Deleting the kept disk of firmware ${VERSION} from ${text}: ${older}`, `Firmware ${VERSION} has no kept disk.`]);
+  expect([now, older, other].map((f) => existsSync(f))).toEqual([true, false, true]);
+});
+
+test('what a kept disk can take is read from its own recipe, not from that of the present release', async () => {
+  const { files } = await start();
+  const old = { ...files.pack, recipe: { size: 1, sha256: 'f'.repeat(64) } };
+  const error = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await recipeOf(keptDisk(out, files.pack), files, [])).toBe(files.recipe);
+    expect(await recipeOf(keptDisk(out, old), files, [])).toBeNull();
+    // The same files under the name of another release.
+    const from = { source, pack: files.pack, dir: join(out, 'before') };
+    expect(await recipeOf(keptDisk(out, files.pack), { ...files, pack: old }, [from])).toEqual(files.recipe);
+  } finally {
+    error.mockRestore();
+  }
+});
+
+test('the page of the browser way has the packs and emulators of earlier releases for printers that are kept there', async () => {
+  const { files } = await start();
+  const site = join(dir, 'site');
+  mkdirSync(site);
+  writeFileSync(join(site, 'index.html'), 'page');
+  const { earlier: _, ...before } = source.list;
+  const pack = { ...files.pack, recipe: { size: 1, sha256: 'f'.repeat(64) } };
+  const list = { ...source.list, release: 'next', packs: [pack], earlier: [{ ...before, release: 'before' }] };
+  const all = others({ ...source, list }, pack, out);
+  expect(all.map((o) => [o.source.list.release, o.pack.version, o.dir])).toEqual([['before', VERSION, join(out, 'before')]]);
+  // Only the address of the release differs from what others() says.
+  const older = all.map((from) => ({ from: { ...from, source: { ...from.source, base: source.base } }, recipe: files.recipe }));
+  const page = servePage(site, 0, siteFiles({ ...files, pack }, {}, list, older));
+  try {
+    const at = (path: string) => fetch(`http://127.0.0.1:${page.port}/${path}`);
+    const script = await (await at('local.js')).text();
+    const told = JSON.parse(script.slice(script.indexOf('{'), script.lastIndexOf('}') + 1)) as { list: PublishedPacks };
+    const known = knownPacks(told.list);
+    expect(known.map((p) => [p.release, p.offered, p.old])).toEqual([['next', true, false], ['before', false, true]]);
+    const text = await (await at(known[1]!.recipeUrl)).text();
+    expect(known[1]!.recipe).toEqual({ size: text.length, sha256: sha(Buffer.from(text)) });
+    // The same bytes as when that release was the present one, since they name the disk.
+    expect(text).toBe(await (siteFiles(files, {}, source.list).get(known[1]!.recipeUrl) as Blob).text());
+    expect(existsSync(join(out, 'before'))).toBe(false);
+    const got = await at(known[1]!.recipeUrl.replace('recipe.json', 'base.pack'));
+    expect(sha(new Uint8Array(await got.arrayBuffer()))).toBe(files.pack.pack.sha256);
+  } finally {
+    await page.stop(true);
+  }
 });
 
 test('warns when the kept disk brings other controller firmware, or none that can be read', async () => {

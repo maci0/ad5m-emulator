@@ -7,7 +7,7 @@ import config from '../web/vite.config.ts';
 
 /** End of the module's path, what stands there, what replaces it. */
 const REPLACED = [
-  ['/web/src/disk/published.ts', 'import list from "./published-packs.json";', 'const list = globalThis.AD5M_LOCAL.list;'],
+  ['/web/src/disk/published.ts', 'import list from "./published-packs.json" with { type: "json" };', 'const list = globalThis.AD5M_LOCAL.list;'],
   ['/web/src/main.ts', "import.meta.env['VITE_MACHINE']", 'globalThis.AD5M_LOCAL.machine'],
 ] as const;
 

@@ -5,8 +5,8 @@ import { loadOf, realWay } from './choice';
 import { runAddress } from './run-address';
 
 const recipe = (kind: 'archive' | 'local') => ({ recipe: { ota: { size: 68_679_680, sources: [{ kind }] }, base: { pack_size: 44_693_535 } } as unknown as DiskRecipe });
-const SAVED = { version: '5.1.9', at: new Date(2026, 11, 23, 10, 2).getTime(), own: 90.5, bytes: 6e7, build: 'b1' };
-const DISK = { id: 'd', version: '5.2.0', forgeX: null, used: 5, bytes: 9e6, length: 1000 };
+const SAVED = { version: '5.1.9', at: new Date(2026, 11, 23, 10, 2).getTime(), own: 90.5, bytes: 6e7, build: 'b1', recipe: null };
+const DISK = { id: 'd', version: '5.2.0', recipe: null, forgeX: null, used: 5, bytes: 9e6, length: 1000 };
 
 test('the download is the package, the pack and the emulator, less what is stored', () => {
   expect(realWay('5.2.0', loadOf(recipe('archive'), 0, 5_893_528), null, null)).toEqual({

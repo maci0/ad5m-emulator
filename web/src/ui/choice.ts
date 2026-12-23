@@ -12,10 +12,10 @@ import type { Saved } from './saved';
 /** What a start loads, in bytes. `more`: a part of unknown size comes on top. `local`: none of it over the internet. */
 export interface Load { bytes: number; more: boolean; local: boolean }
 
-/** `stored`: bytes of the package that this browser has. `machine`: size of the emulator, if it is known. */
-export function loadOf({ recipe }: Pick<Firmware, 'recipe'>, stored: number, machine: number | undefined): Load {
+/** `stored`: bytes of the package that this browser has. `machine`: size of the emulator, if it is known. `pack`: size of another pack for this firmware. */
+export function loadOf({ recipe }: Pick<Firmware, 'recipe'>, stored: number, machine: number | undefined, pack?: number): Load {
   return {
-    bytes: recipe.ota.size - stored + recipe.base.pack_size + (machine ?? 0),
+    bytes: recipe.ota.size - stored + (pack ?? recipe.base.pack_size) + (machine ?? 0),
     more: machine === undefined,
     local: recipe.ota.sources.every((s) => s.kind === 'local'),
   };

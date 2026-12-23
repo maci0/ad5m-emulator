@@ -9,7 +9,7 @@ import type { StoreStart } from './disk-worker';
 import type { DiskSource } from './disk-source';
 import { canStoreDisks, lockDisk, noteDisk, resetDisk, storedDisks } from './disk-store';
 import type { BootFiles } from './boot-files';
-import { readStoredBoot, type SavedState, type Vm } from './machine';
+import { readStoredBoot, type SavedState, type StartListeners, type Vm } from './machine';
 import { dropState, keptState, loadState, stateKey, type StateNote, storeState } from './state-store';
 
 export interface StoredMachineOptions {
@@ -19,6 +19,8 @@ export interface StoredMachineOptions {
   id: string;
   /** Firmware of the base disk, or null for the visitor's own image. */
   version: string | null;
+  /** Its recipe, to find the base again after a new release. See StoredDisk. */
+  recipe?: string | null;
   eboardBoot?: Uint8Array;
   icount?: string;
   extraArgs?: readonly string[];
@@ -26,6 +28,8 @@ export interface StoredMachineOptions {
   restore: boolean;
   /** Repeat this run instead, on the base disk. The visitor's own disk is left alone, and nothing is stored. */
   repeat?: { startTime: number; replay: Replay };
+  /** What is loaded for the boot files. */
+  on?: StartListeners;
 }
 export interface StoredMachine {
   options: Pick<WasmBackendOptions, 'moduleUrl' | 'args' | 'files' | 'disk' | 'store' | 'resumeFrom' | 'again' | 'before' | 'replay'>;
@@ -95,10 +99,10 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     ? { id: o.id, size: CARD_BYTES, kept: momentOf(await keptState(), o.id) } : undefined;
   const moment = saved && momentOf(saved.note, o.id);
   const before = saved ? saved.note.history : stores && (await storedDisks()).some((d) => d.id === o.id) ? 'disk' as const : [];
-  let boot = store ? await readStoredBoot(o.disk, { ...store, ...(moment && { returnTo: moment }) }) : null;
+  let boot = store ? await readStoredBoot(o.disk, { ...store, ...(moment && { returnTo: moment }) }, o.on) : null;
   const first = await parts(boot);
   if (stores) {
-    await noteDisk(o.id, o.version, boot?.forgeX ?? null);
+    await noteDisk(o.id, o.version, o.recipe ?? null, boot?.forgeX ?? null);
     // Without it the browser may delete the disk when it needs room. It can ask the visitor, so nobody waits.
     void navigator.storage.persist?.().catch(() => false);
   }
@@ -106,7 +110,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     // Without a store the written disk is in the machine and ends with it.
     if (!store || !boot) return null;
     const now = await vm.readBoot();
-    await noteDisk(o.id, o.version, now.forgeX);
+    await noteDisk(o.id, o.version, o.recipe ?? null, now.forgeX);
     if (sameBoot(boot, now)) return null;
     boot = now;
     startTime += ranMs;

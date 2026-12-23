@@ -2,6 +2,7 @@
 // of it comes from the machine.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { Trouble } from '../fetch-bytes';
 import { button, clock } from './controls';
 import type { BrowserMachine } from './machine';
 
@@ -9,6 +10,31 @@ import type { BrowserMachine } from './machine';
 export const speedText = (x: number): string => `${x.toFixed(2)} times the real speed`;
 
 const STARTING = 'This takes about two minutes on a fast computer. Waiting times are skipped until Klipper is ready. After that the machine is never faster than the real printer, and clearly slower while it prints.';
+
+/** What keeps a file from coming, and the way on. */
+class Hindrance {
+  readonly root = document.createElement('div');
+  private readonly text = document.createElement('p');
+  private readonly again: HTMLButtonElement;
+  private readonly reload = button('Reload the page', () => location.reload());
+
+  constructor(className: string, again: () => void) {
+    this.root.className = className;
+    this.root.setAttribute('role', 'alert');
+    this.root.hidden = true;
+    this.again = button('Try again', again);
+    this.again.className = this.reload.className = 'go';
+    this.root.append(this.text, this.again, this.reload);
+  }
+
+  show(t: Trouble | null, lead = ''): void {
+    this.root.hidden = t === null;
+    const words = t ? lead + t.text : '';
+    if (this.text.textContent !== words) this.text.textContent = words;
+    this.again.hidden = t?.state !== 'stopped';
+    this.reload.hidden = t?.state !== 'gone';
+  }
+}
 
 export class BootView {
   readonly list = document.createElement('section');
@@ -19,6 +45,10 @@ export class BootView {
   private readonly said = document.createElement('p');
   private readonly own = document.createElement('p');
   private readonly note = document.createElement('p');
+  /** A download that does not go on: in the list while the machine starts out of sight, else over the picture. */
+  private readonly waits: Hindrance;
+  private readonly over: Hindrance;
+  readonly notice: HTMLElement;
 
   constructor(private readonly machine: BrowserMachine) {
     this.watch = button('Watch it start', () => machine.show());
@@ -28,7 +58,10 @@ export class BootView {
     this.note.className = 'why';
     this.said.className = 'sr';
     this.said.setAttribute('role', 'status');
-    this.list.append(this.title, this.steps, this.own, this.note, this.watch, this.said);
+    this.waits = new Hindrance('hindrance', () => machine.retryDownload());
+    this.over = new Hindrance('ended', () => machine.retryDownload());
+    this.notice = this.over.root;
+    this.list.append(this.title, this.waits.root, this.steps, this.own, this.note, this.watch, this.said);
     this.update();
   }
 
@@ -38,7 +71,12 @@ export class BootView {
     const seen = p?.steps.some((s) => s.at !== null) === true;
     // Of a machine that stopped, only a start that was cut off is of interest.
     this.list.hidden = p === null || (p.ended !== null && (p.done || !seen));
+    const hinders = p === null || p.ended !== null ? null : p.trouble;
+    // The words above the list tell a try that goes on by itself.
+    this.waits.show(p?.shown || hinders?.state === 'again' ? null : hinders);
+    this.over.show(p?.shown ? hinders : null, 'The printer stands still, because a part of its disk does not come. ');
     if (!p) return;
+    const doing = hinders?.state === 'again' ? hinders.text.replace(/\.$/, '') : p.doing;
     this.steps.hidden = this.note.hidden = p.restored === true;
     this.own.hidden = p.ended !== null || (p.done && p.restored !== false);
     this.title.textContent = p.ended !== null ? `Its start, until it stopped after ${clock(p.waited)}`
@@ -55,6 +93,6 @@ export class BootView {
     const last = p.steps.findLast((q) => q.at !== null)?.name ?? '';
     if (this.said.textContent !== last) this.said.textContent = last;
     const other = p.restored === false ? 'The saved machine belongs to another image or to an earlier version of this page, so this one starts from power on. ' : '';
-    this.own.textContent = other + (p.done ? '' : p.own ? `Its own clock: ${clock(p.own.time)}, now at ${speedText(p.own.speed)}.` : `${p.doing}.`);
+    this.own.textContent = other + (p.done ? '' : p.own ? `Its own clock: ${clock(p.own.time)}, now at ${speedText(p.own.speed)}.` : `${doing}.`);
   }
 }

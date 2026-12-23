@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage } from '../twin/layout.gen';
-import { BrowserMachine, fromPowerOn, type Machine, type Made, obstacle, unfit } from './machine';
+import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, unfit } from './machine';
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
 
@@ -43,7 +43,7 @@ function fake() {
       calls.push('keep');
       return 61;
     },
-    disk: { id: 'd', stores: true, shared: false, startedOnce: null, forgeX: undefined, bytes: 0, full: false, onChange: null },
+    disk: { id: 'd', recipe: null, stores: true, shared: false, startedOnce: null, forgeX: undefined, bytes: 0, full: false, onChange: null },
     run: { startTime: 0, history: () => [], digest: () => Promise.reject(new Error('unused')), repeated: null },
   };
   return {
@@ -65,7 +65,7 @@ function fake() {
   };
 }
 
-function page(make: (disk: PickedDisk, restore: boolean) => Promise<Made>) {
+function page(make: Maker['make']) {
   const attached: TwinBackend[] = [];
   const reports: string[] = [];
   const time = { ms: 0 };
@@ -228,6 +228,50 @@ test('a machine that arrives after the visitor stopped it is disposed of and not
   jest.advanceTimersByTime(1000);
   expect(f.calls).toEqual(['dispose']);
   expect(attached).toHaveLength(0);
+});
+
+test('a start tells what it loads, and a file that does not come waits for the visitor', async () => {
+  const f = fake();
+  let on: Loading | null = null;
+  let arrive = (_: Made) => {};
+  const { m, reports } = page((_disk, _restore, _version, _shared, loading) => {
+    on = loading;
+    return new Promise((done, stopped) => {
+      arrive = done;
+      loading.signal.addEventListener('abort', () => stopped(loading.signal.reason));
+    });
+  });
+  const start = m.start(DISK);
+  await settle();
+  const loading = on! as Loading;
+  loading.onBytes('emulator', 1_500_000, 5_800_000);
+  expect(m.progress()).toMatchObject({ doing: 'Loading the emulator, 1.5 of 5.8 MB', trouble: null });
+  let again = 0;
+  loading.onTrouble({ text: 'It does not come.', state: 'stopped' }, () => again++);
+  expect(m.progress()).toMatchObject({ trouble: { text: 'It does not come.' } });
+  expect(m.failure).toBeNull();
+  m.retryDownload();
+  expect(again).toBe(1);
+  loading.onTrouble(null, () => {});
+  loading.onBytes('disk', 3_000_000, 0);
+  expect(m.progress()).toMatchObject({ doing: 'Reading the disk, 3.0 MB loaded for it', trouble: null });
+  // The machine runs now and needs more of its disk: its own steps stay in view.
+  arrive(f.made);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
+  jest.advanceTimersByTime(500);
+  loading.onBytes('disk', 4_000_000, 0);
+  expect(m.progress()).toMatchObject({ doing: 'Kernel' });
+  await start;
+  await m.stop();
+  expect(loading.signal.aborted).toBe(true);
+
+  // A start that is cancelled while it waits is no failure.
+  void m.start(DISK);
+  await settle();
+  await m.stop();
+  await settle();
+  expect([m.failure, reports]).toEqual([null, []]);
 });
 
 test('a saved machine goes on at once; the machine runs again after it was saved', async () => {

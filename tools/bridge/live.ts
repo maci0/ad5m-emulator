@@ -71,18 +71,25 @@ export function buildSite(out = join(ROOT, 'build/live-site'), config?: string, 
  * Serves the files of `site`, and only to a browser that asked for this host.
  * `more` are files from elsewhere by their path; they answer range requests.
  */
-export function servePage(site: string, port: number, more: ReadonlyMap<string, Blob> = new Map()) {
+export function servePage(site: string, port: number, more: ReadonlyMap<string, Blob | (() => Promise<Blob>)> = new Map()) {
   if (!existsSync(join(site, 'index.html'))) throw new Error(`No built page in ${site}`);
   const files = new Set(new Bun.Glob('**/*').scanSync(site));
   return Bun.serve({
     hostname: '127.0.0.1',
     port,
-    fetch(req, server) {
+    async fetch(req, server) {
       const { pathname, host } = new URL(req.url);
       if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return new Response('Forbidden host', { status: 403 });
       const name = pathname.slice(1) || 'index.html';
-      const extra = more.get(name);
-      if (extra) {
+      const found = more.get(name);
+      if (found) {
+        let extra: Blob;
+        try {
+          extra = typeof found === 'function' ? await found() : found;
+        } catch (e) {
+          console.error(e instanceof Error ? e.message : String(e));
+          return new Response('Not available', { status: 503, headers: HEADERS });
+        }
         const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get('range') ?? '');
         if (!range) return new Response(extra, { headers: HEADERS });
         const [from, end] = [Number(range[1]), Math.min(Number(range[2]) + 1, extra.size)];

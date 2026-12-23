@@ -1141,6 +1141,12 @@ button.way:active {
     margin-top: 0;
   }
 }
+.hindrance {
+  margin-bottom: 12px;
+}
+.hindrance > p {
+  margin-bottom: 8px;
+}
 .boot-steps ol {
   justify-self: stretch;
   display: grid;

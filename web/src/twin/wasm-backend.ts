@@ -140,7 +140,7 @@ export class WasmBackend implements TwinBackend {
 
   private async load(): Promise<void> {
     const run = ++this.run;
-    this.setStatus({ phase: 'loading', label: 'Loading QEMU', done: 0, total: 1 });
+    this.setStatus({ phase: 'loading', label: 'Starting the emulator', done: 0, total: 1 });
     try {
       const vm = await Vm.start({
         ...this.options,

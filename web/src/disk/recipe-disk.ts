@@ -2,7 +2,7 @@
 // recipe, the URL of its base pack and the whole official package.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { fetchBytes } from "../fetch-bytes";
+import { impatient, type Patience, sha256Hex } from "../fetch-bytes";
 import { createOtaReader } from "./ota-source";
 import { createResolver, type DiskRecipe, type DiskResolver } from "./resolver";
 
@@ -16,16 +16,20 @@ export interface RecipeSource {
   ota: Blob;
 }
 
+/** Names the changes of a disk made from this recipe. Not the SHA-256 of the file, which ends with a line feed. */
+export const recipeId = (recipe: DiskRecipe): Promise<string> => sha256Hex(new TextEncoder().encode(JSON.stringify(recipe)));
+
 /** What the source picker hands over. A `blob` may end before the disk does. */
 export type PickedDisk = RecipeSource | { kind: "blob"; blob: Blob };
 
 /**
  * Opens what the picker handed over, in any thread. For the VM's disk worker:
  * `read` has the DiskRead signature of web/src/vm, `size` is where the data
- * ends, and the worker supplies zeros after it.
+ * ends, and the worker supplies zeros after it. `onLoaded` hears the bytes that
+ * came over the network.
  */
-export async function openPickedDisk(source: PickedDisk): Promise<DiskResolver> {
-  if (source.kind === "recipe") return openRecipeDisk(source);
+export async function openPickedDisk(source: PickedDisk, net?: Patience, onLoaded?: (bytes: number) => void): Promise<DiskResolver> {
+  if (source.kind === "recipe") return openRecipeDisk(source, net, onLoaded);
   const { blob } = source;
   return {
     size: blob.size,
@@ -39,12 +43,21 @@ export async function openPickedDisk(source: PickedDisk): Promise<DiskResolver> 
   };
 }
 
-async function openRecipeDisk({ recipe, packUrl, ota }: RecipeSource): Promise<DiskResolver> {
+async function openRecipeDisk({ recipe, packUrl, ota }: RecipeSource, net?: Patience, onLoaded?: (bytes: number) => void): Promise<DiskResolver> {
   const reader = createOtaReader({ ...recipe.ota, sources: [] });
   await reader.useFile(ota, "Firmware package");
   return createResolver(recipe, {
     ota: reader,
     readAheadChunks: 1,
-    fetchBaseRange: async (offset, length) => new Uint8Array(await fetchBytes(packUrl, { range: { offset, length } })),
+    fetchBaseRange: async (offset, length, sha256) => {
+      let told = 0;
+      return new Uint8Array(await (net ?? impatient()).get(packUrl, {
+        what: "Open software for the printer's disk", range: { offset, length }, sha256,
+        onProgress: (done) => {
+          if (done > told) onLoaded?.(done - told);
+          told = Math.max(told, done);
+        },
+      }));
+    },
   });
 }

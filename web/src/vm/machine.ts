@@ -7,7 +7,8 @@ import { STATE_FILE, VmBridge } from './bridge';
 import type { DiskSource } from './disk-source';
 import type { DiskWorkerMessage, DiskWorkerRequest, StoreStart } from './disk-worker';
 import type { Moment } from '../disk/changes';
-import { emulatorFile } from './state-store';
+import { Patience, type Trouble } from '../fetch-bytes';
+import { emulator } from './emulator';
 
 export interface VmOptions {
   /** URL of qemu-system-arm.js; the .wasm is next to it. */
@@ -31,6 +32,10 @@ export interface VmOptions {
   onDiskRead?: (bytes: number) => void;
   /** The browser holds this many bytes of changes. Also tells that a full storage has room again. */
   onDiskStored?: (bytes: number) => void;
+  /** The disk loaded this many more bytes over the network. */
+  onDiskLoaded?: (bytes: number) => void;
+  /** What keeps a file from coming, or null. retryDisk() tries it again; until then the start or the machine waits. */
+  onTrouble?: (t: Trouble | null) => void;
   /** No room for a write. The machine stands still until retryDisk() succeeds. */
   onDiskFull?: () => void;
 }
@@ -78,26 +83,11 @@ export function missingFeature(): string | null {
   return null;
 }
 
-/** Compile while downloading, reporting the bytes received. */
-async function compile(
-  url: string, onProgress: (done: number, total: number) => void, signal?: AbortSignal,
-): Promise<WebAssembly.Module> {
-  const res = await emulatorFile(url, signal);
-  if (!res.body) throw new Error(`No content in ${url}`);
-  // With a content encoding the length is that of the compressed body.
-  const total = res.headers.has('Content-Encoding') ? 0 : Number(res.headers.get('Content-Length') ?? 0);
-  let done = 0;
-  const counted = res.body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
-    transform(chunk, controller) {
-      done += chunk.length;
-      onProgress(done, Math.max(total, done));
-      controller.enqueue(chunk);
-    },
-  }));
-  return WebAssembly.compileStreaming(
-    new Response(counted, { headers: { 'Content-Type': 'application/wasm' } }));
-}
+/** The build puts the script into the page, see inlineDiskWorker in vite.config.ts. */
+const diskWorker = (): Worker => new Worker(new URL('./disk-worker.ts', import.meta.url), { type: 'module' });
 
+/** Vm.start() has no way to ask for another try. */
+const BY_ITSELF_MS = 30_000;
 const DISK_STOP_MS = 5000;
 
 /** Settles when the worker no longer reads its source. */
@@ -117,12 +107,14 @@ async function stopDisk(disk: Worker): Promise<void> {
 
 const tell = (disk: Worker, m: DiskWorkerRequest) => { disk.postMessage(m); };
 
-type DiskListeners = Pick<VmOptions, 'onDiskRead' | 'onDiskStored' | 'onDiskFull' | 'onLog' | 'onExit'>;
+type DiskListeners = Pick<VmOptions, 'onDiskRead' | 'onDiskLoaded' | 'onTrouble' | 'onDiskStored' | 'onDiskFull' | 'onLog' | 'onExit'>;
 
 function startDisk(bridge: VmBridge, slot: 'emmc' | 'usb', source: DiskSource, on: DiskListeners, store?: StoreStart): Worker {
-  const worker = new Worker(new URL('./disk-worker.ts', import.meta.url), { type: 'module' });
+  const worker = diskWorker();
   worker.onmessage = (ev: MessageEvent<DiskWorkerMessage>) => {
     if (ev.data.type === 'read') on.onDiskRead?.(ev.data.bytes);
+    else if (ev.data.type === 'loaded') on.onDiskLoaded?.(ev.data.bytes);
+    else if (ev.data.type === 'trouble') on.onTrouble?.(ev.data.trouble);
     else if (ev.data.type === 'stored') on.onDiskStored?.(ev.data.bytes);
     else if (ev.data.type === 'full') on.onDiskFull?.();
     else if (ev.data.type === 'error') on.onLog?.(`disk: ${ev.data.message}`);
@@ -133,13 +125,32 @@ function startDisk(bridge: VmBridge, slot: 'emmc' | 'usb', source: DiskSource, o
   return worker;
 }
 
+/** For what is loaded before there is a machine. */
+export interface StartListeners {
+  signal?: AbortSignal;
+  onDiskLoaded?: (bytes: number) => void;
+  /** `again` tries once more what has failed. */
+  onTrouble?: (t: Trouble | null, again: () => void) => void;
+}
+
 /** What a machine with this stored disk starts with: its own kernel and firmware, which an update may have replaced. */
-export async function readStoredBoot(source: DiskSource, store: StoreStart): Promise<BootFiles> {
-  const worker = new Worker(new URL('./disk-worker.ts', import.meta.url), { type: 'module' });
+export async function readStoredBoot(source: DiskSource, store: StoreStart, on: StartListeners = {}): Promise<BootFiles> {
+  const worker = diskWorker();
+  const { signal } = on;
+  const stopped = new Promise<never>((_, reject) => {
+    if (signal?.aborted) reject(signal.reason);
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  stopped.catch(() => {});
+  worker.addEventListener('message', (ev: MessageEvent<DiskWorkerMessage>) => {
+    if (ev.data.type === 'loaded') on.onDiskLoaded?.(ev.data.bytes);
+    else if (ev.data.type === 'trouble') on.onTrouble?.(ev.data.trouble, () => tell(worker, { type: 'retry' }));
+  });
   try {
-    return await askBoot(worker, { type: 'boot', disk: { source, store } });
+    return await Promise.race([stopped, askBoot(worker, { type: 'boot', disk: { source, store } })]);
   } finally {
     worker.terminate();
+    on.onTrouble?.(null, () => {});
   }
 }
 
@@ -149,7 +160,7 @@ async function askBoot(worker: Worker, request: DiskWorkerRequest): Promise<Boot
   return files;
 }
 
-/** Reading the boot files can wait for a download. */
+/** Without a word from the worker. A download that takes longer, or waits for the visitor, tells. */
 const ANSWER_MS = 60_000;
 
 function ask<T extends DiskWorkerMessage['type']>(
@@ -164,10 +175,13 @@ function ask<T extends DiskWorkerMessage['type']>(
     };
     const hear = (ev: MessageEvent<DiskWorkerMessage>) => {
       const m = ev.data;
+      clearTimeout(timer);
+      if (m.type !== 'trouble' || !m.trouble || m.trouble.state === 'again') timer = later();
       if (m.type === answer) settle(() => resolve(m as Extract<DiskWorkerMessage, { type: T }>));
     };
     const broken = (ev: ErrorEvent) => settle(() => reject(new Error(`the disk worker failed: ${ev.message}`)));
-    const timer = setTimeout(() => settle(() => reject(new Error('The disk did not answer'))), limitMs);
+    const later = () => setTimeout(() => settle(() => reject(new Error('The disk did not answer'))), limitMs);
+    let timer = later();
     worker.addEventListener('message', hear);
     worker.addEventListener('error', broken);
     tell(worker, request);
@@ -193,10 +207,10 @@ export class Vm {
   static async start(o: VmOptions): Promise<Vm> {
     const missing = missingFeature();
     if (missing) throw new Error(`This browser does not provide ${missing}`);
-    const js = new URL(o.moduleUrl, location.href).href;
-    const base = js.slice(0, js.lastIndexOf('/') + 1);
-    const wasm = await compile(`${base}qemu-system-arm.wasm`,
-      (done, total) => o.onProgress?.('Loading QEMU', done, total), o.signal);
+    // The page has loaded them before; other callers wait here.
+    const { script: js, module: wasm } = await emulator(o.moduleUrl, new Patience((t) => o.onTrouble?.(t), o.signal, BY_ITSELF_MS),
+      (done, total) => o.onProgress?.('Loading the emulator', done, total));
+    const base = new URL('.', new URL(o.moduleUrl, location.href)).href;
     const { default: create } = await import(/* @vite-ignore */ js) as { default: Factory };
     let disk: Worker | null = null;
     let bridge: VmBridge | null = null;

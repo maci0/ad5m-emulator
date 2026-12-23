@@ -2,6 +2,10 @@
 // works: a file the visitor picked, FlashForge's server, or a public archive.
 // Every chunk is checked against the recipe, whatever its source.
 
+import { DownloadError, fetchBytes, type FetchBytesOptions, sha256Hex } from "../fetch-bytes";
+
+export { sha256Hex };
+
 /** `local`: a page served from the visitor's own computer, see tools/local.ts. */
 export type OtaSourceKind = "vendor" | "archive" | "file" | "local";
 
@@ -54,10 +58,12 @@ export interface OtaReader {
 
 export interface OtaReaderOptions {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /** Until the first bytes of a source that is followed by another one. */
   probeTimeoutMs?: number;
-  /** For FlashForge's server, which is expected to refuse. Default: probeTimeoutMs. */
-  vendorProbeTimeoutMs?: number;
-  readTimeoutMs?: number;
+  /** Limits of the reads. */
+  limits?: Pick<FetchBytesOptions, "retryAfterMs" | "silentMs" | "behindOthersMs"> | undefined;
+  /** A read failed and is tried again, or null: it goes on. */
+  onTrouble?: ((text: string | null) => void) | undefined;
   /** Ends all reads for good. They reject with the signal's reason. */
   signal?: AbortSignal;
 }
@@ -75,21 +81,14 @@ class WrongBytesError extends Error {}
 
 const PROBE_BYTES = 512;
 
-export async function sha256Hex(data: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(data));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
 export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}): OtaReader {
-  const doFetch = options.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
+  const doFetch = options.fetch;
   const probeTimeoutMs = options.probeTimeoutMs ?? 10_000;
-  const vendorProbeTimeoutMs = options.vendorProbeTimeoutMs ?? probeTimeoutMs;
   const stop = options.signal;
-  const readTimeoutMs = options.readTimeoutMs ?? 60_000;
 
   const listeners = new Set<(status: OtaStatus) => void>();
   let local: { source: OtaSource; file: Blob } | null = null;
@@ -111,23 +110,12 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
     notify();
   }
 
-  async function fetchRange(url: string, offset: number, length: number, timeoutMs: number): Promise<Uint8Array> {
-    // One Range header with one range is CORS-safelisted. Any other header
-    // would force a preflight, which FlashForge's server rejects.
-    const response = await doFetch(url, {
-      headers: { Range: `bytes=${offset}-${offset + length - 1}` },
-      credentials: "omit",
-      signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+  /** Asks once whether this page may read the source at all, and whether it takes ranges. */
+  function probe(source: OtaSource): Promise<ArrayBuffer> {
+    return fetchBytes(source.url, {
+      range: { offset: 0, length: Math.min(PROBE_BYTES, ota.size) }, retryAfterMs: [],
+      silentMs: probeTimeoutMs, behindOthersMs: probeTimeoutMs, signal: stop, fetch: doFetch,
     });
-    if (response.status !== 206) {
-      await response.body?.cancel(); // a 200 would send the whole package
-      throw new Error(`answered HTTP ${response.status} to a range request`);
-    }
-    const data = new Uint8Array(await response.arrayBuffer());
-    if (data.byteLength !== length) {
-      throw new Error(`sent ${data.byteLength} of ${length} bytes`);
-    }
-    return data;
   }
 
   function chunkRange(index: number): { offset: number; length: number } {
@@ -154,37 +142,32 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
 
   async function readFrom(source: OtaSource, index: number): Promise<Uint8Array> {
     if (local?.source === source) return readFileChunk(local.file, index);
-    const { offset, length } = chunkRange(index);
-    try {
-      return await verified(index, await fetchRange(source.url, offset, length, readTimeoutMs));
-    } catch (err) {
-      if (err instanceof WrongBytesError) throw err;
-      stop?.throwIfAborted();
-      // One retry: a dropped connection is not a refusal.
-      return verified(index, await fetchRange(source.url, offset, length, readTimeoutMs));
-    }
+    return new Uint8Array(await fetchBytes(source.url, {
+      what: "The firmware package", range: chunkRange(index), sha256: ota.chunks[index],
+      ...options.limits, onTrouble: options.onTrouble, signal: stop, fetch: doFetch,
+    }));
   }
 
   async function select(): Promise<OtaSource> {
     const candidates = local ? [local.source, ...ota.sources] : ota.sources;
     const open = candidates.filter((source) => !refused.some((r) => r.source === source));
     // Ask all at once, so that a slow refusal costs only its own time.
-    const probes = open.map((source) => {
-      if (source === local?.source) return null;
-      const timeoutMs = source.kind === "vendor" ? vendorProbeTimeoutMs : probeTimeoutMs;
-      const probe = fetchRange(source.url, 0, Math.min(PROBE_BYTES, ota.size), timeoutMs);
-      probe.catch(() => undefined); // may fail before its turn, or never get one
-      return probe;
+    // The last one has to do in any case; its reads tell whether it does.
+    const probes = open.map((source, i) => {
+      if (source === local?.source || i === open.length - 1) return null;
+      const asked = probe(source);
+      asked.catch(() => undefined); // may fail before its turn, or never get one
+      return asked;
     });
     for (const [i, source] of open.entries()) {
-      const probe = probes[i];
-      if (probe) {
+      const asked = probes[i];
+      if (asked) {
         try {
-          await probe;
+          await asked;
         } catch (err) {
           stop?.throwIfAborted();
           // Browsers report a CORS refusal only as a failed fetch.
-          const text = err instanceof TypeError ? "not readable from this page (blocked by CORS or offline)" : message(err);
+          const text = err instanceof DownloadError && err.kind === "broken" ? "not readable from this page (blocked by CORS or offline)" : message(err);
           refuse(source, text);
           continue;
         }
@@ -215,7 +198,7 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
           return await readFrom(source, index);
         } catch (err) {
           stop?.throwIfAborted();
-          refuse(source, message(err), err instanceof WrongBytesError);
+          refuse(source, message(err), err instanceof WrongBytesError || (err instanceof DownloadError && err.kind === "damaged"));
         }
       }
     },

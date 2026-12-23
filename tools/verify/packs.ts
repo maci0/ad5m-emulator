@@ -120,11 +120,13 @@ export function parsePacks(text: string): PublishedPacks {
 /** Throws unless the recipe may be published and describes this pack. */
 export function checkPair(recipe: Uint8Array, pack: Uint8Array): void {
   const r = JSON.parse(new TextDecoder().decode(recipe)) as {
-    version: number; local_only: boolean;
+    version: number; local_only: boolean; add_ons?: unknown; forge_x_usb?: unknown;
     base: { pack_size: number; chunks: { off: number; comp_len: number; comp_sha256: string }[] };
   };
   if (r.version !== 2) throw new Error(`recipe version ${r.version} is not supported`);
   if (r.local_only !== false) throw new Error('recipe is local_only and must not be published');
+  // Left out if false. The recipe goes to the site byte for byte.
+  for (const field of ['add_ons', 'forge_x_usb'] as const) if (r[field] !== undefined && typeof r[field] !== 'boolean') throw new Error(`recipe has ${field}: ${JSON.stringify(r[field])}, which is not true or false`);
   let end = 0;
   for (const c of r.base.chunks) {
     if (c.off !== end || sha256(pack.subarray(c.off, c.off + c.comp_len)) !== c.comp_sha256) throw new Error(`pack differs from its recipe at byte ${end}`);
@@ -239,7 +241,7 @@ export async function fetchPacks(list: PublishedPacks, site: string, archives: A
   const size = siteSize(site) + [...dirs.values()].flat().reduce((sum, f) => sum + f.size, 0);
   if (size > MAX_SITE) {
     throw new Error(`the site would have ${megabytes(size)}, more than our limit of ${megabytes(MAX_SITE)} (GitHub Pages: 1 GB). `
-      + 'Take the oldest release out of "earlier" in published-packs.json; links to its states stop working');
+      + 'Take the oldest release out of "earlier" in published-packs.json. Links to its states stop working then, and printers that visitors made with its packs can no longer start');
   }
   // The licences ask for the source next to the binaries.
   await Promise.all(all.flatMap(({ release, sources }) => sources.map(async (s) => {
@@ -388,7 +390,7 @@ async function main(args: string[]): Promise<void> {
       return [d.slice(0, i), d.slice(i + 1)];
     }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
     console.log(`[packs] ${list.packs.length} packs and ${list.sources.length} source files in ${b}`);
-    console.log(`[packs] earlier releases: ${list.earlier?.map((r) => r.release).join(', ') ?? 'none, links to their states stop working'}`);
+    console.log(`[packs] earlier releases: ${list.earlier?.map((r) => r.release).join(', ') ?? 'none: links to their states and the printers that visitors have from them stop working'}`);
   } else {
     throw new Error(USAGE);
   }

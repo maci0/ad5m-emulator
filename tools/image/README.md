@@ -74,7 +74,8 @@ await ota.useFile(file, file.name); // picked or dropped by the visitor
 await disk.read(offset, length);
 ```
 
-- Sources are tried in order with one 512-byte range request. A refusal lasts for the session and does not fail the read while another source is left. `retry()` clears refusals.
+- Sources are tried in order with one 512-byte range request. A refusal lasts for the session and does not fail the read while another source is left. `retry()` clears refusals. The last source left is used without that request.
+- Limits and new tries of a download: [docs/wasm.md](../../docs/wasm.md#files-that-do-not-come).
 - For the manual route, link to `recipe.ota.sources[0].url` with a normal `<a>`: a download by navigation needs no CORS.
 - Every chunk is checked against `ota.chunks`, whatever its source. A source that sends wrong bytes is dropped and named in `refused`.
 - `useFile` rejects with a readable message if the size, the first or the last chunk is wrong, and leaves the current source in place. The file is read with `Blob.slice`, one 1 MiB chunk at a time.

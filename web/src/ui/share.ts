@@ -231,13 +231,13 @@ export class ShareView {
     this.update();
     try {
       const version = state?.phase === 'ready' ? state.version : null;
-      const recipe = this.running?.recipe ?? (version === null ? null : offeredRecipe(version));
+      const recipe = this.running?.recipe ?? machine.disk?.recipe ?? null;
       if (version === null || recipe === null) throw new Error('This page has no name for the disk of this printer.');
       const { at: until, digest } = await run.digest();
       const history = run.history();
       if (typeof history === 'string') throw new Error(`There is no link to this printer: ${WHY[history]}.`);
       const shared: SharedMachine = {
-        machine: this.running?.machine ?? await machineName(this.place.dir, machine), recipe, version, startTime: Math.floor(run.startTime / 1000) * 1000,
+        machine: this.running?.machine ?? await machineName(machine.emulator ?? this.place.dir, machine), recipe, version, startTime: Math.floor(run.startTime / 1000) * 1000,
         // What came in while the digest was sent back belongs to the time after it.
         inputs: history.filter((i) => i.at <= until), until, digest, filament: this.place.filament.get(),
       };

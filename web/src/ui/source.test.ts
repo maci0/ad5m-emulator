@@ -13,14 +13,17 @@ const words = (t: ReturnType<typeof told>) => [t.brief.join(''), t.act, t.share]
 
 test('the switch tells how far the real firmware is', () => {
   const idle = { source: 'recording', ended: false } as const;
+  const live = { source: 'live', ended: false } as const;
   expect(words(told(idle, null, null, null))).toEqual(['', null, null]);
   expect(words(told(idle, null, null, { phase: 'choose', error: null }))).toEqual(['', null, null]);
   expect(words(told(idle, null, null, { phase: 'connect', version: '5.2.0' }))).toEqual(['loading', 'Progress', 0]);
-  expect(words(told(idle, null, null, { phase: 'download', version: '5.2.0', source: { id: 'a', label: 'a', url: '', kind: 'archive' }, vendorRefused: true, done: 17e6, total: 68e6 }))).toEqual(['loading, 25 %', 'Progress', 0.25]);
+  expect(words(told(idle, null, null, { phase: 'download', version: '5.2.0', source: { id: 'a', label: 'a', url: '', kind: 'archive' }, vendorRefused: true, done: 17e6, total: 68e6, trouble: null }))).toEqual(['loading, 25 %', 'Progress', 0.25]);
   // It starts while the recording goes on, then is shown before it is ready.
   const starting = { done: false, ended: null, waited: 43.7, steps: STEPS(2) };
   expect(words(told(idle, starting, null, null))).toEqual(['starting, 0:43', 'Progress', 0.5]);
-  const live = { source: 'live', ended: false } as const;
+  // A try that goes on by itself is no news, one that waits for the visitor is.
+  expect(words(told(idle, { ...starting, trouble: { text: 'x', state: 'again' } }, null, null))).toEqual(['starting, 0:43', 'Progress', 0.5]);
+  for (const s of [idle, live]) expect(words(told(s, { ...starting, trouble: { text: 'x', state: 'stopped' } }, null, null))).toEqual(['waiting for a file', 'Progress', 0.5]);
   expect(words(told(live, starting, null, null))).toEqual(['starting', 'Progress', 0.5]);
   const rate = { x: 0.834, atNs: 83_000_000_000n };
   expect(words(told(live, starting, rate, null))).toEqual(['starting, 0.83×, 1:23', 'Progress', 0.5]);

@@ -1,78 +1,192 @@
-import { afterEach, expect, test } from 'bun:test';
-import { fetchBytes } from './fetch-bytes';
+// Against a local server that stalls, breaks off, refuses and sends wrong bytes.
+// SPDX-License-Identifier: GPL-2.0-or-later
 
-const servers: { stop(force: boolean): Promise<void> }[] = [];
+import { afterEach, expect, test } from 'bun:test';
+import { DownloadError, fetchBytes, type FetchBytesOptions, Patience, sha256Hex, type Trouble } from './fetch-bytes';
+
+const TEXT = '0123456789';
+const limits = { retryAfterMs: [1, 1, 1, 1], silentMs: 150, behindOthersMs: 450 };
+const servers: { stop(force: boolean): unknown }[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.stop(true);
 });
 
-/** Answers with `statuses` in turn, then with the text "0123456789" or the wanted range of it. */
-function serve(statuses: number[]) {
-  const seen = { requests: 0 };
-  const server = Bun.serve({
+/**
+ * What one request gets: a status; the first bytes of what it asked for, and
+ * then nothing ("stall") or the end of the connection ("break"); other bytes;
+ * the whole file although a range was asked for; or, without a word, all of it.
+ */
+type Answer = number | { stall: number } | { break: number } | 'wrong' | 'whole' | 'good';
+
+/** Raw TCP, since a HTTP server ends its answers properly. Repeats the last answer. */
+function serve(...answers: Answer[]) {
+  const ranges: (string | null)[] = [];
+  const server = Bun.listen({
     hostname: '127.0.0.1', port: 0,
-    fetch(req) {
-      const status = statuses[seen.requests++];
-      if (status) return new Response('no', { status });
-      const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get('range') ?? '');
-      return range
-        ? new Response('0123456789'.slice(Number(range[1]), Number(range[2]) + 1), { status: 206 })
-        : new Response('0123456789');
+    socket: {
+      data(socket, request) {
+        const range = /^range: bytes=(\d+)-(\d*)/im.exec(request.toString());
+        ranges.push(range ? `${range[1]}-${range[2]}` : null);
+        const a = answers[Math.min(ranges.length, answers.length) - 1]!;
+        if (typeof a === 'number') {
+          socket.end(`HTTP/1.1 ${a} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+          return;
+        }
+        const from = Number(range?.[1] ?? 0);
+        const to = range?.[2] ? Number(range[2]) + 1 : TEXT.length;
+        const ranged = range !== null && a !== 'whole';
+        const body = a === 'wrong' ? 'x'.repeat(to - from) : ranged ? TEXT.slice(from, to) : TEXT;
+        const head = `HTTP/1.1 ${ranged ? `206 Partial\r\nContent-Range: bytes ${from}-${to - 1}/${TEXT.length}` : '200 OK'}\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`;
+        if (typeof a !== 'object') socket.end(head + body);
+        else if ('break' in a) {
+          socket.write(head + body.slice(0, a.break));
+          // Bytes that arrive together with the end are dropped by the reader.
+          setTimeout(() => socket.end(), 10);
+        }
+        else socket.write(a.stall < 0 ? '' : head + body.slice(0, a.stall));
+      },
     },
   });
   servers.push(server);
-  return { url: `http://127.0.0.1:${server.port}/`, seen };
+  return { url: `http://127.0.0.1:${server.port}/dir/file.bin`, ranges };
 }
-const text = async (body: Promise<ArrayBuffer>) => new TextDecoder().decode(await body);
-const retryAfterMs = [1, 1];
+const text = async (url: string, o: FetchBytesOptions = {}) => new TextDecoder().decode(await fetchBytes(url, { ...limits, ...o }));
+const failure = async (url: string, o: FetchBytesOptions = {}): Promise<DownloadError> => {
+  const e = await text(url, o).then((t) => new Error(`came: ${t}`), (x: unknown) => x);
+  if (!(e instanceof DownloadError)) throw e;
+  return e;
+};
+const right = await sha256Hex(new TextEncoder().encode(TEXT));
 
 test('tries again after a passing server error', async () => {
   for (const status of [408, 429, 500, 503]) {
-    const { url, seen } = serve([status, status]);
-    expect(await text(fetchBytes(url, { retryAfterMs }))).toBe('0123456789');
-    expect(seen.requests).toBe(3);
+    const { url, ranges } = serve(status, status, 'good');
+    expect(await text(url)).toBe(TEXT);
+    expect(ranges.length).toBe(3);
   }
 });
 
-test('gives up after three attempts and names the status', async () => {
-  const { url, seen } = serve([503, 503, 503]);
-  expect(fetchBytes(url, { retryAfterMs })).rejects.toThrow(`HTTP 503 fetching ${url}`);
-  await Bun.sleep(100);
-  expect(seen.requests).toBe(3);
+test('a server that never answers is asked again', async () => {
+  const { url, ranges } = serve({ stall: -1 }, 'good');
+  const said: (string | null)[] = [];
+  expect(await text(url, { what: 'The emulator', onTrouble: (t) => said.push(t) })).toBe(TEXT);
+  expect(ranges.length).toBe(2);
+  expect(said).toEqual(['The emulator (file.bin), from this computer: no data came for 1 seconds. Trying again.', null]);
 });
 
-test('a missing file is final', async () => {
-  const { url, seen } = serve([404]);
-  expect(fetchBytes(url, { retryAfterMs })).rejects.toThrow('HTTP 404');
-  await Bun.sleep(100);
-  expect(seen.requests).toBe(1);
+test('goes on after the last byte when the data stops or the connection breaks', async () => {
+  for (const first of [{ stall: 4 }, { break: 4 }]) {
+    const { url, ranges } = serve(first, 'good');
+    expect(await text(url, { sha256: right, size: 10 })).toBe(TEXT);
+    expect(ranges).toEqual([null, '4-']);
+    const part = serve(first, 'good');
+    expect(await text(part.url, { range: { offset: 2, length: 6 } })).toBe('234567');
+    expect(part.ranges).toEqual(['2-7', '6-7']);
+  }
+});
+
+test('starts anew when the server does not take a range', async () => {
+  const progress: number[] = [];
+  const { url } = serve({ break: 4 }, 'whole');
+  expect(await text(url, { size: 10, onProgress: (n) => progress.push(n) })).toBe(TEXT);
+  expect(progress).toEqual([4, 0, 10]);
+  const refuses = serve({ break: 4 }, 416, 'good');
+  expect(await text(refuses.url, { size: 10 })).toBe(TEXT);
+  expect(refuses.ranges).toEqual([null, '4-', null]);
+});
+
+test('wrong bytes are loaded again, and never returned', async () => {
+  const { url, ranges } = serve('wrong', 'good');
+  expect(await text(url, { sha256: right })).toBe(TEXT);
+  expect(ranges).toEqual([null, null]);
+  const e = await failure(serve('wrong').url, { sha256: right });
+  expect(e.kind).toBe('damaged');
+});
+
+test('a download that gets further is not given up, however often it breaks', async () => {
+  const { url, ranges } = serve({ break: 1 });
+  expect(await text(url, { size: 10, retryAfterMs: [1] })).toBe(TEXT);
+  expect(ranges.length).toBe(10);
+});
+
+test('gives up in the end and says which file, from where and why', async () => {
+  const { url, ranges } = serve(503);
+  expect((await failure(url, { what: 'The emulator' })).message).toBe('The emulator (file.bin) could not be loaded from this computer: the server answered HTTP 503, 5 times in a row.');
+  expect(ranges.length).toBe(5);
+  expect(await failure(serve({ stall: -1 }).url, { retryAfterMs: [1] })).toMatchObject({ kind: 'silent' });
+  const dead = serve('good');
+  await servers.pop()!.stop(true);
+  expect((await failure(dead.url)).message).toContain('the server could not be reached');
+});
+
+test('a missing file is asked for twice, other refusals once', async () => {
+  for (const [status, times] of [[404, 2], [403, 1]] as const) {
+    const { url, ranges } = serve(status);
+    expect(await failure(url)).toMatchObject({ status, gone: false });
+    expect(ranges.length).toBe(times);
+  }
+});
+
+test('a missing file of the own site means that the page is old', async () => {
+  const { url } = serve(404);
+  Object.defineProperty(globalThis, 'location', { value: { href: new URL('/', url).href }, configurable: true });
+  try {
+    const e = await failure(url);
+    expect(e.gone).toBe(true);
+    expect(e.message).toBe('file.bin is no longer on this site. The site was updated after this page was opened. Reload the page.');
+  } finally {
+    Reflect.deleteProperty(globalThis, 'location');
+  }
 });
 
 test('reads a range, and refuses a whole file in its place', async () => {
   const range = { offset: 2, length: 3 };
-  expect(await text(fetchBytes(serve([503]).url, { range, retryAfterMs }))).toBe('234');
-  const { url, seen } = serve([200]);
-  expect(fetchBytes(url, { range, retryAfterMs })).rejects.toThrow('HTTP 200');
-  await Bun.sleep(100);
-  expect(seen.requests).toBe(1);
+  expect(await text(serve(503, 'good').url, { range })).toBe('234');
+  const { url, ranges } = serve('whole');
+  expect((await failure(url, { range })).message).toContain('HTTP 200 to a range request');
+  expect(ranges.length).toBe(1);
 });
 
-test('tries again after a broken connection', async () => {
-  let requests = 0;
-  const server = Bun.listen({
+test('a slow download goes on, and one waits longer behind others', async () => {
+  // One byte every 60 ms: 600 ms in all, four times the silence that ends a try.
+  const drip = Bun.serve({
     hostname: '127.0.0.1', port: 0,
-    socket: {
-      data(socket) {
-        // The first answer stops in the middle of its body.
-        socket.write(`HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n${requests++ ? 'full' : 'fu'}`);
-        socket.end();
+    fetch: (req) => (req.url.endsWith('/late') ? Bun.sleep(300).then(() => new Response('late')) : new Response(new ReadableStream({
+      async start(c) {
+        for (const b of TEXT) { c.enqueue(new TextEncoder().encode(b)); await Bun.sleep(60); }
+        c.close();
       },
-    },
+    }))),
   });
-  try {
-    expect(await text(fetchBytes(`http://127.0.0.1:${server.port}/`, { retryAfterMs }))).toBe('full');
-    expect(requests).toBe(2);
-  } finally {
-    server.stop(true);
+  servers.push(drip);
+  const never = { retryAfterMs: [] };
+  const [slow, late] = await Promise.all([text(`${drip.url}slow`, never), text(`${drip.url}late`, never)]);
+  expect([slow, late]).toEqual([TEXT, 'late']);
+  expect(await failure(`${drip.url}late`, never)).toMatchObject({ kind: 'silent' });
+});
+
+test('the signal ends a download and its pause at once', async () => {
+  for (const [answer, retryAfterMs] of [[{ stall: 2 }, [1]], [503, [60_000]]] as const) {
+    const stop = new AbortController();
+    const running = fetchBytes(serve(answer).url, { ...limits, silentMs: 60_000, retryAfterMs, signal: stop.signal });
+    setTimeout(() => stop.abort(new Error('stopped')), 30);
+    await expect(running).rejects.toThrow('stopped');
   }
+});
+
+test('Patience keeps what has come and waits for the visitor', async () => {
+  const told: (Trouble | null)[] = [];
+  const net = new Patience((t) => {
+    told.push(t);
+    if (t?.state === 'stopped') setTimeout(() => net.again(), 5);
+  });
+  const good = serve('good');
+  const bad = serve(503, 503, 'good');
+  const o = { ...limits, retryAfterMs: [1] };
+  const [a, b] = await Promise.all([net.get(good.url, o), net.get(bad.url, o)]);
+  expect([a, b].map((x) => new TextDecoder().decode(x))).toEqual([TEXT, TEXT]);
+  expect(good.ranges.length).toBe(1);
+  expect(told.map((t) => t?.state ?? null)).toEqual(['again', 'stopped', null]);
+  const alone = new Patience(() => {}, undefined, 5);
+  expect(new TextDecoder().decode(await alone.get(serve(503, 503, 'good').url, o))).toBe(TEXT);
 });

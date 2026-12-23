@@ -129,7 +129,28 @@ page with the machine of the previous release.
 
 A link to a saved state only works with the QEMU build, bootloader and base pack
 it was made with. `earlier` in `published-packs.json` lists the releases that the
-site keeps for such links, newest first, each with the fields of the top level.
+site keeps, newest first, each with the fields of the top level. More than links
+depends on them:
+
+| What a visitor has | Needs of its release |
+|---|---|
+| A link to a state | QEMU build, bootloader and pack |
+| A printer kept in the browser | the pack; it runs in the present QEMU build |
+| A saved machine | the pack and the QEMU build |
+| A printer kept by `tools/local.ts` | only the recipe, for `add_ons`; its disk is whole |
+
+The changes of a kept printer are blocks over one base. On any other they would
+destroy its file systems, so no code moves them, and a new release never touches
+them. "Your printers" in the start panel starts each with its own pack. A new
+printer gets the present one, and both can stand side by side. The note beside
+the changes names the recipe. Printers from before that note are found by the
+hash of the recipe as the page writes it (`recipeId()`), for which the page
+reads the listed recipes of that version once.
+
+Without its release in the list a kept printer cannot start. The page says so and
+keeps the disk until the visitor deletes it. Its disk cannot be exported then
+either: most blocks are in the pack that is gone.
+
 The top level is the current release, and the only one in the source picker, on
 the licence page and in the executable.
 
@@ -144,7 +165,9 @@ compared with the licence page, which names the current ones.
 `fetch` stops before any download if the site would have more than 900 MB. Pages
 allows 1 GB. A new pack pair and QEMU build take about 94 MB, so one urgent
 release still fits by raising `MAX_SITE` in `packs.ts`. The lasting remedy is to
-take the oldest entry out of `earlier`; its links then stop working.
+take the oldest entry out of `earlier`. Its links then stop working, and so do
+the printers and saved machines that visitors made with its packs. Nobody can
+count those, so prefer to raise the limit as long as Pages allows it.
 
 `publishedFirmware()` in `web/src/disk/published.ts` gives the source picker its
 `firmware` option.

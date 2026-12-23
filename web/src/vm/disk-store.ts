@@ -1,7 +1,7 @@
 // What the visitor's printers wrote to their disks, in the origin private file
 // system: one directory per base disk, named by its hash, with the two files
-// of disk/changes.ts and a note of the firmware. Belongs to the base disk, not
-// to a build of the emulator. A Web Lock keeps a disk to one tab.
+// of disk/changes.ts and a note of the firmware and the recipe. Belongs to the
+// base disk, not to a build of the emulator. A Web Lock keeps a disk to one tab.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { VERSION } from './boot-files';
@@ -22,6 +22,8 @@ export interface StoredDisk {
   id: string;
   /** Firmware, or null for the visitor's own image. */
   version: string | null;
+  /** Recipe of the base as recipeName() names it. null: an own image, or not noted by an earlier version of this page. */
+  recipe: string | null;
   /** Version of Forge-X that was on it at its last start. */
   forgeX: string | null;
   /** Wall time of the last write, ms. */
@@ -77,10 +79,10 @@ async function openSync(file: FileSystemFileHandle): Promise<SyncHandle> {
 }
 
 /** Called when a machine starts on this disk. */
-export async function noteDisk(id: string, version: string | null, forgeX: string | null): Promise<void> {
+export async function noteDisk(id: string, version: string | null, recipe: string | null, forgeX: string | null): Promise<void> {
   const dir = await (await root(true)).getDirectoryHandle(id, { create: true });
   const out = await (await dir.getFileHandle(NOTE, { create: true })).createWritable();
-  await out.write(JSON.stringify({ version, forgeX }));
+  await out.write(JSON.stringify({ version, recipe, forgeX }));
   await out.close();
 }
 
@@ -104,15 +106,17 @@ async function look(dir: FileSystemDirectoryHandle, id: string): Promise<StoredD
   const index = await (await dir.getFileHandle(INDEX)).getFile();
   if (data.size === 0) return null;
   let version: string | null = null;
+  let recipe: string | null = null;
   let forgeX: string | null = null;
   try {
-    const note = JSON.parse(await (await (await dir.getFileHandle(NOTE)).getFile()).text()) as { version?: unknown; forgeX?: unknown } | null;
+    const note = JSON.parse(await (await (await dir.getFileHandle(NOTE)).getFile()).text()) as { version?: unknown; recipe?: unknown; forgeX?: unknown } | null;
     if (typeof note?.version === 'string') version = note.version;
+    if (typeof note?.recipe === 'string' && /^[0-9a-f]{12}$/.test(note.recipe)) recipe = note.recipe;
     if (typeof note?.forgeX === 'string' && VERSION.test(note.forgeX)) forgeX = note.forgeX;
   } catch {
     // The page ended before it was written.
   }
-  return { id, version, forgeX, used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
+  return { id, version, recipe, forgeX, used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
 }
 
 /** Back to the factory state. No machine may run on it: hold its lock. */

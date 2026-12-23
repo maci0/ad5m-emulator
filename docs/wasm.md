@@ -115,16 +115,54 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
   `web/src/disk/usb-stick.ts`.
 - `saveState()` returns the machine and the moment of its stored disk, see below.
   `web/src/vm/state-store.ts` keeps it in OPFS, compressed, and `resumeFrom`
-  starts from it. It belongs to one build and one state of one disk. It is
+  starts from it. It belongs to one build and one state of one disk, and the page
+  starts that build again if the site still has it. It is
   refused while a stick is plugged.
 - `storedMachine()` in `web/src/vm/stored-machine.ts` puts all of this together
   for a disk that lasts.
 - `dispose()` settles when the disk is no longer read.
 
+## Files that do not come
+
+Every file of a start is loaded by `web/src/fetch-bytes.ts`: the package, the
+recipe, the ranges of the pack, and the `.js`, the `.wasm` and the bootloader of
+the emulator. Its limits:
+
+| What | Limit | Reason |
+|---|---|---|
+| No byte, or nothing after the last one | 15 s | TCP repeats a lost packet after about 1, 2, 4 and 8 s |
+| The same while other files come from that server | 45 s | HTTP/2 can send them one after another: at 1 Mbit/s three pieces of 1 MiB take 25 s |
+| Pauses before a new try | 1, 2, 4, 8 s | Five tries. A server that never answers is given up after 90 s |
+| HTTP 404 and 410 | 2 tries | A new deployment reaches all servers of the host a little later |
+| Other HTTP 4xx, except 408 and 429 | 1 try | It would be the same again |
+
+- There is no limit on the whole time. A download that gets further starts to
+  count its tries anew, and goes on after its last byte if the server takes a
+  range.
+- The limit counts ticks, not clock time, so a computer that slept does not
+  count as a silent server.
+- What has a pinned SHA-256 is checked, and wrong data is loaded again.
+- FlashForge's server gets 1.5 s for its first answer: it refuses a page today,
+  and the archive has the same bytes.
+- A file that fails for good waits for "Try again", and what has come is kept.
+  A file of our own site that is gone means a page older than its site, and the
+  page offers to load itself again.
+- While the machine runs, a missing range of the pack is no error for the guest.
+  It stands still, the page says so over the picture, and the disk worker tries
+  again every 30 s by itself.
+- The files of the emulator are loaded once per page and stay in memory, its
+  threads take the script from there, and the disk worker is part of the page.
+  So a printer can be started again after the site has changed.
+
+`coi-sw.js` is loaded by the browser, without these limits. If it does not come,
+the page says that isolation is missing and to reload.
+
 ## The disk
 
 What the printer writes is stored in OPFS while it runs, one set of changes per
-base disk. A base disk is known by the SHA-256 of its recipe. An own image is
+base disk. A base disk is known by the SHA-256 of its recipe, so a new release
+begins new disks and leaves the others with their own pack, see
+[Earlier releases](base-pack.md#earlier-releases). An own image is
 known by its partition table and the first 4 KiB of each partition, where ext4
 counts its uses. The changes do not depend on the QEMU build.
 
@@ -292,6 +330,12 @@ The cost of one virtual second is compared from a saved machine:
     KEEP=.scratch/print.state EXTRA=print LIMIT=1500 \
         bun wasm/test/printer.ts DISK 40,344
     bun wasm/test/cost.ts .scratch/print.state DISK
+
+The start with files that come late, in parts or not at all is tested with
+stand-ins for the emulator's files, since the repository does not hold those:
+`tests/e2e/picker/start.spec.ts`. The downloader itself runs against a server
+that stalls, breaks off, refuses and sends wrong bytes in
+`web/src/fetch-bytes.test.ts`.
 
 ## Measurements
 

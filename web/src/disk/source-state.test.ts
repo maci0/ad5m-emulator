@@ -40,6 +40,8 @@ const refuses: Server = () => Promise.reject(new TypeError("Failed to fetch"));
 /** Never answers, but obeys the signal. */
 const hangs: Server = (_, init) => new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
 
+const quick = { retryAfterMs: [1, 1], silentMs: 60, behindOthersMs: 120 };
+
 interface Setup {
   vendor?: Server;
   archive?: Server;
@@ -64,11 +66,12 @@ async function setup({ vendor = refuses, archive = ranges(pack), json, allowLoca
     },
     {
       fetch: async () => (document ? Response.json(document) : new Response("", { status: 404 })),
-      createReader: (ota, o) => createOtaReader(ota, { ...o, vendorProbeTimeoutMs: 30, fetch: (url, init) => (url === VENDOR ? vendor : archive)(url, init) }),
+      createReader: (ota, o) => createOtaReader(ota, { ...o, probeTimeoutMs: 30, limits: quick, fetch: (url, init) => (url === VENDOR ? vendor : archive)(url, init) }),
       removeStale: async () => { calls.push("stale"); },
       planImage: async () => null,
       openImage: async () => image(calls),
       openStore: async () => store,
+      limits: quick,
       ...deps,
     },
   );
@@ -144,17 +147,58 @@ test("FlashForge is used when it answers, and a silent server costs little time"
   expect(slow.picker.state()).toMatchObject({ source: { kind: "archive" } });
 });
 
-test("wrong bytes and a dead connection give different reasons, and no disk", async () => {
-  const wrong = await setup({ archive: ranges(other) });
-  await wrong.picker.download("5.2.0", false);
-  expect(error(wrong.picker.state())).toContain("differs from FlashForge's official package");
-  const offline = await setup({ archive: refuses });
-  await offline.picker.download("5.2.0", false);
-  expect(error(offline.picker.state())).toContain("could not be downloaded");
-  await Bun.sleep(5);
-  for (const s of [wrong, offline]) {
-    expect(s.disks).toEqual([]);
-    expect(s.picker.state().phase).toBe("choose"); // no late progress
+const trouble = (s: PickerState) => (s.phase === "download" ? s.trouble : null);
+async function until(picker: { state(): PickerState }, wanted: (s: PickerState) => boolean): Promise<void> {
+  for (let i = 0; i < 1000 && !wanted(picker.state()); i++) await Bun.sleep(1);
+}
+
+test("wrong bytes and a dead connection give different reasons, no disk, and wait for the visitor", async () => {
+  for (const [archive, reason] of [[ranges(other), "differs from FlashForge's official package"], [refuses, "from archive.test: the server could not be reached, 3 times in a row"], [hangs, "no data came"]] as const) {
+    const { picker, disks } = await setup({ archive });
+    const running = picker.download("5.2.0", false);
+    await until(picker, (s) => trouble(s)?.state === "stopped");
+    expect(trouble(picker.state())!.text).toContain(reason);
+    expect(disks).toEqual([]);
+    picker.cancel();
+    await running;
+    await Bun.sleep(5);
+    expect(picker.state()).toEqual({ phase: "choose", error: null }); // no late progress
+  }
+});
+
+test("another try keeps what has come", async () => {
+  const sent: string[] = [];
+  let up = false;
+  const archive: Server = (url, init) => {
+    const range = new Headers(init.headers).get("range")!;
+    if (!up && sent.length >= 5) return refuses(url, init);
+    sent.push(range);
+    return ranges(pack)(url, init);
+  };
+  const { picker, disks } = await setup({ archive });
+  const running = picker.download("5.2.0", false);
+  await until(picker, (s) => trouble(s)?.state === "stopped");
+  expect(picker.state()).toMatchObject({ done: 5 * CHUNK });
+  up = true;
+  picker.again();
+  await running;
+  expect(picker.state().phase).toBe("ready");
+  expect(new Set(sent).size).toBe(sent.length); // nothing twice
+  expect(disks).toHaveLength(1);
+});
+
+test("a recipe that is no longer on the site asks for a new page", async () => {
+  // The address of the page, as in a browser.
+  Object.defineProperty(globalThis, "location", { value: { href: "https://site.test/" }, configurable: true });
+  try {
+    const picker = createPicker(
+      { machineAvailable: true, firmware: [{ version: "5.2.0", recipeUrl: "https://site.test/fw/recipe.json", recipe: { size: 1, sha256: "0" } }], onDisk: () => {} },
+      { removeStale: async () => {}, limits: quick, fetch: async () => new Response("", { status: 404 }) },
+    );
+    await picker.load();
+    expect([picker.packs(), picker.packsError()]).toEqual(["gone", expect.stringContaining("Reload the page.")]);
+  } finally {
+    Reflect.deleteProperty(globalThis, "location");
   }
 });
 
@@ -162,8 +206,7 @@ test("a cancelled download stops its requests and can be started again", async (
   let block = true;
   const signals: AbortSignal[] = [];
   const archive: Server = (url, init) => {
-    const probe = new Headers(init.headers).get("range") === "bytes=0-511";
-    if (probe || !block) return ranges(pack)(url, init);
+    if (!block) return ranges(pack)(url, init);
     signals.push(init.signal!);
     return hangs(url, init);
   };
@@ -259,7 +302,6 @@ function counting(limit = Infinity, data = pack) {
   const sent: string[] = [];
   const server: Server = (url, init) => {
     const range = new Headers(init.headers).get("range")!;
-    if (range === "bytes=0-511") return ranges(data)(url, init);
     if (sent.length >= limit) return hangs(url, init);
     sent.push(range);
     return ranges(data)(url, init);

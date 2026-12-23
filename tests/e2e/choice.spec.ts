@@ -3,8 +3,9 @@
 // end with the download.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { createHash } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
-import { recipe, type Version } from './picker/fixtures.ts';
+import { OLD, served, type Version } from './machine/recipes.ts';
 import { MACHINE, REMOTE } from './run.ts';
 
 // Software rendering keeps a CI runner busy for 10 to 20 s per load.
@@ -15,9 +16,8 @@ test.use({ viewport: { width: 900, height: 640 }, reducedMotion: 'reduce', servi
 async function open(page: Page, hash = ''): Promise<{ parts: number }> {
   const asked = { parts: 0 };
   await page.route(/\/firmware\/([\d.]+)-\w+\/recipe\.json$/, async (route) => {
-    const version = /\/firmware\/([\d.]+)-/.exec(route.request().url())![1] as Version;
-    const at = (server: string) => `${REMOTE.url}${server}/slow/${version}.tgz`;
-    await route.fulfill({ json: recipe(version, { vendor: at('vendor'), archive: at('archive') }, false) });
+    const [, version, name] = /\/firmware\/([\d.]+)-(\w+)/.exec(route.request().url())!;
+    await route.fulfill({ contentType: 'application/json', body: served(version as Version, name === OLD.name) });
   });
   page.on('request', (r) => { if (r.url().startsWith(REMOTE.url)) asked.parts++; });
   await page.goto(MACHINE.url + hash);
@@ -133,18 +133,25 @@ test('an address starts the real firmware, with the download in view', async ({ 
   await expect(panel).toContainText('Downloading firmware 5.2.0');
 });
 
-/** Leaves the disk of a printer in this browser, without its contents, and opens the page again. */
-async function withPrinter(page: Page): Promise<void> {
+/** As the page names the disk made from a recipe. */
+const diskOf = (version: Version, old = false) => createHash('sha256').update(served(version, old)).digest('hex');
+const PRINTER = { id: diskOf('5.1.9'), note: { version: '5.1.9', forgeX: '1.4.2' } };
+
+/** Leaves the disks of printers in this browser, without their contents, and opens the page again. The last one was used last. */
+async function withPrinter(page: Page, ...printers: { id: string; note: object }[]): Promise<void> {
   await open(page);
-  await page.evaluate(async () => {
-    const all = await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks', { create: true });
-    const disk = await all.getDirectoryHandle('a'.repeat(64), { create: true });
-    for (const [name, text] of [['data', 'x'], ['index', 'x'], ['note.json', '{"version":"5.1.9","forgeX":"1.4.2"}']] as const) {
-      const out = await (await disk.getFileHandle(name, { create: true })).createWritable();
-      await out.write(text);
-      await out.close();
+  await page.evaluate(async (all) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks', { create: true });
+    for (const { id, note } of all) {
+      const disk = await root.getDirectoryHandle(id, { create: true });
+      for (const [name, text] of [['data', 'x'], ['index', 'x'], ['note.json', JSON.stringify(note)]] as const) {
+        const out = await (await disk.getFileHandle(name, { create: true })).createWritable();
+        await out.write(text);
+        await out.close();
+      }
+      await new Promise((r) => setTimeout(r, 20));
     }
-  });
+  }, printers.length > 0 ? printers : [PRINTER]);
   await page.reload();
 }
 
@@ -208,6 +215,59 @@ for (const [name, take, reason] of [
     expect(asked.parts).toBe(0);
   });
 }
+
+test('a printer of an earlier release goes on with its own pack, beside a new one of the same firmware', async ({ page }) => {
+  const names: string[] = [];
+  page.on('request', (r) => { const m = /\/firmware\/([^/]+)\/recipe/.exec(r.url()); if (m) names.push(m[1]!); });
+  // As a page before this release left it: without a note of the recipe.
+  await withPrinter(page, { id: diskOf('5.2.0', true), note: { version: '5.2.0', forgeX: '1.4.2' } });
+  await expect(card(page).getByRole('button').first()).toHaveText(/^Go on with your printer, firmware 5\.2\.0.*Forge-X 1\.4\.2/, { timeout: 60_000 });
+  await real(page).click();
+  const panel = page.locator('#start');
+  const row = panel.locator('.disks > div');
+  await expect(row).toHaveText(/firmware 5\.2\.0 has changes on its disk.*Forge-X 1\.4\.2.*earlier release of this page \(before\)/);
+  await expect(row.getByRole('button', { name: 'Delete this printer' })).toBeVisible();
+  await expect(panel).toContainText('This starts a new printer. The one that you have stays as it is');
+
+  names.length = 0;
+  await row.getByRole('button', { name: 'Start this printer' }).click();
+  await expect(panel).toContainText('Downloading firmware 5.2.0');
+  expect(names).toEqual([`5.2.0-${OLD.name}`]);
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  names.length = 0;
+  await panel.getByRole('button', { name: /^Download .* and start$/ }).click();
+  await expect(panel).toContainText('Downloading firmware 5.2.0');
+  expect(names).toEqual([]);
+
+  // The address of the firmware means the printer used last, whatever its pack.
+  await page.goto('about:blank');
+  names.length = 0;
+  await page.goto(`${MACHINE.url}#run=5.2.0`);
+  await expect(panel).toContainText('Downloading firmware 5.2.0', { timeout: 60_000 });
+  expect(names.at(-1)).toBe(`5.2.0-${OLD.name}`);
+});
+
+test('two printers of one firmware stand side by side, and one without its files is kept', async ({ page }) => {
+  await withPrinter(page, { id: 'e'.repeat(64), note: { version: '5.2.0', recipe: 'e'.repeat(12) } },
+    { id: diskOf('5.2.0', true), note: { version: '5.2.0', recipe: OLD.name } }, { id: diskOf('5.2.0'), note: { version: '5.2.0', forgeX: null } });
+  await expect(card(page)).toBeVisible({ timeout: 60_000 });
+  await real(page).click();
+  const panel = page.locator('#start');
+  const rows = panel.locator('.disks > div');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toHaveText(/It starts with them\./);
+  await expect(rows.nth(1)).toContainText('earlier release of this page (before)');
+  await expect(rows.nth(2)).toContainText('The disk stays in this browser until you delete it.');
+  await expect(rows.nth(2).getByRole('button')).toHaveText(['Delete this printer']);
+  await expect(panel).toContainText('Your printer with firmware 5.2.0 goes on with its disk as you left it.');
+
+  // Deleting one leaves the others.
+  await rows.nth(1).getByRole('button', { name: 'Delete this printer' }).click();
+  await panel.getByRole('button', { name: 'Delete the printer' }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(panel).toContainText('The printer with firmware 5.2.0 is deleted.');
+  await expect(rows.nth(1)).toContainText('cannot start');
+});
 
 test('a G-code file can be chosen from the card', async ({ page }) => {
   await open(page);

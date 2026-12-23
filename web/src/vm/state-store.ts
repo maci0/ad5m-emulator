@@ -3,7 +3,9 @@
 
 import type { Moment } from '../disk/changes';
 import type { Input } from '../twin/command-ring';
+import { impatient, type Patience } from '../fetch-bytes';
 import type { Obstacle } from '../twin/wasm-backend';
+import { emulatorName } from './emulator';
 
 const DIRECTORY = 'ad5m-vm';
 
@@ -17,33 +19,16 @@ export interface StateNote {
   history: readonly Input[] | Obstacle;
 }
 
-/** SHA-256. */
-export const hex = async (data: BufferSource) =>
+const hex = async (data: BufferSource) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map((b) => b.toString(16).padStart(2, '0')).join('');
-
-/** A file of the emulator. The browser's own words for a dead connection do not say what is missing. */
-export async function emulatorFile(url: string, signal?: AbortSignal): Promise<Response> {
-  const res = await fetch(url, signal ? { signal } : {}).catch((e: unknown) => {
-    if (signal?.aborted) throw e;
-    throw new Error(`The emulator could not be loaded: ${e instanceof Error ? e.message : String(e)}`);
-  });
-  if (!res.ok) throw new Error(`The emulator could not be loaded: HTTP ${res.status} for ${new URL(res.url).pathname}`);
-  return res;
-}
 
 /**
  * Name for a saved machine. QEMU can only load a state into the same build
- * with the same arguments, so both go into the key. The build is known by its
- * content: an ETag may change with every deployment.
+ * with the same arguments, so both go into the key.
  */
-export async function stateKey(moduleUrl: string, args: readonly string[]): Promise<string> {
-  const wasm = await emulatorFile(moduleUrl.replace(/\.js$/, '.wasm'));
-  return keyOf(await hex(await wasm.arrayBuffer()), args);
-}
-
-/** The same for a .wasm whose SHA-256 is known. */
-export async function keyOf(wasm: string, args: readonly string[]): Promise<string> {
-  return (await hex(new TextEncoder().encode([wasm, ...args].join('\0')))).slice(0, 24);
+export async function stateKey(moduleUrl: string, args: readonly string[], net: Patience = impatient()): Promise<string> {
+  const id = [await emulatorName(moduleUrl, net), ...args].join('\0');
+  return (await hex(new TextEncoder().encode(id))).slice(0, 24);
 }
 
 /** A private window, or a browser set to store nothing. */

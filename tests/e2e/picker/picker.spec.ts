@@ -54,7 +54,7 @@ test('official firmware: FlashForge refuses, the archive delivers, no error show
 });
 
 test('the line above the button tells what a start loads beside the package', async ({ page }) => {
-  const line = page.locator('.sp-quiet').first();
+  const line = page.locator('.sp-quiet:visible').first();
   await open(page);
   await expect(line).toHaveText("The page fetches FlashForge's update package and checks it. Up to 6 MB more come from this site: open software and the emulator.");
   await keep(page).check();
@@ -142,17 +142,21 @@ test('a download can be cancelled and another source chosen', async ({ page }) =
   expect(await handed(page)).toBe(1);
 });
 
-test('wrong bytes and a dead archive give a reason and no disk', async ({ page }) => {
-  await open(page, 'mismatch');
-  await start(page).click();
-  await expect(page.getByRole('alert')).toContainText("differs from FlashForge's official package");
-  await expect(start(page)).toBeFocused();
-  expect(await handed(page)).toBe(0);
-  await open(page, 'down');
-  await start(page).click();
-  await expect(page.getByRole('alert')).toContainText('could not be downloaded');
-  expect(await handed(page)).toBe(0);
-});
+for (const [name, reason] of [['mismatch', "differs from FlashForge's official package"], ['down', 'the server answered HTTP 503, 5 times in a row']] as const) {
+  test(`an archive that is ${name} is asked again, then gives a reason, a button and no disk`, async ({ page }) => {
+    test.setTimeout(60_000);
+    await open(page, name);
+    await start(page).click();
+    await expect(page.getByText(/Trying again\.$/)).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText(reason, { timeout: 40_000 });
+    expect(await handed(page)).toBe(0);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('alert')).toBeHidden();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(start(page)).toBeFocused();
+    expect(await handed(page)).toBe(0);
+  });
+}
 
 test('a package from a file: links, a refusal, then the right file', async ({ page }) => {
   await open(page);

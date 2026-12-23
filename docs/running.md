@@ -43,6 +43,9 @@ public site is not included.
 - The check of the disk covers its data, not the parts that are empty.
 - While the list of published files is empty, `--release DIR` names a directory
   made by `tools/verify/packs.ts stage`.
+- With `--browser` a file that does not come is asked for again, and the page
+  then says which one and offers "Try again", see
+  [Files that do not come](wasm.md#files-that-do-not-come).
 - All servers listen on 127.0.0.1 only. The machine has no network.
 - `--port N` sets the port of the page, see [below](#the-port-of-the-page). The settings below are those of
   `live.ts`, which takes the disk too:
@@ -69,10 +72,18 @@ is still there at the next start.
 
 - It writes to `build/local/kept-VERSION-RECIPE.img`, a copy of the factory disk
   `disk-VERSION.img`, which stays untouched. The copy needs about 210 MB, and
-  grows with what the printer writes. Each version has its own. A new
-  release with another recipe does not use the old one; the start names it.
+  grows with what the printer writes. Each version has its own.
+- A start goes on with the printer of that version that was used last, also
+  after a new release: its disk keeps the base that it was made with. `--new`
+  makes a new printer from the present release beside it, `--printer NAME` goes
+  on with a certain one. The name is the RECIPE part of the file; the start lists
+  the others.
 - `--reset` goes back to the factory state: it names version, date and size of
-  the kept disk, deletes it and starts.
+  the kept disk, deletes it and starts. If several printers of the version are
+  kept, it needs `--printer NAME` and deletes only that one.
+- With `--browser` the browser keeps the printers. The server has the recipes of
+  earlier releases for them, 77 kB each, and gets a pack or an emulator of one
+  only when such a printer starts.
 - `--fresh` starts from the factory state once and keeps nothing.
 - One machine at a time can use the kept disk of a version. A second start is
   refused; with `--fresh` it works.
@@ -214,8 +225,8 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
 
 writes `build/ad5m-emulator`, 55 MB: `bun tools/local.ts --browser` as one file
 for Linux on x86-64, with the built page and `published-packs.json` as they are
-at that moment. It is the browser way only, so it has no `--browser`, `--fresh`,
-`--reset`, `--usb` or `--net`. It needs neither git nor Bun.
+at that moment. It is the browser way only, so it has no `--browser`, `--new`,
+`--printer`, `--fresh`, `--reset`, `--usb` or `--net`. It needs neither git nor Bun.
 
 - Its files go to `${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/local`, about
   120 MB. It asks for 500 MB of free space.

@@ -17,10 +17,28 @@ const isolationScript: Plugin = {
   },
 };
 
+const DISK_WORKER = "new Worker(new URL('./disk-worker.ts', import.meta.url), { type: 'module' })";
+
+/**
+ * A page that is left open while the site changes can still start its worker:
+ * the script is part of the page. wasm/test loads the sources without a build,
+ * so they cannot say this themselves.
+ */
+const inlineDiskWorker: Plugin = {
+  name: 'inline-disk-worker',
+  enforce: 'pre',
+  apply: 'build',
+  transform(code, id) {
+    if (!id.endsWith('/src/vm/machine.ts')) return null;
+    if (!code.includes(DISK_WORKER)) throw new Error('machine.ts does not start its disk worker as vite.config.ts expects');
+    return { code: `import DiskWorker from './disk-worker?worker&inline';\n${code.replace(DISK_WORKER, 'new DiskWorker()')}`, map: null };
+  },
+};
+
 // Relative base, so the build works at /ad5m-emulator/ on Pages and at /.
 export default defineConfig({
   base: './',
-  plugins: [isolationScript, licencePage(import.meta.dirname), bundledParts(import.meta.dirname)],
+  plugins: [isolationScript, inlineDiskWorker, licencePage(import.meta.dirname), bundledParts(import.meta.dirname)],
   build: {
     outDir: '../dist',
     emptyOutDir: true,

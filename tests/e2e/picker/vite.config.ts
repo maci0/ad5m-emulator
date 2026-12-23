@@ -11,8 +11,16 @@
 //   down      the archive answers 503
 //   local     as ok, with a recipe marked local_only
 //   own       the package comes from this computer too, as with tools/local.ts
+//   gone      the recipe is not there any more
 //   real      packs named by AD5M_LOCAL_RECIPES=5.2.0=DIR:5.1.9=DIR, for
 //             a run by hand with &local; they never leave this machine
+//
+// The emulator of start.html, as /vm/CASE/RUN/FILE, with stand-ins for its
+// files. RUN is a word of the test, which counts the requests of its own:
+//   silent    the .wasm never answers the first time
+//   cut       the .wasm stops in the middle the first time
+//   busy      each file answers 503 twice
+//   gone      the files are not there any more
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -57,6 +65,7 @@ function remote(req: IncomingMessage, res: ServerResponse): void {
 function local(req: IncomingMessage, res: ServerResponse, next: () => void): void {
   const [, name, version, file] = /^\/fw\/(\w+)\/([\d.]+)\/(recipe\.json|base\.pack)$/.exec(below(PICKER.base, req)) ?? [];
   if (!name || !version || !file) return next();
+  if (name === 'gone') return void res.writeHead(404).end();
   if (name === 'real') {
     const path = join(real.get(version) ?? '/nonexistent', file);
     if (!existsSync(path)) return void res.writeHead(404).end();
@@ -69,6 +78,33 @@ function local(req: IncomingMessage, res: ServerResponse, next: () => void): voi
   const at = (server: string) => `${REMOTE.url}${server}/${name}/${version}.tgz`;
   const body = recipe(version as Version, { vendor: at('vendor'), archive: at('archive'), local: name === 'own' ? at('archive') : undefined }, name === 'local');
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+}
+
+const EMULATOR = {
+  'qemu-system-arm.js': 'export default () => Promise.reject(new Error("stand-in"));',
+  // The smallest module, and a section without a meaning to give it a length.
+  'qemu-system-arm.wasm': Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0, 0xc0, 0x9a, 0x0c, 1, 120]), Buffer.alloc(199_998)]),
+  'eboard_iap_64k.bin': Buffer.alloc(65536),
+} as const;
+const asked = new Map<string, number>();
+
+function emulator(req: IncomingMessage, res: ServerResponse, next: () => void): void {
+  const [path, name, , file] = /^\/vm\/(\w+)\/([\w-]+)\/([\w.-]+)$/.exec(below(PICKER.base, req)) ?? [];
+  if (!path || !file || !(file in EMULATOR)) return next();
+  const times = (asked.get(path) ?? 0) + 1;
+  asked.set(path, times);
+  if (name === 'gone') return void res.writeHead(404).end();
+  if (name === 'busy' && times < 3) return void res.writeHead(503).end();
+  const wasm = file.endsWith('.wasm');
+  if (name === 'silent' && wasm && times === 1) return;
+  const body = Buffer.from(EMULATOR[file as keyof typeof EMULATOR]);
+  if (req.headers.range) {
+    const from = Number(/^bytes=(\d+)-/.exec(req.headers.range)?.[1]);
+    return void res.writeHead(206, { 'content-range': `bytes ${from}-${body.length - 1}/${body.length}` }).end(body.subarray(from));
+  }
+  res.writeHead(200, { 'content-type': wasm ? 'application/wasm' : 'text/javascript', 'content-length': body.length });
+  if (name === 'cut' && wasm && times === 1) res.write(body.subarray(0, 100_000));
+  else res.end(body);
 }
 
 const isolation = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
@@ -85,6 +121,7 @@ export default {
     name: 'picker-servers',
     configureServer(server: { middlewares: { use(handler: typeof local): void }; httpServer: { on(event: 'close', f: () => void): void } | null }) {
       server.middlewares.use(local);
+      server.middlewares.use(emulator);
       const other = createServer(remote).listen(REMOTE.port, '127.0.0.1');
       server.httpServer?.on('close', () => other.close());
     },
