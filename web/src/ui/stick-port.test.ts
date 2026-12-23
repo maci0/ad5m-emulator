@@ -366,6 +366,30 @@ describe('a G-code file', () => {
     expect(p.control.wayNow(idle)).toBeNull();
   });
 
+  test('that takes long to write is not said to be in the port', async () => {
+    let written = () => {};
+    const port = new Port(false);
+    const plug = port.plugUsb.bind(port);
+    port.plugUsb = async () => {
+      await new Promise<void>((resolve) => { written = resolve; });
+      await plug();
+    };
+    const p = await page(port);
+    await p.control.bring([file('a.gcode')]);
+    const said = 'The stick is on its way into the port, which can take some seconds.';
+    for (const end = Date.now() + 5000; !p.text().includes(said) && Date.now() < end;) await Bun.sleep(20);
+    expect(p.text()).toContain(said);
+    expect(p.control.wayNow({ ...idle, vtimeNs: 200_000_000_000n })).toBe('a.gcode is on the way to the printer.');
+    p.toggle.click();
+    await settled();
+    expect(p.text()).not.toContain(said);
+    p.toggle.click();
+    written();
+    await settled();
+    expect([port.calls, p.text().includes(said)]).toEqual([['in'], false]);
+    expect(p.control.wayNow({ ...idle, vtimeNs: 200_000_000_000n })).toStartWith('On the display');
+  });
+
   test('is not told to start a firmware that is on its way', async () => {
     const now = { off: true };
     const p = await page(null, now);

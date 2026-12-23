@@ -16,8 +16,8 @@ export interface StoreStart {
   size: number;
   /** Drop what was written after this moment, which must be stored. */
   returnTo?: Moment;
-  /** The moment of the saved machine that is kept, if it is stored. The space of others is freed. */
-  kept: Moment | null;
+  /** The moment of the saved machine that is kept, if it is stored. The space of others is freed. undefined: not known, so none is. */
+  kept: Moment | null | undefined;
 }
 export interface DiskWorkerStart {
   type: 'start';
@@ -139,7 +139,7 @@ async function open(store: StoreStart, slot: 'emmc' | 'usb' = 'emmc'): ReturnTyp
   const opened = await openChanges(store.id, store.size, slot);
   try {
     if (store.returnTo) opened.changes.returnTo(store.returnTo);
-    opened.changes.release(store.kept && opened.changes.has(store.kept) ? store.kept : null);
+    if (store.kept !== undefined) opened.changes.release(store.kept && opened.changes.has(store.kept) ? store.kept : null);
   } catch (e) {
     opened.close();
     throw e;

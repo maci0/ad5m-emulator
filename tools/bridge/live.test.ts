@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync, writeSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { AD5M_DEP_RING_LEN, DEP_RECORD_SIZE, HEADER_SIZE, parseHeader, STATE_OFF } from './layout.ts';
 import { CLOSE_ENDED, decodeFrame, FrameType } from './protocol.ts';
 import { hasTwinHeader } from './machine.ts';
 import { until } from './roundtrip.ts';
+import { placeTwin, type TwinPlace } from './twin-place.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const LIVE = join(import.meta.dir, 'live.ts');
@@ -17,6 +18,7 @@ const SCRATCH = join(ROOT, '.scratch');
 let dir = '';
 let site = '';
 let twin = '';
+let place: TwinPlace | undefined;
 let writer: Bun.Subprocess;
 
 beforeAll(async () => {
@@ -26,7 +28,8 @@ beforeAll(async () => {
   mkdirSync(site);
   writeFileSync(join(site, 'index.html'), '<title>page</title>');
   writeFileSync(join(dir, 'secret'), 'outside');
-  twin = join(dir, 'twin.bin');
+  place = placeTwin(dir);
+  twin = place.twin;
   const fake = join(dir, 'fake-twin');
   const cc = Bun.spawnSync(['cc', '-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(import.meta.dir, 'fake-twin.c'), '-lm'], { timeout: 60_000 });
   if (!cc.success) throw new Error(cc.stderr.toString());
@@ -37,6 +40,7 @@ beforeAll(async () => {
 afterAll(async () => {
   writer.kill();
   await writer.exited;
+  place?.remove();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -191,8 +195,12 @@ test('the bridge takes the image of a stick from its page only, while the port i
     const taken = await send(token, origin);
     expect([taken.status, taken.headers.get('access-control-allow-origin')]).toEqual([204, origin]);
     expect(readFileSync(image, 'utf8')).toBe('x'.repeat(100_000));
+    // Not the old file emptied, which btrfs writes to the disk when it is closed.
+    const old = openSync(image, 'r');
     // The end of the stick is left out.
     expect((await send(`${token}&size=8004304896`, origin)).status).toBe(204);
+    expect(fstatSync(old).size).toBe(100_000);
+    closeSync(old);
     expect(statSync(image).size).toBe(8_004_304_896);
     expect(statSync(image).blocks * 512).toBeLessThan(1e6);
     // What the printer has written there, once it is out.

@@ -17,7 +17,7 @@ let dir = '';
 const at = (name: string) => join(dir, name);
 /** A QEMU that makes its files as `script` says; it writes its arguments, one per line. */
 const fake = (script: string) => writeFileSync(at('qemu-system-arm'), `#!/bin/sh
-cd '${dir}'; printf '%s\\n' "$@" > args; : > qmp; : > console
+cd '${dir}'; printf '%s\\n' "$@" > args; : > qmp; : > console; twin=\${2#*twin=}; twin=\${twin%%,*}
 ${script}; exec sleep 20
 `, { mode: 0o755 });
 const start = (more: Partial<MachineOptions> = {}) => startMachine({ image: at('image'), dir, qemu: at('qemu-system-arm'), boot: 'flash', iap: '', icount: 'off', ...more });
@@ -33,12 +33,12 @@ beforeEach(() => {
   writeFileSync(at('header'), magic);
   // qemu-img: a file that names what it was asked for.
   writeFileSync(at('qemu-img'), '#!/bin/sh\nfor a; do case $a in *.qcow2 | *.part) echo "$@" > "$a"; esac; done\n', { mode: 0o755 });
-  fake('cat header > twin.bin');
+  fake('cat header > "$twin"');
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 test('waits for the header of the twin region, not only for its file', async () => {
-  fake('head -c 4096 /dev/zero > twin.bin; sleep 0.5; : > written; cat header > twin.bin');
+  fake('head -c 4096 /dev/zero > "$twin"; sleep 0.5; : > written; cat header > "$twin"');
   const machine = await start();
   try {
     expect(existsSync(at('written'))).toBe(true);
@@ -52,7 +52,7 @@ test('a clone in a long directory: the sockets get a path that Linux takes, and 
   mkdirSync(deep);
   writeFileSync(at('qemu-system-arm'), `#!/bin/sh
 for a; do case $a in unix:*) p=\${a#unix:};; socket,*) p=\${a#*path=};; *) continue;; esac; : > "\${p%%,*}"; done
-cat '${at('header')}' > '${deep}/twin.bin'; exec sleep 20
+twin=\${2#*twin=}; cat '${at('header')}' > "\${twin%%,*}"; exec sleep 20
 `, { mode: 0o755 });
   const machine = await start({ dir: deep });
   try {
@@ -66,8 +66,25 @@ cat '${at('header')}' > '${deep}/twin.bin'; exec sleep 20
   await until('the short directory is gone', () => !existsSync(dirname(machine.qmp)));
 }, 60_000);
 
+test.skipIf(!existsSync('/dev/shm'))('the twin region is in shared memory, and goes with the machine or with a start that fails', async () => {
+  const ours = () => readdirSync('/dev/shm').filter((n) => n.startsWith(`ad5m-twin-${process.pid}-`));
+  const machine = await start();
+  try {
+    expect(machine.twin).toStartWith('/dev/shm/ad5m-twin-');
+    expect(readFileSync(at('args'), 'utf8')).not.toContain('logfile=');
+    expect(readFileSync(join(dirname(machine.twin), 'qemu'), 'utf8')).toBe(String(machine.qemu.pid));
+  } finally {
+    await machine.stop();
+  }
+  expect(ours()).toEqual([]);
+  fake('exit 3');
+  await expect(start()).rejects.toThrow('QEMU exited with 3');
+  await expect(start({ image: at('none') })).rejects.toThrow('not found');
+  expect(ours()).toEqual([]);
+}, 60_000);
+
 test('a busy computer gets more than 10 s to start QEMU', async () => {
-  fake('sleep 10.5; cat header > twin.bin');
+  fake('sleep 10.5; cat header > "$twin"');
   const m = await start();
   await m.stop();
 });

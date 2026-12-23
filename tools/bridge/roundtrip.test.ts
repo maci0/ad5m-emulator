@@ -13,6 +13,7 @@ import { indexTrace } from './index-trace.ts';
 import { hasTwinHeader } from './machine.ts';
 import { decodeFrame, FrameType } from './protocol.ts';
 import { diff, fields, roundTrip, type RoundTrip, until } from './roundtrip.ts';
+import { placeTwin } from './twin-place.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 /** Virtual seconds; the waits below do not depend on the speed of the host. */
@@ -27,7 +28,8 @@ beforeAll(async () => {
   mkdirSync(join(ROOT, '.scratch'), { recursive: true });
   dir = mkdtempSync(join(ROOT, '.scratch/roundtrip-'));
   const fake = join(dir, 'fake-twin');
-  const twin = join(dir, 'twin.bin');
+  const place = placeTwin(dir);
+  const { twin } = place;
   const cc = Bun.spawnSync(['cc', '-Wall', '-Werror', '-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`,
     '-o', fake, join(import.meta.dir, 'fake-twin.c'), '-lm'], { timeout: 60_000 });
   if (!cc.success) throw new Error(cc.stderr.toString());
@@ -65,6 +67,7 @@ beforeAll(async () => {
   } finally {
     writer.kill();
     await writer.exited;
+    place.remove();
   }
 }, 90_000);
 

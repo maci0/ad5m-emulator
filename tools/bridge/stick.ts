@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { accessSync, chmodSync, constants, copyFileSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from 'node:fs';
-import { open, statfs } from 'node:fs/promises';
+import { open, rm, statfs } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { buildUsbStick, type StickFile } from '../../web/src/disk/usb-stick.ts';
 
@@ -104,6 +104,9 @@ export class NoRoomError extends Error {}
  * of the disk would not stay free, or anything else fails, the file ends empty.
  */
 export async function writeImage(data: ReadableStream<Uint8Array>, out: string, size = 0, spare = 0): Promise<void> {
+  // Btrfs writes a file that was emptied to the disk when it is closed, a new one later.
+  // Where the old one cannot go, it is emptied.
+  await rm(out, { force: true }).catch(() => {});
   const file = await open(out, 'w', 0o600);
   let written = 0;
   try {

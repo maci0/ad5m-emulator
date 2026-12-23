@@ -63,8 +63,8 @@ says so before it offers a download.
 | Browser | Version | Result |
 |---|---|---|
 | Chromium, headless | 159 | All tests |
-| Firefox, Playwright's build, headless | 162.0.1 | All three requirements met. Smoke 16/16. Printer with stick, camera, touch, save, reload and resume passes. A stick written through the page and a link opened in a second browser (same state digest) pass |
-| WebKit, Playwright's build for Linux, headless | 27.2 | All three requirements met. Smoke 16/16. The page starts the printer from power on; `printer.ts` was not tried |
+| Firefox, Playwright's build, headless | 162.0.1 | All three requirements met. Smoke 16/16. Printer with stick, camera, touch, save, reload and resume passes. A stick written through the page and a link opened in a second browser (same state digest) pass. On the page with firmware 5.2.0: start, stick in and out, save, close, continue, stick again, save |
+| WebKit, Playwright's build for Linux, headless | 27.2 | All three requirements met. Smoke 16/16. On the page with firmware 5.2.0 the same steps as in Firefox pass; `printer.ts` was not tried |
 
 Playwright's WebKit is not Safari: another system, other limits for memory and
 storage. Safari was not tested, nor was a phone or a tablet.
@@ -123,7 +123,14 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
   starts from it. It belongs to one build and one state of one disk, and the page
   starts that build again if the site still has it. It is refused while a stick
   is plugged. Saves, digests and changes of the port come one after another; a
-  stick that is moved during a save waits for `resume()`.
+  stick that is moved during a save waits for `resume()`. So does a restart by
+  the printer itself, and a save waits for the end of a restart that runs.
+- What the page tells of a saved state (version, moment, recipe, own image) is in
+  the note beside it, so a full `localStorage` does not hide a state. A copy
+  there is for older pages, whose own states are offered from it. A
+  note that cannot be read counts as unknown, not as none: the page says so, and
+  no moment of a disk is released for it. A change of the state reaches the other
+  tabs through a `BroadcastChannel`.
 - `storedMachine()` in `web/src/vm/stored-machine.ts` puts all of this together
   for a disk that lasts.
 - `dispose()` settles when the disk is no longer read.

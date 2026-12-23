@@ -5,30 +5,18 @@
 import { machineDirs, offeredRecipe } from '../disk/published';
 import type { Picker } from '../disk/source-state';
 import { storedDisks, writtenAfter } from '../vm/disk-store';
-import { dropState, keptState, StateFull, stateKey, StorageRefused } from '../vm/state-store';
+import { type About, dropState, keptState, onStateChange, readAbout, StateFull, stateKey, type StateNote, StorageRefused } from '../vm/state-store';
 import { button, clock, sentence } from './controls';
 import { dateText, megabytes, UPDATED } from './disks';
 import type { BrowserMachine } from './machine';
 import { dropPlastic } from './plastic-store';
 import { type Base, isPack, PackFinder } from './printers';
 
-// Other projects can share the origin (github.io), so the name is specific.
+/**
+ * A copy of what the state's own note says. It is known at once, and earlier versions of this page have nothing else.
+ * Other projects can share the origin (github.io), so the name is specific, and the room can be taken.
+ */
 const KEY = 'ad5m-emulator-saved';
-
-export interface Saved {
-  /** Firmware of the machine, or null for the visitor's own image, which has to be chosen again. */
-  version: string | null;
-  /** Wall time of the save, ms. */
-  at: number;
-  /** The machine's own clock, s. */
-  own: number;
-  /** Space it takes in this browser. */
-  bytes: number;
-  /** Maker.build() of the emulator that saved it. */
-  build: string;
-  /** Recipe of its disk as recipeName() names it. null: an own image, or not noted by an earlier version of this page. */
-  recipe: string | null;
-}
 
 /** Directory of the emulator that saved this machine, or null if this site no longer has it. */
 export async function emulatorOf(build: string, dirs: Promise<readonly string[]> = machineDirs()): Promise<string | null> {
@@ -59,25 +47,32 @@ export function notSaved(err: unknown): string {
   return sentence(`The printer was not saved: ${err instanceof Error ? err.message : String(err)}`);
 }
 
-export function readSaved(store: Store = pageStore()): Saved | null {
+export function readSaved(store: Store = pageStore()): About | null {
   try {
-    const v = JSON.parse(store.getItem(KEY) ?? 'null') as Partial<Record<keyof Saved, unknown>> | null;
-    if (typeof v !== 'object' || v === null) return null;
-    const { version, at, own, bytes, build, recipe } = v;
-    if (version !== null && typeof version !== 'string') return null;
-    if (typeof at !== 'number' || typeof own !== 'number' || typeof bytes !== 'number' || typeof build !== 'string') return null;
-    return { version, at, own, bytes, build, recipe: typeof recipe === 'string' ? recipe : null };
+    return readAbout(JSON.parse(store.getItem(KEY) ?? 'null'));
   } catch {
     // Damaged, or this window may not store anything.
     return null;
   }
 }
 
-const what = (s: Saved) => (s.version === null ? 'a printer with your own image' : `a printer with firmware ${s.version}`);
+function copySaved(store: Store, s: About | null): void {
+  try {
+    // Earlier versions of this page want a size and do not show it.
+    if (s) store.setItem(KEY, JSON.stringify({ ...s, bytes: 0 }));
+    else store.removeItem(KEY);
+  } catch {
+    // No room. An older one would tell of a state that is not there any more.
+    store.removeItem(KEY);
+  }
+}
+
+const what = (s: About) => (s.version === null ? 'a printer with your own image' : `a printer with firmware ${s.version}`);
 
 /** Only one is kept. */
-export const replacesText = (s: Saved): string => ` A new save replaces the one of ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.`;
+export const replacesText = (s: About): string => ` A new save replaces the one of ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.`;
 
+const AGAIN = 'Reload the page to try again.';
 const LATER = ' The printer has run since and changed its disk. To continue here takes the disk back to the moment of the save: what was written or installed after it is lost. To keep that, start the printer below instead.';
 
 export class SavedView {
@@ -89,7 +84,11 @@ export class SavedView {
   readonly drop = button('Delete the saved state', () => void this.forget());
   /** The next disk is for the saved machine. */
   wanted = false;
-  private saved: Saved | null;
+  private saved: About | null;
+  /** The browser could not read what is stored. */
+  private unread = false;
+  /** One is stored that an earlier version of this page could not note the words of, and then called not saved. */
+  private nameless = false;
   /** This site no longer has the emulator that the saved machine ran in. */
   private outdated = false;
   /** Because the page is older than the site. */
@@ -142,17 +141,19 @@ export class SavedView {
     this.keep.append(title('Save this printer'), this.why, this.save, this.said);
     this.offer.className = 'saved';
     this.keep.className = 'saved';
+    // After each save and deletion, those of this page too.
+    onStateChange(() => void this.refresh());
     this.update();
   }
 
   /** The saved machine, if it can go on here as far as is known and nothing that was written later is lost by it. */
-  get next(): Saved | null {
+  get next(): About | null {
     const s = this.saved;
     return s && !this.later && this.offered(s) ? s : null;
   }
 
-  /** The saved machine, whether or not it can go on. Known at once. */
-  get kept(): Saved | null {
+  /** The saved machine, whether or not it can go on. Known at once, as far as the copy has it. */
+  get kept(): About | null {
     return this.saved;
   }
 
@@ -161,8 +162,8 @@ export class SavedView {
     return this.saved !== null && this.later && this.offered(this.saved);
   }
 
-  private offered(s: Saved): boolean {
-    return !this.outdated && (s.version === null || isPack(this.base));
+  private offered(s: About): boolean {
+    return !this.unread && !this.outdated && (s.version === null || isPack(this.base));
   }
 
   /** Leads to the button that saves the machine that runs. */
@@ -185,7 +186,6 @@ export class SavedView {
       this.update();
     });
     this.update();
-    if (!this.saved) return;
     // Without an answer the machine is offered, and refused later if it does not fit.
     this.compared = this.compare().catch(() => {});
     void this.refresh();
@@ -205,10 +205,16 @@ export class SavedView {
 
   update(): void {
     const s = this.saved;
-    this.offer.hidden = s === null || this.picker?.state().phase !== 'choose';
-    if (s) {
+    this.offer.hidden = (s === null && !this.unread && !this.nameless) || this.picker?.state().phase !== 'choose';
+    if (!s) {
+      this.about.textContent = this.nameless
+        ? 'This browser has a saved state of which an earlier version of this page could not note what it is. The page cannot go on with it. It takes up room until you delete it or save a printer again.'
+        : `This browser could not tell whether it has a saved state. ${AGAIN}`;
+      this.go.hidden = this.again.hidden = true;
+    } else {
       const offered = this.offered(s);
-      const why = (this.outdated && this.updated) || this.base === 'later' ? ` This page cannot go on with it. ${UPDATED}`
+      const why = this.unread ? ` This browser could not read it now. ${AGAIN}`
+        : (this.outdated && this.updated) || this.base === 'later' ? ` This page cannot go on with it. ${UPDATED}`
         : this.outdated
         ? ' It cannot go on: a saved state only runs in the emulator that saved it, and that one is no longer here. The disk of the printer does not need it, see below.'
         : this.base === 'gone' ? ' It cannot go on: the files that its disk was made with are no longer here. It stays in this browser until you delete it.'
@@ -217,7 +223,7 @@ export class SavedView {
       this.go.hidden = s.version === null || !offered;
       this.again.hidden = s.version !== null || !offered;
     }
-    this.drop.hidden = s === null;
+    this.drop.hidden = s === null && !this.unread && !this.nameless;
     const p = this.machine.progress();
     this.keep.hidden = !this.machine.shown || this.machine.earlier || p?.done !== true || p.ended !== null;
     this.save.setAttribute('aria-disabled', String(this.busy));
@@ -225,47 +231,46 @@ export class SavedView {
     if (this.why.textContent !== why) this.why.textContent = why;
   }
 
-  /** Read again what is stored. The machine can be gone together with its disk. */
+  /** Read again what is stored. The machine can be gone together with its disk, and another tab can have saved one. */
   async refresh(): Promise<void> {
-    this.reread();
-    if (!this.saved) return;
-    const note = await keptState();
-    if (!note) this.write(null);
+    let note: StateNote | null;
+    try {
+      note = await keptState();
+    } catch (e) {
+      // It may be there at the next look. A window that stores nothing has none.
+      this.unread = this.saved !== null || !(e instanceof StorageRefused);
+      return this.update();
+    }
+    this.unread = false;
+    const now = note && (note.about ?? readSaved(this.store));
+    if (JSON.stringify(now) !== JSON.stringify(this.saved)) {
+      this.show(now);
+      this.compared = this.compare().catch(() => {});
+    }
+    if (!note || note.about) copySaved(this.store, now);
+    this.nameless = note !== null && now === null;
     await this.compared;
     const disk = note?.disk;
-    const now = disk ? (await storedDisks()).find((d) => d.id === disk.id) : undefined;
+    const used = disk ? (await storedDisks()).find((d) => d.id === disk.id) : undefined;
     const { saved } = this;
-    if (!saved) return;
+    if (!saved) return this.update();
     // Without a note of the recipe the stored disk tells it, and else the one on offer is tried.
-    const recipe = saved.recipe ?? (now ? now.recipe : saved.version && offeredRecipe(saved.version));
+    const recipe = saved.recipe ?? (used ? used.recipe : saved.version && offeredRecipe(saved.version));
     this.base = await this.packs.find({ id: disk?.id ?? '', version: saved.version, recipe });
-    this.later = disk !== null && disk !== undefined && now !== undefined && writtenAfter(now, disk.moment);
+    this.later = disk !== null && disk !== undefined && used !== undefined && writtenAfter(used, disk.moment);
     this.update();
   }
 
-  /** Another tab can have saved one, or deleted it. */
-  private reread(): void {
-    const s = readSaved(this.store);
-    if (JSON.stringify(s) === JSON.stringify(this.saved)) return;
-    this.show(s);
-    if (s) this.compared = this.compare().catch(() => {});
-  }
-
   private async forget(): Promise<void> {
-    this.write(null);
+    this.show(null);
+    copySaved(this.store, null);
     await Promise.all([dropState(), dropPlastic()]);
     this.machine.dropSaved();
   }
 
-  private write(s: Saved | null): void {
-    if (s) this.store.setItem(KEY, JSON.stringify(s));
-    else this.store.removeItem(KEY);
-    this.show(s);
-  }
-
-  private show(s: Saved | null): void {
+  private show(s: About | null): void {
     this.saved = s;
-    this.outdated = this.updated = this.later = false;
+    this.unread = this.nameless = this.outdated = this.updated = this.later = false;
     this.emulator = null;
     this.base = 'unread';
     this.update();
@@ -278,13 +283,8 @@ export class SavedView {
     this.update();
     try {
       const p = this.picker?.state();
-      const about = { version: p?.phase === 'ready' ? p.version : null, build: await this.machine.build(), recipe: this.machine.disk?.recipe ?? null };
-      const note = (as: { bytes: number; own: number }) => this.write({ ...about, ...as, at: Date.now() });
-      // A page that closes while the print is stored must not leave the note of the state before.
-      const as = await this.machine.save(note);
-      note(as);
-      const { bytes, own } = as;
-      this.said.textContent = `Saved at ${clock(own)} of its own clock. It takes ${megabytes(bytes)} in this browser. Your next visit can continue from here.`;
+      const { bytes, about } = await this.machine.save({ version: p?.phase === 'ready' ? p.version : null, build: await this.machine.build(), recipe: this.machine.disk?.recipe ?? null });
+      this.said.textContent = `Saved at ${clock(about.own)} of its own clock. It takes ${megabytes(bytes)} in this browser. Your next visit can continue from here.`;
     } catch (err) {
       this.said.textContent = notSaved(err);
     } finally {

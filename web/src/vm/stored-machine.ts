@@ -10,7 +10,7 @@ import type { DiskSource } from './disk-source';
 import { canStoreDisks, lockDisk, noteDisk, resetDisk, storedDisks } from './disk-store';
 import type { BootFiles } from './boot-files';
 import { readStoredBoot, type SavedState, type StartListeners, type Vm } from './machine';
-import { dropState, keptState, loadState, stateKey, type StateNote, storeState } from './state-store';
+import { type About, dropState, keptState, loadState, stateKey, type StateNote, storeState } from './state-store';
 
 export interface StoredMachineOptions {
   moduleUrl: string;
@@ -48,7 +48,7 @@ export interface StoredMachine {
    * Keep this machine instead of an earlier one, and return its size. `release` is Vm.releaseDisk: the disk then only
    * keeps the state that belongs to it.
    */
-  keep(state: SavedState, history: readonly Input[] | Obstacle, finger: Place | null, release: (kept: SavedState['moment']) => void): Promise<number>;
+  keep(state: SavedState, about: About, history: readonly Input[] | Obstacle, finger: Place | null, release: (kept: SavedState['moment']) => void): Promise<number>;
   /** Give the disk to other tabs. Once nothing uses it any more. */
   free(): void;
 }
@@ -69,6 +69,9 @@ export async function storedMachine(o: StoredMachineOptions): Promise<StoredMach
 function momentOf(note: StateNote | null, id: string) {
   return note?.disk?.id === id ? note.disk.moment : null;
 }
+
+/** The same of the machine that is kept now. undefined: it cannot be read, so its state must stay. */
+const keptMoment = (id: string) => keptState().then((note) => momentOf(note, id), () => undefined);
 
 function sameBoot(a: BootFiles, b: BootFiles): boolean {
   const parts = (f: BootFiles) => [f.kernel, f.dtb, f.logo, f.controllers?.mainboard, f.controllers?.eboard];
@@ -98,7 +101,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
   // A machine that was saved with its written disk goes on like that.
   const stores = canStore && !(saved && saved.note.disk === null);
   const store: StoreStart | undefined = stores
-    ? { id: o.id, size: CARD_BYTES, kept: momentOf(await keptState(), o.id) } : undefined;
+    ? { id: o.id, size: CARD_BYTES, kept: await keptMoment(o.id) } : undefined;
   const moment = saved && momentOf(saved.note, o.id);
   const before = saved ? saved.note.history : stores && (await storedDisks()).some((d) => d.id === o.id) ? 'disk' as const : [];
   const finger = saved && (saved.note.finger ?? (typeof before === 'object' ? fingerAfter(before) : null) ?? null);
@@ -119,7 +122,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     boot = now;
     startTime += ranMs;
     const { args, files } = await parts(boot);
-    return { args, ...(files && { files }), store: { ...store, kept: momentOf(await keptState(), o.id) } };
+    return { args, ...(files && { files }), store: { ...store, kept: await keptMoment(o.id) } };
   };
   return {
     options: { moduleUrl: o.moduleUrl, ...first, ...(store && { store }), ...(saved && { resumeFrom: saved.state }), again, before, finger,
@@ -130,8 +133,8 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     restored: saved !== null,
     stores,
     apart: canStore && !stores,
-    async keep({ data, moment: at }, history, finger, release) {
-      const bytes = await storeState(key, data, { startTime, disk: at && { id: o.id, moment: at }, history, finger });
+    async keep({ data, moment: at }, about, history, finger, release) {
+      const bytes = await storeState(key, data, { startTime, disk: at && { id: o.id, moment: at }, history, finger, about });
       release(at);
       return bytes;
     },
@@ -142,13 +145,17 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
 /**
  * Delete the changes of a disk and a saved machine that depends on them. The
  * disk is its base again then. Rejects with DiskInUse while a tab uses it.
+ * Returns whether there was such a machine.
  */
-export async function resetToBase(id: string): Promise<void> {
+export async function resetToBase(id: string): Promise<boolean> {
   const free = await lockDisk(id);
   try {
+    const needed = await keptMoment(id);
+    if (needed === undefined) throw new Error('The saved state cannot be read now, and it may need this disk. Reload the page and try again, or delete the saved state first.');
     // First: without its disk the machine could not go on.
-    if (momentOf(await keptState(), id)) await dropState();
+    if (needed) await dropState();
     await resetDisk(id);
+    return needed !== null;
   } finally {
     free();
   }

@@ -224,3 +224,37 @@ test('a save, a stick and a digest wait for each other', async () => {
   machine.words[W.usbAddr] = 1;
   await stick;
 });
+
+test('a save that is asked for while the printer restarts by itself comes after that', async () => {
+  const boots = Promise.withResolvers<{ args: string[] }>();
+  const { backend, started, machine } = await start({ again: () => boots.promise });
+  await until(() => backend.status().phase === 'running');
+  machine.running = false;
+  machine.words[W.resets] = 1;
+  // At once: no round of the page has seen the reset.
+  const save = backend.saveState();
+  await rounds();
+  expect(machine.steps).toEqual([]);
+  boots.resolve({ args: ['new'] });
+  await until(() => started[1]?.steps.length === 1);
+  started[1]!.saved();
+  expect((await save).data).toBe(JPEG);
+  backend.resume();
+  expect(machine.steps).toEqual([]);
+});
+
+test('a printer that restarts while it is saved is not kept as it was, and goes on after its restart', async () => {
+  let asked = 0;
+  const { backend, machine } = await start({ again: async () => { asked++; return null; } });
+  await until(() => backend.status().phase === 'running');
+  const save = backend.saveState();
+  await until(() => machine.steps.length === 1);
+  machine.words[W.resets] = 1;
+  await rounds();
+  expect(asked).toBe(0);
+  machine.words[W.ctl] = 0;
+  machine.saved();
+  await expect(save).rejects.toThrow('Save it again');
+  backend.resume();
+  await until(() => asked === 1 && machine.words[W.ctl] !== 0);
+});

@@ -5,9 +5,9 @@
 
 import type { Firmware } from '../disk/source-state';
 import type { StoredDisk } from '../vm/disk-store';
+import type { About } from '../vm/state-store';
 import { button } from './controls';
 import { dateText } from './disks';
-import type { Saved } from './saved';
 
 /** What a start loads, in bytes. `more`: a part of unknown size comes on top. `local`: none of it over the internet. */
 export interface Load { bytes: number; more: boolean; local: boolean }
@@ -38,7 +38,7 @@ export interface Real {
  * What a visitor has here comes first. `saved` and `printer` only if they can
  * go on, `saved` only if nothing is lost by it. `load` is for `version`.
  */
-export function realWay(version: string, load: Load | null, saved: Saved | null, printer: StoredDisk | null): Real {
+export function realWay(version: string, load: Load | null, saved: About | null, printer: StoredDisk | null): Real {
   const own = 'Choose the image of your printer again to go on.';
   const start = load?.local ? `Everything comes from this computer. The start ${TIME}.` : `This start downloads ${loads(load)}, then ${TIME}.`;
   if (saved) {
@@ -99,7 +99,7 @@ export class Choice {
    * `open`: tell() may follow, so there is room for what it can bring. `saved`: the saved state of this browser, if any.
    * `behind`: it goes on only at the cost of what its printer wrote later, which `more` explains.
    */
-  show(real: Real | string, run: () => void, more: () => void, print: () => void, open = false, saved: Saved | null = null, behind = false): void {
+  show(real: Real | string, run: () => void, more: () => void, print: () => void, open = false, saved: About | null = null, behind = false): void {
     const way = (kind: 'other' | 'real' | 'none', title: HTMLElement, text: HTMLElement, act?: () => void) => {
       const e = act ? button('', act) : document.createElement('div');
       e.className = 'way';

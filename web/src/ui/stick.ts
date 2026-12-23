@@ -71,6 +71,8 @@ const OUT_MS = 1000;
 /** Of ours at most: the clock of a paused printer stands still. */
 const OUT_LIMIT_MS = 10_000;
 const POLL_MS = 100;
+/** A stick that takes longer to go in is said to be on its way. */
+const SLOW_MS = 500;
 
 /** Duty of a heater that counts as heating. */
 const HEATING = 0.05;
@@ -128,6 +130,8 @@ export class StickControl {
   private deaf: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private busy = 0;
+  /** The machine is given the stick, which takes a while: seconds on a busy disk, or until a save is done. */
+  private writing = false;
   private back: ReturnType<typeof setTimeout> | null = null;
   private notice = '';
   /** What the printer has changed on the stick. */
@@ -176,6 +180,12 @@ export class StickControl {
       this.store = s;
       void this.turn(() => this.recover(), undefined);
       this.settle(0);
+      const look = () => {
+        if (document.visibilityState !== 'visible') return;
+        void s.look().then((changed) => { if (changed) void this.turn(() => this.recover(), undefined); })
+          .catch((e: unknown) => console.warn('The stored USB stick cannot be opened:', e));
+      };
+      if (s.elsewhere) for (const [on, event] of [[document, 'visibilitychange'], [window, 'focus']] as const) on.addEventListener(event, look);
     });
     this.use(null);
   }
@@ -202,7 +212,7 @@ export class StickControl {
 
   /** What to know about the stick now. */
   get text(): string {
-    const parts = [this.said, this.notice, this.news];
+    const parts = [this.said, this.writing && this.plugged ? 'The stick is on its way into the port, which can take some seconds.' : '', this.notice, this.news];
     if (this.foreign !== null) parts.push(this.foreign);
     else if (this.store) parts.push(describe(this.store, { ...this.rules(), out: !this.store.plugged }).text);
     return parts.filter((t) => t !== '').join(' ');
@@ -389,6 +399,7 @@ export class StickControl {
     if (!way) return null;
     const only = way.length === 1 ? way[0]! : null;
     if (!this.plugged || (this.shown && s.motorStepHz.some((hz) => hz !== 0) && Math.max(s.duty.bed, s.duty.hotend) > HEATING)) this.way = null;
+    else if (this.writing) return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the way to the printer.`;
     else if (this.klipper === null || !(this.rules().home || s.vtimeNs - this.klipper >= MENU_NS)) {
       return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.shown || this.port ? 'The printer is starting.' : this.rules().comes ? 'The real firmware is on its way.' : 'Start the real firmware to print.'}`;
     }
@@ -513,7 +524,16 @@ export class StickControl {
         await this.recover();
         const mark = crypto.randomUUID();
         store.lend(mark);
-        await port.plugUsb(store.usb(), mark);
+        const slow = setTimeout(() => {
+          this.writing = true;
+          this.draw();
+        }, SLOW_MS);
+        try {
+          await port.plugUsb(store.usb(), mark);
+        } finally {
+          clearTimeout(slow);
+          this.writing = false;
+        }
         this.holder = this.port === port ? port : null;
         if (this.notice !== '' && !this.notice.startsWith('The stick was')) return;
         this.notice = '';

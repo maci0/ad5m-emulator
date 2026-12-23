@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC, HEADER_OFF } from './layout.ts';
 import { type Forward, nic } from './net.ts';
 import { makeStick } from './stick.ts';
+import { placeTwin, type TwinPlace } from './twin-place.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 /** Boot partition of the stock eMMC layout, as in tests/display/boot.py. */
@@ -36,7 +37,7 @@ const ERROR_BYTES = 4000;
 
 export interface MachineOptions {
   image: string;
-  /** Gets the twin region and copies of vendor files, and the sockets if its path is not too long for them. */
+  /** Gets copies of vendor files, the sockets if its path is not too long for them, and the twin region if there is no shared memory. */
   dir: string;
   qemu: string;
   /**
@@ -58,6 +59,8 @@ export interface MachineOptions {
   keep?: string | undefined;
   /** What is on the USB stick that is in the port at power on (stick.ts). */
   usb?: readonly string[] | undefined;
+  /** Write the console to console.log in `dir` too. QEMU writes it from the thread of the processors, which then waits for a busy disk. */
+  consoleLog?: boolean;
   /** Ports of the printer that this computer can reach. Default: no network. */
   net?: readonly Forward[] | undefined;
 }
@@ -198,11 +201,23 @@ export function waitForSpace(free: () => number, pause: (on: boolean) => void, t
 }
 
 export async function startMachine(o: MachineOptions): Promise<Machine> {
+  const place = placeTwin(o.dir);
+  // However this process ends, short of SIGKILL.
+  process.once('exit', place.remove);
+  try {
+    return await start(o, place);
+  } catch (e) {
+    place.remove();
+    throw e;
+  }
+}
+
+async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Promise<Machine> {
   const at = (name: string) => join(o.dir, name);
   const image = need(resolve(o.image), 'Image');
   need(o.qemu, 'QEMU (scripts/build-native.sh)');
   if (o.boot === 'flash' && !holdsBootChain(image)) throw new Error(`${image} holds no boot chain. Start with a boot area (--area) instead of --flash-boot.`);
-  for (const f of ['twin.bin', 'qmp', 'console', 'disk.qcow2', STICK_FILE]) rmSync(at(f), { force: true });
+  for (const f of ['qmp', 'console', 'disk.qcow2', STICK_FILE]) rmSync(at(f), { force: true });
   const [qemuImg, qemuIo] = ['qemu-img', 'qemu-io'].map((n) => join(dirname(o.qemu), n)) as [string, string];
   const args: string[] = [];
   const make = (create: (file: string) => void) => {
@@ -229,7 +244,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
     }
     args.push('-kernel', need(kernel, 'Kernel'), '-dtb', need(dtb!, 'Device tree'));
   }
-  let machine = `ad5m,twin=${quote(at('twin.bin'))}`;
+  let machine = `ad5m,twin=${quote(twin)}`;
   if (o.mcus) {
     const pick = (glob: string) => {
       const name = [...new Bun.Glob(glob).scanSync(need(o.mcus!, 'Controller images'))].sort().at(-1);
@@ -254,21 +269,23 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
   const [con, qmp] = ['console', 'qmp'].map((n) => join(short ?? o.dir, n)) as [string, string];
   const command = tied([o.qemu, '-M', machine, ...args, '-S', '-display', 'none', '-monitor', 'none', '-nic', o.net ? nic(o.net) : 'none',
     '-drive', `file=${quote(o.keep ? resolve(o.keep) : at('disk.qcow2'))},if=sd,format=${o.keep ? 'raw' : 'qcow2'},index=0,discard=unmap`,
-    '-chardev', `socket,id=con,path=${quote(con)},server=on,wait=off,logfile=${quote(at('console.log'))}`, '-serial', 'chardev:con',
+    '-chardev', `socket,id=con,path=${quote(con)},server=on,wait=off${o.consoleLog ? `,logfile=${quote(at('console.log'))}` : ''}`, '-serial', 'chardev:con',
     '-qmp', `unix:${quote(qmp)},server=on,wait=off`]);
   const qemu = Bun.spawn(o.keep ? alone(resolve(o.keep), command) : command, { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe', detached: staysWithoutTerminal });
+  usedBy(qemu.pid);
   let text = '';
   const reading = (async () => {
     for await (const part of qemu.stderr) text = (text + new TextDecoder().decode(part)).slice(-ERROR_BYTES);
   })();
   const synced = o.keep ? syncOften(resolve(o.keep), qemu.exited) : null;
-  const place = dirname(o.keep ? resolve(o.keep) : o.dir);
+  const disk = dirname(o.keep ? resolve(o.keep) : o.dir);
   const freed = waitForSpace(() => {
-    const { bavail, bsize } = statfsSync(place);
+    const { bavail, bsize } = statfsSync(disk);
     return bavail * bsize;
   }, (on) => qemu.kill(on ? 'SIGSTOP' : 'SIGCONT'), console.error);
   void qemu.exited.then(() => {
     freed();
+    remove();
     if (short) rmSync(short, { recursive: true, force: true });
   });
   const stop = async () => {
@@ -282,7 +299,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
   };
   const errors = () => text.trim();
   try {
-    for (const end = Date.now() + START_MS; !([qmp, con].every((f) => existsSync(f)) && hasTwinHeader(at('twin.bin'))); await Bun.sleep(50)) {
+    for (const end = Date.now() + START_MS; !([qmp, con].every((f) => existsSync(f)) && hasTwinHeader(twin)); await Bun.sleep(50)) {
       if (qemu.exitCode !== null || qemu.signalCode !== null) {
         await Promise.race([reading, Bun.sleep(10_000)]);
         if (o.keep && qemu.exitCode === TAKEN) throw new Error(`Another QEMU still uses ${resolve(o.keep)}. End it first: fuser "${resolve(o.keep)}" names its process.`);
@@ -294,7 +311,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
     await stop();
     throw e;
   }
-  return { qemu, twin: at('twin.bin'), console: con, stick, usbImage: at(STICK_FILE), qmp, picture: at('camera.jpg'), powerOn: () => powerOn(qmp), errors, stop };
+  return { qemu, twin, console: con, stick, usbImage: at(STICK_FILE), qmp, picture: at('camera.jpg'), powerOn: () => powerOn(qmp), errors, stop };
 }
 
 /** Resume the paused machine over QMP. */

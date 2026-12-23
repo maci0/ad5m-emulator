@@ -28,11 +28,12 @@ const save = (page: Page, startTime: number, bytes = 1000) => page.evaluate(asyn
 /** startTime of the machine that is kept, once its state has been read, or null. */
 const kept = (page: Page) => page.evaluate(async () => (await window.stores.state.loadState('k'))?.note.startTime ?? null);
 
-const files = (page: Page) => page.evaluate(async () => {
+/** Under the lock of the store: its directory goes with the state that is deleted, and comes with the next look. */
+const files = (page: Page) => page.evaluate(() => navigator.locks.request('ad5m-vm-store', async () => {
   const names: string[] = [];
-  for await (const n of (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-vm')).keys()) names.push(n);
+  for await (const n of (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-vm', { create: true })).keys()) names.push(n);
   return names.length;
-});
+}));
 
 test('a new saved machine takes the place of the one before', async ({ context }) => {
   const page = await tab(context);
@@ -135,21 +136,174 @@ test('a full browser keeps the machine saved before, and says why in plain words
     .toContain('no space left for the printer\'s disk. Make room');
 });
 
+const WORDS = { version: '5.2.0', at: new Date(2026, 11, 23, 23, 6).getTime(), own: 90, build: 'b', recipe: null };
+const KEY = 'ad5m-emulator-saved';
+/** The view of the saved state on a page whose printer runs, or has not been started yet. */
+const view = (page: Page, runs: boolean) => page.evaluate(([on, words]) => {
+  const machine = {
+    shown: on, earlier: false, progress: () => (on ? { done: true, ended: null } : null), build: async () => 'b', disk: null,
+    dropSaved: () => { document.body.dataset.dropped = '1'; },
+    save: async (what: object) => {
+      const about = { ...words, ...what, at: Date.now() };
+      return { about, bytes: await window.stores.state.storeState('k', new Uint8Array(9), { startTime: 5, disk: null, history: [], about }) };
+    },
+  };
+  const picker = { state: () => ({ phase: 'choose' }), subscribe: () => {}, stored: () => null };
+  const v = new window.stores.SavedView(machine as unknown as ConstructorParameters<Stores['SavedView']>[0]);
+  document.body.append(v.drop, v.offer, v.keep);
+  v.attach(picker as unknown as Parameters<typeof v.attach>[0]);
+}, [runs, WORDS] as const);
+const offer = (page: Page) => page.locator('section.saved', { hasText: 'Continue where you stopped' });
+
 test('the notice of a full browser can delete the saved state while a printer runs', async ({ context }) => {
   const page = await tab(context);
   expect(await save(page, 1)).toBeNull();
-  await page.evaluate(async (module) => {
-    const { SavedView } = await import(module) as typeof import('../../../web/src/ui/saved.ts');
-    localStorage.setItem('ad5m-emulator-saved', '{"version":"5.2.0","at":1,"own":1,"bytes":1,"build":"b","recipe":null}');
-    const machine = { shown: false, earlier: false, progress: () => null, build: async () => 'b', dropSaved: () => { document.body.dataset.dropped = '1'; } };
-    document.body.append(new SavedView(machine as unknown as ConstructorParameters<typeof SavedView>[0]).drop);
-  }, new URL('/' + PICKER.base.split('/')[1] + '/@fs' + fileURLToPath(new URL('../../../web/src/ui/saved.ts', import.meta.url)), PICKER.url).href);
-  const button = page.getByRole('button', { name: 'Delete the saved state' });
+  await page.evaluate(([key, words]) => localStorage.setItem(key, JSON.stringify({ ...words, bytes: 1 })), [KEY, WORDS] as const);
+  await view(page, true);
+  const button = page.locator('body > button', { hasText: 'Delete the saved state' });
   await button.click();
   // The disk that waits for room is told after the state is gone.
   await expect(page.locator('body')).toHaveAttribute('data-dropped', '1');
   expect(await kept(page)).toBeNull();
   await expect(button).toBeHidden();
+});
+
+test('a saved state is told of and offered without room for the short notes of the page', async ({ context }) => {
+  const page = await tab(context);
+  await page.evaluate((key) => {
+    localStorage.setItem(key, 'an earlier one');
+    for (let size = 1 << 20; size > 0; size >>= 1) for (let i = 0; i < 12; i++) try { localStorage.setItem(`other-${size}-${i}`, 'x'.repeat(size)); } catch { break; }
+  }, KEY);
+  await view(page, true);
+  await page.getByRole('button', { name: 'Save now' }).click();
+  await expect(page.getByRole('status')).toHaveText(/^Saved at 1:30 of its own clock\./);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), KEY)).toBeNull();
+  const next = await tab(context);
+  await view(next, false);
+  await expect(offer(next)).toContainText('a printer with your own image, 1:30 after its power came on');
+});
+
+test('a state that an earlier version of the page saved is offered with the words from there', async ({ context }) => {
+  const page = await tab(context);
+  // Its note says nothing to the visitor.
+  expect(await save(page, 1)).toBeNull();
+  await page.evaluate(([key, words]) => localStorage.setItem(key, JSON.stringify({ ...words, bytes: 1 })), [KEY, WORDS] as const);
+  await view(page, false);
+  await expect(offer(page)).toContainText('Saved here on 23\u00a0December 2026 at 23:06: a printer with firmware 5.2.0, 1:30 after its power came on.');
+  await expect(offer(page).getByRole('button', { name: 'Continue' })).toBeVisible();
+});
+
+test('a save and a look that waited while another tab deleted the state go through', async ({ context }) => {
+  const page = await tab(context);
+  expect(await save(page, 1)).toBeNull();
+  expect(await page.evaluate(async () => {
+    const { state } = window.stores;
+    let free = () => {};
+    const held = new Promise<void>((done) => { free = done; });
+    await new Promise<void>((has) => void navigator.locks.request('ad5m-vm-store', async () => {
+      has();
+      await held;
+      await (await navigator.storage.getDirectory()).removeEntry('ad5m-vm', { recursive: true });
+    }));
+    const look = state.keptState().then((note) => note, (e: Error) => e.name);
+    const stored = state.storeState('k', new Uint8Array(9), { startTime: 2, disk: null, history: [] }).then(() => 'stored', (e: Error) => e.name);
+    // Both have asked for the lock by then.
+    for (let n = 0; n < 100 && (await navigator.locks.query()).pending?.filter((l) => l.name === 'ad5m-vm-store').length !== 2; n++) await new Promise((r) => setTimeout(r, 50));
+    free();
+    return [await look, await stored];
+  })).toEqual([null, 'stored']);
+  expect(await kept(page)).toBe(2);
+});
+
+test('a state without any words can be deleted', async ({ context }) => {
+  const page = await tab(context);
+  expect(await save(page, 1)).toBeNull();
+  await view(page, false);
+  await expect(offer(page)).toContainText('an earlier version of this page could not note what it is');
+  await expect(offer(page).getByRole('button', { name: 'Continue' })).toBeHidden();
+  await offer(page).getByRole('button', { name: 'Delete the saved state' }).click();
+  await expect(offer(page)).toBeHidden();
+  await expect.poll(() => files(page)).toBe(0);
+});
+
+test('a saved state that cannot be read now is not taken for none', async ({ context }) => {
+  const page = await tab(context);
+  expect(await save(page, 1)).toBeNull();
+  await page.evaluate(([key, words]) => {
+    localStorage.setItem(key, JSON.stringify({ ...words, bytes: 1 }));
+    const own = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = function () {
+      return document.body.dataset.broken === '1' ? Promise.reject(new DOMException('no', 'NotReadableError')) : own.call(this);
+    };
+    document.body.dataset.broken = '1';
+  }, [KEY, WORDS] as const);
+  await view(page, false);
+  await expect(offer(page)).toContainText('This browser could not read it now. Reload the page to try again.');
+  await expect(offer(page).getByRole('button', { name: 'Continue' })).toBeHidden();
+  // A disk that it may need stays too.
+  expect(await page.evaluate((id) => window.stores.machine.resetToBase(id).then(() => null, (e: Error) => e.message), DISK)).toMatch(/^The saved state cannot be read now/);
+  await page.evaluate((key) => { document.body.dataset.broken = '0'; localStorage.removeItem(key); }, KEY);
+  expect(await kept(page)).toBe(1);
+});
+
+test('what a save replaces is told after a save in another tab too', async ({ context }) => {
+  const [one, two] = [await tab(context), await tab(context)];
+  for (const page of [one, two]) await view(page, true);
+  await expect(one.getByText('A new save replaces')).toHaveCount(0);
+  await two.getByRole('button', { name: 'Save now' }).click();
+  await expect(one.getByText(/A new save replaces the one of .*: a printer with your own image, 1:30/)).toBeVisible();
+  await two.evaluate(() => window.stores.state.dropState());
+  await expect(one.getByText('A new save replaces')).toHaveCount(0);
+});
+
+test('a reset takes the print on the bed along with the saved state', async ({ context }) => {
+  const page = await tab(context);
+  const names = () => page.evaluate(async () => {
+    const all: string[] = [];
+    for await (const n of (await navigator.storage.getDirectory()).keys()) all.push(n);
+    return all;
+  });
+  const reset = async (id: string) => page.evaluate(async ([module, disk]) => {
+    const { browserDisks } = await import(module) as typeof import('../../../web/src/ui/disks.ts');
+    await browserDisks.reset(disk);
+  }, [new URL('/' + PICKER.base.split('/')[1] + '/@fs' + fileURLToPath(new URL('../../../web/src/ui/disks.ts', import.meta.url)), PICKER.url).href, id] as const);
+  await page.evaluate(async (id) => {
+    const { state, plastic, disk } = window.stores;
+    for (const d of [id, 'b'.repeat(64)]) await disk.noteDisk(d, '5.2.0', null, null);
+    await state.storeState('k', new Uint8Array(9), { startTime: 1, disk: { id, moment: { at: 40, sum: 1 } }, history: [] });
+    await plastic.storePlastic({ count: 1, tEnd: new Float64Array(1), f32: new Float32Array(6), meta: new Uint32Array(1) });
+  }, DISK);
+  await reset('b'.repeat(64));
+  expect(await names()).toContain('ad5m-emulator-print');
+  await reset(DISK);
+  expect(await names()).not.toContain('ad5m-emulator-print');
+});
+
+test('a tab gets the stored stick once the tab that had it is closed', async ({ context }) => {
+  const [one, two, three] = [await tab(context), await tab(context), await tab(context)];
+  const look = (page: Page) => page.evaluate(async () => {
+    const stick = await (window.stick ??= window.stores.StickStore.open());
+    return { changed: await stick.look(500), why: stick.lasting, files: stick.entries.map((e) => e.path), plugged: stick.plugged };
+  });
+  const add = (page: Page, name: string) => page.evaluate(async (n) => {
+    const stick = await (window.stick ??= window.stores.StickStore.open());
+    await stick.add([{ name: n, data: new Blob(['G28']) }]);
+    stick.setPlugged(true);
+  }, name);
+  await add(one, 'a.gcode');
+  await add(three, 'c.gcode');
+  for (const page of [two, three]) expect(await look(page)).toMatchObject({ changed: false, why: expect.stringContaining('is in use in another tab') });
+  await one.close();
+  // Its own files would be lost.
+  expect(await look(three)).toEqual({ changed: true, why: expect.stringMatching(/is free again.*Reload the page/), files: ['c.gcode'], plugged: true });
+  // A stick that cannot be read is not taken, or the next change would write over it.
+  expect(await two.evaluate(async () => {
+    const whole = FileSystemDirectoryHandle.prototype.getFileHandle;
+    FileSystemDirectoryHandle.prototype.getFileHandle = () => Promise.reject(new DOMException('for the test', 'InvalidStateError'));
+    try { return await (await window.stick!).look(500).then(() => 'taken', (e: Error) => e.name); } finally { FileSystemDirectoryHandle.prototype.getFileHandle = whole; }
+  })).toBe('InvalidStateError');
+  expect(await look(two)).toEqual({ changed: true, why: null, files: ['a.gcode'], plugged: false });
+  expect(await look(three)).toMatchObject({ changed: true, why: expect.stringContaining('is in use in another tab') });
 });
 
 test('the stick of a full browser stays as it was, and that of a deleted store asks for a reload', async ({ context, browserName }) => {

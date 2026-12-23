@@ -225,6 +225,8 @@ goes to the top of the stick, and the stick into the port.
   from the disks of the printers. "Factory state" does not touch them. They take
   as much room as the files have. In a private window, or in a second tab while
   the first has the stick, it ends with the page.
+- On a busy disk the native machine can need seconds to write the stick. The page
+  says so until the stick is in the port.
 - The native page knows its stick again after a reload while the machine runs.
   It has another port at every start, which is another place for the browser, so
   its stick starts empty. With `--port N` it is the same each time.
@@ -412,6 +414,11 @@ the disk are discarded.
   public site included, does not connect.
 - `--attach FILE` shows a machine that already runs, given the file of
   `run-native.sh --twin FILE`. Tested with `tools/bridge/fake-twin.c` only.
+- What the machine shares with the bridge, 8 MB, is a file in a directory
+  `/dev/shm/ad5m-twin-...`, deleted at the end; what a killed start left goes at
+  the next one. Without room there it is in `.scratch/live-...`. QEMU writes to it
+  all the time, and on a busy disk each write can stop the machine for seconds:
+  give `run-native.sh --twin` a file in `/dev/shm` too.
 
 ## By hand
 

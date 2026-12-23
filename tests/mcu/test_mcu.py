@@ -16,6 +16,7 @@ Inputs, read-only (override with the environment variable):
 import argparse
 import concurrent.futures
 import contextlib
+import fcntl
 import functools
 import itertools
 import json
@@ -28,6 +29,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 import traceback
@@ -1145,6 +1147,33 @@ def slow_wait_iap(tmp: Path, before_wfi: str) -> Path:
     )
 
 
+def case_iap_fast_host(tmp: Path, m: Machine) -> str:
+    """A block that comes while the bootloader still erases the application.
+
+    The model never shows a busy flash. The stop makes the host as fast as
+    can be, whatever the load.
+    """
+    m.recv_until(b"Ready.\r\n")
+    g = GdbRemote(tmp / "gdb", m.left(10))
+    check(g.call("Z2,40022004,4") == "OK", "no watchpoint on FLASH_KEY")
+    m.socks[0].sendall(b"C")
+    g.call("c")
+    data = EBOARD_BIN.read_bytes()[:1024]
+    crc = struct.pack("<H", crc_xmodem(data))
+    m.socks[0].sendall(struct.pack("<BBH", 1, 0, 1024) + data + crc)
+    left = struct.pack("i", 1)
+    while any(left):  # until QEMU has all of it
+        m.left()
+        time.sleep(0.01)
+        left = fcntl.ioctl(m.socks[0], termios.TIOCOUTQ, left)
+    g.call("z2,40022004,4")
+    g.call("D")
+    g.close()
+    m.recv_until(b"\x06\x06")
+    check(late_bytes(tmp) == 0, f"{late_bytes(tmp)} bytes read too late")
+    return "a block during the erase, every byte read in time"
+
+
 def case_iap_wakeup(tmp: Path, m: Machine) -> str:
     """A byte that arrives between the flag test and WFI ends the WFI."""
     n = download(m, limit=3)
@@ -1345,6 +1374,11 @@ def gdb_eboard(
     return eboard(tmp, [*gdb, *extra], iap=iap)
 
 
+def gdb_empty_eboard(tmp: Path, extra: Sequence[str] = ()) -> Machine:
+    gdb = ("-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off")
+    return empty_eboard(tmp, [*gdb, *extra])
+
+
 def gdb_mainboard(tmp: Path, extra: Sequence[str] = ()) -> Machine:
     gdb = ("-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off")
     return mainboard(tmp, [*gdb, *extra], log=False)
@@ -1414,6 +1448,10 @@ CASES: dict[str, Case] = {
     "iap_hsi": (hsi_eboard, case_iap_hsi),
     "iap_invalid": (empty_eboard, case_iap_invalid),
     "iap_jump": (gdb_eboard, case_iap_jump),
+    "iap_fast_host": (
+        lambda tmp: gdb_empty_eboard(tmp, [*HSI_SPEED, *guest_log(tmp)]),
+        case_iap_fast_host,
+    ),
     "iap_wakeup": (
         lambda tmp: hsi_eboard(tmp, slow_wait_iap(tmp, "")),
         case_iap_wakeup,

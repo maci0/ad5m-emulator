@@ -44,6 +44,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { END_SIGNALS, hasTwinHeader, type Machine, startMachine, staysWithoutTerminal, tied } from './machine.ts';
 import { announce, pickPorts } from './net.ts';
+import { alive } from './twin-place.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const BUILD_MS = 300_000;
@@ -139,15 +140,6 @@ function clearDead(parent: string, kind: 'live' | 'site'): void {
   for (const name of readdirSync(parent)) {
     const [, of, pid] = /^([a-z]+)-(\d+)-/.exec(name) ?? [];
     if (of === kind && !alive(Number(pid))) rmSync(join(parent, name), { recursive: true, force: true });
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
 

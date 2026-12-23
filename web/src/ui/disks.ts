@@ -8,6 +8,7 @@ import { keptState } from '../vm/state-store';
 import { resetToBase } from '../vm/stored-machine';
 import { button } from './controls';
 import type { BrowserMachine, DiskUse } from './machine';
+import { dropPlastic } from './plastic-store';
 import { type Base, isPack, lastUsed, PackFinder, type Printer, withBase } from './printers';
 
 export const megabytes = (bytes: number): string => (bytes < 1e6 ? 'less than 1\u00a0MB' : `${Math.round(bytes / 1e6)}\u00a0MB`);
@@ -63,7 +64,10 @@ export interface DiskStore {
 
 export const browserDisks: DiskStore = {
   list: () => storedDisks(),
-  reset: (id) => resetToBase(id),
+  reset: async (id) => {
+    // The print on the bed belonged to the saved machine.
+    if (await resetToBase(id)) await dropPlastic();
+  },
   savedNeeds: async (id) => (await keptState())?.disk?.id === id,
   safe: async () => (await navigator.storage.persisted?.().catch(() => false)) ?? false,
 };

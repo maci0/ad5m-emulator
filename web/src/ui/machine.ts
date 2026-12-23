@@ -19,7 +19,7 @@ import type { DiskRead } from '../vm/disk-ring';
 import { openDisk } from '../vm/disk-source';
 import { loadEmulator } from '../vm/emulator';
 import { missingFeature, type SavedState } from '../vm/machine';
-import { stateKey } from '../vm/state-store';
+import { type About, stateKey } from '../vm/state-store';
 import { storedMachine } from '../vm/stored-machine';
 import { dropPlastic, loadPlastic, storePlastic } from './plastic-store';
 import type { OpeningView } from '../twin/opening';
@@ -86,8 +86,8 @@ export interface Made {
   plastic: TimedRecords | null;
   /** Its present state. The machine is paused after it and may be after a failure. */
   read: () => Promise<SavedState>;
-  /** Stores that state for a later visit in place of an earlier one and returns the size. `stored`: a later visit finds it from now on. */
-  keep: (state: SavedState, stored: (bytes: number) => void) => Promise<number>;
+  /** Stores that state for a later visit in place of an earlier one and returns the size. */
+  keep: (state: SavedState, about: About) => Promise<number>;
   disk: DiskUse;
   run: Run;
 }
@@ -271,8 +271,8 @@ export class BrowserMachine {
     return this.attempt?.shown ? this.attempt.machine : null;
   }
 
-  /** Keep the machine for a later visit, in place of an earlier one, which stays if this fails. It stands still meanwhile. `stored` as in Made.keep(). */
-  async save(stored: (as: { bytes: number; own: number }) => void = () => {}): Promise<{ bytes: number; own: number }> {
+  /** Keep the machine for a later visit, in place of an earlier one, which stays if this fails. It stands still meanwhile. */
+  async save(what: Pick<About, 'version' | 'build' | 'recipe'>): Promise<{ bytes: number; about: About }> {
     const a = this.attempt;
     if (!a?.made) throw new Error('No printer is running.');
     const { machine, read, keep, disk } = a.made;
@@ -280,8 +280,9 @@ export class BrowserMachine {
     if (disk.full) throw new Error('it stands still, because this browser has no room for its disk. Make room first');
     if (a.trouble) throw new Error('it stands still until a part of its disk has come');
     try {
-      const as = (bytes: number) => ({ bytes, own: Number((machine.snapshot()?.vtimeNs ?? 0n) / 1_000_000n) / 1000 });
-      return as(await keep(await read(), (bytes) => stored(as(bytes))));
+      const state = await read();
+      const about = { ...what, at: Date.now(), own: Number((machine.snapshot()?.vtimeNs ?? 0n) / 1_000_000n) / 1000 };
+      return { bytes: await keep(state, about), about };
     } finally {
       machine.resume();
     }
@@ -554,9 +555,8 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
         restored: lasting.restored,
         plastic: lasting.restored ? await loadPlastic() : null,
         read: () => machine.saveState(),
-        keep: async (state, stored) => {
-          const bytes = await lasting.keep(state, machine.history(), machine.finger, (kept) => machine.releaseDisk(kept));
-          stored(bytes);
+        keep: async (state, about) => {
+          const bytes = await lasting.keep(state, about, machine.history(), machine.finger, (kept) => machine.releaseDisk(kept));
           // The machine is saved. Without its print the bed is empty when it goes on, which is no reason to refuse it.
           return bytes + await storePlastic(plastic()).catch((e: unknown) => {
             console.warn('The print on the bed was not saved:', e);

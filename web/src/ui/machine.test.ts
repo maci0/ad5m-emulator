@@ -18,6 +18,9 @@ function home(): Uint8ClampedArray {
 }
 
 /** A machine whose state the test sets. */
+/** For a save. */
+const WHAT = { version: '5.2.0', build: 'b', recipe: null };
+
 function fake() {
   const calls: string[] = [];
   let status: BackendStatus = { phase: 'idle' };
@@ -419,7 +422,7 @@ test('a saved machine goes on at once; the machine runs again after it was saved
   expect(m.progress()).toMatchObject({ done: true, restored: true });
   expect(m.takePlastic()).toBe(plastic);
   expect(m.takePlastic()).toBeNull();
-  expect(await m.save()).toEqual({ bytes: 61, own: 1.5 });
+  expect(await m.save(WHAT)).toMatchObject({ bytes: 61, about: { ...WHAT, own: 1.5 } });
   expect(f.calls).toEqual(['read', 'keep', 'resume']);
 });
 
@@ -445,26 +448,24 @@ test('only a machine that was shown uses the page up', async () => {
 test('a machine that cannot be saved runs on', async () => {
   const f = fake();
   const { m } = page(async () => ({ ...f.made, keep: () => Promise.reject(new Error('no room')) }));
-  await expect(m.save()).rejects.toThrow('No printer');
+  await expect(m.save(WHAT)).rejects.toThrow('No printer');
   void m.start(DISK);
   await settle();
-  await expect(m.save()).rejects.toThrow('no room');
+  await expect(m.save(WHAT)).rejects.toThrow('no room');
   expect(f.calls).toEqual(['read', 'resume']);
   expect(m.progress()!.restored).toBeNull();
 });
 
-test('the note of a saved machine is due before its print is stored', async () => {
+test('a state is stored together with what the page tells of it', async () => {
   const f = fake();
-  const print = Promise.withResolvers<void>();
-  const { m } = page(async () => ({ ...f.made, keep: async (_, stored) => { stored(60); await print.promise; return 61; } }));
+  const kept: unknown[] = [];
+  const { m } = page(async () => ({ ...f.made, keep: async (_, about) => { kept.push(about); return 61; } }));
   void m.start(DISK);
   await settle();
-  const heard: number[] = [];
-  const saved = m.save(({ bytes }) => heard.push(bytes));
-  await settle();
-  expect(heard).toEqual([60]);
-  print.resolve();
-  expect((await saved).bytes).toBe(61);
+  const from = Date.now();
+  const { about } = await m.save(WHAT);
+  expect(kept).toEqual([about]);
+  expect(about.at).toBeGreaterThanOrEqual(from);
 });
 
 test('nothing is stored when the state cannot be read', async () => {
@@ -472,7 +473,7 @@ test('nothing is stored when the state cannot be read', async () => {
   const { m } = page(async () => ({ ...f.made, read: () => Promise.reject(new Error('Take the USB stick out')) }));
   void m.start(DISK);
   await settle();
-  await expect(m.save()).rejects.toThrow('Take the USB stick out');
+  await expect(m.save(WHAT)).rejects.toThrow('Take the USB stick out');
   expect(f.calls).toEqual(['resume']);
 });
 
@@ -500,11 +501,11 @@ test('a printer that waits for its disk is not saved, and says why', async () =>
   f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
   look();
   f.made.disk.full = true;
-  await expect(m.save()).rejects.toThrow('no room for its disk. Make room first');
+  await expect(m.save(WHAT)).rejects.toThrow('no room for its disk. Make room first');
   f.made.disk.full = false;
   trouble({ text: 'no data came', state: 'stopped' }, () => {});
-  await expect(m.save()).rejects.toThrow('until a part of its disk has come');
+  await expect(m.save(WHAT)).rejects.toThrow('until a part of its disk has come');
   trouble(null, () => {});
   expect(f.calls).toEqual([]);
-  expect((await m.save()).bytes).toBe(61);
+  expect((await m.save(WHAT)).bytes).toBe(61);
 });
