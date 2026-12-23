@@ -186,10 +186,15 @@ async function askBoot(worker: Worker, request: DiskWorkerRequest): Promise<Boot
   return files;
 }
 
-/** Without a word from the worker. A download that takes longer, or waits for the visitor, tells. */
+/** Without a word from the worker. */
 const ANSWER_MS = 60_000;
 
-function ask<T extends DiskWorkerMessage['type']>(
+/**
+ * Sends `request` and waits for `answer`. While the worker has a trouble with
+ * a download the limit does not count: the download has its own, says nothing
+ * more until it ends, and may then wait for the visitor.
+ */
+export function ask<T extends DiskWorkerMessage['type']>(
   worker: Worker, request: DiskWorkerRequest, answer: T, limitMs: number,
 ): Promise<Extract<DiskWorkerMessage, { type: T }>> {
   return new Promise((resolve, reject) => {
@@ -202,7 +207,7 @@ function ask<T extends DiskWorkerMessage['type']>(
     const hear = (ev: MessageEvent<DiskWorkerMessage>) => {
       const m = ev.data;
       clearTimeout(timer);
-      if (m.type !== 'trouble' || !m.trouble || m.trouble.state === 'again') timer = later();
+      if (m.type !== 'trouble' || !m.trouble) timer = later();
       if (m.type === answer) settle(() => resolve(m as Extract<DiskWorkerMessage, { type: T }>));
     };
     const broken = (ev: ErrorEvent) => settle(() => reject(new Error(`the disk worker failed: ${ev.message}`)));

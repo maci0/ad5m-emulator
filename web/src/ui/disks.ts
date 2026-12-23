@@ -3,7 +3,7 @@
 // notice when there is no room for more.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { type StoredDisk, storedDisks } from '../vm/disk-store';
+import { DiskInUse, diskInUse, type StoredDisk, storedDisks } from '../vm/disk-store';
 import { keptState } from '../vm/state-store';
 import { resetToBase } from '../vm/stored-machine';
 import { button } from './controls';
@@ -58,6 +58,8 @@ export interface DiskStore {
   reset(id: string): Promise<void>;
   /** The kept machine depends on this disk. */
   savedNeeds(id: string): Promise<boolean>;
+  /** Another tab runs on it. */
+  inUse(id: string): Promise<boolean>;
   /** The browser may delete the disks when it needs room. */
   safe(): Promise<boolean>;
 }
@@ -69,6 +71,7 @@ export const browserDisks: DiskStore = {
     if (await resetToBase(id)) await dropPlastic();
   },
   savedNeeds: async (id) => (await keptState())?.disk?.id === id,
+  inUse: diskInUse,
   safe: async () => (await navigator.storage.persisted?.().catch(() => false)) ?? false,
 };
 
@@ -126,6 +129,15 @@ export class DisksView {
     why.textContent = 'The printer stands still: this browser has no space left for its disk. Nothing is lost so far. Make room, for example by deleting files on this computer, the saved state or a printer that you no longer need, then try again.';
     this.full.append(why, button('Try again', () => machine.retryDisk()));
     this.update();
+  }
+
+  /** Before anything is loaded for its start. Says so in the list if another tab has it. */
+  async free(d: Printer): Promise<boolean> {
+    const used = await this.store.inUse(d.id);
+    this.said.textContent = used ? new DiskInUse().message : '';
+    this.draw();
+    if (used) this.said.focus();
+    return !used;
   }
 
   /** Read again what is stored. */

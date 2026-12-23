@@ -331,6 +331,18 @@ describe('the port of the machine in the browser', () => {
     expect([await done, port.calls, p.store.entries.length]).toEqual([false, ['in'], 0]);
   });
 
+  test('files that are not to print are named too', async () => {
+    const p = await page(null);
+    await p.control.bring([file('photo.jpg')]);
+    expect(p.control.note).toBe('On the stick: photo.jpg. Nothing on it starts by itself.');
+    p.control.hush();
+    expect(p.control.note).toBe('');
+    await p.control.bring([file('Adventurer5MPro-1.tgz')]);
+    expect(p.control.note).toContain('The printer installs Adventurer5MPro-1.tgz when it starts');
+    await p.control.bring([file('a.gcode')]);
+    expect(p.control.note).toBe('');
+  });
+
   test('an update stays out of an emulator that cannot restart the printer', async () => {
     const port = new Quiet(0, false);
     const p = await page(port);

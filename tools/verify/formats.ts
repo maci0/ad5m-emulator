@@ -488,6 +488,39 @@ export function* decodeNumbers(d: Buffer): Generator<Part> {
   }
 }
 
+const LETTER_ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0', '\n': '', '\r\n': '' };
+/** An escape of a string in JavaScript or JSON. */
+const ESCAPE = /\\(?:u\{([0-9a-f]{1,6})\}|u([0-9a-f]{4})|x([0-9a-f]{2})|(\r\n|[^]))/gi;
+/** As the shortest file in the vendor list. */
+const MIN_STRING = 64;
+
+/**
+ * Decodes strings with escapes, as a bundler or JSON.stringify writes a text file. What lies between two quotes of one
+ * kind counts, since a string and the code after it look the same without a parser.
+ */
+export function* decodeStrings(d: Buffer): Generator<Part> {
+  for (const quote of [0x22, 0x27, 0x60]) {
+    let start = -1;
+    for (let pos = d.indexOf(quote); pos >= 0; pos = d.indexOf(quote, pos + 1)) {
+      let slashes = 0;
+      while (d[pos - 1 - slashes] === 0x5c) slashes++;
+      if (slashes % 2) continue;
+      const inside = d.subarray(start, pos);
+      const first = start;
+      start = pos + 1;
+      if (first < 0 || inside.length < MIN_STRING || !inside.includes(0x5c) || inside.some((c) => c < 9 || (c > 13 && c < 32))) continue;
+      const text = inside.toString().replace(ESCAPE, (all: string, long?: string, short?: string, byte?: string, letter?: string) => {
+        const code = long ?? short ?? byte;
+        if (code === undefined) return LETTER_ESCAPES[letter!] ?? letter!;
+        return parseInt(code, 16) > 0x10ffff ? all : String.fromCodePoint(parseInt(code, 16));
+      });
+      yield { label: `string@${first}`, data: Buffer.from(text) };
+      // One character per byte, for data that is no text.
+      if (/[\x80-\xff]/.test(text) && !/[^\0-\xff]/.test(text)) yield { label: `string@${first}:bytes`, data: Buffer.from(text, 'latin1') };
+    }
+  }
+}
+
 const XZ_MAGIC = Buffer.from('fd377a585a00', 'hex');
 // "BZh", the block size, and the number that starts a block.
 const BZIP2_BLOCK = Buffer.from('314159265359', 'hex');

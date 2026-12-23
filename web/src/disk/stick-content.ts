@@ -16,6 +16,8 @@ export interface StickContent {
 }
 
 const PACKAGE = /^Adventurer5MPro-.*\.tgz$/;
+/** The printer installs a file of this name from the stick. */
+export const isPackage = (name: string): boolean => PACKAGE.test(name);
 const SCRIPT = 'flashforge_init.sh';
 const PRINT = /.\.(gx|gcode|3mf)$/i;
 /** Parts of an unpacked update package. */

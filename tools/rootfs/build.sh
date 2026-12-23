@@ -43,18 +43,18 @@ unpack() { # archive directory marker
 # 1000 bytes/s for a minute is cut, and the next try goes on where it ended, as
 # does the next run of this script.
 download() { # url file sha256
-    local try code part=$2.part
+    local try code status part=$2.part
     for try in 1 2 3 4 5; do
         code=0
-        curl -fsSL -C - --connect-timeout 30 --speed-limit 1000 \
-            --speed-time 60 -o "$part" "$1" || code=$?
-        # With a complete part, a server answers that the range is empty.
+        status=$(curl -fsSL -C - --connect-timeout 30 --speed-limit 1000 \
+            --speed-time 60 -w '%{http_code}' -o "$part" "$1") || code=$?
+        # With a complete part, a server answers that the range is empty (416).
         if [ -f "$part" ] && echo "$3  $part" | sha256sum -c --status; then
             mv "$part" "$2"
             return 0
         fi
         # Complete, but not the file; or the server cannot go on in the middle.
-        case $code in 0 | 22 | 33 | 36) rm -f "$part" ;; esac
+        case $code:$status in 0:* | 22:416 | 33:* | 36:*) rm -f "$part" ;; esac
         [ "$try" = 5 ] || sleep "${RETRY_S:-5}"
     done
     echo "$1: no file with SHA-256 $3 after 5 tries, last exit $code of curl" >&2

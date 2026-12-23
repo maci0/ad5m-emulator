@@ -1635,6 +1635,100 @@ button.way:active {
     padding-inline: 2px;
   }
 }
+/* Not all names fit into their parts of the bar: the one that plays shows. */
+@media (max-height: 480px) and (max-width: 640px) {
+  .chapter:not([aria-current]) {
+    font-size: 0;
+  }
+  .chapter[aria-current] {
+    overflow: visible;
+    white-space: nowrap;
+  }
+}
+/* 1280 px at 400 percent zoom: the bar has a row of its own, the views have two columns. */
+@media (max-height: 480px) and (max-width: 480px) {
+  .head h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .tag,
+  #dock-toggle {
+    padding-inline: 5px;
+    font-size: var(--small);
+  }
+  /* Speed and time are in the instruments too. */
+  .tag > .now {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .foot {
+    flex-wrap: wrap;
+    gap: 2px 6px;
+  }
+  .transport {
+    display: contents;
+  }
+  .timebar {
+    order: -1;
+    flex: 1 0 100%;
+    height: 24px;
+  }
+  /* The note has the last line, the views stand above it. */
+  .shots {
+    bottom: calc(100% + 26px);
+    display: grid;
+    grid-template-columns: auto auto;
+  }
+  .shots button,
+  .shots button:is(:first-child, :last-child) {
+    min-height: 24px;
+    margin: 0;
+    border-radius: 0;
+  }
+  .hint {
+    top: 0;
+  }
+  .extra {
+    right: 0;
+    left: 0;
+    width: auto;
+  }
+  #app:has(:is(#start, #extra, .choice):not([hidden])) .shots {
+    display: none;
+  }
+  #app:not(:has(#dock:not([hidden]))) .note {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-width: none;
+    border-radius: 0;
+    text-align: center;
+  }
+  /* Beside the picture of the chamber camera is no room for its line. */
+  #view[data-eye] .hint {
+    display: none;
+  }
+  /* The instruments take the place of the printer. */
+  #dock,
+  #dock[data-wide] {
+    grid-column: 1 / -1;
+    width: auto;
+    min-width: 0;
+    z-index: 1;
+  }
+  #app:has(#dock:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 0;
+  }
+  #app:has(#dock:not([hidden])) #view {
+    visibility: hidden;
+  }
+}
 
 @media (max-width: 600px) and (min-height: 481px) {
   #app {

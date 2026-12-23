@@ -4,7 +4,8 @@ import { AD5M_CMD_RECORD_SIZE, AD5M_CMD_RING_LEN, Ad5mTwinStateLayout as State }
 import { CommandRing, commandInput, consoleInputs } from '../twin/command-ring';
 import { BridgeFeature, BridgeWord as W, TimeRatio, VmBridge } from './bridge';
 import { serveDisk } from './disk-ring';
-import { missingFeature, threadError } from './machine';
+import type { DiskWorkerMessage } from './disk-worker';
+import { ask, missingFeature, threadError } from './machine';
 
 const BRIDGE = 1024;
 const POLL = 2048;
@@ -236,4 +237,25 @@ test('the end of a thread is told without the address of the script', () => {
   expect(threadError(said)).toBe('one of its threads failed (RangeError: WebAssembly.Table.grow(): failed to grow table by 512)');
   expect(threadError('worker sent an error! undefined:undefined: undefined')).toBe('one of its threads failed');
   expect(threadError('qemu-system-arm: warning')).toBeNull();
+});
+
+test('a download in trouble is not taken for a disk that does not answer', async () => {
+  const worker = Object.assign(new EventTarget(), { postMessage() {} });
+  const say = (data: DiskWorkerMessage) => { worker.dispatchEvent(new MessageEvent('message', { data })); };
+  const boot = () => ask(worker as unknown as Worker, { type: 'boot' }, 'boot', 20);
+  const trouble = { text: 'no data came for 15 seconds. Trying again.', state: 'again' } as const;
+
+  const answered = boot();
+  say({ type: 'trouble', trouble });
+  await Bun.sleep(60);
+  say({ type: 'trouble', trouble: { ...trouble, state: 'stopped' } });
+  await Bun.sleep(60);
+  say({ type: 'trouble', trouble: null });
+  say({ type: 'boot', files: null, error: 'none' });
+  expect((await answered).error).toBe('none');
+
+  const silent = boot();
+  say({ type: 'trouble', trouble });
+  say({ type: 'trouble', trouble: null });
+  await expect(silent).rejects.toThrow('The disk did not answer');
 });

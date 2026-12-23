@@ -6,7 +6,7 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
 
 ## Run it
 
-1. **Public page:** <https://maci0.github.io/ad5m-emulator/>. Needs a browser. It plays a recording, the official firmware in the native build from power on to a finished print, and asks whether to watch that or to run the real firmware in your browser, with a download of up to 119 MB. <https://maci0.github.io/ad5m-emulator/#run> starts it at once, `#run=5.1.9` that version.
+1. **Public page:** <https://maci0.github.io/ad5m-emulator/>. Needs a browser. It plays a recording, the official firmware in the native build from power on to a finished print, and asks whether to watch that or to run the real firmware in your browser, with a download of about 120 MB. <https://maci0.github.io/ad5m-emulator/#run> starts it at once, `#run=5.1.9` that version.
 2. **One file, from your computer:** the same page, with QEMU as WebAssembly in your browser. Needs Linux on x86-64, nothing to install. Download `ad5m-emulator` from the [release](https://github.com/maci0/ad5m-emulator/releases), then:
 
    ```sh

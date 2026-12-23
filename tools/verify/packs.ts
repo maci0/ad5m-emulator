@@ -16,9 +16,10 @@
 //       release and those in its "earlier" go into the "earlier" of the new one.
 //       stage stops if --sources lacks an archive that the licence page names
 //       for the boot area, QEMU or a part of the packs whose licence asks for
-//       its source, if the two commits differ in BUILT_FROM, or
-//       if a build script takes files from another repository of ours, which
-//       the release would lack.
+//       its source, if the two commits differ in BUILT_FROM, if the new list
+//       lacks the release that the public main branch lists, or if a build
+//       script takes files from another repository of ours, which the release
+//       would lack.
 //   packs.ts machine
 //       prints VITE_MACHINE=DIR/ for the build of the site, or nothing if the
 //       list has no QEMU build
@@ -356,6 +357,14 @@ export function checkPublicCommit({ publicRepo, commit, repo, built, wasm }: Bui
   if (others.length > 0) throw new Error(`the build takes files from another repository of ours, which the release lacks: ${others.join('; ')}`);
 }
 
+/** Throws if the new list would leave out the release that the public main branch has: its links and the printers made with it would stop. */
+function checkPrevious({ publicRepo, previous }: Build, release: string): void {
+  const run = git(publicRepo, 'show', 'refs/remotes/origin/main:web/src/disk/published-packs.json');
+  const live = run.ok ? (JSON.parse(run.out) as PublishedPacks).release : null;
+  if (live === null || live === release || [previous, ...(previous?.earlier ?? [])].some((r) => r?.release === live)) return;
+  throw new Error(`the public main branch has release ${live}, ${previous ? `the list of --previous (${previous.release}) lacks it` : 'add its list with --previous'}: links to its states and the printers made with it would stop working`);
+}
+
 /** Writes the public commit as an archive. The same commit gives the same bytes. */
 function writeOwnSource(repo: string, commit: string, out: string): void {
   const prefix = `ad5m-emulator-${commit.slice(0, 12)}/`;
@@ -368,6 +377,7 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   mkdirSync(out, { recursive: true });
   if (readdirSync(out).length > 0) throw new Error(`${out} is not empty`);
   checkPublicCommit(build, release);
+  checkPrevious(build, release);
   const packs = dirs.map(([version, dir]) => {
     const recipe = readFileSync(join(dir, 'recipe.json'));
     const pack = readFileSync(join(dir, 'base.pack'));

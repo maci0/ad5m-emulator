@@ -64,6 +64,8 @@ export interface OtaReaderOptions {
   limits?: Pick<FetchBytesOptions, "retryAfterMs" | "silentMs" | "behindOthersMs"> | undefined;
   /** A read failed and is tried again, or null: it goes on. */
   onTrouble?: ((text: string | null) => void) | undefined;
+  /** So many bytes of a chunk have come. It can get less: after wrong bytes the chunk is loaded again. */
+  onProgress?: ((index: number, bytes: number) => void) | undefined;
   /** Ends all reads for good. They reject with the signal's reason. */
   signal?: AbortSignal;
 }
@@ -145,6 +147,7 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
     return new Uint8Array(await fetchBytes(source.url, {
       what: "The firmware package", range: chunkRange(index), sha256: ota.chunks[index],
       ...options.limits, onTrouble: options.onTrouble, signal: stop, fetch: doFetch,
+      onProgress: (bytes) => options.onProgress?.(index, bytes),
     }));
   }
 

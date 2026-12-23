@@ -410,6 +410,8 @@ the disk are discarded.
   picture.
 - The page can be opened late or reloaded: the bridge keeps the plastic and the
   console text from before.
+- The console takes a login only on an image of which you know the root password.
+  That of the official firmware was set by FlashForge.
 - Page and bridge listen on 127.0.0.1 only. The address holds a token that allows
   control of the machine, so do not pass it on. The page takes it out of the
   address bar and keeps it for the tab. A page from any other address, the

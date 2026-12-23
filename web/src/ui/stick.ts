@@ -106,6 +106,8 @@ export class StickControl {
   onPrint: (() => void) | null = null;
   /** Said about files that were brought to be printed, until it is closed or the next ones come. */
   said = '';
+  /** Files were brought, none of them to print: only the note tells of them. */
+  private others = false;
   /** Names of the files whose way to the print is shown: until a print begins or the stick is out. */
   private way: readonly string[] | null = null;
   /** Those of them that move the print head before they home it. */
@@ -222,6 +224,12 @@ export class StickControl {
     if (this.foreign !== null) parts.push(this.foreign);
     else if (this.store) parts.push(describe(this.store, { ...this.rules(), out: !this.store.plugged }).text);
     return parts.filter((t) => t !== '').join(' ');
+  }
+
+  /** What to say over the picture about files that were just brought. */
+  get note(): string {
+    const { store } = this;
+    return this.others && store ? [this.said, describe(store, { ...this.rules(), out: !store.plugged }).text].filter((t) => t !== '').join(' ') : this.said;
   }
 
   /** Whether what the printer writes to the stick comes back to it; null without a machine. */
@@ -346,6 +354,7 @@ export class StickControl {
   /** Files on the stick and the stick into the port. */
   async bring(files: readonly StickFile[]): Promise<void> {
     this.said = '';
+    this.others = false;
     const store = await this.opened;
     const taken = new Set(store.entries.map((e) => e.path.toUpperCase()));
     const said: string[] = [];
@@ -374,8 +383,9 @@ export class StickControl {
     this.said = said.join(' ');
     this.draw();
     if (good.length === 0 || !await this.add(good, '')) return;
+    this.others = prints.length === 0;
     await this.plug();
-    if (prints.length === 0 || !this.plugged) return;
+    if (this.others || !this.plugged) return;
     this.way = prints;
     this.unhomed = unhomed;
     this.onPrint?.();
@@ -384,6 +394,7 @@ export class StickControl {
   /** The visitor has read what was said. */
   hush(): void {
     this.said = '';
+    this.others = false;
     this.draw();
   }
 

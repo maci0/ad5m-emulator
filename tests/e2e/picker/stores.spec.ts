@@ -155,6 +155,27 @@ const view = (page: Page, runs: boolean) => page.evaluate(([on, words]) => {
 }, [runs, WORDS] as const);
 const offer = (page: Page) => page.locator('section.saved', { hasText: 'Continue where you stopped' });
 
+test('a save that finds no room leaves nothing behind on the disk', async ({ context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium lets a test set the quota.');
+  const page = await tab(context);
+  const store = (at: number, size: number) => page.evaluate(async ([id, moment, bytes]) => {
+    const state = new Uint8Array(bytes);
+    for (let n = 0; n < bytes; n += 65536) crypto.getRandomValues(state.subarray(n, Math.min(bytes, n + 65536)));
+    const released: unknown[] = [];
+    const note = { startTime: 1, disk: { id, moment: { at: moment, sum: 0 } }, history: [] };
+    const why = await window.stores.machine.storeWithDisk(id, 'k', state, note, (kept) => released.push(kept)).then(() => null, (e: Error) => e.message);
+    return [why, released];
+  }, [DISK, at, size] as const);
+  const session = await context.newCDPSession(page);
+  const quota = (quotaSize: number) => session.send('Storage.overrideQuotaForOrigin', { origin: new URL(PICKER.url).origin, quotaSize });
+  await quota(200_000);
+  expect(await store(1, 3_000_000)).toEqual([expect.stringMatching(/^This browser has no room for it/), [null]]);
+  await quota(1_000_000_000);
+  expect(await store(2, 1000)).toEqual([null, [{ at: 2, sum: 0 }]]);
+  await quota(200_000);
+  expect(await store(3, 3_000_000)).toEqual([expect.stringContaining('is still there'), [{ at: 2, sum: 0 }]]);
+});
+
 test('the notice of a full browser can delete the saved state while a printer runs', async ({ context }) => {
   const page = await tab(context);
   expect(await save(page, 1)).toBeNull();

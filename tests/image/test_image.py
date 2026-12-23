@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -237,7 +238,14 @@ class TestComponentList(unittest.TestCase):
                     component_list.main([*args, str(tmp / "a")])
                 (tmp / "in/thing-1.tar").write_bytes(data)
                 self.assertEqual(component_list.main([*args, str(tmp / "b")]), 0)
-            self.assertEqual((tmp / "b/thing-1.tar").read_bytes(), data)
+                (tmp / "in/thing-1.tar").unlink()
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    unittest.mock.patch("urllib.request.urlopen", return_value=io.BytesIO(data)),
+                ):
+                    self.assertEqual(component_list.main([*args, str(tmp / "c"), "--download", str(tmp / "new")]), 0)
+            for collected in "bc":
+                self.assertEqual((tmp / collected / "thing-1.tar").read_bytes(), data)
 
     def test_every_listed_component_has_a_rule(self) -> None:
         listed = json.loads((component_list.ROOT / "tools/rootfs/components.json").read_text())["components"]
@@ -315,6 +323,31 @@ class TestLicenceData(unittest.TestCase):
                 builder.archive({"url": "https://example.org/a.tar", "sha256": "0" * 64})
             with self.assertRaisesRegex(ValueError, "not found"):
                 builder.archive({"url": "https://example.org/b.tar", "sha256": "0" * 64})
+
+    def test_missing_archive_is_downloaded_and_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = {"url": "https://example.org/v1.tar", "file": "a-1.tar", "sha256": hashlib.sha256(b"right").hexdigest()}
+            builder = licence_data.Builder([Path(tmp, "none")], Path(tmp, "new"))
+
+            def load(answer: bytes, asked: dict[str, str]) -> Path:
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    unittest.mock.patch("urllib.request.urlopen", return_value=io.BytesIO(answer)) as opened,
+                ):
+                    path = builder.archive(asked)
+                self.assertEqual(opened.call_args.args, (source["url"],))
+                return path
+
+            with self.assertRaisesRegex(ValueError, "v1.tar: SHA-256"):
+                load(b"wrong", source)
+            self.assertEqual(list(Path(tmp, "new").iterdir()), [])
+            self.assertEqual(load(b"right", source), Path(tmp, "new/a-1.tar"))
+            self.assertEqual(Path(tmp, "new/a-1.tar").read_bytes(), b"right")
+            # Made by a build script from another file: the address has not this one.
+            with self.assertRaisesRegex(ValueError, "not found"):
+                builder.archive({**source, "file": "cut.tar", "from": "a-1.tar"})
+            with self.assertRaisesRegex(ValueError, "not https"):
+                builder.archive({"url": "http://example.org/c.tar", "sha256": "0" * 64})
 
 
 class TestBuildAndRecipe(unittest.TestCase):
@@ -722,7 +755,7 @@ class RootfsDownload(unittest.TestCase):
 
     BODY = bytes(range(256)) * 256
 
-    def fetch(self, body: bytes, piece: int, ranges: bool = True, part: bytes = b"", missing: bool = False) -> tuple[int, bytes | None, list[str | None]]:
+    def fetch(self, body: bytes, piece: int, ranges: bool = True, part: bytes = b"", missing: bool = False, busy: int = -1) -> tuple[int, bytes | None, list[str | None]]:
         asked: list[str | None] = []
 
         class Server(BaseHTTPRequestHandler):
@@ -731,6 +764,9 @@ class RootfsDownload(unittest.TestCase):
                 asked.append(want)
                 start = int(want[6:-1]) if want and ranges else 0
                 rest = body[start:]
+                if len(asked) == busy:
+                    self.send_error(503)
+                    return
                 self.send_response(404 if missing else 200 if start == 0 else 206 if rest else 416)
                 if start and rest:
                     self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
@@ -758,6 +794,10 @@ class RootfsDownload(unittest.TestCase):
     def test_goes_on_where_it_ended(self) -> None:
         third = len(self.BODY) // 3 + 1
         self.assertEqual(self.fetch(self.BODY, third), (0, self.BODY, [None, f"bytes={third}-", f"bytes={2 * third}-"]))
+
+    def test_a_busy_server_costs_nothing_of_the_part(self) -> None:
+        half = len(self.BODY) // 2
+        self.assertEqual(self.fetch(self.BODY, half, busy=2), (0, self.BODY, [None, f"bytes={half}-", f"bytes={half}-"]))
 
     def test_takes_the_part_of_an_earlier_run(self) -> None:
         self.assertEqual(self.fetch(self.BODY, 1 << 20, part=self.BODY[:1000]), (0, self.BODY, ["bytes=1000-"]))

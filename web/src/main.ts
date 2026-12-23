@@ -308,9 +308,10 @@ async function run(): Promise<void> {
   stick.onQuestion = () => {
     if (extra.hidden && !stick.ready) dock.reveal(files.id);
   };
-  /** To the display, with nothing over it on a narrow page. */
+  /** To the display, with nothing over it. */
   const toDisplay = () => {
     if (meet(extra, view)) showExtra(false);
+    if (meet(el('start'), view)) source.shut();
     if (matchMedia('(max-width: 600px)').matches && !el('dock').hidden) dock.show(false);
     if (rig.current?.id !== 'screen') go(SHOTS.find((s) => s.id === 'screen')!);
   };
@@ -665,7 +666,7 @@ async function run(): Promise<void> {
         const way = stick.wayNow(s);
         alerts.update(s, shown === 'simulated', [
           ...(shared ? [shared] : []),
-          ...(stick.said === '' || stick.ready || !extra.hidden || dock.shows(files.id) ? [] : [{ text: stick.said, close: () => { stick.hush(); } }]),
+          ...(stick.note === '' || stick.ready || !extra.hidden || dock.shows(files.id) ? [] : [{ text: stick.note, close: () => { stick.hush(); } }]),
           ...(way === null ? [] : [{ text: way }]),
           ...(look === null ? [] : [{ text: `Showing layer ${look + 1}. The printer goes on at layer ${top + 1}.` }]),
         ]);

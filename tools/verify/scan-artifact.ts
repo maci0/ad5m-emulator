@@ -4,9 +4,9 @@
 //   - any 4 KiB vendor block, at any byte offset, so any 8,191 consecutive
 //     bytes of a listed file are found;
 //   - the same inside gzip members, zlib streams, zstd frames, PNG pictures,
-//     zip entries, long base64 text, hex dumps and lists of byte values
-//     wherever they start, and in .br, WOFF2 and GLB files, nested up to
-//     MAX_DEPTH;
+//     zip entries, long base64 text, hex dumps, lists of byte values and
+//     strings with escapes wherever they start, and in .br, WOFF2 and GLB
+//     files, nested up to MAX_DEPTH;
 //   - private keys and Wi-Fi credentials.
 // A file it cannot look into fails, unless reviewed-files.tsv lists its hash.
 // So does an xz or bzip2 stream inside a file.
@@ -28,7 +28,7 @@ import { basename, dirname, join } from 'node:path';
 import { brotliDecompressSync, constants, crc32, gunzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib';
 import { decodeDepositions, depositionRecords } from '../../web/src/twin/deposition-file.ts';
 import { DEPOSITION_FILE, parseManifest } from '../../web/src/twin/trace-records.ts';
-import { decodeBase64, decodeDumps, decodeFormats, decodeNumbers, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
+import { decodeBase64, decodeDumps, decodeFormats, decodeNumbers, decodeStrings, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
 import { BLOCK_SIZE, HashIndex, parseOpenList, type Severity } from './hash-list.ts';
 
 const MAX_DEPTH = 4;
@@ -376,7 +376,7 @@ export async function scanDirectory(
     if (whole && !decoded && !reported && (fileType(path, data).type === 'container' || (depth === 0 && /\.(gz|br|zst)$/i.test(path)))) {
       unchecked('cannot be decompressed');
     }
-    for (const decode of [decodeBase64, decodeNumbers, decodeDumps]) {
+    for (const decode of [decodeBase64, decodeNumbers, decodeDumps, decodeStrings]) {
       for (const part of decode(data)) {
         if (tooDeep()) return;
         await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, false);

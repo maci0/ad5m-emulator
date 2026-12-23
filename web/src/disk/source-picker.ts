@@ -163,26 +163,27 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
       ]],
     ];
 
+    const lost = picker.packsError();
+    const reload = () => (lost?.gone ? button("Reload the page", () => location.reload()) : button("Try again", () => void picker.load()));
     if (picker.packs() !== "ready") {
-      const gone = picker.packs() === "gone";
-      const failed = gone || picker.packs() === "failed";
       const error = h("p", { className: "sp-error", hidden: true });
       error.setAttribute("role", "alert");
       const [, title, content] = ways[2]!;
       const part = h("div", { className: "sp-body sp-only" }, ...content);
-      const why = failed
-        ? `The official firmware cannot be offered now. ${picker.packsError() ?? ""}`
+      const why = lost
+        ? `The official firmware cannot be offered now. ${lost.why}`
         : "The official firmware is not offered yet, because the open-source files it needs beside it are not published yet.";
-      way = "image";
-      if (failed) lead(part.querySelector("input")!, false);
+      if (lost) lead(part.querySelector("input")!, false);
       return {
-        view: h("div", { className: "sp-view" }, h("p", {}, why), ...(failed ? [buttons(lead(gone ? button("Reload the page", () => location.reload()) : button("Try again", () => void picker.load())))] : []), error, h("h3", {}, title), part),
+        view: h("div", { className: "sp-view" }, h("p", {}, why), ...(lost ? [buttons(lead(reload()))] : []), error, h("h3", {}, title), part),
         error,
         refresh: () => {},
         focus: () => part.querySelector("input")?.focus(),
       };
     }
 
+    // The others are offered all the same.
+    const missing = lost ? [h("p", {}, `Firmware ${lost.versions.join(" and ")} cannot be offered now. ${lost.why}`), buttons(reload())] : [];
     const radios: HTMLInputElement[] = [];
     const bodies: HTMLElement[] = [];
     const update = () => {
@@ -209,7 +210,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     const set = h("fieldset", { className: "sp-ways" }, h("legend", { className: "sr" }, "Where the firmware comes from"), ...fields);
     update();
     return {
-      view: h("div", { className: "sp-view" }, h("p", {}, "Choose the firmware the printer runs."), error, set),
+      view: h("div", { className: "sp-view" }, h("p", {}, "Choose the firmware the printer runs."), ...missing, error, set),
       error,
       refresh,
       focus: () => (way === "official" ? start : bodies[ways.findIndex(([name]) => name === way)]?.querySelector("input"))?.focus(),
@@ -372,7 +373,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         step ??= buildStep("Cancel");
         const { text, done, total, detail } = describe(state);
         step.show(text, done, total, detail, state.phase === "unpack");
-        step.hinder(state.phase === "download" ? state.trouble : null);
+        step.hinder(state.phase === "download" || state.phase === "connect" ? state.trouble : null);
         // Quarters, so a screen reader is not flooded.
         const quarter = Math.floor(percent(done, total) / 25) * 25;
         say(`${text}${quarter > 0 ? ` ${quarter} %.` : ""}`);

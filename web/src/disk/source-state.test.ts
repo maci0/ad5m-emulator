@@ -114,6 +114,20 @@ test("a recipe that cannot be read offers another try", async () => {
   expect(picker.packs()).toBe("ready");
 });
 
+test("a version whose recipe does not come is named beside the one that is offered", async () => {
+  const good = JSON.stringify(await recipe());
+  let broken = true;
+  const picker = createPicker(
+    { machineAvailable: true, firmware: ["5.2.0", "5.1.9"].map((version) => ({ version, recipeUrl: `https://site.test/${version}.json` })), onDisk: () => {} },
+    { removeStale: async () => {}, limits: quick, openStore: async () => null, fetch: async (url) => (broken && String(url).includes("5.2.0") ? new Response("", { status: 500 }) : new Response(good)) },
+  );
+  await picker.load();
+  expect([picker.packs(), picker.firmware().map((f) => f.version), picker.packsError()]).toEqual(["ready", ["5.1.9"], { versions: ["5.2.0"], why: expect.stringContaining("HTTP 500"), gone: false }]);
+  broken = false;
+  await picker.load();
+  expect([picker.firmware().map((f) => f.version), picker.packsError()]).toEqual([["5.2.0", "5.1.9"], null]);
+});
+
 test("download: FlashForge refuses, the archive delivers, the disk reads", async () => {
   const { picker, seen, disks, phases, calls } = await setup();
   await picker.download("5.2.0", false);
@@ -135,6 +149,57 @@ test("a disk that is not on offer is downloaded by its reference", async () => {
   await picker.download({ version: "5.1.0", recipeUrl: "https://site.test/earlier/recipe.json" }, false);
   expect(picker.state()).toMatchObject({ phase: "ready", version: "5.1.0" });
   expect(disks[0]).toMatchObject({ packUrl: "https://site.test/earlier/base.pack" });
+});
+
+test("bytes of parts that are not whole yet count, and those of a broken try do not", async () => {
+  let wrong = true;
+  const halves: Server = async (url, init) => {
+    const whole = new Uint8Array(await (await ranges(pack)(url, init)).arrayBuffer());
+    if (wrong && whole.length === CHUNK) {
+      wrong = false;
+      whole[CHUNK - 1]! ^= 1;
+    }
+    return new Response(new ReadableStream({
+      async start(body) {
+        body.enqueue(whole.slice(0, CHUNK / 2));
+        await Bun.sleep(5);
+        if (whole.length > CHUNK / 2) body.enqueue(whole.slice(CHUNK / 2));
+        body.close();
+      },
+    }), { status: 206 });
+  };
+  const { picker, seen } = await setup({ archive: halves });
+  await picker.download("5.2.0", false);
+  const shown = seen.flatMap((s) => (s.phase === "download" ? [s.done] : []));
+  expect(shown.some((n) => n > 0 && n < CHUNK * 4 && n % CHUNK === CHUNK / 2)).toBe(true);
+  expect([Math.max(...shown), shown.at(-1), picker.state().phase]).toEqual([pack.length, pack.length, "ready"]);
+});
+
+test("the recipe of an earlier printer: trouble is told, and Cancel ends its request", async () => {
+  const earlier = { version: "5.1.0", recipeUrl: "https://site.test/earlier/recipe.json" };
+  const json = JSON.stringify(await recipe());
+  let tries = 0;
+  const slow = createPicker(
+    { machineAvailable: true, firmware: [], onDisk: () => {} },
+    { removeStale: async () => {}, openStore: async () => null, limits: quick, createReader: () => { throw new Error("far enough"); }, fetch: async () => (tries++ === 0 ? new Response("", { status: 500 }) : new Response(json)) },
+  );
+  const states: PickerState[] = [];
+  slow.subscribe((s) => states.push(s));
+  await slow.load();
+  await slow.download(earlier, false);
+  expect(states.filter((s) => s.phase === "connect").map((s) => s.trouble?.text ?? null)).toEqual([null, expect.stringContaining("HTTP 500. Trying again."), null, null]);
+
+  let ended = false;
+  const silent = createPicker(
+    { machineAvailable: true, firmware: [], onDisk: () => {} },
+    { removeStale: async () => {}, openStore: async () => null, fetch: (_url, init) => new Promise((_, reject) => init?.signal?.addEventListener("abort", () => { ended = true; reject(init.signal!.reason); })) },
+  );
+  await silent.load();
+  const run = silent.download(earlier, false);
+  await Bun.sleep(1);
+  silent.cancel();
+  await run;
+  expect([silent.state(), ended]).toEqual([{ phase: "choose", error: null }, true]);
 });
 
 test("FlashForge is used when it answers, and a silent server costs little time", async () => {
@@ -196,7 +261,7 @@ test("a recipe that is no longer on the site asks for a new page", async () => {
       { removeStale: async () => {}, limits: quick, fetch: async () => new Response("", { status: 404 }) },
     );
     await picker.load();
-    expect([picker.packs(), picker.packsError()]).toEqual(["gone", expect.stringContaining("Reload the page.")]);
+    expect([picker.packs(), picker.packsError()]).toEqual(["failed", { versions: ["5.2.0"], why: expect.stringContaining("Reload the page."), gone: true }]);
   } finally {
     Reflect.deleteProperty(globalThis, "location");
   }
@@ -232,6 +297,11 @@ test("a local package is checked as a whole", async () => {
   await picker.change();
   await picker.openPackage(new Blob([pack.subarray(1)]));
   expect(error(picker.state())).toContain("not FlashForge's package for the Adventurer 5M Pro with firmware 5.2.0");
+  // Only the names that the printer takes from a stick.
+  for (const [name, stick] of [["Adventurer5MPro-5.1.7.tgz", true], ["Adventurer5MPro-ForgeX-1.4.2.tgz", true], ["Adventurer5M-5.1.9.tgz", false], ["Adventurer5MPro-2.3.1.zip", false]] as const) {
+    await picker.openPackage(new File([pack.subarray(1)], name));
+    expect([name, error(picker.state())?.includes("with the file on the USB stick")]).toEqual([name, stick]);
+  }
   const middle = new Uint8Array(pack);
   middle[CHUNK * 5]! ^= 1; // useFile checks only the first and the last chunk
   await picker.openPackage(new Blob([middle]));

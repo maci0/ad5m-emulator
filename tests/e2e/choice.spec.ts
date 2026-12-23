@@ -396,9 +396,9 @@ test('the names of the chapters are whole on every screen', async ({ page }) => 
     document.body.replaceChildren(foot);
     await document.fonts.ready;
   }, `${PICKER.url}@fs${fileURLToPath(new URL('../../web/src/ui/timebar.ts', import.meta.url))}`);
-  for (const [width, height] of [[1920, 1080], [1366, 768], [1024, 600], [844, 390], [390, 844], [360, 640], [320, 568]] as const) {
+  for (const [width, height] of [[1920, 1080], [1366, 768], [1024, 600], [844, 390], [390, 844], [360, 640], [320, 568], [568, 320], [320, 256]] as const) {
     await page.setViewportSize({ width, height });
-    const cut = await page.locator('.chapter').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+    const cut = await page.locator('.chapter').evaluateAll((all) => all.filter((e) => getComputedStyle(e).overflow !== 'visible' && e.scrollWidth > e.clientWidth).map((e) => e.textContent));
     expect(cut, `${width}x${height}`).toEqual([]);
   }
 });
@@ -580,6 +580,105 @@ for (const [name, clicks, back] of [
   });
 }
 
+test('a saved state that was deleted meanwhile is not left without a word', async ({ page }) => {
+  await withRealState(page);
+  await withFiles(page);
+  await page.reload();
+  await expect(card(page)).toBeVisible({ timeout: 60_000 });
+  await real(page).click();
+  const panel = page.locator('#start');
+  const go = panel.getByRole('button', { name: 'Continue', exact: true });
+  await expect(go).toBeVisible();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Storage.clearDataForOrigin', { origin: new URL(MACHINE.url).origin, storageTypes: 'all' });
+  await go.click();
+  await expect(panel).toContainText('The saved state is no longer here.');
+  await expect(go).toBeHidden();
+  await expect(panel.getByRole('button', { name: 'Delete the saved state' })).toBeHidden();
+  await expect(panel.getByRole('button', { name: /^Download \d+ MB and start$/ })).toBeVisible();
+});
+
+test('the panel shows what another tab has left when the visitor comes back to it', async ({ page, context }) => {
+  await open(page);
+  await withFiles(page);
+  await real(page).click();
+  const panel = page.locator('#start');
+  await expect(panel.getByRole('button', { name: /^Download \d+ MB and start$/ })).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByRole('heading', { name: 'Your printers' })).toBeHidden();
+  const other = await context.newPage();
+  await withRealState(other);
+  await other.close();
+  // Chromium without a window never hides a tab.
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(panel.getByRole('button', { name: 'Start this printer' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
+});
+
+test('a printer that runs in another tab is not downloaded for', async ({ page, context }) => {
+  await withRealState(page);
+  await withFiles(page);
+  let parts = 0;
+  page.on('request', (r) => { if (r.url().startsWith(REMOTE.url)) parts++; });
+  const other = await context.newPage();
+  await other.goto(`${MACHINE.url}licences.html`);
+  await other.evaluate((id) => new Promise<void>((held) => {
+    void navigator.locks.request(`ad5m-disk-${id}`, () => { held(); return new Promise(() => {}); });
+  }), PRINTER.id);
+  await page.reload();
+  await expect(mine(page)).toHaveText(/^Go on with your printer/, { timeout: 60_000 });
+  await mine(page).click();
+  const panel = page.locator('#start');
+  const said = 'This printer already runs in another tab of this browser.';
+  await expect(panel.getByRole('status').filter({ hasText: said })).toBeVisible();
+  await panel.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(panel.locator('section', { hasText: 'Continue where you stopped' })).toContainText(said);
+  await expect(panel.getByRole('button', { name: /^Download \d+ MB and start$/ })).toBeVisible();
+  expect(parts).toBe(0);
+  // Whoever deletes it here needs no word about it.
+  await panel.getByRole('button', { name: 'Delete the saved state' }).click();
+  await expect(panel.getByRole('heading', { name: 'Continue where you stopped' })).toBeHidden();
+  // Once that tab is closed it starts.
+  await other.close();
+  await panel.getByRole('button', { name: 'Start this printer' }).click();
+  await expect(panel).toContainText('Downloading firmware 5.1.9');
+});
+
+for (const where of ['the card', 'the panel'] as const) {
+  test(`a saved state does not take the disk back unasked after another tab has used it: ${where}`, async ({ page }) => {
+    const { saved, now } = await withRealState(page);
+    const files = await withFiles(page);
+    const disk = (bytes: number | null, all: number[] = []) => page.evaluate(async ([id, size, content]) => {
+      const dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks')).getDirectoryHandle(id);
+      const file = await dir.getFileHandle('index');
+      const old = [...new Uint8Array(await (await file.getFile()).arrayBuffer())];
+      const out = await file.createWritable();
+      await out.write(new Uint8Array(size === null ? content : old.slice(0, size)));
+      await out.close();
+      return old;
+    }, [PRINTER.id, bytes, all] as const);
+    // Nothing was written after the save when this page looks.
+    const all = await disk(saved + 16);
+    await page.reload();
+    await expect(mine(page)).toHaveText(/^Go on where you stopped/, { timeout: 60_000 });
+    const panel = page.locator('#start');
+    if (where === 'the panel') {
+      await real(page).click();
+      await expect(panel.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
+    }
+    // Then the printer goes on in another tab, which is closed again.
+    await disk(null, all);
+    if (where === 'the panel') await panel.getByRole('button', { name: 'Continue', exact: true }).click();
+    else await mine(page).click();
+    files.go();
+    await expect(panel).toContainText('what was written or installed after it is lost', { timeout: 20_000 });
+    expect(await indexSize(page)).toBe(now);
+    // Whoever has read that can still do it.
+    await panel.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(panel.getByRole('heading', { name: 'The printer did not start' })).toBeVisible({ timeout: 40_000 });
+    expect(await indexSize(page)).toBe(saved + 16);
+  });
+}
+
 test('what was chosen last starts: the own printer, after that of a link', async ({ page }) => {
   await withPrinter(page);
   const files = await withFiles(page);
@@ -672,6 +771,25 @@ test('a G-code file waits on the stick and leads to the start of the real firmwa
   await page.locator('#view').dispatchEvent('drop', { dataTransfer: list });
   await expect(panel).toContainText('dropped.gx');
   await expect(panel).toBeVisible();
+});
+
+test('a file to print brings the display of a printer that runs, with no panel over it', async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    const { twin } = window as unknown as { twin: { makeFallback(): object; attachLive(live: object): void } };
+    const nothing = async () => {};
+    Object.defineProperty(twin, 'usb', { value: { plugUsb: nothing, unplugUsb: nothing, keepsUsb: false, canRestart: false, send() {} } });
+    twin.attachLive(twin.makeFallback());
+  });
+  await expect(real(page)).toHaveAttribute('aria-pressed', 'true');
+  await real(page).click();
+  const panel = page.locator('#start');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: 'Print a G-code file' }).click()]);
+  await chooser.setFiles({ name: 'cube.gcode', mimeType: '', buffer: Buffer.from('G28') });
+  await expect(page.getByRole('button', { name: 'Display', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel).toBeHidden();
+  await expect(page.locator('body')).not.toBeFocused();
 });
 
 test('a link in the address does not switch off a printer that runs before a yes', async ({ page }) => {

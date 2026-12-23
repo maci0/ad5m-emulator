@@ -155,7 +155,7 @@ export class SourceBar {
   onShow: (() => void) | null = null;
   /** The visitor wants to choose a file to print. */
   onPrint: (() => void) | null = null;
-  /** Closes the start panel and leaves the focus where it is. */
+  /** Closes the start panel. A focus in it goes to its button, any other stays. */
   readonly shut: () => void;
   private readonly show: (on: boolean) => void;
   /** Fills the start panel. Returns why this browser cannot run a machine, or null. */
@@ -302,11 +302,7 @@ export class SourceBar {
       // Its files would not outlast the reload that the next machine needs.
       if (stick) stick.hidden = why !== null;
       // The machine's first picture is now behind the panel.
-      if (machine.shown && !wasShown && !panel.hidden) {
-        const inside = panel.contains(document.activeElement);
-        this.shut();
-        if (inside) this.open.focus();
-      }
+      if (machine.shown && !wasShown && !panel.hidden) this.shut();
       wasShown = machine.shown;
     };
     // Under its button, as far as the picture reaches.
@@ -321,8 +317,10 @@ export class SourceBar {
     // The close button then stands on a bar with the name of the panel.
     panel.addEventListener('scroll', () => panel.toggleAttribute('data-scrolled', panel.scrollTop > 0), { passive: true });
     this.shut = () => {
+      const inside = panel.contains(document.activeElement);
       panel.hidden = true;
       this.open.setAttribute('aria-expanded', 'false');
+      if (inside) this.open.focus();
     };
     this.fill = () => {
       if (mounted) return mounted.why;
@@ -345,7 +343,12 @@ export class SourceBar {
           const recipe = d.version === null ? null : offeredRecipe(d.version);
           if (ran) this.reload({ choose: true, ...(d.version !== null && recipe !== null && { start: d.version, recipe }) });
         };
-        disks.onStart = (d) => this.goOn(d);
+        saved.onHeld = () => void disks.refresh();
+        // Another tab may have used, saved or deleted a printer meanwhile.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && machine.progress() === null) void Promise.all([disks.refresh(), saved.refresh()]);
+        });
+        disks.onStart = (d) => void this.goOn(d);
         disks.onChange = () => this.sources?.refresh();
         picker.subscribe((s) => {
           this.call();
@@ -437,9 +440,9 @@ export class SourceBar {
       // Something else was chosen meanwhile.
       if (picker.state().phase !== 'choose') return;
       const mine = this.disks?.last(which);
-      if (mine) this.goOn(mine);
+      if (mine) return this.goOn(mine);
       // Not a new printer in place of one that cannot be told yet.
-      else if (this.disks?.of(which).some((p) => p.base === 'unread') !== true) void picker.download(which, picker.stored()?.version === which);
+      if (this.disks?.of(which).some((p) => p.base === 'unread') !== true) void picker.download(which, picker.stored()?.version === which);
     })();
     this.show(true);
     if (this.sources?.picker.state().phase !== 'choose') return;
@@ -449,8 +452,10 @@ export class SourceBar {
   }
 
   /** Starts a printer that is kept here. */
-  private goOn({ base }: Printer): void {
-    if (isPack(base)) this.load(base);
+  private async goOn(printer: Printer): Promise<void> {
+    const { base } = printer;
+    if (!isPack(base) || !await this.disks?.free(printer)) return;
+    this.load(base);
   }
 
   private load(pack: KnownPack): void {
@@ -487,8 +492,8 @@ export class SourceBar {
       if (real.version === null || real.version === '') return this.show(true);
       if (real.kind === 'new') return this.run(real.version);
       this.show(true);
-      if (real.kind === 'saved') this.saved?.resume();
-      else if (printer) this.goOn(printer);
+      if (real.kind === 'saved') void this.saved?.resume();
+      else if (printer) void this.goOn(printer);
     }, () => this.show(true), () => this.onPrint?.(), open, this.saved?.kept, this.saved?.behind);
   }
 

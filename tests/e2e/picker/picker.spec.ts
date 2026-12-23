@@ -343,6 +343,28 @@ test('without a publishable pack the own image is offered alone, with the reason
   await expect(start(page)).toBeVisible();
 });
 
+test('a version whose list does not come is named, and the other one is offered', async ({ page }) => {
+  await page.route('**/fw/ok/5.2.0/recipe.json', (r) => r.fulfill({ status: 403 }));
+  await open(page);
+  await expect(page.getByText(/^Firmware 5\.2\.0 cannot be offered now\. .+HTTP 403/)).toBeVisible();
+  await expect(page.getByText('Version 5.1.9', { exact: true })).toBeVisible();
+  await expect(start(page)).toBeVisible();
+  await page.unrouteAll();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Version' }).locator('option')).toHaveCount(2);
+  await expect(page.getByText(/cannot be offered now/)).toHaveCount(0);
+});
+
+test('after another try for the lists the official firmware is selected', async ({ page }) => {
+  await page.route('**/fw/ok/*/recipe.json', (r) => r.fulfill({ status: 403 }));
+  await open(page);
+  await expect(page.getByText(/^The official firmware cannot be offered now\. .+HTTP 403/)).toBeVisible();
+  await page.unrouteAll();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'Official firmware', exact: true })).toBeChecked();
+  await expect(start(page)).toBeVisible();
+});
+
 const keep = (page: Page) => page.getByRole('checkbox', { name: 'Keep the package in this browser for the next visit' });
 const ready = (page: Page) => expect(page.getByText('Firmware 5.2.0 is ready.', { exact: true }).first()).toBeVisible();
 /** Requests for package chunks, without the two probes. */

@@ -197,10 +197,21 @@ export class DiskInUse extends Error {
   constructor() { super('This printer already runs in another tab of this browser. Close it there first, or go on in that tab.'); }
 }
 
+/** Whether another tab has it now: to say so before a download. The start itself asks with lockDisk. */
+export async function diskInUse(id: string): Promise<boolean> {
+  try {
+    return (await navigator.locks.query()).held?.some((l) => l.name === lockName(id)) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+const lockName = (id: string) => `ad5m-disk-${id}`;
+
 /** Keep the disk for this page. Settles with the way to give it back, rejects with DiskInUse. */
 export function lockDisk(id: string): Promise<() => void> {
   return new Promise((resolve, reject) => {
-    void navigator.locks.request(`ad5m-disk-${id}`, { ifAvailable: true }, (lock) => {
+    void navigator.locks.request(lockName(id), { ifAvailable: true }, (lock) => {
       if (!lock) {
         reject(new DiskInUse());
         return undefined;

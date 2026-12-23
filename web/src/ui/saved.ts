@@ -4,7 +4,7 @@
 
 import { machineDirs, offeredRecipe } from '../disk/published';
 import type { Picker } from '../disk/source-state';
-import { storedDisks, writtenAfter } from '../vm/disk-store';
+import { DiskInUse, diskInUse, storedDisks, writtenAfter } from '../vm/disk-store';
 import { type About, dropState, keptState, onStateChange, readAbout, StateFull, stateKey, type StateNote, StorageRefused } from '../vm/state-store';
 import { button, clock, sentence } from './controls';
 import { dateText, megabytes, UPDATED } from './disks';
@@ -72,6 +72,8 @@ const what = (s: About) => (s.version === null ? 'a printer with your own image'
 /** Only one is kept. */
 export const replacesText = (s: About): string => ` A new save replaces the one of ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.`;
 
+const HELD = ' Nothing was started yet: this has changed in another tab since the page read it.';
+const GONE = 'The saved state is no longer here. It was deleted in another tab, or with the data that this browser kept for the page.';
 const AGAIN = 'Reload the page to try again.';
 const LATER = ' The printer has run since and changed its disk. To continue here takes the disk back to the moment of the save: what was written or installed after it is lost. To keep that, start the printer below instead.';
 
@@ -80,8 +82,11 @@ export class SavedView {
   readonly offer = document.createElement('section');
   /** Below the start: saves the machine that runs. */
   readonly keep = document.createElement('section');
+  private readonly away = button('Delete the saved state', () => void this.forget());
   /** For the notice that the browser is full. */
   readonly drop = button('Delete the saved state', () => void this.forget());
+  /** A click started nothing, because another tab changed what is stored. */
+  onHeld: (() => void) | null = null;
   /** The next disk is for the saved machine. */
   wanted = false;
   private saved: About | null;
@@ -97,10 +102,14 @@ export class SavedView {
   emulator: string | null = null;
   /** What its disk was made from. */
   private base: Base = 'unread';
+  /** Hash of that disk, if it is a stored one. */
+  private disk: string | null = null;
   /** The printer wrote to its disk after the save. */
   private later = false;
   /** Settles when it is known whether this site has the emulator of the saved machine. */
   private compared: Promise<void> = Promise.resolve();
+  /** The last click started nothing, because what it says here had changed. */
+  private held = '';
   private busy = false;
   /** How the last save went. */
   private readonly said = document.createElement('p');
@@ -119,7 +128,7 @@ export class SavedView {
       h.textContent = text;
       return h;
     };
-    this.go = button('Continue', () => this.resume());
+    this.go = button('Continue', () => void this.resume());
     this.go.className = 'go';
     const file = document.createElement('input');
     file.type = 'file';
@@ -128,13 +137,16 @@ export class SavedView {
       const f = file.files?.[0];
       file.value = '';
       if (!f) return;
-      this.wanted = true;
-      void this.picker?.openImage(f);
+      void this.unchanged().then((ok) => {
+        if (!ok) return;
+        this.wanted = true;
+        void this.picker?.openImage(f);
+      });
     });
     this.again.append('Choose the same image again', file);
     const row = document.createElement('div');
     row.className = 'buttons';
-    row.append(this.go, button('Delete the saved state', () => void this.forget()));
+    row.append(this.go, this.away);
     this.offer.append(title('Continue where you stopped'), this.about, this.again, row);
     this.save = button('Save now', () => void this.keepIt());
     this.said.setAttribute('role', 'status');
@@ -172,11 +184,33 @@ export class SavedView {
   }
 
   /** Go on with it. An own image has to be chosen in the panel. */
-  resume(): void {
-    const { picker, saved, base } = this;
-    if (!picker || !saved || !isPack(base)) return;
+  async resume(): Promise<void> {
+    if (!isPack(this.base) || !await this.unchanged()) return;
+    const { picker, base } = this;
+    if (!picker || !isPack(base)) return;
     this.wanted = true;
     void picker.download(base.offered ? base.version : base, picker.stored()?.version === base.version);
+  }
+
+  /**
+   * Looks again before the disk is taken back: another tab may have used the printer, saved one or deleted it since the
+   * visitor read about it here. If so, nothing starts and the text says so.
+   */
+  private async unchanged(): Promise<boolean> {
+    const { saved, later } = this;
+    this.held = '';
+    await this.refresh();
+    // The text says why.
+    if (this.picker?.state().phase !== 'choose' || (this.saved && !this.offered(this.saved))) return false;
+    if (this.saved !== null && JSON.stringify(this.saved) === JSON.stringify(saved) && this.later === later) {
+      if (this.disk === null || !await diskInUse(this.disk)) return this.picker.state().phase === 'choose';
+      this.held = ` ${new DiskInUse().message}`;
+    } else {
+      this.held = HELD;
+      this.onHeld?.();
+    }
+    this.update();
+    return false;
   }
 
   attach(picker: Picker): void {
@@ -205,10 +239,11 @@ export class SavedView {
 
   update(): void {
     const s = this.saved;
-    this.offer.hidden = (s === null && !this.unread && !this.nameless) || this.picker?.state().phase !== 'choose';
+    this.offer.hidden = (s === null && !this.unread && !this.nameless && this.held === '') || this.picker?.state().phase !== 'choose';
     if (!s) {
       this.about.textContent = this.nameless
         ? 'This browser has a saved state of which an earlier version of this page could not note what it is. The page cannot go on with it. It takes up room until you delete it or save a printer again.'
+        : !this.unread ? GONE
         : `This browser could not tell whether it has a saved state. ${AGAIN}`;
       this.go.hidden = this.again.hidden = true;
     } else {
@@ -219,11 +254,11 @@ export class SavedView {
         ? ' It cannot go on: a saved state only runs in the emulator that saved it, and that one is no longer here. The disk of the printer does not need it, see below.'
         : this.base === 'gone' ? ' It cannot go on: the files that its disk was made with are no longer here. It stays in this browser until you delete it.'
         : offered ? '' : ' The page is still looking for the files that it was made with. If this stays, reload the page.';
-      this.about.textContent = `Saved here on ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.${why}${offered && this.later ? LATER : ''}`;
+      this.about.textContent = `Saved here on ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.${why}${offered && this.later ? LATER : ''}${this.held}`;
       this.go.hidden = s.version === null || !offered;
       this.again.hidden = s.version !== null || !offered;
     }
-    this.drop.hidden = s === null && !this.unread && !this.nameless;
+    this.away.hidden = this.drop.hidden = s === null && !this.unread && !this.nameless;
     const p = this.machine.progress();
     this.keep.hidden = !this.machine.shown || this.machine.earlier || p?.done !== true || p.ended !== null;
     this.save.setAttribute('aria-disabled', String(this.busy));
@@ -251,6 +286,7 @@ export class SavedView {
     this.nameless = note !== null && now === null;
     await this.compared;
     const disk = note?.disk;
+    this.disk = disk?.id ?? null;
     const used = disk ? (await storedDisks()).find((d) => d.id === disk.id) : undefined;
     const { saved } = this;
     if (!saved) return this.update();
@@ -270,6 +306,7 @@ export class SavedView {
 
   private show(s: About | null): void {
     this.saved = s;
+    this.held = '';
     this.unread = this.nameless = this.outdated = this.updated = this.later = false;
     this.emulator = null;
     this.base = 'unread';

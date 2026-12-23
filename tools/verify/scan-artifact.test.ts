@@ -166,6 +166,35 @@ describe('scan-artifact', () => {
     }
   });
 
+  test('finds text and bytes in strings with escapes', async () => {
+    const lines = vendor.toString().replace(/.{61}/g, '$&\n\t"é"\\');
+    const text = Buffer.from(lines).subarray(0, BLOCK_SIZE * 5);
+    const short = Buffer.from('#!/bin/sh\necho "a short script"\n'.repeat(3));
+    const own = emptySets();
+    addFile(own, 'ota/start.sh', text);
+    addFile(own, 'ota/short.sh', short);
+    addFile(own, 'ota/firmwareExe', kernel);
+    const hashes = new HashIndex(encodeHashList(own));
+    const js = (s: string, quote: string) => quote + s.replace(/[\\\n\t\0\r"'`]/g, (c) => ({ '\n': '\\n', '\t': '\\t', '\0': '\\0', '\r': '\\r' })[c] ?? `\\${c}`) + quote;
+    const ascii = (s: string) => s.replace(/[^ -~]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    const bytes = JSON.stringify(kernel.toString('latin1')).replace(/[^ -~]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+    for (const [form, content] of Object.entries({
+      JSON: JSON.stringify({ sources: ['it\'s', text.toString()] }),
+      'JSON in JSON': JSON.stringify(JSON.stringify({ file: text.toString() })),
+      'ASCII only': ascii(JSON.stringify(text.toString())),
+      double: `var a="it's",e=${js(text.toString(), '"')};`,
+      single: `var e=${js(text.toString(), "'")};`,
+      template: `var e=${js(text.toString(), '`')};`,
+      'whole short file': `var e=${JSON.stringify(short.toString())};`,
+      bytes: `var e=${bytes};`,
+    })) {
+      const found = await scan('a.js', Buffer.from(content), hashes);
+      expect([form, found.some((f) => /^fail (block-4k|file) a\.js#string@/.test(f))]).toEqual([form, true]);
+    }
+    // Escapes that are none, and many of them, neither stop the scan nor count as nested too deep.
+    expect(await scan('a.js', Buffer.from(`x="${'\\\\'.repeat(999)}\\u{ffffff}\\u12\\xz${'"\\"'.repeat(99)}`), hashes)).toEqual([]);
+  });
+
   test('finds Wi-Fi credentials and keys in every form that a program writes', async () => {
     const hex = '0123456789abcdef'.repeat(4);
     for (const [text, name] of [

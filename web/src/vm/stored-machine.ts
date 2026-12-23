@@ -73,6 +73,22 @@ function momentOf(note: StateNote | null, id: string) {
 /** The same of the machine that is kept now. undefined: it cannot be read, so its state must stay. */
 const keptMoment = (id: string) => keptState().then((note) => momentOf(note, id), () => undefined);
 
+/**
+ * Stores a machine and returns its size. The disk `id` keeps the state that `note` names; afterwards it only keeps that
+ * of the machine that is stored then. After a failure it would else hold on to more of the room that is missing.
+ */
+export async function storeWithDisk(id: string, key: string, data: Uint8Array, note: StateNote, release: (kept: SavedState['moment']) => void): Promise<number> {
+  try {
+    const bytes = await storeState(key, data, note);
+    release(momentOf(note, id));
+    return bytes;
+  } catch (e) {
+    const kept = await keptMoment(id);
+    if (kept !== undefined) release(kept);
+    throw e;
+  }
+}
+
 function sameBoot(a: BootFiles, b: BootFiles): boolean {
   const parts = (f: BootFiles) => [f.kernel, f.dtb, f.logo, f.controllers?.mainboard, f.controllers?.eboard];
   const other = parts(b);
@@ -134,9 +150,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     stores,
     apart: canStore && !stores,
     async keep({ data, moment: at }, about, history, finger, release) {
-      const bytes = await storeState(key, data, { startTime, disk: at && { id: o.id, moment: at }, history, finger, about });
-      release(at);
-      return bytes;
+      return storeWithDisk(o.id, key, data, { startTime, disk: at && { id: o.id, moment: at }, history, finger, about }, release);
     },
     free,
   };
