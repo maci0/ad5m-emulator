@@ -83,6 +83,7 @@ export class Dock {
       if (e.key === 'Escape') this.show(false);
     });
     toggle.addEventListener('click', () => this.show(host.hidden !== false));
+    toggle.disabled = false;
   }
 
   private unmount(): void {

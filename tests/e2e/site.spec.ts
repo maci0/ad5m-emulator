@@ -125,6 +125,22 @@ test('the memory map stands still when its rates become known', async ({ page })
   expect(seen.known).toEqual(seen.counting);
 });
 
+test('no button can be pressed before the page can answer it', async ({ page, baseURL }) => {
+  // Hold the page's program back; what index.html shows is there already.
+  let go = () => {};
+  const held = new Promise<void>((r) => { go = r; });
+  await page.route('**/*.js', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(baseURL!, { waitUntil: 'commit' });
+  const instruments = page.getByRole('button', { name: 'Instruments', exact: true });
+  await expect(instruments).toBeVisible();
+  for (const b of await page.getByRole('button').all()) await expect(b).toBeDisabled();
+  go();
+  await expect(instruments).toBeEnabled({ timeout: 30_000 });
+});
+
 test('a fault toggle reaches the backend', async ({ page }) => {
   await openIsolated(page, './panels.html');
   await page.getByLabel(/axis: blocked/).check();
