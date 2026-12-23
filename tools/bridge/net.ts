@@ -14,15 +14,20 @@ interface Service {
   host: number;
   /** What makes the service answer; an SSH server speaks first. */
   ask: string;
+  /** Slicers have the port built in: another one is of no use to them. */
+  fixed?: boolean;
   address(port: number): string;
 }
 
-/** Of Forge-X: S70httpd, moonraker/server.py and S60dropbear. */
+/** Of Forge-X: S70httpd, moonraker/server.py and S60dropbear. The last two are of the official software. */
 const SERVICES: readonly Service[] = [
   { name: 'Fluidd or Mainsail', guest: 80, host: 8080, ask: HTTP, address: (p) => `http://127.0.0.1:${p}/` },
   // Fluidd and Mainsail look for it at this port.
   { name: 'Moonraker', guest: 7125, host: 7125, ask: HTTP, address: (p) => `http://127.0.0.1:${p}/` },
   { name: 'SSH', guest: 22, host: 2222, ask: '', address: (p) => `ssh -p ${p} root@127.0.0.1` },
+  { name: 'The interface for slicers with serial number and check code', guest: 8898, host: 8898, fixed: true, ask: HTTP, address: (p) => `127.0.0.1:${p}` },
+  // ~M115 asks for name and version and changes nothing.
+  { name: 'The interface for slicers without them', guest: 8899, host: 8899, fixed: true, ask: '~M115\r\n', address: (p) => `127.0.0.1:${p}` },
 ];
 
 export interface Forward { service: Service; port: number }
@@ -77,7 +82,8 @@ export async function announce(forwards: readonly Forward[], tell: (text: string
     await Promise.all([...open].map(async (f) => {
       if (!(await answers(f)) || ended()) return;
       open.delete(f);
-      tell(`${f.service.name} answers: ${f.service.address(f.port)}`);
+      const { name, host, fixed } = f.service;
+      tell(`${name} answers: ${f.service.address(f.port)}${fixed && f.port !== host ? `. Slicers look for it at port ${host}, which was taken.` : ''}`);
     }));
     await Bun.sleep(every);
   }

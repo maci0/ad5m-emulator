@@ -51,6 +51,63 @@ public site is not included.
   `live.ts`, which takes the disk too:
   `bun tools/bridge/live.ts build/local/disk-5.2.0.img --mcus build/local/control-5.2.0 --iap build/local/eboard_iap_64k.bin --flash-boot`.
 
+### Print your own files
+
+Any `.gcode` for the Adventurer 5M Pro, for example from OrcaSlicer with its
+profile "Flashforge Adventurer 5M Pro". Three ways:
+
+1. **From the page**, in the browser and with the native machine: press "Print a
+   G-code file" or drop the file on the page, then follow the note to the green
+   button on the display. More under
+   [Print a G-code file from the page](#print-a-g-code-file-from-the-page).
+2. **On a stick from the start**, native: `bun tools/local.ts --usb FILE.gcode`.
+   On the display: the printing symbol on the left, the tab with the USB stick,
+   the file, the green button. More under [USB stick](#usb-stick).
+3. **From the slicer**, native: `bun tools/local.ts --net`, then as below.
+
+#### From OrcaSlicer to the official firmware
+
+On the printer's display, once for each kept printer: the gear on the left, the
+second tab, "Ethernet", and the switch on. The terminal then says that the
+interfaces for slicers answer at 127.0.0.1, ports 8899 and 8898.
+
+In OrcaSlicer, the Wi-Fi symbol beside the printer opens "Physical Printer":
+
+| Field | Value |
+|---|---|
+| Host Type | `Flashforge`. The profile starts with `Octo/Klipper` |
+| Hostname, IP or URL | `127.0.0.1`, without a port |
+| "Serial Number", and "API Key / Password" for the check code | both empty, or both filled in |
+
+- Both empty: OrcaSlicer sends to port 8899.
+- Both filled in: it uses the newer interface at port 8898. The check code is the
+  "Printer ID" on the display: gear, second tab, "Network Mode". The display does
+  not show the serial number; the answer of
+  `printf '~M115\r\n' | timeout 3 nc 127.0.0.1 8899` has it as `SN`. A printer
+  from the published disks has `AD5MTWIN0001` and `00000000`.
+- "Upload" puts the file into the printer's own memory, the first tab behind the
+  printing symbol. "Upload and Print" starts it too. A list that is open on the
+  display does not show new files: leave it and come back.
+- The search for printers does not find it: it asks the local network, and this
+  printer is not there.
+- OrcaSlicer has both ports built in. If another program has one, the terminal
+  names a free one, which is of use to other clients only.
+
+#### From OrcaSlicer to Forge-X
+
+For a printer with [Forge-X](#forge-x) and its Ethernet switched on. Its G-code
+needs `START_PRINT` and `END_PRINT`: the profile of OrcaSlicer has neither, and
+the print would end with "Must home axis first". Under "Machine G-code" in the
+printer's settings, replace the start and the end:
+
+    START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single]
+
+    END_PRINT
+
+Under "Physical Printer" choose the Host Type `Octo/Klipper` or
+`Moonraker (Klipper)`, with `127.0.0.1:7125` and nothing else. Fluidd and
+Mainsail take files too.
+
 ### The port of the page
 
 With `--browser`, and from the executable, the page is always at
@@ -116,8 +173,8 @@ the start. The page then shows the display and names the way:
 
 - Official firmware: the printing symbol on the left, the tab with the USB
   stick, the file, the green button.
-- Forge-X cannot read a stick in this machine yet, because the base system has
-  no `lsblk`. Print with the official firmware instead.
+- Forge-X reads a stick only on a disk whose recipe says so, see
+  [Forge-X](#forge-x). On the others print with the official firmware instead.
 
 The way disappears when the print starts or the stick comes out.
 
@@ -151,8 +208,8 @@ goes to the top of the stick, and the stick into the port.
 - What the printer writes to it or deletes on it is in the list once it is out,
   and the page says so. As with a real stick, let the printer finish first. In
   the browser this needs an emulator that hands these writes over, which the
-  published one does not do yet; the tab says so. Closing that page with the
-  stick in loses them.
+  published one does not do yet; the tab says so. If that page is closed or
+  loaded again with the stick in, they are in the list at the next visit.
 - Where the file system is damaged after that, whole files are taken over and
   nothing is deleted.
 - A single `.img` file can stand in place of the files as a whole stick. The tab
@@ -171,11 +228,13 @@ at ports of 127.0.0.1, and nobody else does; the printer has no way out
 | Fluidd or Mainsail | 80 | `http://127.0.0.1:8080/` |
 | Moonraker | 7125 | `http://127.0.0.1:7125/` |
 | SSH | 22 | `ssh -p 2222 root@127.0.0.1` |
+| Interface for slicers, with serial number and check code | 8898 | `127.0.0.1:8898` |
+| Interface for slicers, G-code lines | 8899 | `127.0.0.1:8899` |
 
 If a port is taken, a free one is used. The terminal prints each address when
-its service answers for the first time. The stock firmware has none of
-these services, [Forge-X](#forge-x) has all. The stock firmware's own (8898,
-8899) are not passed on.
+its service answers for the first time. The first three are of
+[Forge-X](#forge-x), the last two of the official firmware. Port 8899 asks for no
+password: every program on this computer can print through it.
 
 ### Forge-X
 
@@ -222,9 +281,19 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
 - The network is off at first. On the welcome screen press I'LL SET IT UP
   MYSELF, then SKIP SETUP; on the home screen NETWORK, then ETHERNET. The choice
   is kept.
-- Fluidd shows the printer's screen as a camera. Mainsail's camera panel stays
-  empty: it asks port 80 for the picture, not 8080. The screen is also at
-  `http://127.0.0.1:8080/screen/`.
+- **The chamber camera** in Fluidd and Mainsail, native with `--net`: send
+  `SET_MOD PARAM=camera VALUE=1` in their console. In Fluidd open the settings,
+  "Cameras", "Add Camera", give it a name and these addresses. Mainsail then
+  shows it as well.
+
+      http://127.0.0.1:8080/webcam/?action=stream
+      http://127.0.0.1:8080/webcam/?action=snapshot
+
+  The page of the machine draws the picture, about one per second of the
+  printer's time, so it has to stay open. Forge-X's own entry `4gx_camera` is
+  not there: it needs `sqlite3`, which the published base system does not have.
+  Mainsail would ask port 80 for that entry, not 8080.
+- The printer's screen is at `http://127.0.0.1:8080/screen/`.
 
 - On a disk whose `recipe.json` has `"forge_x_usb": true`, the display lists the
   G-code files of a USB stick with FAT or ext2 to ext4. As far as we know this

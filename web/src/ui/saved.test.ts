@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
-import { StorageRefused } from '../vm/state-store';
+import { StateFull, StorageRefused } from '../vm/state-store';
 import { knownPacks, machineDirs } from '../disk/published';
 import { stateKey } from '../vm/state-store';
-import { emulatorOf, notSaved, pageStore, readSaved, type Saved } from './saved';
+import { emulatorOf, notSaved, pageStore, readSaved, replacesText, type Saved } from './saved';
 
 const store = (text: string | null) => ({ getItem: () => text, setItem: () => {}, removeItem: () => {} });
 const SAVED: Saved = { version: '5.2.0', at: 1_000, own: 90.5, bytes: 6e7, build: 'b1', recipe: 'a1c63b1568eb' };
@@ -37,6 +37,15 @@ test('a window that stores nothing is named in plain words, other reasons stay',
   const text = notSaved(new StorageRefused(new DOMException('The operation failed for an unknown transient reason', 'UnknownError')));
   expect(text).toBe('The machine was not saved, but it goes on running. This browser window does not let the page store anything. A normal window does.');
   expect(notSaved(new Error('Unplug the USB stick'))).toBe('The machine was not saved: Unplug the USB stick.');
+});
+
+test('a full browser says what became of the machine that was saved before', () => {
+  expect(notSaved(new StateFull(true))).toBe('The machine was not saved, but it goes on running. This browser has no room for it. The machine that you saved before is still there. Make room, for example by deleting files on this computer, and try again.');
+  expect(notSaved(new StateFull(false))).not.toContain('before');
+});
+
+test('the visitor reads which saved machine the next one replaces', () => {
+  expect(replacesText({ ...SAVED, at: new Date(2026, 0, 2, 3, 4).getTime() })).toBe(' It takes the place of the one saved on 2\u00a0January 2026 at 03:04, a machine with firmware 5.2.0, 1:30 after its power came on.');
 });
 
 test('a browser that does not hand out its storage has no saved machine', () => {

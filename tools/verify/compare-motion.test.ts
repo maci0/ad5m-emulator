@@ -43,6 +43,12 @@ describe('motion model', () => {
     expect(speeds('G1 X1 F36000')).toEqual([[0, 70.71, 0]]);
   });
 
+  test('a retraction is smoothed with the acceleration of the G-code, where that is the lower one', () => {
+    expect(speeds('G1 E0.8 F2100')).toEqual([[0, 35, 0]]);
+    // sqrt(500 * 0.8 mm)
+    expect(speeds('SET_VELOCITY_LIMIT ACCEL=500\nG1 E0.8 F2100')).toEqual([[0, 20, 0]]);
+  });
+
   test('corners: the configured speed at 90 degrees, a stop on the way back, full speed straight on', () => {
     expect(speeds('G1 X50 F6000\nG1 Y50')[1]![0]).toBe(25);
     expect(speeds('G1 X50 F6000\nG1 X0')[1]![0]).toBe(0);

@@ -102,9 +102,9 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
   });
 }
 
-async function startBridge(twin: string, console: string | undefined, stick: string | undefined, pagePort: number) {
+async function startBridge(twin: string, console: string | undefined, machine: Pick<Machine, 'usbImage' | 'qmp' | 'picture'> | null, pagePort: number) {
   const proc = Bun.spawn(['bun', join(import.meta.dir, 'bridge.ts'), '--twin', twin, '--port', '0',
-    '--origin', `http://127.0.0.1:${pagePort}`, '--origin', `http://localhost:${pagePort}`, ...(console ? ['--console', console] : []), ...(stick ? ['--stick', stick] : [])],
+    '--origin', `http://127.0.0.1:${pagePort}`, '--origin', `http://localhost:${pagePort}`, ...(console ? ['--console', console] : []), ...(machine ? ['--stick', machine.usbImage, '--qmp', machine.qmp, '--picture', machine.picture] : [])],
   { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' });
   let text = '';
   for await (const part of proc.stdout) {
@@ -173,7 +173,7 @@ export async function main(argv: string[]): Promise<number> {
       });
     }
     page = servePage(site, port);
-    bridge = await startBridge(machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine?.usbImage, page.port!);
+    bridge = await startBridge(machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine, page.port!);
     await machine?.powerOn();
     if (machine?.stick) console.log(`On the USB stick: ${machine.stick}`);
     console.log(`Open http://127.0.0.1:${page.port}/#native=${bridge.address}${v['no-add-ons'] ? '&add-ons=no' : ''}${v['no-forge-x-usb'] ? '&forge-x-usb=no' : ''}\nCtrl-C ends the machine.`);

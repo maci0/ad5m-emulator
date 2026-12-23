@@ -479,6 +479,12 @@ export class SourceBar {
     return this.sources?.picker.firmware().some((f) => f.recipe.forge_x_usb === true) ?? false;
   }
 
+  /** Real firmware loads, or its machine starts or runs. */
+  get comes(): boolean {
+    const p = this.machine?.progress();
+    return p ? p.ended === null : ['connect', 'download', 'check', 'unpack'].includes(this.sources?.picker.state().phase ?? '');
+  }
+
   /** Opens the start panel, if no machine runs. */
   begin(): void {
     if (this.view.state().source !== 'live' && this.open.ariaExpanded !== 'true') this.show(true);

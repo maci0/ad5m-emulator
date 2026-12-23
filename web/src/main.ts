@@ -31,6 +31,7 @@ import { BrowserMachine, machineMaker } from './ui/machine';
 import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
 import { type PrinterRules, StickControl } from './ui/stick';
 import { StickFiles } from './ui/stick-files';
+import { readLeftStick } from './vm/machine';
 import { TouchInput } from './ui/touch';
 
 function el<T extends HTMLElement>(id: string): T {
@@ -285,14 +286,14 @@ async function run(): Promise<void> {
     startedOnce: machine?.progress()?.done === true || (machine?.disk?.startedOnce ?? null),
     printing: shown === 'live' && line.latest !== null && line.latest.temp.hotend > 150 && line.latest.motorStepHz.some((hz) => hz !== 0),
     ...display(),
-  }));
+  }), undefined, readLeftStick);
   /** The page has seen the home screen of the official firmware since this start of the printer. */
   let stockHome = false;
-  function display(): Pick<PrinterRules, 'shows' | 'forgeXRuns' | 'forgeXReads'> {
+  function display(): Pick<PrinterRules, 'shows' | 'home' | 'comes' | 'forgeXRuns' | 'forgeXReads'> {
     const live = shown === 'live';
     const forgeX = live ? machine?.disk?.forgeX : undefined;
     const shows = !live ? null : typeof forgeX === 'string' ? 'forge-x' : (forgeX === null && !machine?.own) || stockHome ? 'official' : null;
-    return { shows, forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
+    return { shows, home: live && stockHome, comes: source.comes, forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
   }
   const files = new StickFiles(stick);
   stick.onFiles = () => dock.reveal(files.id);
@@ -474,10 +475,17 @@ async function run(): Promise<void> {
     else if (link.current) link.select(null);
   });
   const alerts = new Alerts(view);
-  const machine = typeof MACHINE === 'string' && MACHINE !== '' ? new BrowserMachine(twin, machineMaker(MACHINE, () => {
-    pictureAsked = line.now;
-    return chamberPicture();
-  }, () => growth.kept())) : null;
+  let picture: Promise<unknown> = Promise.resolve();
+  /** For the printer's software, which asks for each. One at a time, also when a new connection takes the place of another. */
+  const askedPicture = () => {
+    const next = picture.then(() => {
+      pictureAsked = line.now;
+      return chamberPicture();
+    });
+    picture = next.catch(() => {});
+    return next;
+  };
+  const machine = typeof MACHINE === 'string' && MACHINE !== '' ? new BrowserMachine(twin, machineMaker(MACHINE, askedPicture, () => growth.kept())) : null;
   if (machine) {
     machine.onRun = (port) => stick.started(port);
     machine.onEnd = () => stick.ended();
@@ -723,7 +731,7 @@ async function run(): Promise<void> {
       growth.update(page ? showing : line.now, S.temp.chamber, view, height);
     });
   };
-  if (!openSource(twin)) source.greet();
+  if (!openSource(twin, askedPicture)) source.greet();
   requestAnimationFrame(frame);
   if (import.meta.env.DEV) Object.assign(window, { applyQuality, chamberPicture, sound, stage, growth, rig, line, twin, quality, go, SHOTS, link, setRoom, setThermal, dock });
 }

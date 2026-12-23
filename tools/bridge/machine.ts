@@ -61,6 +61,10 @@ export interface Machine {
   stick: string | null;
   /** Raw image that goes into the port with AD5M_IN_USB_STICK. */
   usbImage: string;
+  /** Control socket, free after powerOn(). It has one client at a time. */
+  qmp: string;
+  /** Where a picture for the chamber camera lies while QEMU reads it. */
+  picture: string;
   /** The last lines QEMU wrote to stderr. */
   errors(): string;
   /** Ends QEMU and waits. */
@@ -231,7 +235,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
     await stop();
     throw e;
   }
-  return { qemu, twin: at('twin.bin'), console: at('console'), stick, usbImage: at(STICK_FILE), powerOn: () => powerOn(at('qmp')), errors, stop };
+  return { qemu, twin: at('twin.bin'), console: at('console'), stick, usbImage: at(STICK_FILE), qmp: at('qmp'), picture: at('camera.jpg'), powerOn: () => powerOn(at('qmp')), errors, stop };
 }
 
 /** Resume the paused machine over QMP; 5 s limit. */

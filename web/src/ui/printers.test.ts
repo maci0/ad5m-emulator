@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { knownPacks, type PublishedPacks, recipeAt } from '../disk/published';
 import { diskText, doneText } from './disks';
-import { type Base, lastUsed, PackFinder, type Printer } from './printers';
+import { type Base, lastUsed, PackFinder, type Printer, withBase } from './printers';
 import { aboutStart } from './source';
 
 const pin = (c: string, size = 1) => ({ size, sha256: c.repeat(64) });
@@ -36,6 +36,15 @@ test('a printer goes on with the pack it was made with, never with another of it
   expect(await f.find({ ...old, id: 'other' })).toBe('gone');
   expect(await f.find({ ...old, id: 'other', version: '4.0.0' })).toBe('gone');
   expect(await f.find({ ...old, version: null })).toBeNull();
+});
+
+test('a printer whose note is damaged is known by its disk, and counts as an own image only when no pack fits', async () => {
+  const f = finder();
+  const disk = { ...printer(`id-${'a'.repeat(12)}`, null, null), unnoted: true as const };
+  expect(f.now(disk)).toBe('unread');
+  expect(withBase(disk, await f.find(disk))).toMatchObject({ version: '5.2.0', base: named('a') });
+  expect(f.now(disk)).toBe(named('a'));
+  expect(withBase(disk, await f.find({ ...disk, id: 'other' }))).toMatchObject({ version: null, base: null });
 });
 
 test('a recipe that does not come says nothing about the printer, and is asked for again', async () => {

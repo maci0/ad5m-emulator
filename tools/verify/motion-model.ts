@@ -140,7 +140,7 @@ export function parseMotion(gcode: string, limits: MachineLimits): Move[] {
       accel = Math.min(accel, (limits.maxZAccel * way) / dz);
     }
     const m: Move = {
-      from, to, e: de, length, accel, cruise2: v * v, smooth2: 2 * length * Math.min(accel, maxAccelToDecel),
+      from, to, e: de, length, accel, cruise2: v * v, smooth2: 2 * length * Math.min(accel, maxAccelToDecel, maxAccel),
       corner2: 0, advance: pressureAdvance, stop,
       // A square corner at full acceleration gets the configured speed.
       corner: (squareCornerVelocity ** 2 * (Math.SQRT2 - 1)) / maxAccel, line,

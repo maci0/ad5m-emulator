@@ -26,6 +26,7 @@ const ENDED = 4000;
 
 const USB_LIMIT_MS = 10_000;
 const USB_POLL_MS = 50;
+const CAMERA_RETRY_MS = 2000;
 
 const FrameType = {
   SNAPSHOT: 1,
@@ -191,8 +192,8 @@ export class NativeTwinBackend implements TwinBackend {
   private readonly consoleListeners = new Set<(b: Uint8Array) => void>();
   private readonly stickListeners = new Set<(plugged: boolean) => void>();
 
-  /** `addOns`: the base system of its disk can take Forge-X. `forgeXReads`: Forge-X can read a USB stick there. */
-  constructor(url: string, readonly addOns = true, readonly forgeXReads = true) {
+  /** `addOns`: the base system of its disk can take Forge-X. `forgeXReads`: Forge-X can read a USB stick there. `chamberPicture`: what the printer's camera sees, as JPEG. */
+  constructor(url: string, readonly addOns = true, readonly forgeXReads = true, private readonly chamberPicture?: () => Promise<Uint8Array>) {
     this.url = url;
   }
 
@@ -201,7 +202,7 @@ export class NativeTwinBackend implements TwinBackend {
   /** Put a stick with this image into the port, in the place of one that is there. `mark` names it for usbMark. */
   async plugUsb(image: UsbImage, mark = ''): Promise<void> {
     await this.unplugUsb();
-    await this.stickRequest({ size: String(image.size), ...(mark !== '' && { id: mark }) }, { method: 'PUT', body: image.blob });
+    await this.request('/stick', { size: String(image.size), ...(mark !== '' && { id: mark }) }, { method: 'PUT', body: image.blob });
     await this.setUsb(true);
   }
 
@@ -210,7 +211,7 @@ export class NativeTwinBackend implements TwinBackend {
     await this.setUsb(false);
     await used?.(async (offset, length) => {
       const data = new Uint8Array(length);
-      const part = await (await this.stickRequest({ at: String(offset), length: String(length) })).arrayBuffer();
+      const part = await (await this.request('/stick', { at: String(offset), length: String(length) })).arrayBuffer();
       data.set(new Uint8Array(part, 0, Math.min(part.byteLength, length)));
       return data;
     });
@@ -218,18 +219,34 @@ export class NativeTwinBackend implements TwinBackend {
 
   /** The mark of the stick that was put in last, by whatever page, or null. */
   async usbMark(): Promise<string | null> {
-    const { id } = await (await this.stickRequest({})).json() as { id?: unknown };
+    const { id } = await (await this.request('/stick', {})).json() as { id?: unknown };
     return typeof id === 'string' ? id : null;
   }
 
-  private async stickRequest(query: Record<string, string>, init?: RequestInit): Promise<Response> {
+  private async request(pathname: string, query: Record<string, string>, init?: RequestInit, mayLack = false): Promise<Response> {
     const at = new URL(this.url);
     at.protocol = 'http:';
-    at.pathname = '/stick';
+    at.pathname = pathname;
     for (const [k, v] of Object.entries(query)) at.searchParams.set(k, v);
     const answer = await fetch(at, init);
-    if (!answer.ok) throw new Error(await answer.text());
+    if (!answer.ok && !(mayLack && answer.status === 404)) throw new Error(await answer.text());
     return answer;
+  }
+
+  /** Gives the camera a picture each time the printer's software wants one, until the connection `ws` ends. */
+  private async feedCamera(make: () => Promise<Uint8Array>, ws: WebSocket): Promise<void> {
+    while (this.ws === ws) {
+      try {
+        const answer = await this.request('/camera', {}, undefined, true);
+        if (answer.status === 404) return;
+        const { wanted } = await answer.json() as { wanted?: unknown };
+        if (wanted === true && this.ws === ws) await this.request('/camera', {}, { method: 'PUT', body: new Blob([(await make()).slice()]) });
+      } catch (e) {
+        if (this.ws !== ws) return;
+        console.warn('No picture of the chamber:', e);
+        await new Promise((r) => setTimeout(r, CAMERA_RETRY_MS));
+      }
+    }
   }
 
   /** Whether a stick is in the port, whoever put it in: now, if that is known, and at each change. */
@@ -286,6 +303,7 @@ export class NativeTwinBackend implements TwinBackend {
       ws.onopen = () => {
         this.setStatus({ phase: 'running' });
         resolve();
+        if (this.chamberPicture) void this.feedCamera(this.chamberPicture, ws);
       };
       ws.onclose = (ev) => {
         if (this.ws !== ws) return;

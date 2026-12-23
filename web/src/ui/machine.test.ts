@@ -311,8 +311,8 @@ test('a saved machine goes on at once; the machine runs again after it was saved
   expect(m.progress()).toMatchObject({ done: true, restored: true });
   expect(m.takePlastic()).toBe(plastic);
   expect(m.takePlastic()).toBeNull();
-  expect(await m.save(() => f.calls.push('replace'))).toEqual({ bytes: 61, own: 1.5 });
-  expect(f.calls).toEqual(['read', 'replace', 'keep', 'resume']);
+  expect(await m.save()).toEqual({ bytes: 61, own: 1.5 });
+  expect(f.calls).toEqual(['read', 'keep', 'resume']);
 });
 
 test('only a machine that was shown uses the page up', async () => {
@@ -337,25 +337,20 @@ test('only a machine that was shown uses the page up', async () => {
 test('a machine that cannot be saved runs on', async () => {
   const f = fake();
   const { m } = page(async () => ({ ...f.made, keep: () => Promise.reject(new Error('no room')) }));
-  let replaced = 0;
-  const save = () => m.save(() => replaced++);
-  await expect(save()).rejects.toThrow('No machine');
+  await expect(m.save()).rejects.toThrow('No machine');
   void m.start(DISK);
   await settle();
-  await expect(save()).rejects.toThrow('no room');
-  expect(replaced).toBe(1);
+  await expect(m.save()).rejects.toThrow('no room');
   expect(f.calls).toEqual(['read', 'resume']);
   expect(m.progress()!.restored).toBeNull();
 });
 
-test('an earlier saved machine stays when the new state cannot be read', async () => {
+test('nothing is stored when the state cannot be read', async () => {
   const f = fake();
   const { m } = page(async () => ({ ...f.made, read: () => Promise.reject(new Error('Unplug the USB stick')) }));
   void m.start(DISK);
   await settle();
-  let replaced = 0;
-  await expect(m.save(() => replaced++)).rejects.toThrow('Unplug the USB stick');
-  expect(replaced).toBe(0);
+  await expect(m.save()).rejects.toThrow('Unplug the USB stick');
   expect(f.calls).toEqual(['resume']);
 });
 

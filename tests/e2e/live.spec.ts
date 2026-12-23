@@ -116,6 +116,9 @@ const test = base.extend<{ features: number; machine: Machine }>({
 test.describe.configure({ timeout: 90_000 });
 test.use({ viewport: { width: 480, height: 640 }, reducedMotion: 'reduce' });
 
+/** The page leaves a stick out for a second of the printer's clock, and waits up to 10 s for that. */
+const PORT = { timeout: 15_000 };
+
 /** Opens the page on `machine` and waits until it shows it. */
 async function openLive(page: Page, machine: Machine): Promise<void> {
   await page.goto(`./#native=${machine.address}`);
@@ -232,7 +235,7 @@ test('knows its stick after a reload and takes over what the printer has written
   await chooser.setFiles({ name: 'part.gcode', mimeType: 'text/plain', buffer: Buffer.from('G28') });
   await expect(rows).toHaveCount(1);
   await plugged.click();
-  await expect.poll(() => machine.stickIn()).toBe(true);
+  await expect.poll(() => machine.stickIn(), PORT).toBe(true);
 
   await page.reload();
   await expect(page.locator('#source')).toContainText('Real firmware, native', { timeout: 60_000 });
@@ -277,7 +280,7 @@ test('keeps a stick with files that goes in and out', async ({ page, machine }) 
   await plugged.click();
   await expect.poll(() => machine.commands()).toBeGreaterThan(0);
   await expect(plugged).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => machine.stickIn()).toBe(true);
+  await expect.poll(() => machine.stickIn(), PORT).toBe(true);
   expect(statSync(machine.stick).size).toBe(8_004_304_896);
   const start = () => { const fd = openSync(machine.stick, 'r'); const b = Buffer.alloc(24 << 20); readSync(fd, b, 0, b.length, 0); closeSync(fd); return b.toString('latin1'); };
   expect(start()).toContain('G28 first');
@@ -292,7 +295,7 @@ test('keeps a stick with files that goes in and out', async ({ page, machine }) 
   await page.keyboard.type('better');
   await page.keyboard.press('Enter');
   await expect(rows.filter({ hasText: 'better.gcode' })).toHaveCount(1);
-  await expect.poll(() => machine.stickIn() && start().includes('BETTER')).toBe(true);
+  await expect.poll(() => machine.stickIn() && start().includes('BETTER'), PORT).toBe(true);
   await tab.getByRole('checkbox', { name: 'Choose better.gcode' }).check();
   const [file] = await Promise.all([page.waitForEvent('download'), tab.getByRole('button', { name: 'Download' }).click()]);
   expect(file.suggestedFilename()).toBe('better.gcode');
@@ -308,11 +311,11 @@ test('keeps a stick with files that goes in and out', async ({ page, machine }) 
   });
   await tab.dispatchEvent('drop', { dataTransfer: list });
   await expect(rows).toHaveText(/in\.gx/);
-  await expect.poll(() => machine.stickIn() && start().includes('dropped')).toBe(true);
+  await expect.poll(() => machine.stickIn() && start().includes('dropped'), PORT).toBe(true);
 
   // Out, and all is there on the next visit.
   await plugged.click();
-  await expect.poll(() => machine.stickIn()).toBe(false);
+  await expect.poll(() => machine.stickIn(), PORT).toBe(false);
   await page.reload();
   await expect(page.locator('#source')).toContainText('Real firmware, native', { timeout: 60_000 });
   await page.getByRole('button', { name: 'Instruments', exact: true }).click();

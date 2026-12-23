@@ -8,6 +8,8 @@ import type { Obstacle } from '../twin/wasm-backend';
 import { emulatorName } from './emulator';
 
 const DIRECTORY = 'ad5m-vm';
+/** Held while a machine is stored or deleted: another tab would take the unfinished files for left ones. */
+const LOCK = 'ad5m-vm-store';
 
 /** What a saved machine goes with. */
 export interface StateNote {
@@ -48,46 +50,81 @@ async function directory(): Promise<FileSystemDirectoryHandle> {
   return root.getDirectoryHandle(DIRECTORY, { create: true });
 }
 
-/** Replaces every earlier state. Returns the stored size. */
-export async function storeState(key: string, state: Uint8Array, note: StateNote): Promise<number> {
-  const dir = await directory();
-  for await (const name of dir.keys()) await dir.removeEntry(name);
-  const part = await dir.getFileHandle(`${key}.part`, { create: true });
-  const out = await part.createWritable();
-  await new Blob([state as Uint8Array<ArrayBuffer>]).stream()
-    .pipeThrough(new CompressionStream('gzip')).pipeTo(out);
-  // A marker, because not every browser can rename: without it the file is incomplete.
-  const ok = await (await dir.getFileHandle(`${key}.ok`, { create: true })).createWritable();
-  await ok.write(noteText(note));
-  await ok.close();
-  return (await part.getFile()).size;
+/** The browser has no room for a machine. The one that was kept before is still there. */
+export class StateFull extends Error {
+  constructor(earlier: boolean, cause?: unknown) {
+    super(`This browser has no room for it.${earlier ? ' The machine that you saved before is still there.' : ''} Make room, for example by deleting files on this computer, and try again.`, { cause });
+  }
 }
 
-export async function loadState(key: string): Promise<{ state: Uint8Array; note: StateNote } | null> {
+/**
+ * Files of one machine: NAME.part is the state, NAME.ok the note. The note is written last, and without a whole one the
+ * state is incomplete. NAME is KEY-NUMBER, and the highest number counts. Earlier versions of this page left it out.
+ */
+interface Kept { name: string; key: string; number: number; note: StateNote }
+
+async function newest(dir: FileSystemDirectoryHandle): Promise<Kept | null> {
+  let found: Kept | null = null;
+  for await (const file of dir.keys()) {
+    const [, name, key, digits = '0'] = /^(([^.-]+)(?:-(\d+))?)\.ok$/.exec(file) ?? [];
+    const number = Number(digits);
+    if (name === undefined || key === undefined || (found && number <= found.number)) continue;
+    const note = readNote(await (await (await dir.getFileHandle(file)).getFile()).text());
+    if (note) found = { name, key, number, note };
+  }
+  return found;
+}
+
+/** Deletes all but this one. What cannot be deleted now goes with the next. */
+async function keepOnly(dir: FileSystemDirectoryHandle, kept: Pick<Kept, 'name'> | null): Promise<void> {
+  const names: string[] = [];
+  for await (const file of dir.keys()) if (file !== `${kept?.name}.ok` && file !== `${kept?.name}.part`) names.push(file);
+  // The notes first: one without its state would count.
+  for (const file of names.sort()) await dir.removeEntry(file).catch(() => {});
+}
+
+/** Takes the place of every earlier state, which is there until this one is complete. Returns the stored size. */
+export async function storeState(key: string, state: Uint8Array, note: StateNote): Promise<number> {
+  const dir = await directory();
+  return await navigator.locks.request(LOCK, async () => {
+    const old = await newest(dir);
+    await keepOnly(dir, old);
+    const name = `${key}-${(old?.number ?? 0) + 1}`;
+    try {
+      const part = await dir.getFileHandle(`${name}.part`, { create: true });
+      await new Blob([state as Uint8Array<ArrayBuffer>]).stream()
+        .pipeThrough(new CompressionStream('gzip')).pipeTo(await part.createWritable());
+      const ok = await (await dir.getFileHandle(`${name}.ok`, { create: true })).createWritable();
+      await ok.write(noteText(note));
+      await ok.close();
+      await keepOnly(dir, { name });
+      return (await part.getFile()).size;
+    } catch (e) {
+      await keepOnly(dir, old);
+      throw e instanceof DOMException && e.name === 'QuotaExceededError' ? new StateFull(old !== null, e) : e;
+    }
+  });
+}
+
+/** null: none, or refused. Waits while another tab stores one. */
+async function look<T>(use: (dir: FileSystemDirectoryHandle, kept: Kept | null) => Promise<T>): Promise<T | null> {
   try {
     const dir = await directory();
-    const note = readNote(await (await (await dir.getFileHandle(`${key}.ok`)).getFile()).text());
-    if (!note) return null;
-    const file = await (await dir.getFileHandle(`${key}.part`)).getFile();
-    return { note, state: new Uint8Array(await new Response(
-      file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) };
+    return await navigator.locks.request(LOCK, { mode: 'shared' }, async () => await use(dir, await newest(dir)));
   } catch {
     return null;
   }
 }
 
+export const loadState = (key: string): Promise<{ state: Uint8Array; note: StateNote } | null> => look(async (dir, kept) => {
+  if (kept?.key !== key) return null;
+  const file = await (await dir.getFileHandle(`${kept.name}.part`)).getFile();
+  return { note: kept.note, state: new Uint8Array(await new Response(
+    file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) };
+});
+
 /** The note of the machine that is kept, whatever build and disk it belongs to. */
-export async function keptState(): Promise<StateNote | null> {
-  try {
-    const dir = await directory();
-    for await (const name of dir.keys()) {
-      if (name.endsWith('.ok')) return readNote(await (await (await dir.getFileHandle(name)).getFile()).text());
-    }
-  } catch {
-    // None, or refused.
-  }
-  return null;
-}
+export const keptState = (): Promise<StateNote | null> => look(async (_, kept) => kept?.note ?? null);
 
 /** JSON with the times of the inputs as text: they are longer than a number. */
 export const noteText = (n: StateNote): string => JSON.stringify(n, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
@@ -123,5 +160,6 @@ export function readNote(text: string): StateNote | null {
 }
 
 export async function dropState(): Promise<void> {
-  await (await navigator.storage.getDirectory()).removeEntry(DIRECTORY, { recursive: true }).catch(() => {});
+  const root = await navigator.storage.getDirectory();
+  await navigator.locks.request(LOCK, () => root.removeEntry(DIRECTORY, { recursive: true }).catch(() => {}));
 }

@@ -46,10 +46,17 @@ export interface PrinterRules extends StickRules {
   printing: boolean;
   /** Whose display it shows, as far as that is known. The official firmware copies a file before it prints. */
   shows: Shown;
+  /** The home screen of the official firmware has been on the display since the printer started. */
+  home: boolean;
+  /** Real firmware is on its way: it loads, or its machine is made. */
+  comes: boolean;
 }
 
 /** `danger`: a yes deletes something or can end a print. */
 export interface Question { text: string; yes: string; no: string; danger: boolean; answer(yes: boolean): void }
+
+/** Reads a stick that a machine in this browser had when it ended. False if there is none. */
+export type ReadLeft = (image: UsbImage, mark: string, used: (read: FatRead) => Promise<void>) => Promise<boolean>;
 
 const FORGE_X = 'https://github.com/DrA1ex/ff5m/releases';
 const NAMES = 3;
@@ -65,6 +72,8 @@ const POLL_MS = 100;
 
 /** Duty of a heater that counts as heating. */
 const HEATING = 0.05;
+/** After Klipper is up, on the printer's clock, any firmware shows its menu. Forge-X's cannot be told from its picture. */
+const MENU_NS = 30_000_000_000n;
 
 interface Place { toggle: HTMLButtonElement; text: HTMLElement; question: HTMLElement }
 
@@ -98,6 +107,8 @@ export class StickControl {
   private port: UsbPort | null = null;
   /** The machine that has the stick of this page in its port. */
   private holder: UsbPort | null = null;
+  /** The printer's clock at the first sight of its Klipper since the start. */
+  private klipper: bigint | null = null;
   /** Whether any stick is in the port; null where the port does not tell or not yet. */
   private there: boolean | null = null;
   /** Said at first sight of a stick that is not from here. */
@@ -112,7 +123,7 @@ export class StickControl {
   /** No stick of others was told about since the page has this port. */
   private first = true;
 
-  constructor(private readonly rules: () => PrinterRules, open: () => Promise<StickStore> = StickStore.open) {
+  constructor(private readonly rules: () => PrinterRules, open: () => Promise<StickStore> = StickStore.open, private readonly left: ReadLeft = async () => false) {
     const place = (): Place => {
       const text = document.createElement('span');
       text.className = 'why';
@@ -149,6 +160,7 @@ export class StickControl {
     this.opened = open();
     void this.opened.then((s) => {
       this.store = s;
+      void this.turn(() => this.recover(), undefined);
       this.settle(0);
     });
     this.use(null);
@@ -235,15 +247,29 @@ export class StickControl {
     const store = await this.opened;
     const mine = store.lent !== null && store.image === null;
     await port.unplugUsb(mine ? async (read) => {
-      try {
-        // Another page may have put its own in since.
-        if (port.usbMark && await port.usbMark() !== store.lent) return;
-        this.news = newsOf(await store.take(await readFat32(read, STICK_BYTES)));
-      } catch (e) {
-        this.news = `What the printer wrote to the stick could not be taken over${e instanceof FatError ? ', its file system is damaged' : `: ${message(e)}`}. Your files are as before.`;
-      }
+      // Another page may have put its own in since.
+      if (!port.usbMark || await port.usbMark() === store.lent) await this.takeOver(store, read);
+      store.lend(null);
     } : undefined);
     store.lend(null);
+  }
+
+  /** The end of a page or of its machine pulls the stick too. */
+  private async recover(): Promise<void> {
+    const store = await this.opened;
+    if (store.lent === null || store.image !== null || this.holder) return;
+    await this.left(store.usb(), store.lent, async (read) => {
+      await this.takeOver(store, read);
+      store.lend(null);
+    });
+  }
+
+  private async takeOver(store: StickStore, read: FatRead): Promise<void> {
+    try {
+      this.news = newsOf(await store.take(await readFat32(read, STICK_BYTES)));
+    } catch (e) {
+      this.news = `What the printer wrote to the stick could not be taken over${e instanceof FatError ? ', its file system is damaged' : `: ${message(e)}`}. Your files are as before.`;
+    }
   }
 
   /** Take the stick out or put it in. `careful`: ask before a print could end. */
@@ -328,13 +354,15 @@ export class StickControl {
   }
 
   /** The way to the print on the display, or how to get there; null once it is of no use. Call it often. */
-  wayNow(s: Pick<TwinSnapshot, 'duty' | 'motorStepHz' | 'bootStage'>): string | null {
+  wayNow(s: Pick<TwinSnapshot, 'duty' | 'motorStepHz' | 'bootStage' | 'vtimeNs'>): string | null {
     const { way } = this;
+    if (!this.shown || s.bootStage < Ad5mBootStage.AD5M_STAGE_KLIPPER) this.klipper = null;
+    else this.klipper ??= s.vtimeNs;
     if (!way) return null;
     const only = way.length === 1 ? way[0]! : null;
     if (!this.plugged || (this.shown && s.motorStepHz.some((hz) => hz !== 0) && Math.max(s.duty.bed, s.duty.hotend) > HEATING)) this.way = null;
-    else if (!this.shown || s.bootStage < Ad5mBootStage.AD5M_STAGE_KLIPPER) {
-      return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.shown ? 'The printer is starting.' : 'Start the real firmware to print.'}`;
+    else if (this.klipper === null || !(this.rules().home || s.vtimeNs - this.klipper >= MENU_NS)) {
+      return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.shown || this.port ? 'The printer is starting.' : this.rules().comes ? 'The real firmware is on its way.' : 'Start the real firmware to print.'}`;
     }
     else return wayText(only, this.rules().shows, this.rules().forgeXReads);
     return null;
@@ -369,7 +397,7 @@ export class StickControl {
       if (holder) {
         await this.pull(holder);
         this.holder = null;
-      }
+      } else await this.recover();
       this.notice = '';
       let done = true;
       try {
@@ -444,6 +472,7 @@ export class StickControl {
       const refused = refusal(port, describe(store, this.rules()).update);
       try {
         if (refused) throw new Error(refused);
+        await this.recover();
         const mark = crypto.randomUUID();
         store.lend(mark);
         await port.plugUsb(store.usb(), mark);

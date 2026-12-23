@@ -18,6 +18,11 @@ them from its disk after the print. Without a machine they are in
 expect unpacked in `.scratch/factory/`. `klippy-print.py` puts the files it used
 next to its records. They are vendor files and stay out of git.
 
+The path before the first full position (X, Y and Z) is not known. If a file
+opens with moves before that, as OrcaSlicer's purge lines do, compare a copy that
+begins later: `G90`, `M83`, then a line with the X, Y, Z reached by then and the
+rest of the file.
+
 A print with a mesh or a Z offset also needs `--mesh PROFILE` and
 `--z-offset=MM`, see below.
 

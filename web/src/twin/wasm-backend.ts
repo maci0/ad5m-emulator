@@ -5,9 +5,10 @@
 import type { FatRead } from '../disk/fat32';
 import type { UsbImage } from '../disk/usb-stick';
 import { BridgeFeature, TimeRatio } from '../vm/bridge';
-import { canStoreDisks, clearSticks } from '../vm/disk-store';
+import { canStoreDisks, clearSticks, lockStick } from '../vm/disk-store';
 import type { Moment } from '../disk/changes';
 import { type SavedState, Vm, type VmOptions } from '../vm/machine';
+import { until } from '../vm/until';
 import type {
   BackendStatus, DepositionBatch, MmioEvent, MmioRegion, TwinBackend, TwinCommand,
   TwinSnapshot, UartEvent,
@@ -91,6 +92,7 @@ export class WasmBackend implements TwinBackend {
   private stick: { image: UsbImage; writes: string | null } | null = null;
   /** Known after the first stick. */
   private storable = true;
+  private freeStick = () => {};
   private usbQueue: Promise<void> = Promise.resolve();
   private obstacle: Obstacle | null;
   private vm: Vm | null = null;
@@ -390,8 +392,8 @@ export class WasmBackend implements TwinBackend {
   releaseDisk(kept: Moment | null): void { this.vm?.releaseDisk(kept); }
   retryDisk(): void { this.vm?.retryDisk(); }
   /** Plug in a USB stick with this image. Rejects if the printer does not take it. Waits while the printer restarts. */
-  plugUsb(image: UsbImage | Blob): Promise<void> {
-    return this.usbTurn(() => this.insert(image instanceof Blob ? { blob: image, size: image.size } : image));
+  plugUsb(image: UsbImage | Blob, mark: string = crypto.randomUUID()): Promise<void> {
+    return this.usbTurn(() => this.insert(image instanceof Blob ? { blob: image, size: image.size } : image, mark, true));
   }
 
   /** Changes of the port come one after another. */
@@ -404,15 +406,16 @@ export class WasmBackend implements TwinBackend {
     return mine;
   }
 
-  /** `writes`: of the same stick before a restart of the printer. */
-  private async insert(image: UsbImage, writes?: string | null): Promise<void> {
+  /** `writes`: where the writes go, by the mark of the stick. Not `fresh`: it was in the port before a restart of the printer. */
+  private async insert(image: UsbImage, writes: string | null, fresh = false): Promise<void> {
     const vm = this.running();
     if (this.replaying) throw new Error('The machine is not ready');
-    if (writes === undefined) {
+    if (fresh) {
       await clearSticks();
       this.storable = await canStoreDisks();
     }
-    const store = writes === undefined && this.keepsUsb ? crypto.randomUUID() : writes ?? null;
+    const store = this.keepsUsb ? writes : null;
+    if (fresh && store !== null) this.freeStick = await lockStick(store);
     vm.setUsbImage(image, store === null ? undefined : { id: store, size: image.size, kept: null });
     this.obstacle ??= 'stick';
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: true });
@@ -449,6 +452,7 @@ export class WasmBackend implements TwinBackend {
     } finally {
       this.stick = null;
       await vm.clearUsbImage();
+      this.freeStick();
       await clearSticks();
     }
   }
@@ -463,13 +467,13 @@ export class WasmBackend implements TwinBackend {
     return this.vm;
   }
 
-  private async waitUsb(plugged: boolean): Promise<boolean> {
-    for (const end = performance.now() + USB_LIMIT_MS; performance.now() < end;) {
+  private waitUsb(plugged: boolean): Promise<boolean> {
+    return until(() => {
+      // The timer that reads the machine can be as late as this one.
+      this.pump();
       const inputs = this.latest?.inputs ?? 0;
-      if (((inputs & Ad5mInput.AD5M_IN_USB_STICK) !== 0) === plugged && this.vm?.bridge.usbOpen === plugged) return true;
-      await new Promise((r) => setTimeout(r, PUMP_MS));
-    }
-    return false;
+      return ((inputs & Ad5mInput.AD5M_IN_USB_STICK) !== 0) === plugged && this.vm?.bridge.usbOpen === plugged;
+    }, USB_LIMIT_MS, PUMP_MS);
   }
 
   /** Let idle time pass without waiting, to shorten the boot. */
@@ -500,6 +504,7 @@ export class WasmBackend implements TwinBackend {
     this.setStatus({ phase: 'idle' });
     await this.starting;
     await vm?.dispose();
+    this.freeStick();
   }
 
   snapshot(): TwinSnapshot | null { return this.latest; }

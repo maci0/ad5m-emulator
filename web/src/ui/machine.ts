@@ -19,7 +19,7 @@ import { loadEmulator } from '../vm/emulator';
 import { missingFeature, type SavedState } from '../vm/machine';
 import { stateKey } from '../vm/state-store';
 import { storedMachine } from '../vm/stored-machine';
-import { loadPlastic, storePlastic } from './plastic-store';
+import { dropPlastic, loadPlastic, storePlastic } from './plastic-store';
 import type { OpeningView } from '../twin/opening';
 import type { UsbPort } from './stick';
 
@@ -247,18 +247,13 @@ export class BrowserMachine {
     return this.attempt?.shown ? this.attempt.machine : null;
   }
 
-  /**
-   * Keep the machine for a later visit. It stands still meanwhile. `replacing`
-   * is called before the store loses an earlier machine.
-   */
-  async save(replacing: () => void): Promise<{ bytes: number; own: number }> {
+  /** Keep the machine for a later visit, in place of an earlier one, which stays if this fails. It stands still meanwhile. */
+  async save(): Promise<{ bytes: number; own: number }> {
     const a = this.attempt;
     if (!a?.made) throw new Error('No machine is running.');
     const { machine, read, keep } = a.made;
     try {
-      const state = await read();
-      replacing();
-      const bytes = await keep(state);
+      const bytes = await keep(await read());
       return { bytes, own: Number((machine.snapshot()?.vtimeNs ?? 0n) / 1_000_000n) / 1000 };
     } finally {
       machine.resume();
@@ -516,7 +511,14 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
         restored: lasting.restored,
         plastic: lasting.restored ? await loadPlastic() : null,
         read: () => machine.saveState(),
-        keep: async (state) => await lasting.keep(state, machine.history(), (kept) => machine.releaseDisk(kept)) + await storePlastic(plastic()),
+        keep: async (state) => {
+          const bytes = await lasting.keep(state, machine.history(), (kept) => machine.releaseDisk(kept));
+          // The machine is saved. Without its print the bed is empty when it goes on, which is no reason to refuse it.
+          return bytes + await storePlastic(plastic()).catch((e: unknown) => {
+            console.warn('The print on the bed was not saved:', e);
+            return dropPlastic().then(() => 0, () => 0);
+          });
+        },
         disk: use,
         run: {
           startTime: lasting.startTime, history: () => machine.history(), digest: () => machine.digest(), repeated: shared && machine.replayed(),

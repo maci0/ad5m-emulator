@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { VERSION } from './boot-files';
-import { DiskChanges, MARK_BYTES, type Moment, type SyncFile } from '../disk/changes';
+import { DiskChanges, MARK_BYTES, type Moment, StorageFull, type SyncFile } from '../disk/changes';
 
 const DIRECTORY = 'ad5m-disks';
 /** What the printer writes to a stick in its port, until the page has taken it over. */
 const STICKS = 'ad5m-stick-writes';
+/** localStorage: names the one that belongs to the stored stick of this browser. */
+export const LENT = 'ad5m-stick-lent';
 const DATA = 'data';
 const INDEX = 'index';
 const NOTE = 'note.json';
@@ -24,6 +26,8 @@ export interface StoredDisk {
   id: string;
   /** Firmware, or null for the visitor's own image. */
   version: string | null;
+  /** Its note is damaged: version, recipe and forgeX are not known, and null here. */
+  unnoted?: true;
   /** Recipe of the base as recipeName() names it. null: an own image, or not noted by an earlier version of this page. */
   recipe: string | null;
   /** Version of Forge-X that was on it at its last start. */
@@ -81,14 +85,29 @@ async function openSync(file: FileSystemFileHandle): Promise<SyncHandle> {
   }
 }
 
-/** Frees what sticks have left behind that are not in a port any more. */
+/** Keeps the writes of a stick for this page, as lockDisk does. */
+export const lockStick = (id: string): Promise<() => void> => lockDisk(`stick-${id}`);
+
+/** Whether a stick has left writes behind. */
+export const hasStick = async (id: string): Promise<boolean> => {
+  try {
+    return await (await root(false, STICKS)).getDirectoryHandle(id) !== null;
+  } catch {
+    return false;
+  }
+};
+
+/** Frees what sticks have left behind, except in a port of another tab or of the stored stick. */
 export async function clearSticks(): Promise<void> {
   try {
     const all = await root(false, STICKS);
     const ids: string[] = [];
     for await (const id of all.keys()) ids.push(id);
-    // The browser refuses that for one in use, also in another tab.
-    for (const id of ids) await all.removeEntry(id, { recursive: true }).catch(() => {});
+    for (const id of ids) {
+      const free = id === localStorage.getItem(LENT) ? null : await lockStick(id).catch(() => null);
+      if (free) await all.removeEntry(id, { recursive: true }).catch(() => {});
+      free?.();
+    }
   } catch {
     // None yet, or no storage.
   }
@@ -96,10 +115,14 @@ export async function clearSticks(): Promise<void> {
 
 /** Called when a machine starts on this disk. */
 export async function noteDisk(id: string, version: string | null, recipe: string | null, forgeX: string | null): Promise<void> {
-  const dir = await (await root(true)).getDirectoryHandle(id, { create: true });
-  const out = await (await dir.getFileHandle(NOTE, { create: true })).createWritable();
-  await out.write(JSON.stringify({ version, recipe, forgeX }));
-  await out.close();
+  try {
+    const dir = await (await root(true)).getDirectoryHandle(id, { create: true });
+    const out = await (await dir.getFileHandle(NOTE, { create: true })).createWritable();
+    await out.write(JSON.stringify({ version, recipe, forgeX }));
+    await out.close();
+  } catch (e) {
+    throw e instanceof DOMException && e.name === 'QuotaExceededError' ? new StorageFull(e) : e;
+  }
 }
 
 /** Disks with changes. Empty where nothing is stored. */
@@ -124,15 +147,17 @@ async function look(dir: FileSystemDirectoryHandle, id: string): Promise<StoredD
   let version: string | null = null;
   let recipe: string | null = null;
   let forgeX: string | null = null;
+  let noted = false;
   try {
     const note = JSON.parse(await (await (await dir.getFileHandle(NOTE)).getFile()).text()) as { version?: unknown; recipe?: unknown; forgeX?: unknown } | null;
+    noted = note !== null && (typeof note.version === 'string' || note.version === null);
     if (typeof note?.version === 'string') version = note.version;
     if (typeof note?.recipe === 'string' && /^[0-9a-f]{12}$/.test(note.recipe)) recipe = note.recipe;
     if (typeof note?.forgeX === 'string' && VERSION.test(note.forgeX)) forgeX = note.forgeX;
   } catch {
-    // The page ended before it was written.
+    // Damaged.
   }
-  return { id, version, recipe, forgeX, used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
+  return { id, version, recipe, forgeX, ...(!noted && { unnoted: true }), used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
 }
 
 /** Back to the factory state. No machine may run on it: hold its lock. */

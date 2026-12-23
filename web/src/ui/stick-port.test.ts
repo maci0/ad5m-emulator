@@ -6,10 +6,11 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Ad5mBootStage, Ad5mInput, Ad5mTwinStateLayout as State } from '../twin/layout.gen';
 import type { TwinSnapshot } from '../twin/backend';
 import { NativeTwinBackend } from '../twin/native-backend';
-import { StickStore } from '../disk/stick-store';
+import { DiskChanges } from '../disk/changes';
+import { type StickPlace, StickStore } from '../disk/stick-store';
 import type { FatRead } from '../disk/fat32';
 import { buildUsbStick, STICK_BYTES, type StickFile, type UsbImage } from '../disk/usb-stick';
-import { type PrinterRules, StickControl, type UsbPort } from './stick';
+import { type PrinterRules, type ReadLeft, StickControl, type UsbPort } from './stick';
 
 class Element {
   textContent = '';
@@ -64,8 +65,8 @@ class Port implements UsbPort {
 
 const file = (name: string): StickFile => ({ name, data: new Blob(['x']), modified: new Date(2026, 1, 1) });
 
-async function page(port: UsbPort | null, more: Partial<PrinterRules> = {}, store = new StickStore(null, '')) {
-  const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, shows: null, forgeXReads: true, forgeXRuns: false, ...more }), async () => store);
+async function page(port: UsbPort | null, more: Partial<PrinterRules> = {}, store = new StickStore(null, ''), left?: ReadLeft) {
+  const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: true, comes: false, forgeXReads: true, forgeXRuns: false, ...more }), async () => store, left);
   control.use(port);
   await settled();
   const [toggle, , , text] = control.tools as unknown as readonly Element[];
@@ -292,7 +293,7 @@ describe('the port of the machine in the browser', () => {
 });
 
 describe('a G-code file', () => {
-  const idle = { bootStage: Ad5mBootStage.AD5M_STAGE_KLIPPER, duty: { bed: 0, hotend: 0 }, motorStepHz: [0, 0, 0, 0] } as unknown as TwinSnapshot;
+  const idle = { vtimeNs: 0n, bootStage: Ad5mBootStage.AD5M_STAGE_KLIPPER, duty: { bed: 0, hotend: 0 }, motorStepHz: [0, 0, 0, 0] } as unknown as TwinSnapshot;
   const heats = { ...idle, duty: { ...idle.duty, bed: 0.5 } };
   const moves: TwinSnapshot = { ...idle, motorStepHz: [900, 0, 0, 0] };
 
@@ -324,6 +325,30 @@ describe('a G-code file', () => {
     p.control.use(port);
     await settled();
     expect([port.calls, p.control.wayNow(idle)]).toEqual([['in'], expect.stringContaining('the file, the green button. With Forge-X: MENU')]);
+  });
+
+  test('names the state on the way to the menu of the display', async () => {
+    const rules = { shows: null, home: false, comes: false } as Partial<PrinterRules>;
+    const store = new StickStore(null, '');
+    let now: Partial<PrinterRules> = rules;
+    const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: false, comes: false, forgeXReads: true, forgeXRuns: false, ...now }), async () => store);
+    await control.bring([file('a.gcode')]);
+    const says = (vtimeS: number, bootStage: number = Ad5mBootStage.AD5M_STAGE_KLIPPER) => control.wayNow({ ...idle, bootStage, vtimeNs: BigInt(vtimeS) * 1_000_000_000n });
+    expect(says(0)).toEndWith('Start the real firmware to print.');
+    now = { comes: true };
+    expect(says(0)).toEndWith('The real firmware is on its way.');
+    const port = new Quiet();
+    control.started(port);
+    expect(says(0)).toEndWith('The printer is starting.');
+    control.use(port);
+    expect([says(5, Ad5mBootStage.AD5M_STAGE_UI), says(20), says(49)]).toEqual(Array(3).fill('a.gcode is on the stick. The printer is starting.'));
+    now = { home: true, shows: 'official' };
+    expect(says(49)).toStartWith('On the display: the printing symbol');
+    // Forge-X has no home screen that the page knows.
+    now = { shows: 'forge-x' };
+    expect(says(50)).toStartWith('On the display: MENU');
+    // A restart.
+    expect([says(1, Ad5mBootStage.AD5M_STAGE_UI), says(60)]).toEqual(Array(2).fill('a.gcode is on the stick. The printer is starting.'));
   });
 
   test('that is none, stays off the stick and says why; the others go on it', async () => {
@@ -410,6 +435,59 @@ describe('what the printer writes to the stick', () => {
       await until(() => names(two.store).includes('log.txt'));
       expect(port.calls).toEqual(plugged ? ['in', 'out'] : ['in']);
     }
+  });
+
+  test('is not lost with the page or its machine, also when the image is built again', async () => {
+    const place: StickPlace & { text: string | null; files: Map<number, Blob> } = {
+      plugged: false, lent: null, text: null, files: new Map(),
+      async index() { return this.text; }, async setIndex(t) { this.text = t; }, async get(id) { return this.files.get(id)!; },
+      async put(id, data) { this.files.set(id, data); return data; }, async ids() { return [...this.files.keys()]; }, async remove(id) { this.files.delete(id); },
+    };
+    const port = new Lasting();
+    const one = await page(Object.assign(port, { usbMark: undefined }), {}, await StickStore.from(place));
+    await one.control.bring([file('dir/a.gx'), file('b.gcode'), file('c.gcode')]);
+    await until(() => port.plugged === true);
+    const mark = port.mark!;
+    expect(place.lent).toBe(mark);
+    // The printer deletes b.gcode, as sectors over the image.
+    const memory = () => {
+      let bytes = new Uint8Array();
+      const grow = (n: number) => { const next = new Uint8Array(n); next.set(bytes.subarray(0, n)); bytes = next; };
+      return {
+        read(into: Uint8Array, { at }: { at: number }) { const part = bytes.subarray(at, at + into.length); into.set(part); return part.length; },
+        write(data: Uint8Array, { at }: { at: number }) { if (at + data.length > bytes.length) grow(at + data.length); bytes.set(data, at); return data.length; },
+        getSize: () => bytes.length, truncate: grow, flush() {},
+      };
+    };
+    const changes = new DiskChanges(memory(), memory(), STICK_BYTES);
+    const image = new Uint8Array(await port.image!.blob.arrayBuffer());
+    const at = Buffer.from(image).toString('latin1').search(/B.{7}GCO/s);
+    expect(at).toBeGreaterThan(0);
+    const sector = image.slice(at - at % 512, at - at % 512 + 512);
+    sector[at % 512] = 0xe5;
+    changes.write(at - at % 512, sector);
+    changes.commit();
+    // A later visit, before any machine runs.
+    await Bun.sleep(1100);
+    const asked: string[] = [];
+    const left: ReadLeft = async ({ blob }, id, used) => {
+      asked.push(id);
+      await used((offset, length) => changes.read(offset, length, async (o, n) => {
+        const out = new Uint8Array(n);
+        out.set(new Uint8Array(await blob.slice(o, o + n).arrayBuffer()));
+        return out;
+      }));
+      return true;
+    };
+    const two = await page(null, {}, await StickStore.from(place), left);
+    await until(() => two.text().includes('The printer deleted b.gcode.'));
+    expect([names(two.store), two.ticked(), asked, place.lent]).toEqual([['c.gcode', 'dir', 'dir/a.gx'], true, [mark], null]);
+
+    // With a content missing the image is another one.
+    place.lent = 'x';
+    place.files.delete([...place.files.keys()][0]!);
+    expect((await StickStore.from(place)).lent).toBeNull();
+    expect(place.lent).toBeNull();
   });
 
   test('to the stick of someone else stays there', async () => {

@@ -4,12 +4,17 @@
 //
 // Usage: bun tools/bridge/bridge.ts --twin PATH [--console SOCKET] [--port 8787]
 //        [--origin ORIGIN] [--token TOKEN] [--hz 60] [--read-only]
-//        [--stick FILE]
+//        [--stick FILE] [--qmp SOCKET --picture FILE]
 //
 // --stick is the image that the machine takes as USB stick. PUT /stick with
 // the token replaces it while no stick is in the port; ?size= is that of the
 // whole stick, whose end is zeros, and ?id= names it. GET /stick tells that id,
 // and with ?at= and ?length= what is on the stick once it is out of the port.
+//
+// --qmp is the control socket of the machine, for its chamber camera. GET
+// /camera waits until the printer's software wants a picture and answers
+// {"wanted":true}, or false after 20 s. PUT /camera hands over a JPEG file,
+// which lies in --picture while QEMU reads it.
 //
 // --read-only opens the twin file without write access and refuses commands.
 //
@@ -46,6 +51,7 @@ import {
 } from './layout.ts';
 import { Ad5mInput } from '../../web/src/twin/layout.gen.ts';
 import { CLOSE_ENDED, decodeFrame, encodeFrame, FrameType } from './protocol.ts';
+import { ChamberCamera } from './camera.ts';
 import { writeImage } from './stick.ts';
 
 interface BridgeOptions {
@@ -58,6 +64,8 @@ interface BridgeOptions {
   readOnly: boolean;
   /** Image of the USB stick, or empty. */
   stick: string;
+  qmp: string;
+  picture: string;
 }
 
 function parseArgs(argv: string[]): BridgeOptions {
@@ -69,6 +77,8 @@ function parseArgs(argv: string[]): BridgeOptions {
   let hz = 60;
   let readOnly = false;
   let stick = '';
+  let qmp = '';
+  let picture = '';
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -94,6 +104,12 @@ function parseArgs(argv: string[]): BridgeOptions {
     } else if (arg === '--stick' && next) {
       stick = next;
       i++;
+    } else if (arg === '--qmp' && next) {
+      qmp = next;
+      i++;
+    } else if (arg === '--picture' && next) {
+      picture = next;
+      i++;
     } else if (arg === '--read-only') {
       readOnly = true;
     }
@@ -107,7 +123,7 @@ function parseArgs(argv: string[]): BridgeOptions {
     allowedOrigins.add('http://localhost:4173');
     allowedOrigins.add('http://127.0.0.1:4173');
   }
-  return { twinPath, consoleSocket, port, allowedOrigins, token, hz, readOnly, stick };
+  return { twinPath, consoleSocket, port, allowedOrigins, token, hz, readOnly, stick, qmp, picture };
 }
 
 class TwinReader {
@@ -441,10 +457,34 @@ async function takeStick(req: Request, query: URLSearchParams, origin: string | 
   }
 }
 
+const MAX_PICTURE_BYTES = 640 * 480 * 2;
+const CAMERA_WAIT_MS = 20_000;
+/** Connected at the first question: until power on the machine's owner has the socket. */
+let camera: ChamberCamera | null = null;
+
+async function feedCamera(req: Request, origin: string | null): Promise<Response> {
+  const say = (status: number, text: string | null) => new Response(text, { status, headers: cors(origin) });
+  if (!opts.qmp || !opts.picture || opts.readOnly) return say(404, 'The camera of this machine takes no pictures');
+  if (req.method !== 'GET' && req.method !== 'PUT') return say(405, 'GET or PUT');
+  if (Number(req.headers.get('content-length')) > MAX_PICTURE_BYTES) return say(413, 'The picture is too large');
+  try {
+    camera ??= new ChamberCamera(opts.qmp, opts.picture);
+    if (req.method === 'GET') return Response.json({ wanted: await camera.wanted(CAMERA_WAIT_MS) }, { headers: cors(origin) });
+    const jpeg = new Uint8Array(await req.arrayBuffer());
+    if (jpeg.length > MAX_PICTURE_BYTES) return say(413, 'The picture is too large');
+    await camera.put(jpeg);
+    return say(204, null);
+  } catch (e) {
+    console.error(`[bridge] camera: ${e instanceof Error ? e.message : String(e)}`);
+    return say(500, 'The camera did not take the picture');
+  }
+}
+
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: opts.port,
   maxRequestBodySize: MAX_STICK_BYTES,
+  idleTimeout: (2 * CAMERA_WAIT_MS) / 1000,
   fetch(req, srv) {
     const url = new URL(req.url);
     const origin = req.headers.get('origin');
@@ -458,6 +498,7 @@ const server = Bun.serve({
     }
     if (url.pathname === '/stick' && req.method === 'GET') return giveStick(url.searchParams, origin);
     if (url.pathname === '/stick') return takeStick(req, url.searchParams, origin);
+    if (url.pathname === '/camera') return feedCamera(req, origin);
     if (srv.upgrade(req)) {
       return undefined;
     }

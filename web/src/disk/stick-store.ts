@@ -5,6 +5,7 @@
 // them, so a full browser or a closed page leaves the stick as it was.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { LENT } from '../vm/disk-store';
 import { FatError, type FatVolume } from './fat32';
 import { buildUsbStick, dosTime, STICK_BYTES, StickError, type StickFile, type StickImage, stickName, type UsbImage } from './usb-stick';
 
@@ -41,7 +42,6 @@ const DIRECTORY = 'ad5m-stick';
 const INDEX = 'index.json';
 const LOCK = 'ad5m-stick';
 const PLUGGED = 'ad5m-stick-plugged';
-const LENT = 'ad5m-stick-lent';
 
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const base = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -95,6 +95,7 @@ export class StickStore {
     const text = await place.index();
     if (text === null) return;
     const { whole, entries } = parseIndex(text);
+    this.mark = place.lent;
     const there = new Set(ids);
     const node = async (e: IndexEntry): Promise<Node | null> => {
       if (e.folder) return { ...e, id: 0, data: new Blob() };
@@ -104,10 +105,11 @@ export class StickStore {
     for (const e of entries) {
       const n = await node(e);
       if (n) this.nodes.set(key(n.path), n);
+      // The image is not that of the lent copy any more.
+      else this.lend(null);
     }
     this.whole = whole && await node(whole);
     this.wish = place.plugged;
-    this.mark = place.lent;
     await this.sweep();
   }
 
@@ -303,12 +305,13 @@ export class StickStore {
     const old = new Set([...this.nodes.values(), ...(this.whole ? [this.whole] : [])].map((n) => n.id));
     if (this.place) {
       try {
-        for (const n of [...nodes.values(), ...(whole ? [whole] : [])]) if (!n.folder && !old.has(n.id)) n.data = await this.place.put(n.id, n.data);
+        for (const n of [...nodes.values(), ...(whole ? [whole] : [])]) if (!n.folder && !old.has(n.id)) n.data = await put(this.place, n);
         await this.writeIndex(nodes, whole);
       } catch (e) {
         await this.sweep();
-        throw e instanceof DOMException && e.name === 'QuotaExceededError'
+        throw named(e, 'QuotaExceededError')
           ? new StickError('This browser has no room for that. The stick is unchanged. Make room, for example by deleting files on this computer or the saved machine.')
+          : named(e, 'NotFoundError') ? new StickError('The browser has deleted the stick together with the other data of this page. Reload the page to go on with an empty one.')
           : e;
       }
     }
@@ -342,6 +345,21 @@ export class StickStore {
     const mine = this.queue.then(work);
     this.queue = mine.catch(() => {});
     return mine;
+  }
+}
+
+const named = (e: unknown, name: string): boolean => e instanceof DOMException && e.name === name;
+
+/** Tells a file of the visitor that is gone from a browser without room, for which Chromium has the same error. */
+async function put(place: StickPlace, { id, data, path }: Node): Promise<Blob> {
+  try {
+    return await place.put(id, data);
+  } catch (e) {
+    if (!named(e, 'NotReadableError') && !named(e, 'NotFoundError')) throw e;
+    if (!await data.slice(0, 1).arrayBuffer().then(() => true, () => false)) {
+      throw new StickError(`${path} can no longer be read. The file was moved or changed after it was chosen. Choose it again.`);
+    }
+    throw named(e, 'NotReadableError') ? new DOMException('No room', 'QuotaExceededError') : e;
   }
 }
 

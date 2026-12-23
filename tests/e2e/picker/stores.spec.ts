@@ -1,0 +1,154 @@
+// What the page keeps in the browser: a full browser, a tab closed in the
+// middle, several tabs at once.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { type BrowserContext, expect, type Page, test } from '@playwright/test';
+import { PICKER } from '../run.ts';
+import type { Stores } from './stores.ts';
+
+declare const window: { stores: Stores; goOn(): Promise<string | null>; stick?: ReturnType<Stores['StickStore']['open']> };
+const NOTE = (startTime: number) => ({ startTime, disk: null, history: [] });
+const DISK = 'a'.repeat(64);
+
+async function tab(context: BrowserContext): Promise<Page> {
+  const page = await context.newPage();
+  await page.goto(`${PICKER.url}stores.html`);
+  await page.waitForFunction(() => 'stores' in window);
+  return page;
+}
+
+/** Stores a machine of so many bytes that do not compress; `null` or the error. */
+const save = (page: Page, startTime: number, bytes = 1000) => page.evaluate(async ([note, size]) => {
+  const state = new Uint8Array(size);
+  for (let at = 0; at < size; at += 65536) crypto.getRandomValues(state.subarray(at, Math.min(size, at + 65536)));
+  return window.stores.state.storeState('k', state, note).then(() => null, (e: Error) => e.message);
+}, [NOTE(startTime), bytes] as const);
+
+/** startTime of the machine that is kept, once its state has been read, or null. */
+const kept = (page: Page) => page.evaluate(async () => (await window.stores.state.loadState('k'))?.note.startTime ?? null);
+
+const files = (page: Page) => page.evaluate(async () => {
+  const names: string[] = [];
+  for await (const n of (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-vm')).keys()) names.push(n);
+  return names.length;
+});
+
+test('a new saved machine takes the place of the one before', async ({ context }) => {
+  const page = await tab(context);
+  expect(await kept(page)).toBeNull();
+  for (const n of [1, 2]) {
+    expect(await save(page, n)).toBeNull();
+    expect(await kept(page)).toBe(n);
+  }
+  expect(await files(page)).toBe(2);
+  await page.evaluate(() => window.stores.state.dropState());
+  expect(await kept(page)).toBeNull();
+});
+
+test('one that an earlier version of the page stored goes on, and makes way for the next', async ({ context }) => {
+  const page = await tab(context);
+  await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-vm', { create: true });
+    const write = async (name: string, data: Blob) => {
+      const out = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      await data.stream().pipeTo(out);
+    };
+    await write('k.part', await new Response(new Blob(['state']).stream().pipeThrough(new CompressionStream('gzip'))).blob());
+    await write('k.ok', new Blob(['{"startTime":7,"disk":null,"history":[]}']));
+  });
+  expect(await kept(page)).toBe(7);
+  expect(await save(page, 8)).toBeNull();
+  expect(await kept(page)).toBe(8);
+  expect(await files(page)).toBe(2);
+});
+
+/** Begins a save that stands still after its first bytes. `window.goOn()` lets it end. */
+const saveHalf = (page: Page, startTime: number) => page.evaluate((note) => {
+  const Real = CompressionStream;
+  const held = Promise.withResolvers<void>();
+  const begun = Promise.withResolvers<void>();
+  globalThis.CompressionStream = function (format: CompressionFormat) {
+    const real = new Real(format);
+    const hold = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      async transform(d, out) { begun.resolve(); await held.promise; out.enqueue(d); },
+    });
+    void hold.readable.pipeTo(real.writable);
+    return { readable: real.readable, writable: hold.writable };
+  } as unknown as typeof CompressionStream;
+  const saved = window.stores.state.storeState('k', new Uint8Array(1000), note).then(() => null, (e: Error) => e.message);
+  window.goOn = () => { held.resolve(); return saved; };
+  return begun.promise;
+}, NOTE(startTime));
+
+test('a tab closed in the middle of a save leaves the machine saved before', async ({ context }) => {
+  const page = await tab(context);
+  expect(await save(page, 1)).toBeNull();
+  await saveHalf(page, 2);
+  await page.close();
+  const next = await tab(context);
+  expect(await kept(next)).toBe(1);
+  expect(await save(next, 3)).toBeNull();
+  expect(await kept(next)).toBe(3);
+  expect(await files(next)).toBe(2);
+});
+
+test('two tabs that save at once both succeed, and the later one stays', async ({ context }) => {
+  const [one, two] = [await tab(context), await tab(context)];
+  await saveHalf(one, 1);
+  const second = save(two, 2);
+  // Its turn comes after the first; without that it fails by now.
+  await Promise.race([second, two.waitForTimeout(500)]);
+  expect(await one.evaluate(() => window.goOn())).toBeNull();
+  expect(await second).toBeNull();
+  expect(await kept(one)).toBe(2);
+  expect(await files(two)).toBe(2);
+});
+
+test('a full browser keeps the machine saved before, and says why in plain words', async ({ context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium lets a test set the quota.');
+  const page = await tab(context);
+  expect(await save(page, 1)).toBeNull();
+  const session = await context.newCDPSession(page);
+  const origin = new URL(PICKER.url).origin;
+  await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 200_000 });
+  expect(await save(page, 2, 3_000_000)).toMatch(/^This browser has no room for it\. The machine that you saved before is still there\./);
+  expect(await kept(page)).toBe(1);
+  await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
+  expect(await page.evaluate((id) => window.stores.disk.noteDisk(id, '5.2.0', null, null).then(() => null, (e: Error) => e.message), DISK))
+    .toBe('The browser has no space left for the printer\'s disk.');
+});
+
+test('the stick of a full browser stays as it was, and that of a deleted store asks for a reload', async ({ context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium lets a test set the quota and delete the data.');
+  const page = await tab(context);
+  const session = await context.newCDPSession(page);
+  const origin = new URL(PICKER.url).origin;
+  const add = (name: string, bytes: number) => page.evaluate(async ([n, size]) => {
+    const stick = await (window.stick ??= window.stores.StickStore.open());
+    const said = await stick.add([{ name: n, data: new Blob([new Uint8Array(size)]) }]).then(() => null, (e: Error) => e.message);
+    return [said, stick.entries.map((e) => e.path)];
+  }, [name, bytes] as const);
+  expect(await add('a.gcode', 10)).toEqual([null, ['a.gcode']]);
+  await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 200_000 });
+  expect(await add('b.gcode', 5_000_000)).toEqual([expect.stringMatching(/^This browser has no room for that\. The stick is unchanged\./), ['a.gcode']]);
+  await session.send('Storage.overrideQuotaForOrigin', { origin });
+  await session.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' });
+  expect(await add('b.gcode', 10)).toEqual([expect.stringContaining('Reload the page'), ['a.gcode']]);
+});
+
+test('a disk with a damaged note is not taken for that of an own image', async ({ context }) => {
+  const page = await tab(context);
+  const disks = await page.evaluate(async () => {
+    const all = await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks', { create: true });
+    for (const [id, note] of [['bad', '{"version":"5.'], ['own', '{"version":null}'], ['old', '{"version":"5.2.0"}']] as const) {
+      const dir = await all.getDirectoryHandle(id, { create: true });
+      for (const [name, text] of [['data', 'x'], ['index', 'x'], ['note.json', note]] as const) {
+        const out = await (await dir.getFileHandle(name, { create: true })).createWritable();
+        await out.write(text);
+        await out.close();
+      }
+    }
+    return (await window.stores.disk.storedDisks()).map((d) => [d.id, d.version, d.unnoted === true]).sort();
+  });
+  expect(disks).toEqual([['bad', null, true], ['old', '5.2.0', false], ['own', null, false]]);
+});

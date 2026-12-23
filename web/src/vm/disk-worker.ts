@@ -32,8 +32,8 @@ export type DiskWorkerRequest =
   | DiskWorkerStart
   /** Read what a machine starts with from the changed disk. Answered with `boot`. Without a disk, it is that of the running machine. */
   | { type: 'boot'; disk?: { source: DiskSource; store: StoreStart } }
-  /** A part of the disk with all that was written. Answered with `part`. */
-  | { type: 'read'; offset: number; length: number }
+  /** A part of the disk with all that was written. Answered with `part`. Without `stick`, a left one, it is that of the running machine. */
+  | { type: 'read'; offset: number; length: number; stick?: { source: DiskSource; store: StoreStart } }
   /** Ends the service. Answered with `stopped` after the last request. */
   | { type: 'stop' }
   /** Try the write again that found no room, and the downloads that failed. */
@@ -142,8 +142,16 @@ async function open(store: StoreStart, slot: 'emmc' | 'usb' = 'emmc'): ReturnTyp
   return opened;
 }
 
-/** Serves the running machine. */
+/** Serves the running machine, or reads a left stick. */
 let current: DiskRead | null = null;
+let closeStick = () => {};
+
+async function openStick({ source, store }: { source: DiskSource; store: StoreStart }): Promise<DiskRead> {
+  const disk = await openDisk(source, net, loaded);
+  const { changes: left, close } = await open(store, 'usb');
+  closeStick = close;
+  return (offset, length) => left.read(offset, length, (o, n) => readPadded(disk, o, n));
+}
 
 /** The readers of files ask for any length. */
 const anyLength = (read: DiskRead): DiskRead => async (offset, length) => {
@@ -218,6 +226,7 @@ self.onmessage = async (ev: MessageEvent<DiskWorkerRequest>) => {
       break;
     case 'read':
       try {
+        if (m.stick) current ??= await openStick(m.stick);
         if (!current) throw new Error('No disk is open');
         post({ type: 'part', data: await anyLength(current)(m.offset, m.length) });
       } catch (e) {
@@ -227,6 +236,7 @@ self.onmessage = async (ev: MessageEvent<DiskWorkerRequest>) => {
     case 'stop':
       stop.abort();
       await served;
+      closeStick();
       post({ type: 'stopped' });
       break;
     case 'retry':

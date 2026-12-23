@@ -101,15 +101,15 @@ test('the network has no way out, and its ports are those of 127.0.0.1', async (
   const args = readFileSync(at('args'), 'utf8').split('\n');
   const nic = args[args.indexOf('-nic') + 1]!;
   expect(nic).toStartWith('user,model=emac,restrict=on,hostfwd=');
-  expect(nic.match(/hostfwd=tcp:127\.0\.0\.1:\d+-:(80|7125|22)(?=,|$)/g)).toHaveLength(3);
-  expect(nic.match(/hostfwd/g)).toHaveLength(3);
+  expect(nic.match(/hostfwd=tcp:127\.0\.0\.1:\d+-:(80|7125|22|8898|8899)(?=,|$)/g)).toHaveLength(5);
+  expect(nic.match(/hostfwd/g)).toHaveLength(5);
   await (await start()).stop();
   expect(readFileSync(at('args'), 'utf8')).toContain('-nic\nnone\n');
 }, 20_000);
 
 test('a taken port is replaced; an address is told once, when the service answers', async () => {
   const services = (host: number) => [
-    { name: 'Page', guest: 80, host, ask: 'GET / HTTP/1.0\r\n\r\n', address: (p: number) => `http://127.0.0.1:${p}/` },
+    { name: 'Page', guest: 80, host, fixed: true, ask: 'GET / HTTP/1.0\r\n\r\n', address: (p: number) => `http://127.0.0.1:${p}/` },
     { name: 'Shell', guest: 22, host: 0, ask: '', address: (p: number) => `port ${p}` },
   ];
   const taken = createServer().listen(0, '127.0.0.1');
@@ -130,7 +130,7 @@ test('a taken port is replaced; an address is told once, when the service answer
     expect(told).toEqual([]);
     up = true;
     await done;
-    expect(told.sort()).toEqual([`Page answers: http://127.0.0.1:${page!.port}/`, `Shell answers: port ${shell!.port}`]);
+    expect(told.sort()).toEqual([`Page answers: http://127.0.0.1:${page!.port}/. Slicers look for it at port ${busy}, which was taken.`, `Shell answers: port ${shell!.port}`]);
   } finally {
     web.close();
     ssh.close();

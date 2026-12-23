@@ -1,14 +1,17 @@
 // Loads the QEMU module and starts one machine.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import type { FatRead } from '../disk/fat32';
 import type { UsbImage } from '../disk/usb-stick';
 import type { BootFiles } from './boot-files';
 import { STATE_FILE, VmBridge } from './bridge';
 import type { DiskSource } from './disk-source';
+import { clearSticks, hasStick, lockStick } from './disk-store';
 import type { DiskWorkerMessage, DiskWorkerRequest, StoreStart } from './disk-worker';
 import type { Moment } from '../disk/changes';
 import { Patience, type Trouble } from '../fetch-bytes';
 import { emulator } from './emulator';
+import { until } from './until';
 
 export interface VmOptions {
   /** URL of qemu-system-arm.js; the .wasm is next to it. */
@@ -154,6 +157,28 @@ export async function readStoredBoot(source: DiskSource, store: StoreStart, on: 
   }
 }
 
+async function askPart(worker: Worker, offset: number, length: number, stick?: { source: DiskSource; store: StoreStart }): Promise<Uint8Array> {
+  const { data, error } = await ask(worker, { type: 'read', offset, length, ...(stick && { stick }) }, 'part', ANSWER_MS);
+  if (!data) throw new Error(error ?? 'The USB stick cannot be read');
+  return data;
+}
+
+/** `used` gets a reader of a stick that was in the port when its page or machine ended. False if there is none, or another tab uses it. */
+export async function readLeftStick({ blob, size }: UsbImage, id: string, used: (read: FatRead) => Promise<void>): Promise<boolean> {
+  if (!await hasStick(id)) return false;
+  const free = await lockStick(id).catch(() => null);
+  if (!free) return false;
+  const worker = new Worker(new URL('./disk-worker.ts', import.meta.url), { type: 'module' });
+  try {
+    await used((offset, length) => askPart(worker, offset, length, { source: { kind: 'blob', blob }, store: { id, size, kept: null } }));
+    return true;
+  } finally {
+    await stopDisk(worker);
+    free();
+    void clearSticks();
+  }
+}
+
 async function askBoot(worker: Worker, request: DiskWorkerRequest): Promise<BootFiles> {
   const { files, error } = await ask(worker, request, 'boot', ANSWER_MS);
   if (!files) throw new Error(error ?? 'The disk of the printer cannot be read');
@@ -292,9 +317,7 @@ export class Vm {
   /** The stick as the printer left it: between usbOpen getting false and clearUsbImage. Only with a store. */
   async readUsb(offset: number, length: number): Promise<Uint8Array> {
     if (!this.usb || this.bridge.usbOpen) throw new Error('The USB stick cannot be read now');
-    const { data, error } = await ask(this.usb, { type: 'read', offset, length }, 'part', ANSWER_MS);
-    if (!data) throw new Error(error ?? 'The USB stick cannot be read');
-    return data;
+    return askPart(this.usb, offset, length);
   }
 
   /** After the unplug command, once its input bit has cleared. */
@@ -334,13 +357,10 @@ export class Vm {
   async saveState(limitMs = 60_000): Promise<SavedState> {
     const { bridge, module } = this;
     if (bridge.usbOpen) throw new Error('Unplug the USB stick before saving the machine');
-    const end = performance.now() + limitMs;
     bridge.save();
     // The first look can still see the outcome of an earlier call.
-    do {
-      await new Promise((r) => setTimeout(r, 150));
-      if (performance.now() > end) throw new Error('Saving the machine took too long');
-    } while (bridge.saveProgress === 'running');
+    await new Promise((r) => setTimeout(r, 150));
+    if (!await until(() => bridge.saveProgress !== 'running', limitMs, 150)) throw new Error('Saving the machine took too long');
     if (bridge.saveProgress !== 'done') throw new Error('QEMU could not save the machine');
     const data = module.FS.readFile(STATE_FILE);
     module.FS.unlink(STATE_FILE);

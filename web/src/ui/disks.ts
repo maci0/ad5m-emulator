@@ -8,7 +8,7 @@ import { keptState } from '../vm/state-store';
 import { resetToBase } from '../vm/stored-machine';
 import { button } from './controls';
 import type { BrowserMachine } from './machine';
-import { type Base, isPack, lastUsed, PackFinder, type Printer } from './printers';
+import { type Base, isPack, lastUsed, PackFinder, type Printer, withBase } from './printers';
 
 export const megabytes = (bytes: number): string => (bytes < 1e6 ? 'less than 1\u00a0MB' : `${Math.round(bytes / 1e6)}\u00a0MB`);
 /** The day stays with its month. */
@@ -111,7 +111,7 @@ export class DisksView {
   /** Read again what is stored. */
   private async read(): Promise<void> {
     const disks = await this.store.list().catch(() => []);
-    this.disks = disks.map((d) => ({ ...d, base: this.packs.now(d) }));
+    this.disks = disks.map((d) => withBase(d, this.packs.now(d)));
     this.safe = await this.store.safe();
     this.draw();
     this.update();
@@ -123,7 +123,7 @@ export class DisksView {
     await this.read();
     const { disks } = this;
     if (disks.every((d) => d.base !== 'unread')) return;
-    const all = await Promise.all(disks.map(async (d) => ({ ...d, base: await this.packs.find(d) })));
+    const all = await Promise.all(disks.map(async (d) => withBase(d, await this.packs.find(d))));
     // Read again meanwhile.
     if (this.disks !== disks) return;
     this.disks = all;

@@ -122,6 +122,20 @@ describe('the stick of a browser', () => {
     expect([again.image, await onStick(again), place.files.size]).toEqual([null, { a: 'a' }, 1]);
   });
 
+  test('a file that cannot be stored is told apart: moved by the visitor, no room, or the store deleted', async () => {
+    const place = new Place();
+    const s = await StickStore.from(place);
+    await s.add([file('a')]);
+    let error = 'NotReadableError';
+    place.put = async () => { throw new DOMException('typically due to permission problems', error); };
+    await expect(s.add([file('b')])).rejects.toThrow('no room');
+    const gone = Object.assign(new Blob(['x']), { slice: () => ({ arrayBuffer: () => Promise.reject(new DOMException('', 'NotReadableError')) }) });
+    await expect(s.add([{ name: 'c.gcode', data: gone as unknown as Blob }])).rejects.toThrow('c.gcode can no longer be read');
+    error = 'NotFoundError';
+    await expect(s.add([file('b')])).rejects.toThrow('Reload the page');
+    expect(paths(s)).toEqual(['a']);
+  });
+
   test('a damaged store loses only what is damaged', async () => {
     const place = new Place();
     const s = await StickStore.from(place);

@@ -47,11 +47,11 @@ export function tabStorage(): PagePlace['storage'] {
   }
 }
 
-/** Starts `view` with the source that the address asks for. Whether that is a machine on this computer. */
-export function openSource(view: OpeningView, place: PagePlace = { location, history, storage: tabStorage() }): boolean {
+/** Starts `view` with the source that the address asks for. Whether that is a machine on this computer. `chamberPicture`: what its camera sees. */
+export function openSource(view: OpeningView, chamberPicture?: () => Promise<Uint8Array>, place: PagePlace = { location, history, storage: tabStorage() }): boolean {
   const machine = nativeMachine(place);
   if (machine && 'url' in machine) {
-    view.attachLive(new NativeTwinBackend(machine.url, machine.addOns, machine.forgeXReads));
+    view.attachLive(new NativeTwinBackend(machine.url, machine.addOns, machine.forgeXReads, chamberPicture));
     return true;
   }
   if (machine) view.report(machine.refused);
