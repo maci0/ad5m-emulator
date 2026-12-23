@@ -1,10 +1,12 @@
 # The published base pack
 
-Published as [`machine-1`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1)
-on 2026-12-23, from the public commit `11c7017`. The owner agreed on the same day
-to base packs, the browser build of QEMU and their source archives, but not to the
-original boot loaders and the uncut `uboot-src.zip`. The executable for Linux goes
-with them, with links to the source of Bun and its libraries instead of copies.
+Published as [`machine-2`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-2)
+on 2026-12-23, from the public commit `c95551a`, and before that as
+[`machine-1`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1) from
+`11c7017`. The owner agreed on the same day to base packs, the browser build of
+QEMU and their source archives, but not to the original boot loaders and the uncut
+`uboot-src.zip`. The executable for Linux goes with them, with links to the source
+of Bun and its libraries instead of copies.
 The table of components and "The C library" describe the packs of the second
 release: root file system `rootfs.tar` `730065a8`, built from `b8f16aa`, and the
 boot area of `tools/bootchain/own` (`6772dca9`). Regenerate the table with
@@ -246,9 +248,9 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 52 files, 830 MB with the executable | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 54 files, 845 MB with the executable | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 42 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
-| "Published GitHub Pages sites may be no larger than 1 GB" | 111 MB with both packs, the QEMU build and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
+| "Published GitHub Pages sites may be no larger than 1 GB" | 112 MB with both packs, the QEMU build and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,800 starts of the machine: 34 MB of the pack until 20 s after Klipper is ready, and 2 MB for QEMU | same page |
 | Deployment stops after 10 minutes | today 8 s for 12 MB; with the packs the artifact has about 102 MB, not measured | same page |
 | The artifact has to be "under 10GB", 1 GB recommended, without links | about 102 MB with gzip, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |

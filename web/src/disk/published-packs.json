@@ -1,31 +1,36 @@
 {
-  "release": "machine-1",
-  "commit": "11c7017e303739f9e8a68a4fd9785d57ba890304",
+  "release": "machine-2",
+  "commit": "c95551aa31fa08aaa435764170b173abc9d24889",
   "packs": [
     {
       "version": "5.2.0",
       "recipe": {
-        "size": 77035,
-        "sha256": "9b5007e83fe7c8fea72d41d0d669fedc7d51fbfa653165e8aa96da078cbdce68"
+        "size": 77276,
+        "sha256": "a1c63b1568eb53dc64b80c9a84b10baddd0d6edac7662c83a8ce050135ddeeda"
       },
       "pack": {
-        "size": 44216260,
-        "sha256": "12b3b897acea3ac96049b45948842813aaeb45252b8195e5f80ce336dd9a28ac"
+        "size": 44693535,
+        "sha256": "7e710914a159aff65453c3824965620d09cf13d364e9884b7ab0dc70d3296158"
       }
     },
     {
       "version": "5.1.9",
       "recipe": {
-        "size": 77035,
-        "sha256": "057df71bf2d9e69c565b6c20244addf5d0327464c79530bfc428a126d19afb13"
+        "size": 77276,
+        "sha256": "3785b0d2f31229c398ee06bee32053f41fe944662000d679620bead7584fb0a8"
       },
       "pack": {
-        "size": 44215933,
-        "sha256": "0953793f1eb734faa54b1fdd032904836e3cef4de16b71276d6fd704edf84509"
+        "size": 44693492,
+        "sha256": "f3e47b34a7113aa150c48d8454fa4ae0a55e472682d2d47284f272992bec338e"
       }
     }
   ],
   "sources": [
+    {
+      "name": "bash-5.2.37.tar.gz",
+      "size": 11128314,
+      "sha256": "9599b22ecd1d5787ad7d3b7bf0c59f312b3396d1e281175dd1f8a4014da621ff"
+    },
     {
       "name": "buildroot-2026.08.2.tar.gz",
       "size": 7296091,
@@ -147,9 +152,9 @@
       "sha256": "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a"
     },
     {
-      "name": "glibc-a68cafa11c50.tar.gz",
-      "size": 25650457,
-      "sha256": "1a682256497f4e0eaca1a30d46414594569616ce31e1399adf2ad0d89edd2263"
+      "name": "glibc-a0408ec51ea8.tar.gz",
+      "size": 28193321,
+      "sha256": "c8d491a68591b5a7ad548d56068eda407ec00b77bcdb70355addf182a1b006b1"
     },
     {
       "name": "klipper-0001-move-like-the-factory.patch",
@@ -190,6 +195,11 @@
       "name": "qemu-11.2.0.tar.xz",
       "size": 183816732,
       "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5"
+    },
+    {
+      "name": "qt-0001-premultiplied-screen.patch",
+      "size": 1434,
+      "sha256": "e78ba0bf7670141afe65f27c2aec6670dc41eff4d9c6acd3d00955ade525ea90"
     },
     {
       "name": "qt-everywhere-opensource-src-4.8.6.tar.gz",
@@ -237,15 +247,15 @@
       "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
     },
     {
-      "name": "ad5m-emulator-11c7017e3037.tar.gz",
-      "size": 6004562,
-      "sha256": "d3a678acd63d35e095d8845402dba721c457cf403aa6c00a7cce1ce0ec3fa07a"
+      "name": "ad5m-emulator-c95551aa31fa.tar.gz",
+      "size": 6277167,
+      "sha256": "1ebc78a2e2e72ddd769a3fdb1d90c26eb4c47b5e010a48343df8cafe003096f5"
     }
   ],
   "qemu": {
     "wasm": {
-      "size": 5675638,
-      "sha256": "61cea950001ed8da156d8c53d367203f1f2a36db5b96114fc77c9e46e9656764"
+      "size": 5698194,
+      "sha256": "509362f8b73940bdb3acde004aee0202551af4267a26e6980d9218a4e0b93f32"
     },
     "js": {
       "size": 129798,
