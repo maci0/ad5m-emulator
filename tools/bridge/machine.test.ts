@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC } from './layout.ts';
 import { type MachineOptions, startMachine, waitForSpace } from './machine.ts';
 import { announce, pickPorts } from './net.ts';
@@ -44,6 +44,25 @@ test('waits for the header of the twin region, not only for its file', async () 
   } finally {
     await machine.stop();
   }
+}, 60_000);
+
+test('a clone in a long directory: the sockets get a path that Linux takes, and it goes with the machine', async () => {
+  const deep = at('d'.repeat(100));
+  mkdirSync(deep);
+  writeFileSync(at('qemu-system-arm'), `#!/bin/sh
+for a; do case $a in unix:*) p=\${a#unix:};; socket,*) p=\${a#*path=};; *) continue;; esac; : > "\${p%%,*}"; done
+cat '${at('header')}' > '${deep}/twin.bin'; exec sleep 20
+`, { mode: 0o755 });
+  const machine = await start({ dir: deep });
+  try {
+    for (const path of [machine.console, machine.qmp]) {
+      expect(Buffer.byteLength(path)).toBeLessThan(108);
+      expect(existsSync(path)).toBe(true);
+    }
+  } finally {
+    await machine.stop();
+  }
+  await until('the short directory is gone', () => !existsSync(dirname(machine.qmp)));
 }, 60_000);
 
 test('a busy computer gets more than 10 s to start QEMU', async () => {

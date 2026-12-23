@@ -198,7 +198,7 @@ test('restarts the printer', async ({ page, machine }) => {
   await page.locator('button.more').click();
   await page.getByRole('button', RESTART).click();
   // The printer of this test prints.
-  await expect(page.getByText('The printer is printing. A restart ends the print.')).toBeVisible();
+  await expect(page.getByText('The printer is printing. A restart ends it.')).toBeVisible();
   expect(machine.commands()).toBe(before);
   await page.getByRole('button', { name: 'Restart it', exact: true }).click();
   await expect.poll(() => machine.commands()).toBe(before + 1);

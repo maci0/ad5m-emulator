@@ -29,7 +29,7 @@ import { link } from './ui/link';
 import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from './ui/map/blocks';
 import { BrowserMachine, machineMaker } from './ui/machine';
 import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
-import { type PrinterRules, StickControl } from './ui/stick';
+import { isWarm, type PrinterRules, StickControl } from './ui/stick';
 import { StickFiles } from './ui/stick-files';
 import { readLeftStick } from './vm/machine';
 import { TouchInput } from './ui/touch';
@@ -285,6 +285,7 @@ async function run(): Promise<void> {
     forgeX: twin.usb?.addOns ?? (machine?.progress() ? machine.addOns : source.offersAddOns),
     startedOnce: machine?.progress()?.done === true || (machine?.disk?.startedOnce ?? null),
     printing: shown === 'live' && line.latest !== null && line.latest.temp.hotend > 150 && line.latest.motorStepHz.some((hz) => hz !== 0),
+    warm: shown === 'live' && line.latest !== null && isWarm(line.latest),
     ...display(),
   }), undefined, readLeftStick);
   /** The page has seen the home screen of the official firmware since this start of the printer. */
@@ -434,10 +435,10 @@ async function run(): Promise<void> {
   const dock = new Dock(el('dock'), el<HTMLButtonElement>('dock-toggle'), twin, files);
 
   // One selection for the memory map and the 3D view.
-  // Escape in a panel is the panel's. After a click into the picture it shuts what was laid over it, then the instruments.
+  // Escape in a panel is the panel's. After a click into the picture, on a view or on "Instruments" it shuts what was laid over it, then the instruments.
   document.addEventListener('keydown', (e) => {
     const at = document.activeElement;
-    if (e.key !== 'Escape' || e.defaultPrevented || (at !== document.body && at !== canvas)) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || (at !== document.body && at !== canvas && !at?.closest('#shots, #dock-toggle'))) return;
     if (!el('start').hidden) source.shut();
     else if (!extra.hidden) showExtra(false);
     else if (!el('dock').hidden) dock.show(false);

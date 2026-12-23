@@ -114,7 +114,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => qemu.kil
 let ok = false;
 try {
   ok = report(await roundTrip({
-    twin: at('twin.bin'), trace: at('trace'), bridgeArgs: ['--console', at('console')], timeoutS: timeoutS + 60,
+    twin: at('twin.bin'), trace: at('trace'), bridgeArgs: ['--console', machine.console], timeoutS: timeoutS + 60,
     recorderArgs: split < 0 ? [] : process.argv.slice(split + 1), run,
   }));
 } finally {

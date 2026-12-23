@@ -6,6 +6,8 @@ import { DownloadError, fetchBytes, type FetchBytesOptions, Patience, sha256Hex,
 
 const TEXT = '0123456789';
 const limits = { retryAfterMs: [1, 1, 1, 1], silentMs: 150, behindOthersMs: 450 };
+/** Ends the connection that breaks, once its bytes have been read. */
+let arrived: (() => void) | null = null;
 const servers: { stop(force: boolean): unknown }[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.stop(true);
@@ -41,7 +43,7 @@ function serve(...answers: Answer[]) {
         else if ('break' in a) {
           socket.write(head + body.slice(0, a.break));
           // Bytes that arrive together with the end are dropped by the reader.
-          setTimeout(() => socket.end(), 10);
+          arrived = () => socket.end();
         }
         else socket.write(a.stall < 0 ? '' : head + body.slice(0, a.stall));
       },
@@ -50,7 +52,15 @@ function serve(...answers: Answer[]) {
   servers.push(server);
   return { url: `http://127.0.0.1:${server.port}/dir/file.bin`, ranges };
 }
-const text = async (url: string, o: FetchBytesOptions = {}) => new TextDecoder().decode(await fetchBytes(url, { ...limits, ...o }));
+const text = async (url: string, o: FetchBytesOptions = {}) => new TextDecoder().decode(await fetchBytes(url, {
+  ...limits, ...o,
+  onProgress(done) {
+    o.onProgress?.(done);
+    if (done === 0) return;
+    arrived?.();
+    arrived = null;
+  },
+}));
 const failure = async (url: string, o: FetchBytesOptions = {}): Promise<DownloadError> => {
   const e = await text(url, o).then((t) => new Error(`came: ${t}`), (x: unknown) => x);
   if (!(e instanceof DownloadError)) throw e;

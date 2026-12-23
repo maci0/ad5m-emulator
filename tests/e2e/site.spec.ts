@@ -307,6 +307,14 @@ test('Escape shuts what lies over the picture after a click into it', async ({ p
     await page.locator('#stage').focus();
     await page.keyboard.press('Escape');
   }
+
+  // The same from a view and from the button of the instruments, which lie over nothing.
+  for (const name of ['Display', 'Instruments']) {
+    await page.getByRole('button', { name: 'Real firmware', exact: true }).click();
+    await page.getByRole('button', { name, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(parts[0]!).toBeHidden();
+  }
 });
 
 test('the scale of the thermal view and the alerts stand apart', async ({ page }) => {

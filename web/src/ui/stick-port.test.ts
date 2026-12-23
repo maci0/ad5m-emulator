@@ -10,7 +10,7 @@ import { DiskChanges } from '../disk/changes';
 import { type StickPlace, StickStore } from '../disk/stick-store';
 import type { FatRead } from '../disk/fat32';
 import { buildUsbStick, STICK_BYTES, type StickFile, type UsbImage } from '../disk/usb-stick';
-import { type PrinterRules, type ReadLeft, StickControl, type UsbPort } from './stick';
+import { isWarm, type PrinterRules, type ReadLeft, StickControl, type UsbPort } from './stick';
 
 class Element {
   textContent = '';
@@ -84,7 +84,7 @@ test('a restart asks first while the printer prints', async () => {
     (control.tools[2] as unknown as Element).click();
     await settled();
     if (answer !== undefined) {
-      expect(control.question?.text).toBe('The printer is printing. A restart ends the print.');
+      expect(control.question?.text).toBe('The printer is printing. A restart ends it.');
       expect(port.calls).toEqual([]);
       control.question!.answer(answer);
       await settled();
@@ -95,6 +95,21 @@ test('a restart asks first while the printer prints', async () => {
   expect(await press(false)).toEqual(['reset']);
   expect(await press(true, false)).toEqual([]);
   expect(await press(true, true)).toEqual(['reset']);
+});
+
+test('a restart also asks while a print is paused or heats up', async () => {
+  const port = new Port(null);
+  const { control } = await page(port, { warm: true });
+  (control.tools[2] as unknown as Element).click();
+  await settled();
+  expect(control.question?.text).toBe('The printer is still warm, so a print may be paused or about to begin. A restart ends it.');
+  control.question!.answer(false);
+  await settled();
+  expect(port.calls).toEqual([]);
+  const at = (hotend: number, bed: number, duty = 0) => isWarm({ duty: { hotend: 0, bed: duty }, temp: { hotend, bed, chamber: 30, ambient: 25 } });
+  // As the emulator showed a print of 35 °C on the bed, two minutes after the pause.
+  expect(at(131, 35)).toBe(true);
+  expect([at(25, 25), at(26, 27), at(26, 35), at(190, 25), at(25, 25, 0.4)]).toEqual([false, false, true, true, true]);
 });
 
 describe('a port that others use too', () => {
@@ -334,6 +349,19 @@ describe('a G-code file', () => {
     p.toggle.click();
     await settled();
     expect(p.control.wayNow(idle)).toBeNull();
+  });
+
+  test('is not told to start a firmware that is on its way', async () => {
+    const now = { off: true };
+    const p = await page(null, now);
+    Object.defineProperty(p.control, 'rules', { value: () => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: false, comes: !now.off, forgeXReads: true, forgeXRuns: false, ...now }) });
+    await p.control.bring([file('a.gcode')]);
+    await settled();
+    p.control.wayNow(idle);
+    expect(p.text()).toEndWith('Start the real firmware, then the print on its display.');
+    now.off = false;
+    p.control.wayNow(idle);
+    expect(p.text()).toEndWith('Start the print on the display.');
   });
 
   test('says that Forge-X will not print a file that does not home', async () => {

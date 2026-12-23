@@ -250,9 +250,10 @@ async function holdPrinters(page: Page): Promise<void> {
 test('a saved state stays in reach when its printer ran on after the save', async ({ page }) => {
   await withSaved(page);
   await page.reload();
-  await expect(card(page).getByRole('button')).toHaveText([
-    /^Go on with your printer, firmware 5\.1\.9/, /^Watch the simulated run/, /^Go back to the state saved on 23\sDecember 2026 at 23:06$/, 'Another version, a file or your own image', 'Print a G-code file',
-  ], { timeout: 60_000 });
+  // The order of the first two depends on what the page knew when it asked: a late answer moves no button.
+  await expect(mine(page)).toHaveText(/^Go on with your printer, firmware 5\.1\.9/, { timeout: 60_000 });
+  await expect(card(page).getByRole('button', { name: /^Go back to the state saved on 23\sDecember 2026 at 23:06$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(card(page).getByRole('button', { name: /^Watch the simulated run|^Another version, a file or your own image$|^Print a G-code file$/ })).toHaveCount(3);
   // With one more link the card is taller: its first line stays below the header, its last one can be reached.
   // 320x400 leaves the view as low as a phone of 320x568 does with the time bar of a recording and buttons for fingers.
   for (const [width, height] of [[1366, 768], [844, 390], [390, 844], [320, 400]] as const) {
@@ -524,8 +525,8 @@ test('a link in the address does not switch off a printer that runs before a yes
   // The browser asks before a reload, and not after the page has.
   const asked: string[] = [];
   page.on('dialog', (d) => { asked.push(d.type()); void d.dismiss(); });
-  await page.evaluate(() => { location.reload(); });
-  await expect.poll(() => asked).toEqual(['beforeunload']);
+  await page.reload({ timeout: 3000 }).catch(() => {});
+  expect(asked).toEqual(['beforeunload']);
   expect(await same()).toBe(true);
 
   await follow();

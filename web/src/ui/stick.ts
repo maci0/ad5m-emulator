@@ -44,6 +44,8 @@ export interface UsbPort {
 export interface PrinterRules extends StickRules {
   /** It prints now, or gets ready to. */
   printing: boolean;
+  /** It heats or is not cold yet, as in a print that is paused or about to begin. */
+  warm?: boolean;
   /** Whose display it shows, as far as that is known. The official firmware copies a file before it prints. */
   shows: Shown;
   /** The home screen of the official firmware has been on the display since the printer started. */
@@ -72,6 +74,12 @@ const POLL_MS = 100;
 
 /** Duty of a heater that counts as heating. */
 const HEATING = 0.05;
+/**
+ * A paused print of the official firmware switches the nozzle off and holds the bed, whose heater can stay off for minutes:
+ * only the temperature tells it, and it cannot be told from a print that has just ended.
+ */
+export const isWarm = ({ duty, temp }: Pick<TwinSnapshot, 'duty' | 'temp'>): boolean =>
+  Math.max(duty.bed, duty.hotend) > HEATING || temp.bed > temp.ambient + 8 || temp.hotend > temp.ambient + 20;
 /** After Klipper is up, on the printer's clock, any firmware shows its menu. Forge-X's cannot be told from its picture. */
 const MENU_NS = 30_000_000_000n;
 
@@ -94,6 +102,8 @@ export class StickControl {
   private way: readonly string[] | null = null;
   /** Those of them that move the print head before they home it. */
   private unhomed: readonly string[] = [];
+  /** What was said last about a printer that is off. */
+  private off: boolean | undefined;
   private readonly prints = document.createElement('input');
   /** Something has changed that a view of the stick shows. */
   onChange: (() => void) | null = null;
@@ -187,7 +197,7 @@ export class StickControl {
   get text(): string {
     const parts = [this.said, this.notice, this.news];
     if (this.foreign !== null) parts.push(this.foreign);
-    else if (this.store) parts.push(describe(this.store, this.rules()).text);
+    else if (this.store) parts.push(describe(this.store, { ...this.rules(), out: !this.store.plugged }).text);
     return parts.filter((t) => t !== '').join(' ');
   }
 
@@ -278,7 +288,7 @@ export class StickControl {
   async toggle(careful = false): Promise<void> {
     const store = await this.opened;
     if (!this.plugged) return this.plug();
-    if (careful && this.printsFrom() && !await this.ask('The printer is printing, perhaps from the stick. Take it out?', 'Take it out', 'Leave it in', true)) return;
+    if (careful && this.printsFrom() && !await this.ask(`${this.doing()}, perhaps from the stick. Take it out?`, 'Take it out', 'Leave it in', true)) return;
     this.notice = '';
     if (this.foreign !== null) return void await this.pullForeign();
     store.setPlugged(false);
@@ -362,6 +372,11 @@ export class StickControl {
   /** The way to the print on the display, or how to get there; null once it is of no use. Call it often. */
   wayNow(s: Pick<TwinSnapshot, 'duty' | 'motorStepHz' | 'bootStage' | 'vtimeNs'>): string | null {
     const { way } = this;
+    const { off } = this.rules();
+    if (off !== this.off) {
+      this.off = off;
+      this.draw();
+    }
     if (!this.shown || s.bootStage < Ad5mBootStage.AD5M_STAGE_KLIPPER) this.klipper = null;
     else this.klipper ??= s.vtimeNs;
     if (!way) return null;
@@ -395,7 +410,7 @@ export class StickControl {
     const store = await this.opened;
     if (this.holder && store.plugged) {
       const prints = this.printsFrom();
-      const why = prints ? 'The printer is printing, perhaps from the stick.' : this.holder.usbUsed?.(BUSY_MS) ? 'The printer is using the stick right now.' : null;
+      const why = prints ? `${this.doing()}, perhaps from the stick.` : this.holder.usbUsed?.(BUSY_MS) ? 'The printer is using the stick right now.' : null;
       if (why && !await this.ask(`${why} Take it out for the change?`, 'Take it out', 'Cancel', prints)) return false;
     }
     return this.turn(async () => {
@@ -438,13 +453,17 @@ export class StickControl {
 
   private async startAgain(): Promise<void> {
     const printer = this.shown;
-    if (this.rules().printing && !await this.ask('The printer is printing. A restart ends the print.', 'Restart it', 'Let it print', true)) return;
+    if ((this.rules().printing || this.rules().warm) && !await this.ask(`${this.doing()}. A restart ends it.`, 'Restart it', 'Let it print', true)) return;
     if (this.shown === printer) printer?.send({ op: 'reset' });
   }
 
   private printsFrom(): boolean {
-    const { printing, shows } = this.rules();
-    return printing && shows !== 'official';
+    const { printing, warm, shows } = this.rules();
+    return (printing || warm === true) && shows !== 'official';
+  }
+
+  private doing(): string {
+    return this.rules().printing ? 'The printer is printing' : 'The printer is still warm, so a print may be paused or about to begin';
   }
 
   private pullForeign(): Promise<unknown> {

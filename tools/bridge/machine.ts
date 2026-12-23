@@ -3,8 +3,9 @@
 // until powerOn(), so that nothing it prints is lost.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { closeSync, existsSync, fdatasync, fdatasyncSync, openSync, readSync, renameSync, rmSync, statfsSync } from 'node:fs';
+import { closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync, openSync, readSync, renameSync, rmSync, statfsSync } from 'node:fs';
 import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC, HEADER_OFF } from './layout.ts';
 import { type Forward, nic } from './net.ts';
@@ -26,12 +27,14 @@ const STOP_MS = 60_000;
 /** For a QEMU that hangs; one that ends is noticed at once. A busy computer needs more than 10 s. */
 const START_MS = 120_000;
 const STICK_FILE = 'stick.img';
+/** Of the path of a UNIX socket in Linux, without the zero at its end: sun_path in unix(7). */
+const SOCKET_BYTES = 107;
 /** Of the error text that is kept. */
 const ERROR_BYTES = 4000;
 
 export interface MachineOptions {
   image: string;
-  /** Gets the sockets, the twin region and copies of vendor files. */
+  /** Gets the twin region and copies of vendor files, and the sockets if its path is not too long for them. */
   dir: string;
   qemu: string;
   /**
@@ -235,10 +238,12 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
 
   // discard: Forge-X runs fstrim at each start, which would else fill the kept disk.
   // With align=on QEMU writes to stdout each time it is late.
+  const short = Buffer.byteLength(at('console')) > SOCKET_BYTES ? mkdtempSync(join(tmpdir(), 'ad5m-')) : null;
+  const [con, qmp] = ['console', 'qmp'].map((n) => join(short ?? o.dir, n)) as [string, string];
   const command = tied([o.qemu, '-M', machine, ...args, '-S', '-display', 'none', '-monitor', 'none', '-nic', o.net ? nic(o.net) : 'none',
     '-drive', `file=${quote(o.keep ? resolve(o.keep) : at('disk.qcow2'))},if=sd,format=${o.keep ? 'raw' : 'qcow2'},index=0,discard=unmap`,
-    '-chardev', `socket,id=con,path=${quote(at('console'))},server=on,wait=off,logfile=${quote(at('console.log'))}`, '-serial', 'chardev:con',
-    '-qmp', `unix:${quote(at('qmp'))},server=on,wait=off`]);
+    '-chardev', `socket,id=con,path=${quote(con)},server=on,wait=off,logfile=${quote(at('console.log'))}`, '-serial', 'chardev:con',
+    '-qmp', `unix:${quote(qmp)},server=on,wait=off`]);
   const qemu = Bun.spawn(o.keep ? alone(resolve(o.keep), command) : command, { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
   let text = '';
   const reading = (async () => {
@@ -250,7 +255,10 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
     const { bavail, bsize } = statfsSync(place);
     return bavail * bsize;
   }, (on) => qemu.kill(on ? 'SIGSTOP' : 'SIGCONT'), console.error);
-  void qemu.exited.then(freed);
+  void qemu.exited.then(() => {
+    freed();
+    if (short) rmSync(short, { recursive: true, force: true });
+  });
   const stop = async () => {
     freed();
     qemu.kill('SIGCONT');
@@ -262,7 +270,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
   };
   const errors = () => text.trim();
   try {
-    for (const end = Date.now() + START_MS; !(['qmp', 'console'].every((f) => existsSync(at(f))) && hasTwinHeader(at('twin.bin'))); await Bun.sleep(50)) {
+    for (const end = Date.now() + START_MS; !([qmp, con].every((f) => existsSync(f)) && hasTwinHeader(at('twin.bin'))); await Bun.sleep(50)) {
       if (qemu.exitCode !== null) {
         await Promise.race([reading, Bun.sleep(10_000)]);
         if (o.keep && qemu.exitCode === TAKEN) throw new Error(`Another QEMU still uses ${resolve(o.keep)}. End it first: fuser ${resolve(o.keep)} names its process.`);
@@ -274,7 +282,7 @@ export async function startMachine(o: MachineOptions): Promise<Machine> {
     await stop();
     throw e;
   }
-  return { qemu, twin: at('twin.bin'), console: at('console'), stick, usbImage: at(STICK_FILE), qmp: at('qmp'), picture: at('camera.jpg'), powerOn: () => powerOn(at('qmp')), errors, stop };
+  return { qemu, twin: at('twin.bin'), console: con, stick, usbImage: at(STICK_FILE), qmp, picture: at('camera.jpg'), powerOn: () => powerOn(qmp), errors, stop };
 }
 
 /** Resume the paused machine over QMP. */

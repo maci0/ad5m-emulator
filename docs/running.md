@@ -204,7 +204,9 @@ goes to the top of the stick, and the stick into the port.
   3D view put it in and take it out, at any time and before power on.
 - A change while it is in takes it out for about a second. The page asks first
   if the printer has just read from it, or prints and may do so from the stick:
-  the official firmware copies a file before it prints, Forge-X does not.
+  the official firmware copies a file before it prints, Forge-X does not. A warm
+  printer counts as printing here and for "Restart the printer", since the page
+  cannot tell a paused print from one that has just ended.
 - Files, folders and whether it is in stay in this browser between visits, apart
   from the disks of the printers. "Factory state" does not touch them. They take
   as much room as the files have. In a private window, or in a second tab while
