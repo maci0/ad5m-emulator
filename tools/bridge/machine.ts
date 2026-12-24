@@ -95,8 +95,8 @@ export const staysWithoutTerminal = existsSync('/proc/self/status') && (parseInt
 /** What ends the machine: Ctrl-C, kill, and a closed terminal. */
 export const END_SIGNALS: readonly NodeJS.Signals[] = staysWithoutTerminal ? ['SIGINT', 'SIGTERM'] : ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
-/** The child gets SIGTERM when this process dies, however it dies. */
-export const tied = (command: string[]): string[] => (Bun.which('setpriv') ? ['setpriv', '--pdeathsig', 'TERM', '--', ...command] : command);
+/** The child gets `signal` when this process dies, however it dies. */
+export const tied = (command: string[], signal: 'TERM' | 'KILL' = 'TERM'): string[] => (Bun.which('setpriv') ? ['setpriv', '--pdeathsig', signal, '--', ...command] : command);
 
 /** QEMU itself holds the lock on `disk`: another one that outlived its starter must not write to it as well. */
 const alone = (disk: string, command: string[]): string[] => ['flock', '--exclusive', '--nonblock', '--no-fork', '--conflict-exit-code', String(TAKEN), disk, ...command];
@@ -267,10 +267,11 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
   // With align=on QEMU writes to stdout each time it is late.
   const short = Buffer.byteLength(at('console')) > SOCKET_BYTES ? mkdtempSync(join(tmpdir(), 'ad5m-')) : null;
   const [con, qmp] = ['console', 'qmp'].map((n) => join(short ?? o.dir, n)) as [string, string];
+  // KILL: a machine that waits for disk space is stopped and would not act on TERM. The kept disk is raw, written in place.
   const command = tied([o.qemu, '-M', machine, ...args, '-S', '-display', 'none', '-monitor', 'none', '-nic', o.net ? nic(o.net) : 'none',
     '-drive', `file=${quote(o.keep ? resolve(o.keep) : at('disk.qcow2'))},if=sd,format=${o.keep ? 'raw' : 'qcow2'},index=0,discard=unmap`,
     '-chardev', `socket,id=con,path=${quote(con)},server=on,wait=off${o.consoleLog ? `,logfile=${quote(at('console.log'))}` : ''}`, '-serial', 'chardev:con',
-    '-qmp', `unix:${quote(qmp)},server=on,wait=off`]);
+    '-qmp', `unix:${quote(qmp)},server=on,wait=off`], 'KILL');
   const qemu = Bun.spawn(o.keep ? alone(resolve(o.keep), command) : command, { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe', detached: staysWithoutTerminal });
   usedBy(qemu.pid);
   let text = '';

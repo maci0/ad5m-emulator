@@ -35,6 +35,10 @@ import time
 from pathlib import Path
 from unittest import mock
 
+# QEMU writes to files here while its machine runs, and a busy disk holds it up.
+if "TMPDIR" not in os.environ and os.access("/dev/shm", os.W_OK):
+    os.environ["TMPDIR"] = tempfile.tempdir = "/dev/shm"
+
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 sys.path[:0] = [str(TESTS / d) for d in

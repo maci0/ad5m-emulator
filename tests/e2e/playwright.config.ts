@@ -24,7 +24,8 @@ export default defineConfig({
   // A CI runner has four CPUs, and software rendering takes them all.
   workers: process.env.CI ? 2 : 4,
   reporter: 'list',
-  use: { baseURL: external ?? SITE.url },
+  // CI keeps the trace of a failed test, see .github/workflows/ci.yml.
+  use: { baseURL: external ?? SITE.url, trace: process.env.CI ? 'retain-on-failure' : 'off' },
   projects: [
     // The firmware source picker has a test page of its own, not on the site.
     { name: 'chromium', use: { browserName: 'chromium' }, testIgnore: external ? /picker|choice/ : [] },

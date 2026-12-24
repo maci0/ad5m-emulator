@@ -246,3 +246,21 @@ test('the machine waits while its disk file has no room, and says so once', asyn
   await Bun.sleep(30);
   expect(seen).toEqual(['pause', 'The printer waits', 'go on', 'There is space again. The printer goes on.']);
 });
+
+test.skipIf(!Bun.which('setpriv'))('a machine that waits for disk space ends too when its starter is killed', async () => {
+  const starter = Bun.spawn([process.execPath, '-e', `const { startMachine } = await import(${JSON.stringify(join(import.meta.dir, 'machine.ts'))});
+    const m = await startMachine(${JSON.stringify({ image: at('image'), dir, qemu: at('qemu-system-arm'), boot: 'flash', iap: '', icount: 'off' })});
+    m.qemu.kill('SIGSTOP'); console.log(m.qemu.pid, m.twin); await Bun.sleep(60_000);`], { stdout: 'pipe', stderr: 'inherit', timeout: 60_000 });
+  const { value } = await starter.stdout.getReader().read();
+  const [pid = '', twin = ''] = new TextDecoder().decode(value).trim().split(' ');
+  expect(Number(pid)).toBeGreaterThan(1);
+  starter.kill('SIGKILL');
+  await starter.exited;
+  const runs = () => existsSync(`/proc/${pid}/stat`) && !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  try {
+    await until('QEMU has ended', () => !runs());
+  } finally {
+    if (runs()) process.kill(Number(pid), 'SIGKILL');
+    if (twin.startsWith('/dev/shm/ad5m-twin-')) rmSync(dirname(twin), { recursive: true, force: true });
+  }
+}, 60_000);

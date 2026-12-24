@@ -203,7 +203,8 @@ const steps: Step[] = [
   ...(env.KEEP ? keepSteps : []),
   ...(extra.includes('usb') ? usbSteps : []),
   ...(extra.includes('save') ? saveSteps : []),
-  ...Array.from({ length: Math.ceil(hold / 20) }, () => [wait('', 20), ask(true)]).flat(),
+  // The clock of a machine that was kept stands.
+  ...Array.from({ length: env.KEEP ? 0 : Math.ceil(hold / 20) }, () => [wait('', 20), ask(true)]).flat(),
 ];
 
 let step = 0;

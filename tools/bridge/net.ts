@@ -27,7 +27,7 @@ const SERVICES: readonly Service[] = [
   { name: 'SSH', guest: 22, host: 2222, ask: '', address: (p) => `ssh -p ${p} root@127.0.0.1` },
   { name: 'The interface for slicers with serial number and check code', guest: 8898, host: 8898, fixed: true, ask: HTTP, address: (p) => `127.0.0.1:${p}` },
   // ~M115 asks for name and version and changes nothing.
-  { name: 'The interface for slicers without them', guest: 8899, host: 8899, fixed: true, ask: '~M115\r\n', address: (p) => `127.0.0.1:${p}` },
+  { name: 'The interface for slicers without them, for small files only,', guest: 8899, host: 8899, fixed: true, ask: '~M115\r\n', address: (p) => `127.0.0.1:${p}` },
 ];
 
 export interface Forward { service: Service; port: number }

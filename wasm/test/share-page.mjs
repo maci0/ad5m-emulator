@@ -30,19 +30,25 @@ async function until(what, ok, normal) {
 const browser = await type.launch(name === 'chromium' ? { executablePath: process.env.CHROME ?? '/usr/bin/chromium' } : {});
 async function open(address, tb) {
   const context = await browser.newContext();
-  if (tb) await context.route('**/qemu-system-arm.js', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const response = await route.fetch();
-    const js = await response.text();
-    const args = 'arguments_=Module["arguments"]';
-    if (!js.includes(args)) throw new Error('no arguments in the emulator script');
-    await route.fulfill({ response, body: js.replace(args, `arguments_=[...Module["arguments"],"-accel","tcg,tb-size=${Number(tb)}"]`) });
-  });
+  // The page checks the hash of the script and then runs it from a Blob.
+  if (tb) await context.addInitScript((mib) => {
+    globalThis.Blob = class extends Blob {
+      constructor(parts, options) {
+        const args = 'arguments_=Module["arguments"]';
+        const js = options?.type === 'text/javascript' && parts?.[0] instanceof ArrayBuffer ? new TextDecoder().decode(parts[0]) : '';
+        super(js.includes(args) ? [js.replace(args, `arguments_=[...Module["arguments"],"-accel","tcg,tb-size=${mib}"]`)] : parts, options);
+        if (js.includes(args)) console.info('code buffer limited');
+      }
+    };
+  }, Number(tb));
   const page = await context.newPage();
   page.setDefaultTimeout(30_000 * slow);
   page.on('response', (r) => { if (r.url().endsWith('/qemu-system-arm.wasm') && r.ok()) console.log(`     emulator: ${new URL(r.url()).pathname}`); });
   page.on('pageerror', (e) => check(false, `error on the page: ${e.message}`));
+  let limited = false;
+  page.on('console', (m) => { if (m.text() === 'code buffer limited') { limited = true; console.log(`     code buffer: ${tb} MiB`); } });
   await page.goto(address);
+  page.limited = () => !tb || limited;
   return page;
 }
 const text = async (page) => (await page.locator('body').innerText()).replaceAll(/\s+/g, ' ');
@@ -78,6 +84,7 @@ try {
     await page.getByRole('button', { name: /^Real firmware/ }).click({ timeout: 90_000 * slow });
     await page.getByRole('button', { name: /[Dd]ownload/ }).first().click({ timeout: 90_000 * slow });
     await page.getByRole('button', { name: 'Watch it start' }).click({ timeout: 240_000 * slow });
+    check(page.limited(), 'the code buffer is as asked');
     if (savedAt) {
       await until(`its clock is at ${savedAt} s`, async () => await seconds(page) >= savedAt, 400_000);
       if (await page.locator('#start').isHidden()) await page.getByRole('button', { name: /^Real firmware/ }).click();

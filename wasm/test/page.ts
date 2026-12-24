@@ -213,7 +213,7 @@ async function report(): Promise<void> {
         const body = await piped(new Blob([state.data as Uint8Array<ArrayBuffer>]).stream(), new CompressionStream('gzip'));
         await fetch('/state', { method: 'POST', body });
       }
-      stored = lasting ? await lasting.keep(state, backend.history(), backend.finger, (m) => backend.releaseDisk(m)) : await storeState(key, state.data, { startTime: config.startTime ?? 0, disk: null, history: backend.history() });
+      stored = lasting ? await lasting.keep(state, { version: null, at: Date.now(), own: 0, build: '', recipe: null }, backend.history(), backend.finger, (m) => backend.releaseDisk(m)) : await storeState(key, state.data, { startTime: config.startTime ?? 0, disk: null, history: backend.history() });
     } catch (e) {
       log += `[page] ${String(e)}\n`;
       stored = -1;

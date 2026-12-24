@@ -89,7 +89,8 @@ In OrcaSlicer, the Wi-Fi symbol beside the printer opens "Physical Printer":
   source it lets the printer close the file 3 s after sending the last part. The
   machine took 0.3 to 1.3 MB per second on a computer with other work, so the end
   of a 3 MB file came too late: it was cut off or missing, and the display said
-  "File does not exist".
+  "File does not exist". For such a file fill in both fields, or press "Print a
+  G-code file" on the page.
 - "Upload" puts the file into the printer's own memory, the first tab behind the
   printing symbol. "Upload and Print" starts it too. A list that is open on the
   display does not show new files: leave it and come back.
