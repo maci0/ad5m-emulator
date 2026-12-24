@@ -61,6 +61,8 @@ export interface MachineOptions {
   usb?: readonly string[] | undefined;
   /** Write the console to console.log in `dir` too. QEMU writes it from the thread of the processors, which then waits for a busy disk. */
   consoleLog?: boolean;
+  /** Called when the machine stops for want of disk space, with a sentence about it, and with null when it goes on. */
+  onWait?: ((why: string | null) => void) | undefined;
   /** Ports of the printer that this computer can reach. Default: no network. */
   net?: readonly Forward[] | undefined;
 }
@@ -188,14 +190,15 @@ async function syncOften(disk: string, end: Promise<unknown>): Promise<void> {
 /**
  * Pauses the machine while its disk file has no room: a write that fails is
  * dropped by QEMU's card model, and the printer would not notice. `free` in bytes.
+ * `tell` gets a sentence for the user, and whether the machine waits from here on.
  */
-export function waitForSpace(free: () => number, pause: (on: boolean) => void, tell: (text: string) => void, every = LOOK_MS): () => void {
+export function waitForSpace(free: () => number, pause: (on: boolean) => void, tell: (text: string, waits: boolean) => void, every = LOOK_MS): () => void {
   let paused = false;
   const timer = setInterval(() => {
     if ((free() < LEAST_FREE) === paused) return;
     paused = !paused;
     pause(paused);
-    tell(paused ? `The printer waits: less than ${LEAST_FREE / 1e6} MB of disk space are free. It goes on when there is more.` : 'There is space again. The printer goes on.');
+    tell(paused ? `The printer waits: less than ${LEAST_FREE / 1e6} MB are free on the disk of this computer; make space, and it goes on by itself.` : 'There is space again. The printer goes on.', paused);
   }, every);
   return () => clearInterval(timer);
 }
@@ -283,7 +286,10 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
   const freed = waitForSpace(() => {
     const { bavail, bsize } = statfsSync(disk);
     return bavail * bsize;
-  }, (on) => qemu.kill(on ? 'SIGSTOP' : 'SIGCONT'), console.error);
+  }, (on) => qemu.kill(on ? 'SIGSTOP' : 'SIGCONT'), (text, waits) => {
+    console.error(text);
+    o.onWait?.(waits ? text : null);
+  });
   void qemu.exited.then(() => {
     freed();
     remove();

@@ -699,9 +699,11 @@ async function run(): Promise<void> {
         if (s.bootStage < Ad5mBootStage.AD5M_STAGE_UI) stockHome = false;
         else if (shown === 'live' && !stockHome) stockHome = isHome(twin.framebuffer() ?? new Uint8ClampedArray());
         const way = stick.wayNow(s);
+        const waits = twin.waits();
         alerts.update(s, shown === 'simulated', [
           ...(shared ? [shared] : []),
           ...(stick.note === '' || stick.ready || !extra.hidden || dock.shows(files.id) ? [] : [{ text: stick.note, close: () => { stick.hush(); } }]),
+          ...(waits === null ? [] : [{ text: waits }]),
           ...(S.power ? [] : [{ text: 'The printer has switched itself off. Its power button starts it again.' }]),
           ...(way === null || !S.power ? [] : [{ text: way }]),
           ...(look === null ? [] : [{ text: `Showing layer ${look + 1}. The printer goes on at layer ${top + 1}.` }]),
@@ -725,9 +727,9 @@ async function run(): Promise<void> {
         door.setAttribute('aria-pressed', String(!S.doorClosed));
         lid.setAttribute('aria-pressed', String(!S.lidClosed));
         const step = stageOf(s.bootStage);
-        if (telling.due(now, `${shown} ${step}`, wrong(s))) {
+        if (telling.due(now, `${shown} ${step}`, `${wrong(s)} ${waits}`)) {
           const what = shown === 'simulated' ? `layer ${layerOf(s.pos[2])} of ${DEMO.layers}` : `stage ${step}`;
-          live.textContent = `${twin.state().label}: ${what}, nozzle ${s.temp.hotend.toFixed(0)} degrees. ${alertsOf(s, shown === 'simulated').join(' ')}`;
+          live.textContent = `${twin.state().label}: ${what}, nozzle ${s.temp.hotend.toFixed(0)} degrees. ${waits === null ? '' : `${waits} `}${alertsOf(s, shown === 'simulated').join(' ')}`;
         }
       }
     }

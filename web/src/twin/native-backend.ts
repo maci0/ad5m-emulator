@@ -38,6 +38,7 @@ const FrameType = {
   MMIO_DESC: 7,
   MMIO_COUNTS: 8,
   DRAM_HEAT: 9,
+  WAITS: 10,
   ERROR: 15,
   COMMAND: 16,
   CONSOLE_IN: 17,
@@ -182,6 +183,7 @@ export class NativeTwinBackend implements TwinBackend {
   private counts: Uint32Array | null = null;
   private heat: Uint8Array | null = null;
   private paused = false;
+  private why: string | null = null;
   /** What the bridge sent from before the connection, until someone listens. */
   private readonly early: { dep: DepositionBatch[]; console: Uint8Array[] } = { dep: [], console: [] };
 
@@ -300,6 +302,7 @@ export class NativeTwinBackend implements TwinBackend {
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
       this.stick = null;
+      this.why = null;
       ws.onopen = () => {
         this.setStatus({ phase: 'running' });
         resolve();
@@ -308,6 +311,7 @@ export class NativeTwinBackend implements TwinBackend {
       ws.onclose = (ev) => {
         if (this.ws !== ws) return;
         this.ws = null;
+        this.why = null;
         const { phase } = this.currentStatus;
         const why = phase === 'loading' ? 'No answer. Is live.ts still running?'
           : ev.code === ENDED ? 'The printer has stopped. The terminal says why.'
@@ -331,7 +335,7 @@ export class NativeTwinBackend implements TwinBackend {
     if (buf.byteLength < FRAME_HEADER_SIZE + len) return;
     const payload = buf.subarray(FRAME_HEADER_SIZE, FRAME_HEADER_SIZE + len);
 
-    if (this.paused && type !== FrameType.MMIO_DESC) return;
+    if (this.paused && type !== FrameType.MMIO_DESC && type !== FrameType.WAITS) return;
 
     switch (type) {
       case FrameType.SNAPSHOT: {
@@ -459,6 +463,10 @@ export class NativeTwinBackend implements TwinBackend {
         this.heat = payload.slice();
         break;
       }
+      case FrameType.WAITS: {
+        this.why = new TextDecoder().decode(payload) || null;
+        break;
+      }
       case FrameType.ERROR: {
         // One refused command; the machine runs on.
         console.warn(`Bridge: ${new TextDecoder().decode(payload)}`);
@@ -486,6 +494,10 @@ export class NativeTwinBackend implements TwinBackend {
 
   snapshot(): TwinSnapshot | null {
     return this.latestSnapshot;
+  }
+
+  waits(): string | null {
+    return this.why;
   }
 
   framebuffer(): Uint8ClampedArray | null {

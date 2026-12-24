@@ -18,6 +18,7 @@ export const FrameType = {
   MMIO_DESC: 7,     // count: u32 LE, count * Ad5mMmioDesc (40 B)
   MMIO_COUNTS: 8,   // raw Ad5mMmioCount[256] (2048 B)
   DRAM_HEAT: 9,     // raw uint8_t[4096]
+  WAITS: 10,        // UTF-8: why the machine stands still, empty when it goes on
   ERROR: 15,        // UTF-8 message
 
   // Client -> Server

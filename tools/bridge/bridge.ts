@@ -26,6 +26,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, openSync, readSync, writeSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
+import { createInterface } from 'node:readline';
 import type { ServerWebSocket } from 'bun';
 import {
   AD5M_CMD_RING_LEN,
@@ -67,6 +68,8 @@ interface BridgeOptions {
   stick: string;
   qmp: string;
   picture: string;
+  /** Each line on stdin says why the machine stands still; an empty one, that it goes on. */
+  waits: boolean;
 }
 
 function parseArgs(argv: string[]): BridgeOptions {
@@ -80,6 +83,7 @@ function parseArgs(argv: string[]): BridgeOptions {
   let stick = '';
   let qmp = '';
   let picture = '';
+  let waits = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -111,6 +115,8 @@ function parseArgs(argv: string[]): BridgeOptions {
     } else if (arg === '--picture' && next) {
       picture = next;
       i++;
+    } else if (arg === '--waits') {
+      waits = true;
     } else if (arg === '--read-only') {
       readOnly = true;
     }
@@ -124,7 +130,7 @@ function parseArgs(argv: string[]): BridgeOptions {
     allowedOrigins.add('http://localhost:4173');
     allowedOrigins.add('http://127.0.0.1:4173');
   }
-  return { twinPath, consoleSocket, port, allowedOrigins, token, hz, readOnly, stick, qmp, picture };
+  return { twinPath, consoleSocket, port, allowedOrigins, token, hz, readOnly, stick, qmp, picture, waits };
 }
 
 class TwinReader {
@@ -459,6 +465,15 @@ if (opts.consoleSocket) {
   });
 }
 
+/** The last WAITS frame, for clients that join late. */
+let waits: Uint8Array | null = null;
+if (opts.waits) {
+  createInterface({ input: process.stdin }).on('line', (why) => {
+    waits = encodeFrame(FrameType.WAITS, new TextEncoder().encode(why));
+    broadcast(waits, true);
+  });
+}
+
 const cors = (origin: string | null): Record<string, string> => (origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {});
 let stickBusy = false;
 /** The name that the page gave the present image, or null. */
@@ -566,6 +581,7 @@ const server = Bun.serve({
       byWs.set(ws, client);
       clients.add(client);
       sendHistory(client);
+      if (waits) client.send(waits, true);
       client.send(encodeFrame(FrameType.MMIO_DESC, reader.readMmioDesc()), true);
       forceFb = true;
     },

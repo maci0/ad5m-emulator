@@ -236,6 +236,33 @@ test('the bridge takes the image of a stick from its page only, while the port i
   }
 }, 60_000);
 
+test('the page hears why the machine waits, also one that comes later, and that it goes on', async () => {
+  const proc = Bun.spawn(['bun', join(import.meta.dir, 'bridge.ts'), '--twin', twin, '--port', '0', '--token', 'a'.repeat(32), '--waits'], { timeout: 60_000, stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+  try {
+    let text = '';
+    for await (const part of proc.stdout) if (/token=/.test(text += new TextDecoder().decode(part))) break;
+    const url = /ws:\S+/.exec(text)![0];
+    const told = (c: ReturnType<typeof client>) => c.frames.filter((f) => f.type === FrameType.WAITS).map((f) => new TextDecoder().decode(f.payload));
+    const say = async (line: string) => {
+      proc.stdin.write(`${line}\n`);
+      await proc.stdin.flush();
+    };
+    const first = client(url);
+    await until('a state', () => first.frames.some((f) => f.type === FrameType.SNAPSHOT));
+    expect(told(first)).toEqual([]);
+    await say('The printer waits: why.');
+    await until('the reason', () => told(first).length === 1);
+    const late = client(url);
+    await until('the reason', () => told(late).length === 1);
+    await say('');
+    await until('the end', () => told(first).length === 2 && told(late).length === 2);
+    expect([told(first), told(late)]).toEqual([['The printer waits: why.', ''], ['The printer waits: why.', '']]);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 60_000);
+
 test('a late client gets all plastic, also more than the socket takes at once', async () => {
   // Nobody writes this copy but the test.
   const still = join(dir, 'still.bin');

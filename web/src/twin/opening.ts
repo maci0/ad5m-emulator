@@ -510,6 +510,10 @@ export class OpeningView implements TwinBackend {
     return this.rate;
   }
 
+  waits(): string | null {
+    return this.source?.waits?.() ?? null;
+  }
+
   framebuffer(): Uint8ClampedArray | null {
     return this.source?.framebuffer() ?? null;
   }

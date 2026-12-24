@@ -149,6 +149,8 @@ export class SourceBar {
   private readonly ended = document.createElement('p');
   /** The speed of a machine that the words tell. */
   private rate: ReturnType<OpeningView['liveRate']> = null;
+  /** Why the machine stands still, as the words tell it. */
+  private waits: string | null = null;
   private readonly boot: BootView | null;
   private readonly saved: SavedView | null;
   /** null without a machine. */
@@ -721,6 +723,7 @@ export class SourceBar {
     this.call();
     const live = s.source === 'live' && !s.ended;
     if (live && this.view.kind === 'native' && this.off()) this.brief.textContent = ' switched off';
+    else if (live && this.waits !== null) this.brief.textContent = ' waits';
     else if (live && this.view.kind === 'native' && this.rate) this.brief.replaceChildren(` ${this.rate.x.toFixed(2)}×`, this.unit, `, ${clock(seconds(this.rate.atNs))}`);
     else this.brief.textContent = { loading: ', loading', recording: ', not live', simulated: ', no firmware', live: '' }[s.source];
     this.detail.textContent = this.describe(s);
@@ -734,6 +737,7 @@ export class SourceBar {
     if (s.ended) return '';
     if (s.source !== 'live') return detail(s.source, this.machine !== null);
     if (this.off()) return SWITCHED_OFF;
+    if (this.waits !== null) return this.waits;
     const rate = this.rate ? ` at ${speedText(this.rate.x)}. Its clock: ${clock(seconds(this.rate.atNs))}` : '';
     return `${this.view.kind === 'native' ? NATIVE : this.machine?.own ? OWN_IMAGE : IN_BROWSER}${rate}.`;
   }
@@ -742,8 +746,10 @@ export class SourceBar {
   move(): void {
     const s = this.view.state();
     const rate = this.view.liveRate();
-    if (rate !== this.rate) {
+    const waits = this.view.waits();
+    if (rate !== this.rate || waits !== this.waits) {
       this.rate = rate;
+      this.waits = waits;
       this.words(s);
       this.boot?.update();
     }

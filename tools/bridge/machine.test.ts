@@ -303,18 +303,18 @@ test('the camera is asked for its stream and nothing else', async () => {
 test('the machine waits while its disk file has no room, and says so once', async () => {
   let free = 1e9;
   const seen: string[] = [];
-  const stop = waitForSpace(() => free, (on) => seen.push(on ? 'pause' : 'go on'), (text) => seen.push(text.split(':')[0]!), 5);
+  const stop = waitForSpace(() => free, (on) => seen.push(on ? 'pause' : 'go on'), (text, waits) => seen.push(text.split(':')[0]!, String(waits)), 5);
   await Bun.sleep(30);
   expect(seen).toEqual([]);
   free = 1e8;
-  await until('the pause', () => seen.length === 2);
+  await until('the pause', () => seen.length === 3);
   await Bun.sleep(30);
   free = 1e9;
-  await until('the end of the pause', () => seen.length === 4);
+  await until('the end of the pause', () => seen.length === 6);
   stop();
   free = 0;
   await Bun.sleep(30);
-  expect(seen).toEqual(['pause', 'The printer waits', 'go on', 'There is space again. The printer goes on.']);
+  expect(seen).toEqual(['pause', 'The printer waits', 'true', 'go on', 'There is space again. The printer goes on.', 'false']);
 });
 
 test.skipIf(!Bun.which('setpriv'))('a machine that waits for disk space ends too when its starter is killed', async () => {

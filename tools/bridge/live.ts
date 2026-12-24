@@ -164,8 +164,8 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
 
 async function startBridge(command: readonly string[], twin: string, console: string | undefined, machine: Pick<Machine, 'usbImage' | 'qmp' | 'picture'> | null, pagePort: number) {
   const proc = Bun.spawn(tied([process.execPath, ...command, '--twin', twin, '--port', '0',
-    ...originsOf(pagePort).flatMap((origin) => ['--origin', origin]), ...(console ? ['--console', console] : []), ...(machine ? ['--stick', machine.usbImage, '--qmp', machine.qmp, '--picture', machine.picture] : [])]),
-  { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit', detached: staysWithoutTerminal });
+    ...originsOf(pagePort).flatMap((origin) => ['--origin', origin]), ...(console ? ['--console', console] : []), ...(machine ? ['--stick', machine.usbImage, '--qmp', machine.qmp, '--picture', machine.picture, '--waits'] : [])]),
+  { stdin: machine ? 'pipe' : 'ignore', stdout: 'pipe', stderr: 'inherit', detached: staysWithoutTerminal });
   let text = '';
   for await (const part of proc.stdout) {
     text += new TextDecoder().decode(part);
@@ -247,6 +247,13 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
   let page: ReturnType<typeof servePage> | null = null;
   let bridge: Awaited<ReturnType<typeof startBridge>> | null = null;
   let ended = false;
+  let waits: string | null = null;
+  const tellPage = () => {
+    const to = ended ? undefined : bridge?.proc.stdin;
+    if (!to) return;
+    to.write(`${waits ?? ''}\n`);
+    void to.flush();
+  };
   try {
     if (!v.site) console.log('Building the page');
     const site = v.site ? resolve(v.site) : buildSite(dir);
@@ -258,10 +265,16 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
       console.log('Starting the machine');
       machine = await startMachine({
         image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, burstUs: 200, keep: v.keep, usb: v.usb, net,
+        onWait: (why) => {
+          waits = why;
+          tellPage();
+        },
         boot: v.direct || v.kernel ? { kernel: v.kernel, dtb: v.dtb } : v['flash-boot'] ? 'flash' : { area: v.area ?? join(ROOT, 'build/bootchain-own') },
       });
     }
     bridge = await startBridge(command, machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine, page.port!);
+    // It can have begun before there was a bridge.
+    if (waits !== null) tellPage();
     await machine?.powerOn();
     if (machine?.stick) {
       console.log(`On the USB stick: ${machine.stick}`);

@@ -43,6 +43,8 @@ interface Machine {
   /** The image that the bridge writes. */
   stick: string;
   stickIn(): boolean;
+  /** What live.ts tells the bridge: why the machine stands still, or '' when it goes on. */
+  waits(why: string): void;
   /** End the bridge and start it again at the same address. */
   again(): Promise<void>;
 }
@@ -93,7 +95,7 @@ const test = base.extend<{ features: number; machine: Machine }, { fake: string 
       // Ad5mTwinHeader.magic is written last.
       await expect.poll(() => writer.exitCode !== null ? 'ended' : existsSync(twin) && u32(twin, 0) !== 0, { timeout: 20_000 }).toBe(true);
       const serve = async (...more: string[]) => {
-        const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(dir, 'stick.img'), '--origin', new URL(SITE.url).origin, ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
+        const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(dir, 'stick.img'), '--origin', new URL(SITE.url).origin, '--waits', ...more], { stdio: ['pipe', 'pipe', 'inherit'] });
         procs.push(bridge);
         return { bridge, m: await line(bridge, /ws:\/\/127\.0\.0\.1:(\d+)\/\?token=([0-9a-f]{32})\n/) };
       };
@@ -121,6 +123,7 @@ const test = base.extend<{ features: number; machine: Machine }, { fake: string 
           writeSync(fd, next, 0, 4, at);
           closeSync(fd);
         },
+        waits: (why) => void bridge.stdin!.write(`${why}\n`),
         again: async () => {
           bridge.kill('SIGKILL');
           await ended(bridge);
@@ -176,6 +179,33 @@ test('connects, hides the token, shows the speed and touches the machine', async
 
   await page.getByRole('button', { name: 'Instruments', exact: true }).click();
   await expect(page.locator('.inst-tag[data-live]')).toHaveText('Real firmware');
+});
+
+test('says why the machine waits, in place of its speed, until it goes on', async ({ page, machine }) => {
+  const why = 'The printer waits: less than 300 MB are free on the disk of this computer; make space, and it goes on by itself.';
+  await openLive(page, machine);
+  const [note, source] = [page.locator('.alerts li', { hasText: why }), page.locator('#source .tag:visible')];
+  await expect(source).toContainText('speed', { timeout: 20_000 });
+  await expect(note).toHaveCount(0);
+  machine.waits(why);
+  for (const width of [480, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect(note).toBeVisible();
+    await expect(note).toBeInViewport({ ratio: 1 });
+    await expect(source).toHaveText('Real firmware, native waits');
+  }
+  // A page that comes later is told too.
+  await openLive(page, machine);
+  await expect(note).toBeVisible();
+  machine.waits('');
+  await expect(note).toHaveCount(0);
+  await expect(source).toContainText('speed', { timeout: 20_000 });
+  // Nor does it stay when the bridge ends in the middle.
+  machine.waits(why);
+  await expect(note).toBeVisible();
+  machine.bridge.kill();
+  await expect(page.locator('.ended')).toBeVisible();
+  await expect(note).toHaveCount(0);
 });
 
 const RESTART = { name: 'Restart the printer', includeHidden: true } as const;

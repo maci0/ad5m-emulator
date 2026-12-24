@@ -86,6 +86,8 @@ export interface TwinBackend {
 
   /** Latest consistent snapshot, or null before the machine is created. */
   snapshot(): TwinSnapshot | null;
+  /** Why the machine stands still though nobody paused it, as a sentence for the visitor, or null. */
+  waits?(): string | null;
   /** 800x480 RGBA8, reused between calls; compare fbSeq before uploading. */
   framebuffer(): Uint8ClampedArray | null;
 

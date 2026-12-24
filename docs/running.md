@@ -208,8 +208,8 @@ is still there at the next start.
   for safe. Its file system repairs most of that at the next start, but damage is
   possible. "Reset to factory state" is then the way out. After an install, wait
   some seconds before you switch the computer off.
-- With less than 300 MB of free disk space the printer waits, and the terminal
-  says so. It goes on by itself when there is more. A stick from the page that
+- With less than 300 MB of free disk space the printer waits; the terminal and the
+  page say so. It goes on by itself when there is more. A stick from the page that
   would leave less than 500 MB is refused.
 - The flash of the two controller boards is not kept. It starts with the images
   of the factory disk each time. If the kept disk holds other images, the start
