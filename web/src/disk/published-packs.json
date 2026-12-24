@@ -1,27 +1,27 @@
 {
-  "release": "machine-3",
-  "commit": "a42e67655396bc834b8289be83be528ea10aa01c",
+  "release": "machine-4",
+  "commit": "4c3bcbb324a3252e705e3020107cb1eab696717b",
   "packs": [
     {
       "version": "5.2.0",
       "recipe": {
         "size": 78409,
-        "sha256": "c5d01464aab1922585fc7578756150b008cdad608a89ae374e68d62b87f134e9"
+        "sha256": "1af7e3212ed8e71dc0d178f543e9089a39f8e51e65c33912c6d1eb38fa85105e"
       },
       "pack": {
-        "size": 45958962,
-        "sha256": "0896e096247eb723d6d2e0619946bc9a1f58133c0f5da6a5eaafa676709497f9"
+        "size": 45958971,
+        "sha256": "3ed532a972ab9531514d971308e672eb9fa391b056c7ea1811e5ac73dbe555a6"
       }
     },
     {
       "version": "5.1.9",
       "recipe": {
         "size": 78409,
-        "sha256": "1b1f13c290f314faee48a4b37d8dcbe43e9bdbba531f4c64816b335e3ac2afc8"
+        "sha256": "7c7b83c8a5745ef9ebd48feaa8bc029ef80fa49cc2af0094caec1d184f5d26a5"
       },
       "pack": {
-        "size": 45959050,
-        "sha256": "5876481a68705d2091c9e8c4f37c6333e15afa499fc101b8a33e4cf9953095d9"
+        "size": 45959059,
+        "sha256": "eec814d83700147ea57f58789588e5c08a0e2249c186b7e085b7a225ac29a590"
       }
     }
   ],
@@ -142,6 +142,16 @@
       "sha256": "a95c0cc9eb990e94031d2183f2e6e444cc61c99f6f182d1575c433d62afb2f97"
     },
     {
+      "name": "gcc-14_14.2.0-19.debian.tar.xz",
+      "size": 2577016,
+      "sha256": "31cbab4bafa48aa1c540497bd8098cbcf98e673778f927651ed944709f687781"
+    },
+    {
+      "name": "gcc-14_14.2.0.orig.tar.gz",
+      "size": 94299633,
+      "sha256": "e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29"
+    },
+    {
       "name": "gcc-linaro-4.9-2017.01-0b32d70b.tar.gz",
       "size": 105886705,
       "sha256": "82dc10869c6e4be874408b50a337cf60ab6a0fae12e2b56661418b40953eed89"
@@ -155,6 +165,16 @@
       "name": "glibc-a0408ec51ea8.tar.gz",
       "size": 28193321,
       "sha256": "c8d491a68591b5a7ad548d56068eda407ec00b77bcdb70355addf182a1b006b1"
+    },
+    {
+      "name": "glibc_2.41-12_deb13u6.debian.tar.xz",
+      "size": 538464,
+      "sha256": "04dbed3792de0b90cef921e4c52720f62b1706703943dc3883d8249ecc2bf1e0"
+    },
+    {
+      "name": "glibc_2.41.orig.tar.xz",
+      "size": 20323540,
+      "sha256": "f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998"
     },
     {
       "name": "iproute2-7.1.0.tar.xz",
@@ -192,9 +212,19 @@
       "sha256": "fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18"
     },
     {
+      "name": "libslirp_4.9.8.orig.tar.bz2",
+      "size": 139255,
+      "sha256": "f801d68e0d296fea5df3bb450e5462f187d0a0c0ed9de9e49e4293007c012d2d"
+    },
+    {
       "name": "mjpg-streamer-310b29f4a94c.tar.gz",
       "size": 711738,
       "sha256": "eb4de7fed9f8b15ee6d8ca2b0417aff2854cd018582b7090e28eb0aaa19bc808"
+    },
+    {
+      "name": "pcre2-10.50.tar.bz2",
+      "size": 2570952,
+      "sha256": "7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d"
     },
     {
       "name": "qemu-11.2.0.tar.xz",
@@ -252,15 +282,15 @@
       "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
     },
     {
-      "name": "ad5m-emulator-a42e67655396.tar.gz",
-      "size": 6007910,
-      "sha256": "ab859017c787b150c6808b78b43ed2433d7bc8efba1105151260fa1ec7a7c2ef"
+      "name": "ad5m-emulator-4c3bcbb324a3.tar.gz",
+      "size": 6661146,
+      "sha256": "c8c7564c7aa7c71d91437c0c22143b601d52226b395f49b358ef338387bfbcd7"
     }
   ],
   "qemu": {
     "wasm": {
-      "size": 5699647,
-      "sha256": "c94f058cb061653a61e89dc1384de2fe2695edeab16aa3e56c361044bad9381a"
+      "size": 5706763,
+      "sha256": "20ea2590915342b3b090da17974cd8260ebcc4c150c902f373fc001da888dc91"
     },
     "js": {
       "size": 129910,
@@ -268,10 +298,284 @@
     },
     "bootloader": {
       "size": 65536,
-      "sha256": "952ecb5de63d0d3c26fb0642ae170ba9cf6abd2641b5d06a36a966f642e5b1ce"
+      "sha256": "11423fcd0900021eb7591b14032ad2a224a616b7ef2334e4121b677bc40c4e5c"
     }
   },
   "earlier": [
+    {
+      "release": "machine-3",
+      "commit": "a42e67655396bc834b8289be83be528ea10aa01c",
+      "packs": [
+        {
+          "version": "5.2.0",
+          "recipe": {
+            "size": 78409,
+            "sha256": "c5d01464aab1922585fc7578756150b008cdad608a89ae374e68d62b87f134e9"
+          },
+          "pack": {
+            "size": 45958962,
+            "sha256": "0896e096247eb723d6d2e0619946bc9a1f58133c0f5da6a5eaafa676709497f9"
+          }
+        },
+        {
+          "version": "5.1.9",
+          "recipe": {
+            "size": 78409,
+            "sha256": "1b1f13c290f314faee48a4b37d8dcbe43e9bdbba531f4c64816b335e3ac2afc8"
+          },
+          "pack": {
+            "size": 45959050,
+            "sha256": "5876481a68705d2091c9e8c4f37c6333e15afa499fc101b8a33e4cf9953095d9"
+          }
+        }
+      ],
+      "sources": [
+        {
+          "name": "bash-5.2.37.tar.gz",
+          "size": 11128314,
+          "sha256": "9599b22ecd1d5787ad7d3b7bf0c59f312b3396d1e281175dd1f8a4014da621ff"
+        },
+        {
+          "name": "buildroot-2026.08.2.tar.gz",
+          "size": 7296091,
+          "sha256": "9e92f7761a01c59cec6753b243af52a8003b6ed1302a678dc4810d9255366c57"
+        },
+        {
+          "name": "busybox-0001-networking-libiproute-use-linux-if_packet.h-instead-.patch",
+          "size": 1249,
+          "sha256": "d4324e1972fd86e20b6b9524c8738baf51a2ad5536f95794493d21990c94cdc3"
+        },
+        {
+          "name": "busybox-0001-touch-carry-seconds-over.patch",
+          "size": 1259,
+          "sha256": "be541b20cdf547728d882b1c7b38896dc99b26f9e618fadb1c8f78078a46d84e"
+        },
+        {
+          "name": "busybox-0002-Makefile.flags-strip-non-l-arguments-returned-by-pkg.patch",
+          "size": 1175,
+          "sha256": "bbb362d7beefab00adfef46e7053eaf3786c476e62cd254f08af286f9cf4fe0b"
+        },
+        {
+          "name": "busybox-0003-libbb-sockaddr2str-ensure-only-printable-characters-.patch",
+          "size": 1512,
+          "sha256": "5d063d321e86c0a40cbc9875491675becb6474123c3426a994c7afb076555f3e"
+        },
+        {
+          "name": "busybox-0004-nslookup-sanitize-all-printed-strings-with-printable.patch",
+          "size": 2521,
+          "sha256": "dc494525a7120c28dbc0afa238c6cfebfd2a5ee59bb255c481bfd675bcb2a4dd"
+        },
+        {
+          "name": "busybox-0005-seedrng-fix-getrandom-detection-for-non-glibc-libc.patch",
+          "size": 4152,
+          "sha256": "8f6634f457ad26ab6f88dffe64c971a75f81251e1565085904f9b44bfd3fbc52"
+        },
+        {
+          "name": "busybox-0006-tc-Fix-compilation-with-Linux-v6.8-rc1.patch",
+          "size": 2266,
+          "sha256": "1e07632c8c7f76eb2d87bcd574dd0f785874c4d307ad0a22e822943c66cc6978"
+        },
+        {
+          "name": "busybox-0007-awk.c-fix-CVE-2023-42366-bug-15874.patch",
+          "size": 1458,
+          "sha256": "3f221c1015776a8e9f18a2c6941dd6c2a54b0257f7136fd88e86543742de58fc"
+        },
+        {
+          "name": "busybox-0008-hwclock-Check-for-SYS_settimeofday-before-calling-sy.patch",
+          "size": 2195,
+          "sha256": "f50dae9976a0022de9f0122d724394561daad6266b39e27f1c3fe5eb4164b759"
+        },
+        {
+          "name": "busybox-0009-syslogd-fix-wrong-OPT_locallog-flag-detection.patch",
+          "size": 1504,
+          "sha256": "f6644c4c40c48c43edd8650b95bb42d685aeb9d7487270226864ec93bf46bb27"
+        },
+        {
+          "name": "busybox-0010-testsuite-tar-tests-fix-test-after-cve-2025-46394.patch",
+          "size": 1421,
+          "sha256": "738615776b0dca878b170f9242bab7d07023e5cb70dfe7c19fcfed3e72dfad4b"
+        },
+        {
+          "name": "busybox-0011-wget-dont-allow-control-characters-or-spaces-in-the-URL.patch",
+          "size": 1505,
+          "sha256": "0506f13375c2425d2ff46a453616a9cb88de1a0c6878d26cd5fdc8ae9ebea51f"
+        },
+        {
+          "name": "busybox-0012-netstat-sanitize-argv0-for-p-CVE-2024-58251.patch",
+          "size": 1844,
+          "sha256": "c111e4aec4459a6a79b4e2a0b990ddbf1d8337cb45f66bcd4b88bb4b9f72b7ea"
+        },
+        {
+          "name": "busybox-1.38.0.tar.bz2",
+          "size": 2695723,
+          "sha256": "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2"
+        },
+        {
+          "name": "ca-certificates-0001-mozilla-certdata2pem.py-make-cryptography-module-opt.patch",
+          "size": 2200,
+          "sha256": "ff19de152714440bf90c0c4dcfed88f7d9465b3a2b7b4d08167801bcd045fddc"
+        },
+        {
+          "name": "ca-certificates_20260816_nmu1.tar.xz",
+          "size": 271776,
+          "sha256": "914416a1e44a25733aff51092fe4e27fdec1c9f6e8d1db0b8364922486153134"
+        },
+        {
+          "name": "dtc-b6910bec1161.tar.gz",
+          "size": 205556,
+          "sha256": "e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7"
+        },
+        {
+          "name": "e2fsprogs-1.47.4.tar.xz",
+          "size": 7337236,
+          "sha256": "fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b"
+        },
+        {
+          "name": "emscripten-dc80f645ee70.tar.gz",
+          "size": 34701145,
+          "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9"
+        },
+        {
+          "name": "eudev-3.2.14.tar.gz",
+          "size": 2188254,
+          "sha256": "8da4319102f24abbf7fff5ce9c416af848df163b29590e666d334cc1927f006f"
+        },
+        {
+          "name": "ffmpeg-4.0.2.tar.xz",
+          "size": 8662984,
+          "sha256": "a95c0cc9eb990e94031d2183f2e6e444cc61c99f6f182d1575c433d62afb2f97"
+        },
+        {
+          "name": "gcc-linaro-4.9-2017.01-0b32d70b.tar.gz",
+          "size": 105886705,
+          "sha256": "82dc10869c6e4be874408b50a337cf60ab6a0fae12e2b56661418b40953eed89"
+        },
+        {
+          "name": "glib-2.84.0.tar.xz",
+          "size": 5613328,
+          "sha256": "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a"
+        },
+        {
+          "name": "glibc-a0408ec51ea8.tar.gz",
+          "size": 28193321,
+          "sha256": "c8d491a68591b5a7ad548d56068eda407ec00b77bcdb70355addf182a1b006b1"
+        },
+        {
+          "name": "iproute2-7.1.0.tar.xz",
+          "size": 964700,
+          "sha256": "fd9fa1b95809417157ca83dd72957e3261bdbce896353cb936f80af0b33a4b5c"
+        },
+        {
+          "name": "klipper-0001-move-like-the-factory.patch",
+          "size": 2068,
+          "sha256": "697d5e02496807f1bd6bb4d302634fa4d03e9f41979b10ce760f1859372f8410"
+        },
+        {
+          "name": "klipper-e02b72560206.tar.gz",
+          "size": 20034555,
+          "sha256": "ac3b216cd541c6acfb5a8f86ff3607269394e105f44a100f7ab4f00f4618b8f3"
+        },
+        {
+          "name": "kmod-34.2.tar.xz",
+          "size": 443748,
+          "sha256": "5a5d5073070cc7e0c7a7a3c6ec2a0e1780850c8b47b3e3892226b93ffcb9cb54"
+        },
+        {
+          "name": "libnl-0001-Add-musl-workaround-to-the-libc-compat.h-copy.patch",
+          "size": 1445,
+          "sha256": "2f02bcd5f7c9d43258be0cee15019b4e33ae09e8f0e230adf1cdddcbf510c2ea"
+        },
+        {
+          "name": "libnl-0002-include-linux-include-linux-header-ila.h.patch",
+          "size": 2621,
+          "sha256": "76f9d30add633cb831da5c81f3fa41545c0b65c776ceb683d3c8f94a92653383"
+        },
+        {
+          "name": "libnl-3.12.0.tar.gz",
+          "size": 1191546,
+          "sha256": "fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18"
+        },
+        {
+          "name": "mjpg-streamer-310b29f4a94c.tar.gz",
+          "size": 711738,
+          "sha256": "eb4de7fed9f8b15ee6d8ca2b0417aff2854cd018582b7090e28eb0aaa19bc808"
+        },
+        {
+          "name": "qemu-11.2.0.tar.xz",
+          "size": 183816732,
+          "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5"
+        },
+        {
+          "name": "qt-0001-premultiplied-screen.patch",
+          "size": 1434,
+          "sha256": "e78ba0bf7670141afe65f27c2aec6670dc41eff4d9c6acd3d00955ade525ea90"
+        },
+        {
+          "name": "qt-everywhere-opensource-src-4.8.6.tar.gz",
+          "size": 241623667,
+          "sha256": "8b14dd91b52862e09b8e6a963507b74bc2580787d171feda197badfa7034032c"
+        },
+        {
+          "name": "tslib-1.12.tar.xz",
+          "size": 329120,
+          "sha256": "237f66c9e53789429b1bcc89a36eb7a37f1deb2877e6e7d928e994e3c48d0b83"
+        },
+        {
+          "name": "u-boot-2018.05-fc662c13f3fd-cut.tar.bz2",
+          "size": 14250701,
+          "sha256": "d5d1508974759714fc5044d68aa8500fc7b639e084ff072e9ad77cfd3d226325"
+        },
+        {
+          "name": "util-linux-0001-include-mount-api-utils.h-fix-LSMT_ROOT-definition.patch",
+          "size": 1319,
+          "sha256": "08b842937e25d1a33974dfb47d0dbe8db37d5b6458dc012633a01e14732aa248"
+        },
+        {
+          "name": "util-linux-0002-autotools-optionally-add-libpthread-to-uuid.pc.patch",
+          "size": 1443,
+          "sha256": "b488f9b7b1d0a6fe171b04d72cb79ef8f262945925a19cad2eeee2c372882877"
+        },
+        {
+          "name": "util-linux-0003-loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-.patch",
+          "size": 2191,
+          "sha256": "298a6cdf0c9bc43387816ab9d038958f9ab5577fc447a7efd86db6c4d0a53600"
+        },
+        {
+          "name": "util-linux-2.41.5.tar.xz",
+          "size": 9474992,
+          "sha256": "f586e35d320ff537aab3ffeca37e9ecd482ccbe013590db4429a414d8aa6a728"
+        },
+        {
+          "name": "x264-snapshot-20170101-2245-stable.tar.bz2",
+          "size": 733605,
+          "sha256": "5eee8f922cc0b6fe81fd317515551e0371ddd9f1a24bc1afde55e33745e5e046"
+        },
+        {
+          "name": "zlib-1.3.2.tar.xz",
+          "size": 1320064,
+          "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
+        },
+        {
+          "name": "ad5m-emulator-a42e67655396.tar.gz",
+          "size": 6007910,
+          "sha256": "ab859017c787b150c6808b78b43ed2433d7bc8efba1105151260fa1ec7a7c2ef"
+        }
+      ],
+      "qemu": {
+        "wasm": {
+          "size": 5699647,
+          "sha256": "c94f058cb061653a61e89dc1384de2fe2695edeab16aa3e56c361044bad9381a"
+        },
+        "js": {
+          "size": 129910,
+          "sha256": "9ce476b42859a6825415da441f6893edb18caabb1dfd91da1d5ce13b58acbc84"
+        },
+        "bootloader": {
+          "size": 65536,
+          "sha256": "952ecb5de63d0d3c26fb0642ae170ba9cf6abd2641b5d06a36a966f642e5b1ce"
+        }
+      }
+    },
     {
       "release": "machine-2",
       "commit": "c95551aa31fa08aaa435764170b173abc9d24889",

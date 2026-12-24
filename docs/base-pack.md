@@ -1,15 +1,16 @@
 # The published base pack
 
-Published as [`machine-3`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-3)
-on 2026-12-24, from the public commit that this tag names. Before that, on
-2026-12-23, as [`machine-2`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-2)
+Published as [`machine-4`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-4)
+on 2026-12-24, from the public commit that this tag names. Before that, on the same
+day, as [`machine-3`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-3),
+and on 2026-12-23 as [`machine-2`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-2)
 from `c95551a` and [`machine-1`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1)
 from `11c7017`. The owner agreed on 2026-12-23 to base packs, the browser build of
 QEMU and their source archives, but not to the original boot loaders and the uncut
 `uboot-src.zip`. The executable for Linux goes with them, with links to the source
 of Bun and its libraries instead of copies.
-The table of components and "The C library" describe the packs of the third
-release: root file system `rootfs.tar` `cd69da36`, built from `6bc2b87`, and the
+The table of components and "The C library" describe the packs of the fourth
+release: root file system `rootfs.tar` `855508c5`, built from `624dc0b`, and the
 boot area of `tools/bootchain/own` (`6772dca9`). Regenerate the table with
 `tools/image/component_list.py` when that changes.
 
@@ -37,7 +38,7 @@ the public repository. Besides git, curl, Docker, Bun 1.5.0 and
   run this command in a `debian:13` container there.
 
 Tried on 2026-12-24 in a clone of the public repository on Ubuntu 24.04 with 4
-cores and an empty cache: `rootfs.tar` and `boot-area.bin` have the hashes above,
+cores and an empty cache: `rootfs.tar` `cd69da36` of `machine-3` and `boot-area.bin` came out the same,
 the base system takes 65 minutes, QEMU 11. A pack from another computer can have
 another hash with the same content: mtools writes its version into the boot sector
 of `p1`, and the header of a gzip member depends on the version of Python.
@@ -311,6 +312,21 @@ and boot area `6772dca9`, also have `forge_x_usb: true`:
 
 Both pass the same two checks, and builds in two worktrees gave the same bytes.
 
+Those for the fourth release, from `rootfs.tar` `855508c5` and the same boot area.
+One file is new, the camera page of `/opt/mjpg-streamer`:
+
+| | 5.2.0 | 5.1.9 |
+|---|---:|---:|
+| Raw base data | 122,881,024 | 122,881,024 |
+| `base.pack` | 45,958,971 | 45,959,059 |
+| `recipe.json` | 78,409 | 78,409 |
+| `recipe.json` with gzip | 29,106 | 29,076 |
+| SHA-256 of `base.pack` | `3ed532a972ab` | `eec814d83700` |
+| SHA-256 of `recipe.json` | `1af7e3212ed8` | `7c7b83c8a574` |
+
+Both pass the same two checks. `rootfs.tar`, boot area, bootloader and both builds
+of QEMU have the same bytes from this computer and from a rented one.
+
 Measured with the previous state of the pack in Chromium 161 and Firefox 162,
 with local files and a local server, three runs each, host load about 30:
 
@@ -326,12 +342,12 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | `machine-3`: largest file 242 MB; 55 files, 848 MB with the executable. The native archive and its sources add 7 files, 199 MB | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | `machine-4`: largest file 242 MB; 62 files, 1052 MB with the executable and the native archive | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 44 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
-| "Published GitHub Pages sites may be no larger than 1 GB" | 210 MB, 123 files: `machine-3`, `machine-2` as an earlier release and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
+| "Published GitHub Pages sites may be no larger than 1 GB" | 308 MB, 147 files: `machine-4`, `machine-3` and `machine-2` as earlier releases and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,800 starts of the machine: 34 MB of the pack until 20 s after Klipper is ready, and 2 MB for QEMU | same page |
 | Deployment stops after 10 minutes | 14 s with 112 MB | same page |
-| The artifact has to be "under 10GB", 1 GB recommended, without links | about 210 MB, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
+| The artifact has to be "under 10GB", 1 GB recommended, without links | about 310 MB, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
 
 ### How Pages delivers the files
 
