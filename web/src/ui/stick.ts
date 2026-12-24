@@ -120,6 +120,8 @@ export class StickControl {
   said = '';
   /** Files were brought, none of them to print: only the note tells of them. */
   private others = false;
+  /** The files that were brought last could not be written; `notice` has the reason. */
+  private failed = false;
   /** Names of the files whose way to the print is shown: until a print begins or the stick is out. */
   private way: readonly string[] | null = null;
   /** Those of them that move the print head before they home it. */
@@ -267,7 +269,13 @@ export class StickControl {
   /** What to say over the picture about files that were just brought. */
   get note(): string {
     const { store } = this;
-    return this.others && store ? [this.said, this.waits, this.content(store)].filter((t) => t !== '').join(' ') : this.said;
+    const more = this.others && store ? [this.waits, this.content(store)] : [];
+    return [this.said, this.failure, ...more].filter((t) => t !== '').join(' ');
+  }
+
+  /** Why the files that were brought last are not on the stick, if they were wanted there. */
+  get failure(): string {
+    return this.failed ? this.notice : '';
   }
 
   /** Whether what the printer writes to the stick comes back to it; null without a machine. */
@@ -418,8 +426,8 @@ export class StickControl {
 
   /** Files on the stick and the stick into the port. Whether both was done. */
   async bring(files: readonly StickFile[]): Promise<boolean> {
-    this.said = '';
-    this.others = false;
+    this.said = this.notice = '';
+    this.others = this.failed = false;
     const store = await this.opened;
     const taken = new Set(store.entries.map((e) => nameKey(e.path)));
     const said: string[] = [];
@@ -447,7 +455,12 @@ export class StickControl {
     }
     this.said = said.join(' ');
     this.draw();
-    if (good.length === 0 || !await this.add(good, '')) return false;
+    if (good.length === 0) return false;
+    if (!await this.add(good, '')) {
+      this.failed = true;
+      this.draw();
+      return false;
+    }
     this.others = prints.length === 0;
     await this.plug();
     const own = this.store?.plugged === true;
@@ -461,7 +474,7 @@ export class StickControl {
   /** The visitor has read what was said. */
   hush(): void {
     this.said = '';
-    this.others = false;
+    this.others = this.failed = false;
     this.draw();
   }
 

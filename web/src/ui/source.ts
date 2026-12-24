@@ -180,6 +180,8 @@ export class SourceBar {
   private readonly asked: boolean;
   /** What the start panel is called, once its first heading has scrolled away. */
   private readonly named = text('');
+  /** The files that wait for their print, where the panel covers the note about them. */
+  private readonly waiting = text('');
 
   constructor(
     private readonly view: OpeningView,
@@ -252,6 +254,7 @@ export class SourceBar {
     panel.before(this.choice.root);
     this.named.className = 'named';
     this.named.ariaHidden = 'true';
+    this.waiting.hidden = true;
     const boot = (this.boot = machine && new BootView(machine));
     if (boot) boot.onWatch = () => this.onWatch?.();
     const packs = this.packs = new PackFinder();
@@ -335,7 +338,7 @@ export class SourceBar {
       if (mounted) return mounted.why;
       const why = machine && obstacle();
       mounted = { why };
-      panel.append(this.named, close);
+      panel.append(this.named, close, this.waiting);
       const shows = expected && this.view.state().source !== 'simulated' ? 'a recording of a real run' : 'a simulated run';
       const { saved, disks } = this;
       if (!machine || !boot || !saved || !disks) panel.append(text(`The real firmware is not available here yet. Until it is, this page shows ${shows}.`));
@@ -535,6 +538,12 @@ export class SourceBar {
   /** Opens the start panel, if no machine runs. */
   begin(): void {
     if (this.view.state().source !== 'live' && this.open.ariaExpanded !== 'true') this.show(true);
+  }
+
+  /** What the panel says first, or null. */
+  tellWaiting(words: string | null): void {
+    this.waiting.hidden = words === null;
+    if (words !== null && this.waiting.textContent !== words) this.waiting.textContent = words;
   }
 
   /** The power button was pressed while no printer runs. */

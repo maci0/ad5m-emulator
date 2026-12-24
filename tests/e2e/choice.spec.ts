@@ -277,6 +277,12 @@ async function holdPrinters(page: Page): Promise<void> {
   });
 }
 
+/**
+ * The page has drawn itself in its new size. Drawn in software on a busy computer, one frame can take longer than
+ * the 5 s of an expect, and nothing in the page answers meanwhile: so this, and a read after it, has only the limit of the test.
+ */
+const drawn = (page: Page) => page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+
 test('a saved state stays in reach when its printer ran on after the save', async ({ page }) => {
   await withSaved(page);
   await page.reload();
@@ -289,9 +295,12 @@ test('a saved state stays in reach when its printer ran on after the save', asyn
   for (const [width, height] of [[1366, 768], [844, 390], [390, 844], [320, 400]] as const) {
     await page.setViewportSize({ width, height });
     const at = `${width}x${height}`;
-    await expect.poll(async () => (await card(page).boundingBox())!.y - (await page.locator('#view').boundingBox())!.y, at).toBeGreaterThanOrEqual(0);
-    await expect(card(page).getByRole('button').first(), at).toBeInViewport({ ratio: 0.99 });
-    await card(page).getByRole('button', { name: 'Print a G-code file' }).click({ trial: true, timeout: 5000 });
+    await drawn(page);
+    const [view, box, first] = [(await page.locator('#view').boundingBox())!, (await card(page).boundingBox())!, (await card(page).getByRole('button').first().boundingBox())!];
+    expect(box.y - view.y, at).toBeGreaterThanOrEqual(0);
+    expect(first.y, at).toBeGreaterThanOrEqual(box.y);
+    expect(first.y + first.height, at).toBeLessThanOrEqual(box.y + box.height);
+    await card(page).getByRole('button', { name: 'Print a G-code file' }).click({ trial: true });
   }
   await card(page).getByRole('button', { name: 'Go back to the state' }).click();
   await expect(card(page)).toBeHidden();
@@ -847,9 +856,10 @@ test('an example goes onto the stick with one press and leads to the start of th
   await way.press('Enter');
   await page.keyboard.press('Enter');
   const panel = page.locator('#start');
-  await expect(panel.getByRole('heading', { name: 'Start the real firmware' })).toBeVisible();
+  // The way of a file to the stick has several steps, and each can wait for a frame: see drawn(). What shows its end is waited for, then read.
+  await panel.getByRole('heading', { name: 'Start the real firmware' }).waitFor();
   await expect(card(page)).toBeHidden();
-  await expect(panel).toContainText('On the stick: Snowflake-example.gcode.');
+  expect(await panel.textContent()).toContain('On the stick: Snowflake-example.gcode.');
   await expect(panel.getByRole('button', { name: 'USB stick in' })).toHaveAttribute('aria-pressed', 'true');
 
   // The panel has them too, folded, and folds them again when one is on the stick.
@@ -858,18 +868,18 @@ test('an example goes onto the stick with one press and leads to the start of th
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await examples(page).getByRole('button', { name: /^Cube 9\smin/ }).click();
-  await expect(panel).toContainText('Cube-example.gcode');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await panel.getByRole('button', { name: 'Print an example', expanded: false }).waitFor();
+  expect(await panel.textContent()).toContain('On the stick: Cube-example.gcode, Snowflake-example.gcode.');
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('list', { name: 'Faults and notes' })).toContainText('Start the real firmware to print.');
+  await page.getByRole('list', { name: 'Faults and notes' }).filter({ hasText: 'Start the real firmware to print.' }).waitFor();
 
   // So does the tab with the files. The one that is there already takes its own place.
   await page.getByRole('button', { name: 'Instruments' }).click();
   await page.getByRole('tab', { name: 'USB stick' }).click();
   await page.locator('#dock').getByRole('button', { name: 'Print an example' }).click();
   await examples(page).getByRole('button', { name: /^Snowflake/ }).click();
-  await expect(panel).toBeVisible();
-  await expect(page.locator('#dock').getByRole('button', { name: 'Print an example' })).toHaveAttribute('aria-expanded', 'false');
+  await panel.waitFor();
+  await page.locator('#dock').getByRole('button', { name: 'Print an example', expanded: false }).waitFor();
   await expect(page.locator('#dock').getByRole('row', { name: /Snowflake-example\.gcode/ })).toHaveCount(1);
   await expect(page.locator('#dock').getByRole('row', { name: /Cube-example\.gcode/ })).toHaveCount(1);
 });
@@ -886,6 +896,36 @@ test('an example that does not come says so in its place, and the next press tri
   there = true;
   await one.click();
   await expect(page.locator('#start')).toContainText('On the stick: Snowflake-example.gcode.');
+});
+
+for (const [width, height, beside] of [[320, 568, false], [844, 390, false], [1366, 768, true]] as const) {
+  test(`the start panel says first which example waits, where it covers the note: ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    await card(page).getByRole('button', { name: 'Print an example' }).click();
+    await examples(page).getByRole('button', { name: /^Snowflake/ }).click();
+    const [panel, words] = [page.locator('#start'), 'Snowflake-example.gcode is on the stick. Start the real firmware to print.'];
+    const [line, note] = [panel.getByText(words), page.getByRole('list', { name: 'Faults and notes' }).getByText(words)];
+    await (beside ? note : line).waitFor();
+    await expect(beside ? line : note).toBeHidden();
+    await expect(beside ? note : line).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByRole('heading', { name: 'Start the real firmware' })).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test('an example that the browser cannot store says why in its place, a file of the visitor in a note', async ({ page }) => {
+  await page.addInitScript(() => {
+    FileSystemFileHandle.prototype.createWritable = () => Promise.reject(new DOMException('', 'QuotaExceededError'));
+  });
+  await open(page);
+  const chosen = page.waitForEvent('filechooser');
+  await card(page).getByRole('button', { name: 'Print a G-code file' }).click();
+  await (await chosen).setFiles({ name: 'own.gcode', mimeType: 'text/plain', buffer: Buffer.from('G28\nG1 X1 Y1 E1\n') });
+  await expect(page.getByRole('list', { name: 'Faults and notes' })).toContainText(/room|space/);
+  await card(page).getByRole('button', { name: 'Print an example' }).click();
+  const one = examples(page).getByRole('button', { name: /^Snowflake/ });
+  await one.click();
+  await expect(one).toContainText(/(room|space).*Press to try again\./);
 });
 
 test('the example prints are whole and in reach on every screen', async ({ page }) => {

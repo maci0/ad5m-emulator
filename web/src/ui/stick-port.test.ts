@@ -91,6 +91,24 @@ test('tells of a package only while it is in the port', async () => {
   expect(control.packaged).toBe(false);
 });
 
+test('files that do not get onto the stick leave the reason in the note, a question that was refused none', async () => {
+  const store = new StickStore(null, '');
+  const { control } = await page(null, {}, store);
+  const add = store.add.bind(store);
+  store.add = async () => { throw new Error('No room.'); };
+  expect(await control.bring([file('a.gcode')])).toBe(false);
+  expect([control.note, control.failure, control.text.split('No room.').length]).toEqual(['No room.', 'No room.', 2]);
+  control.hush();
+  expect([control.note, control.failure]).toEqual(['', '']);
+  await control.bring([file('a.gcode')]);
+  store.add = add;
+  await store.setImage({ name: 'whole.img', data: new Blob(['x'.repeat(512)]) });
+  const done = control.bring([file('a.gcode')]);
+  await settled();
+  control.question!.answer(false);
+  expect([await done, control.note]).toEqual([false, '']);
+});
+
 test('a restart asks first while the printer prints', async () => {
   const press = async (printing: boolean, answer?: boolean) => {
     const port = new Port(null);

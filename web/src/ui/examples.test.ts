@@ -8,7 +8,7 @@ const [quick, other] = EXAMPLES as [Example, Example, ...Example[]];
 
 function page(load: typeof loadExample) {
   const put: string[] = [];
-  const view = new Examples({ bring: async (files) => { put.push(...files.map((f) => f.name)); return true; } }, load);
+  const view = new Examples({ bring: async (files) => { put.push(...files.map((f) => f.name)); return true; }, failure: '' }, load);
   return { view, put };
 }
 const file = (e: Example): StickFile => ({ name: nameOnStick(e), data: new Blob(['G28']) });
@@ -42,4 +42,11 @@ test('why one did not come is told, and the next press tries again', async () =>
   there = true;
   expect(await view.choose(quick)).toBe(true);
   expect(view.step).toBeNull();
+});
+
+test('a stick that does not take it says why in its place, a question that was refused says nothing', async () => {
+  for (const [failure, step] of [['No room.', { of: quick, why: 'No room.' }], ['', null]] as const) {
+    const view = new Examples({ bring: async () => false, failure }, async (e) => file(e));
+    expect([await view.choose(quick), view.step]).toEqual([false, step]);
+  }
 });

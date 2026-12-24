@@ -19,7 +19,7 @@ export class Examples {
   private task: AbortController | null = null;
   private readonly draws: (() => void)[] = [];
 
-  constructor(private readonly stick: Pick<StickControl, 'bring'>, private readonly load: typeof loadExample = loadExample) {}
+  constructor(private readonly stick: Pick<StickControl, 'bring' | 'failure'>, private readonly load: typeof loadExample = loadExample) {}
 
   /** The visitor wants this one, in place of another that is still on its way. Whether it is on the stick, in the port. */
   async choose(of: Example): Promise<boolean> {
@@ -36,7 +36,11 @@ export class Examples {
       if (this.task !== mine) return false;
       // The stick tells the rest, also a question that it has.
       show(null);
-      return await this.stick.bring([file]);
+      if (await this.stick.bring([file])) return true;
+      // Its reason may be out of view here.
+      const { failure } = this.stick;
+      if (failure !== '') show({ of, why: failure });
+      return false;
     } catch (e) {
       show({ of, why: e instanceof Error ? e.message : String(e) });
       return false;
