@@ -420,6 +420,12 @@ describe('a ready-made stick', () => {
     // The restart into the install is a new start.
     now.startedOnce = false;
     expect(control.text).not.toContain('Before that');
+    await control.toggle();
+    await settled();
+    control.wayNow({ ...runs, bootStage: Ad5mBootStage.AD5M_STAGE_KERNEL });
+    expect(control.note).toContain('INSTALLATION COMPLETE');
+    control.wayNow(runs);
+    expect(control.note).toBe('');
   });
 });
 

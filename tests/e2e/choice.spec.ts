@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { expect, type Page, test } from '@playwright/test';
+import { type ElementHandle, expect, type Page, test } from '@playwright/test';
 import list from '../../web/src/disk/published-packs.json' with { type: 'json' };
 import { DiskChanges, type SyncFile } from '../../web/src/disk/changes.ts';
 import { encodeLink } from '../../web/src/twin/share-link.ts';
@@ -221,6 +221,8 @@ const EMULATOR = createHash('sha256').update(list.qemu.wasm.sha256).digest('hex'
 /** A state of the printer, saved before the disk got its last entries. */
 async function withSaved(page: Page): Promise<void> {
   await withPrinter(page);
+  // The page of a printer that looks and finds no state takes away the note of one that is written meanwhile. This one looks for nothing.
+  await page.goto(`${MACHINE.url}licences.html`);
   await page.evaluate(async ([id, build]) => {
     const root = await navigator.storage.getDirectory();
     const write = async (dir: string[], name: string, text: string) => {
@@ -236,6 +238,7 @@ async function withSaved(page: Page): Promise<void> {
     await write(['ad5m-vm'], 'abc-1.ok', JSON.stringify({ startTime: 1, disk: { id, moment: { at: 40, sum: 1 } }, history: [] }));
     localStorage.setItem('ad5m-emulator-saved', JSON.stringify({ version: '5.1.9', at: new Date(2026, 11, 23, 23, 6).getTime(), own: 1445, bytes: 1, build, recipe: null }));
   }, [PRINTER.id, EMULATOR] as const);
+  await page.goto(MACHINE.url);
 }
 
 /** From the next load on, the page gets no answer about the printers until `release`. */
@@ -639,6 +642,8 @@ test('a printer that runs in another tab is not downloaded for', async ({ page, 
   await expect(panel.getByRole('heading', { name: 'Continue where you stopped' })).toBeHidden();
   // Once that tab is closed it starts.
   await other.close();
+  // The browser frees the lock of a closed tab a moment later.
+  await page.evaluate((id) => navigator.locks.request(`ad5m-disk-${id}`, () => {}), PRINTER.id);
   await panel.getByRole('button', { name: 'Start this printer' }).click();
   await expect(panel).toContainText('Downloading firmware 5.1.9');
 });
@@ -647,28 +652,27 @@ for (const where of ['the card', 'the panel'] as const) {
   test(`a saved state does not take the disk back unasked after another tab has used it: ${where}`, async ({ page }) => {
     const { saved, now } = await withRealState(page);
     const files = await withFiles(page);
-    const disk = (bytes: number | null, all: number[] = []) => page.evaluate(async ([id, size, content]) => {
+    // `press` is clicked at once after the write: the panel reads the disk when it opens, and must not tell of it before.
+    const disk = (bytes: number | null, all: number[] = [], press: ElementHandle<Node> | null = null) => page.evaluate(async ([id, size, content, button]) => {
       const dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks')).getDirectoryHandle(id);
       const file = await dir.getFileHandle('index');
       const old = [...new Uint8Array(await (await file.getFile()).arrayBuffer())];
       const out = await file.createWritable();
       await out.write(new Uint8Array(size === null ? content : old.slice(0, size)));
       await out.close();
+      if (button) (button as HTMLElement).click();
       return old;
-    }, [PRINTER.id, bytes, all] as const);
+    }, [PRINTER.id, bytes, all, press] as const);
     // Nothing was written after the save when this page looks.
     const all = await disk(saved + 16);
     await page.reload();
     await expect(mine(page)).toHaveText(/^Go on where you stopped/, { timeout: 60_000 });
     const panel = page.locator('#start');
-    if (where === 'the panel') {
-      await real(page).click();
-      await expect(panel.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
-    }
+    if (where === 'the panel') await real(page).click();
+    const go = where === 'the panel' ? panel.getByRole('button', { name: 'Continue', exact: true }) : mine(page);
+    await expect(go).toBeVisible();
     // Then the printer goes on in another tab, which is closed again.
-    await disk(null, all);
-    if (where === 'the panel') await panel.getByRole('button', { name: 'Continue', exact: true }).click();
-    else await mine(page).click();
+    await disk(null, all, await go.elementHandle());
     files.go();
     await expect(panel).toContainText('what was written or installed after it is lost', { timeout: 20_000 });
     expect(await indexSize(page)).toBe(now);
@@ -743,8 +747,13 @@ test('a ready-made stick: what does not come is said, and a wrong file is refuse
   await ready.getByRole('button', { name: 'Official 5.2.0' }).click();
   await expect(ready).toContainText('HTTP 404', { timeout: 20_000 });
   await expect(ready.getByRole('button', { name: 'Try again' })).toBeVisible();
+  // The press starts the browser's download, and this page stays.
+  await page.context().route('https://github.com/**', (route) => route.fulfill({ headers: { 'Content-Disposition': 'attachment' }, contentType: 'application/octet-stream', body: 'x' }));
+  const asked = page.context().waitForEvent('request', (r) => r.url().endsWith('/Adventurer5MPro-ForgeX-1.4.2.tgz'));
   await ready.getByRole('button', { name: /^Forge-X/ }).click();
-  await expect(ready.getByRole('link', { name: 'Download it, 76 MB' })).toHaveAttribute('href', /^https:\/\/github\.com\/DrA1ex\/ff5m\/releases\/download\/.*Adventurer5MPro-ForgeX-[\d.]+\.tgz$/);
+  await asked;
+  await expect(ready).toContainText('When it is done, choose the file here.');
+  await expect(ready.getByRole('link', { name: 'Download again' })).toHaveAttribute('href', /^https:\/\/github\.com\/DrA1ex\/ff5m\/releases\/download\/.*Adventurer5MPro-ForgeX-[\d.]+\.tgz$/);
   const chooser = page.waitForEvent('filechooser');
   await ready.getByRole('button', { name: 'Choose the downloaded file' }).click();
   await (await chooser).setFiles({ name: 'Adventurer5MPro-ForgeX-1.4.2.tgz', mimeType: 'application/gzip', buffer: Buffer.from('short') });

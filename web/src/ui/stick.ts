@@ -464,7 +464,11 @@ export class StickControl {
       this.draw();
     }
     if (!this.shown || s.bootStage < Ad5mBootStage.AD5M_STAGE_KLIPPER) this.klipper = null;
-    else this.klipper ??= s.vtimeNs;
+    else if (this.klipper === null) {
+      this.klipper = s.vtimeNs;
+      // The install is done, and what to do at its end with it.
+      if (!this.plugged && !this.later && this.others) this.hush();
+    }
     if (this.later && this.klipper !== null && !this.plugged && this.stockRan()) {
       this.later = false;
       void this.plug().then(() => this.offerRestart());

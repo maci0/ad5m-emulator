@@ -230,8 +230,9 @@ start panel, one press each brings an install package:
 - "Official 5.2.0" and "Official 5.1.9": FlashForge's update packages, 69 MB each,
   from the public [archive](https://github.com/maci0/ff5adm-fw-archive). An update
   to the other version, or the same one once more.
-- "Forge-X 1.4.2": GitHub does not let a web page load the file. Press "Download
-  it", then "Choose the downloaded file". On the page of
+- "Forge-X 1.4.2": GitHub does not let a web page load the file. The press starts
+  the download of your browser, 76 MB. When it is done, press "Choose the
+  downloaded file". On the page of
   `bun tools/local.ts --browser` one press is enough: the program on your computer
   downloads it.
 

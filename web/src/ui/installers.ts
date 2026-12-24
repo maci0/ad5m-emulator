@@ -17,7 +17,12 @@ type Step =
 export interface InstallersDeps {
   load: typeof loadInstaller;
   check: typeof notInstaller;
+  /** The browser's own download, where no page may load the file. */
+  save(link: string): void;
 }
+
+/** In a tab of its own, which closes when the download starts: leaving this one would end a printer. */
+const save = (link: string) => Object.assign(document.createElement('a'), { href: link, target: '_blank', rel: 'noreferrer' }).click();
 
 const mega = (n: number) => Math.round(n / 1e6);
 
@@ -26,7 +31,7 @@ export class Installers {
   private task: AbortController | null = null;
   private readonly draws: (() => void)[] = [];
 
-  constructor(private readonly stick: Pick<StickControl, 'install' | 'store'>, private readonly deps: InstallersDeps = { load: loadInstaller, check: notInstaller }) {}
+  constructor(private readonly stick: Pick<StickControl, 'install' | 'store'>, private readonly deps: InstallersDeps = { load: loadInstaller, check: notInstaller, save }) {}
 
   /** The visitor wants this one. */
   async choose(of: Installer): Promise<void> {
@@ -42,7 +47,10 @@ export class Installers {
       if (this.task === mine) await this.put(of, there);
       return;
     }
-    if (of.url === null) return show({ at: 'file', of, problem: null });
+    if (of.url === null) {
+      if (this.task === mine && of.link !== undefined) this.deps.save(of.link);
+      return show({ at: 'file', of, problem: null });
+    }
     let [done, trouble] = [0, null as string | null];
     const update = () => show({ at: 'load', of, done, trouble });
     update();
@@ -135,7 +143,7 @@ export class Installers {
       const said = s === null ? '' : s.at === 'work' ? `Checking ${s.of.label}.`
         : s.at === 'load' ? s.trouble ?? `Loading ${s.of.label}, ${mega(s.of.size)} MB.`
           : s.at === 'failed' ? s.why
-            : s.problem ?? `GitHub lets no page load ${s.of.label}. Download it, then choose the file here.`;
+            : s.problem ?? `Your browser downloads ${s.of.label}, ${mega(s.of.size)} MB: GitHub lets no page load it. When it is done, choose the file here.`;
       if (text.textContent !== said) text.textContent = said;
       text.hidden = said === '';
       bar.hidden = s?.at !== 'load';
@@ -148,7 +156,7 @@ export class Installers {
       link.hidden = choose.hidden = s?.at !== 'file';
       if (s?.at === 'file' && s.of.link !== undefined) {
         link.href = s.of.link;
-        link.textContent = `Download it, ${mega(s.of.size)} MB`;
+        link.textContent = 'Download again';
       }
       again.hidden = s?.at !== 'failed';
     };
