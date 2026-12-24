@@ -2155,6 +2155,53 @@
     }
    ],
    "note": "The program that runs tools/local.ts, built in by scripts/build-local.sh. The text below is what ./ad5m-emulator --licences prints: all notices, the address of every source, and how to build the file with a changed JavaScriptCore or TinyCC."
+  },
+  {
+   "group": "forge-x",
+   "name": "Forge-X",
+   "version": "1.4.2",
+   "licence": "GPL-3.0-only and others",
+   "contains": [
+    "programs of its author without published source, under LICENSE-BINARIES.md",
+    "a Linux system made with Buildroot, programs from Entware, Klipper, Moonraker, Mainsail, Fluidd and Guppy Screen, each under its own licence",
+    "a few files of FlashForge: the device tree of the printer and two configuration files for Klipper",
+    "MIDI files, some of known songs, for which we found no licence"
+   ],
+   "copyright": [
+    "Copyright (C) 2025-2026, Alexander K <https://github.com/drA1ex>",
+    "Copyright (c) 2019-2022 Pranav Srinivas Kumar and other contributors. Used by `splash`, `logged` and `typer`.",
+    "Copyright (c) 2003-2010 Mark Borgerding. Used by `forge-shaper`; see the full notice in [`LICENSE-KISSFFT.txt`](LICENSE-KISSFFT.txt).",
+    "Copyright (c) 2003-2010 Mark Borgerding",
+    "copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding."
+   ],
+   "source": {
+    "url": "https://github.com/DrA1ex/ff5m/archive/refs/tags/1.4.2.tar.gz",
+    "file": "ff5m-1.4.2.tar.gz",
+    "sha256": "7c75f2582576e9f5c6ef812ba3ac743d85dc0c827ebb573e3622e831cf81ddce"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "3972dc9744f6499f.txt"
+    },
+    {
+     "name": "LICENSE-BINARIES.md",
+     "file": "eec2bea8760403d6.txt"
+    },
+    {
+     "name": "LICENSE-KISSFFT.txt",
+     "file": "d6d33ce1fb21dcc3.txt"
+    },
+    {
+     "name": "LICENSE-LIBJPEG.txt",
+     "file": "cf235213ac59f740.txt"
+    },
+    {
+     "name": "SOURCE.txt",
+     "file": "46c65d157b59fe2a.txt"
+    }
+   ],
+   "note": "An unchanged copy of the release at https://github.com/DrA1ex/ff5m/releases/tag/1.4.2, by permission of its author. Not made by us. SOURCE.txt says where the source code of its parts is, and for which we did not find it."
   }
  ]
 }

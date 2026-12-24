@@ -21,6 +21,14 @@
 //   cut       the .wasm stops in the middle the first time
 //   busy      each file answers 503 twice
 //   gone      the files are not there any more
+//
+// The package of sticks.html, as /packages/CASE/NAME:
+//   ok        it comes
+//   broken    the first answer stops in the middle
+//   cut       every answer stops in the middle
+//   wrong     one byte is changed
+//   slow      it stops in the middle and never ends
+//   gone      the site does not have it
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -29,6 +37,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CACHE_DIR, PICKER, REMOTE } from '../run.ts';
 import { basePack, pack, recipe, VERSIONS, type Version } from './fixtures.ts';
+import { PACKAGE, packageBytes } from './package.ts';
 
 const packs = Object.fromEntries((Object.keys(VERSIONS) as Version[]).map((v) => [v, pack(v)])) as Record<Version, Buffer>;
 const real = new Map((process.env.AD5M_LOCAL_RECIPES ?? '').split(':').filter(Boolean).map((e) => e.split('=') as [string, string]));
@@ -107,6 +116,27 @@ function emulator(req: IncomingMessage, res: ServerResponse, next: () => void): 
   else res.end(body);
 }
 
+const whole = Buffer.from(packageBytes());
+
+function packages(req: IncomingMessage, res: ServerResponse, next: () => void): void {
+  const [, name, file] = /^\/packages\/(\w+)\/([\w.-]+)$/.exec(below(PICKER.base, req)) ?? [];
+  if (name === undefined || file !== PACKAGE.name) return next();
+  if (name === 'gone') return void res.writeHead(404).end();
+  let body = whole;
+  if (name === 'wrong') {
+    body = Buffer.from(whole);
+    body[2_000_000]! ^= 1;
+  }
+  const from = name === 'cut' ? 0 : Number(/^bytes=(\d+)-$/.exec(req.headers.range ?? '')?.[1] ?? 0);
+  if (from > 0) res.writeHead(206, { 'content-range': `bytes ${from}-${body.length - 1}/${body.length}`, 'content-length': body.length - from });
+  else res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });
+  if (from > 0 || name === 'ok' || name === 'wrong') return void res.end(body.subarray(from));
+  res.write(body.subarray(0, 1_000_000), () => {
+    // The browser has to have got the first part.
+    if (name !== 'slow') setTimeout(() => res.destroy(), 100);
+  });
+}
+
 const isolation = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
 
 export default {
@@ -122,6 +152,7 @@ export default {
     configureServer(server: { middlewares: { use(handler: typeof local): void }; httpServer: { on(event: 'close', f: () => void): void } | null }) {
       server.middlewares.use(local);
       server.middlewares.use(emulator);
+      server.middlewares.use(packages);
       const other = createServer(remote).listen(REMOTE.port, '127.0.0.1');
       server.httpServer?.on('close', () => other.close());
     },

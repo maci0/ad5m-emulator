@@ -54,6 +54,8 @@ export interface FetchBytesOptions {
   onTrouble?: ((text: string | null) => void) | undefined;
   /** Tries for a file that the server does not have. */
   triesIfMissing?: number | undefined;
+  /** Tries for a file whose content is wrong. All, if not given: a small file costs little. */
+  triesIfDamaged?: number | undefined;
   retryAfterMs?: readonly number[] | undefined;
   silentMs?: number | undefined;
   behindOthersMs?: number | undefined;
@@ -229,7 +231,7 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
       }
       if ((want === undefined || done === want) && (o.sha256 === undefined || (await sha256Hex(data)) === o.sha256)) return data.buffer;
       restart();
-      failure = new Failure('damaged', 'the data is not that of the original file (checksum)');
+      failure = new Failure('damaged', 'the data is not that of the original file (checksum)', null, o.triesIfDamaged);
     } catch (e) {
       if (!(e instanceof Failure)) throw e;
       failure = e;

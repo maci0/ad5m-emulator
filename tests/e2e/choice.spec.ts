@@ -800,7 +800,7 @@ test('a ready-made stick: what does not come is said, and a wrong file is refuse
   await (await chooser).setFiles({ name: 'Adventurer5MPro-ForgeX-1.4.2.tgz', mimeType: 'application/gzip', buffer: Buffer.from('short') });
   await expect(ready).toContainText('it has 5 bytes, the package has 76,115,456');
   await ready.getByRole('button', { name: 'Cancel' }).click();
-  await expect(ready.getByRole('link')).toBeHidden();
+  await expect(ready.getByRole('link', { name: 'Download again' })).toBeHidden();
   await expect(page.locator('#start')).toContainText('The stick is empty.');
 });
 

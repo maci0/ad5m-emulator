@@ -25,6 +25,14 @@ jobs:
       # Adds nothing while published-packs.json has no QEMU build.
       - name: Tell the build where the emulator will be
         run: bun tools/verify/packs.ts machine >> "$GITHUB_ENV"
+      - name: Keep the package of Forge-X between runs
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: forge-x
+          key: forge-x-${{ hashFiles('web/src/disk/installers.ts') }}
+      # Without it the step warns, and the site is built without the package.
+      - name: Download the package of Forge-X from its release
+        run: bun tools/verify/packs.ts forge-x forge-x >> "$GITHUB_ENV"
       - name: Type check, build and write the site file list
         run: bun run --cwd web build
         env:
@@ -38,9 +46,9 @@ jobs:
         env:
           URL: https://github.com/maci0/ad5m-emulator/releases/download/opening-2/opening.tar
           SHA256: 74a0b5dd9a47484f2f153c2bb35b95a37ae6cb94301a171660408a8bd8627f7c
-      - name: Download the pinned base packs and the QEMU build into the site
+      - name: Put the pinned base packs, the QEMU build and Forge-X into the site
         run: |
-          bun tools/verify/packs.ts fetch dist
+          bun tools/verify/packs.ts fetch dist --forge-x forge-x
           bun tools/verify/site-files.ts write dist
       - name: Check that the file list covers the upload
         run: bun tools/verify/site-files.ts check dist

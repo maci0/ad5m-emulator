@@ -18,6 +18,8 @@ The path comparison for gate G5 is described in `docs/path-comparison.md`.
 
 WebP, KTX2, JPEG, audio, video and unknown types fail, as do encrypted or damaged archives, files that only start like one, gzip and zstd files with other bytes behind the last member, PNG pictures with more data than their size says, WOFF2 fonts with anything behind their tables (also metadata) or tables of another size than they say, and GLB files that are cut off or have data that no view names. Two ways out: ship a format it decodes, or add the file's SHA-256 to `reviewed-files.tsv` with its origin and licence. A row turns this one finding into a NOTICE; vendor matches in the file still fail. Any change to the file needs a new row.
 
+One file is accepted as a whole, although it has files of FlashForge: the package of Forge-X 1.4.2, by its SHA-256 in `ACCEPTED` of `scan-artifact.ts`. It gives a NOTICE. The same bytes inside another file, or with one byte changed, fail.
+
 ## Open source that vendor files contain too
 
 FlashForge's and NetEase's binaries include open-source code, so a match alone does not say who wrote the bytes. `open-blocks.tsv` lists blocks that come from an upstream release. They give a NOTICE with component and count; every other matching block in the same file still fails.

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Plugin } from "vite";
 import type { PublishedPacks } from "../disk/published";
 
-export type Group = "pack" | "boot" | "qemu" | "native" | "page" | "local";
+export type Group = "pack" | "boot" | "qemu" | "native" | "page" | "local" | "forge-x";
 
 export interface Component {
   group: Group;
@@ -44,8 +44,9 @@ const TITLES: Record<Group, string> = {
   boot: "Boot loader of the emulated printer",
   pack: "Base system of the emulated printer",
   local: "Program for Linux",
+  "forge-x": "Forge-X for the USB stick",
 };
-const GROUPS: Group[] = ["page", "qemu", "boot", "pack", "local", "native"];
+const GROUPS: Group[] = ["page", "qemu", "boot", "pack", "forge-x", "local", "native"];
 
 const HTML: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 const esc = (text: string): string => text.replace(/[&<>"]/g, (c) => HTML[c]!);
@@ -144,7 +145,7 @@ ${c.texts.map((t) => `<details><summary>${esc(t.name)}</summary><pre>${esc(texts
 }
 
 /** What a visitor has to know about a group before its list. */
-function intro(group: Group, packs: PublishedPacks): string {
+function intro(group: Group, packs: PublishedPacks, forgeX: boolean): string {
   if (group === "page") return "Loaded with every visit.";
   if (group === "qemu") {
     return packs.sources.some((s) => s.name.startsWith("qemu-"))
@@ -157,6 +158,11 @@ function intro(group: Group, packs: PublishedPacks): string {
   if (group === "local") {
     return `Only in the file ad5m-emulator for download, which also has the page in it. As a whole that file is under the GNU GPL, version 3 or later: parts of Bun are under the Apache License 2.0, which does not go with version 2. Our own source stays under version 2 or later.${packs.release ? "" : " The file is not published yet."}`;
   }
+  if (group === "forge-x") {
+    return `Another firmware for the printer, made by Alexander K and others, not by us. ${forgeX
+      ? "This site has an unchanged copy of its release, by permission of its author, and loads it only when you ask for it on the stick."
+      : "This site has no copy of it at the moment: you download it from its release."} Not all of it is open source.`;
+  }
   if (group === "native") {
     return "Only in the archive ad5m-emulator-native-linux-x64.tar.gz for download: QEMU with the emulated printer as programs of their own beside ad5m-emulator, with these libraries linked in.";
   }
@@ -165,7 +171,8 @@ function intro(group: Group, packs: PublishedPacks): string {
     : "Open software for the emulated printer's storage. It is not part of this site yet.";
 }
 
-export function render(data: LicenceData, texts: Map<string, string>, packs: PublishedPacks): string {
+/** `forgeX`: this site has the package of Forge-X. */
+export function render(data: LicenceData, texts: Map<string, string>, packs: PublishedPacks, forgeX = false): string {
   const of = (group: Group) => data.components.filter((c) => c.group === group);
   const release = packs.release ? `${RELEASES.replace("download/", "tag/")}${packs.release}` : null;
   return `<section class="intro">
@@ -179,7 +186,7 @@ export function render(data: LicenceData, texts: Map<string, string>, packs: Pub
 </section>
 ${GROUPS.map((g) => `<section class="group">
 <h2 id="${g}">${TITLES[g]}</h2>
-<p>${intro(g, packs)}</p>
+<p>${intro(g, packs, forgeX)}</p>
 <table><thead><tr><th scope="col">Component</th><th scope="col">Version</th><th scope="col">Licence</th></tr></thead><tbody>
 ${of(g).map((c) => `<tr><th scope="row"><a href="#${id(c)}">${esc(c.name)}</a></th><td>${esc(c.version)}</td><td>${esc(c.licence)}</td></tr>`).join("\n")}
 </tbody></table>
@@ -214,7 +221,7 @@ export function licencePage(root: string): Plugin {
         const packs = JSON.parse(readFileSync(join(root, "src/disk/published-packs.json"), "utf8")) as PublishedPacks;
         if (!html.includes(MARK)) throw new Error(`licences.html has no ${MARK}`);
         // A function, since the texts contain "$&".
-        return html.replace(MARK, () => render(data, texts, packs));
+        return html.replace(MARK, () => render(data, texts, packs, Boolean(process.env.VITE_FORGE_X)));
       },
     },
   };

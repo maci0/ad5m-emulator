@@ -50,7 +50,7 @@ const MAX_BATCH = 1 << 20;
 /** The browser has no room, or allows none. Nothing was lost: the write can be repeated. */
 export class StorageFull extends Error {
   constructor(cause?: unknown) {
-    super('The browser has no space left for the printer\'s disk. Make room, for example by deleting files on this computer, the saved state or a printer that you no longer need, and try again.', { cause });
+    super('The browser has no space left for the printer\'s disk. Make room, for example by deleting files on this computer, the saved state, a kept package or a printer that you no longer need, and try again.', { cause });
   }
 }
 

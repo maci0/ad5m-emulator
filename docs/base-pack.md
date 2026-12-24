@@ -128,10 +128,11 @@ of `p1`, and the header of a gzip member depends on the version of Python.
 
        cp OUT/published-packs.json web/src/disk/
        bun tools/verify/packs.ts machine     # VITE_MACHINE=machine-.../
-       env $(bun tools/verify/packs.ts machine) VITE_OPENING=opening/ bun run --cwd web build
+       bun tools/verify/packs.ts forge-x KEEP  # VITE_FORGE_X=forge-x-.../
+       env $(bun tools/verify/packs.ts machine) $(bun tools/verify/packs.ts forge-x KEEP) VITE_OPENING=opening/ bun run --cwd web build
        # opening.tar: address and SHA-256 are in .github/workflows/pages.yml
        mkdir dist/opening && tar -xf opening.tar -C dist/opening
-       bun tools/verify/packs.ts fetch dist
+       bun tools/verify/packs.ts fetch dist --forge-x KEEP
        bun tools/verify/site-files.ts write dist
        bun tools/verify/scan-artifact.ts dist
 
@@ -166,6 +167,31 @@ page with the machine of the previous release.
    built without the address of step 1. Files are written after all are checked.
 3. The file list is written and compared, and the scanner runs over the whole
    site.
+
+### Forge-X on the site
+
+The site has the package of Forge-X 1.4.2 in `forge-x-1.4.2/`, unchanged and
+under its own name, for the [ready-made stick](running.md#ready-made-sticks). It
+is neither in git nor in a release of ours.
+
+1. Before the build, `packs.ts forge-x` downloads it from Forge-X's own release
+   and compares size and SHA-256 with `web/src/disk/installers.ts`. It then writes
+   `VITE_FORGE_X=forge-x-1.4.2/` for the build. The workflow keeps the file
+   between runs, and it is compared again each time.
+2. After the build, `fetch --forge-x` copies it into the site, with the texts of
+   the licences page beside it: the four licence files of its tag, unchanged, and
+   `SOURCE.txt`, which is `tools/image/forge-x-source.txt`.
+
+If the right file cannot be had after two tries, the step still succeeds, with a
+warning at the top of the run. The site is then built without the package, and a
+visitor downloads it from GitHub. No other file is ever published in its place.
+
+The package has files of FlashForge, which the scanner would refuse. It is
+accepted by its SHA-256 alone, in `ACCEPTED` of `scan-artifact.ts`, by a decision
+of the owner. A new version of Forge-X needs a look into its package, a new
+decision, and a change of `installers.ts`, `FORGE_X_DIR`, `ACCEPTED`, the entry in
+`tools/image/licence-sources.json` and `forge-x-source.txt`;
+`tools/verify/forge-x.test.ts` fails until they agree.
 
 ### Earlier releases
 

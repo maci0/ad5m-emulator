@@ -323,11 +323,26 @@ start panel, one press each brings an install package:
 - "Official 5.2.0" and "Official 5.1.9": FlashForge's update packages, 69 MB each,
   from the public [archive](https://github.com/maci0/ff5adm-fw-archive). An update
   to the other version, or the same one once more.
-- "Forge-X 1.4.2": GitHub does not let a web page load the file. The press starts
-  the download of your browser, 76 MB. When it is done, press "Choose the
-  downloaded file". On the page of
-  `bun tools/local.ts --browser` one press is enough: the program on your computer
-  downloads it.
+- "Forge-X 1.4.2", 76 MB: the public page has an unchanged copy of the
+  [release](https://github.com/DrA1ex/ff5m/releases/tag/1.4.2), by permission of
+  its author. On the page of `bun tools/local.ts --browser` the program on your
+  computer downloads it from the release.
+
+If Forge-X does not come, the page says why. Then "Download it from GitHub" and
+press "Choose the downloaded file", or "Try again". A page that was built
+without the package starts the download of your browser at the press: GitHub does
+not let a web page load the file itself.
+
+The browser keeps Forge-X once it was loaded or chosen, so the next time needs no
+download and no network. "Delete the kept package" frees the 76 MB; the stick
+and the printer keep what they have, and "Factory state" does not touch it.
+Nothing is kept if the browser has less than 1.5 GB left, which an install needs
+for the printer's disk, and a private window forgets it.
+
+Forge-X is not made by us. It is under GPL-3.0, but some programs in it are
+closed source under its `LICENSE-BINARIES.md`, and it has a few files of
+FlashForge. The page "Licences" has its licence texts and says where the source
+code of its parts is.
 
 Every package is checked by its SHA-256. It goes on the stick and the stick into
 the port, and the page offers the restart at which the printer installs it.
@@ -425,15 +440,16 @@ Mainsail has no such field.
 ### Forge-X
 
 Tried with Forge-X 1.4.2 on the published disks of 5.2.0 and 5.1.9, in the
-browser and in the native QEMU. Take the package for the Adventurer 5M Pro from
-the [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases).
+browser and in the native QEMU.
 
 - On the page: "Forge-X 1.4.2" among the [ready-made sticks](#ready-made-sticks).
-  Another version: drop its package on the page once the printer has started,
+  Another version: take the package for the Adventurer 5M Pro from the
+  [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases) and drop it on the page once the printer has started,
   then press "Restart the printer" in the tab "USB stick". Forge-X 1.4.1 refuses
   5.2.0 and says so on the display; on 5.1.9 it runs, and 1.4.2 updates it from
   the stick.
-- Native: `bun tools/local.ts` once until the printer is ready, Ctrl-C, then
+- Native: download the package from the same releases, run `bun tools/local.ts`
+  once until the printer is ready, Ctrl-C, then
   `bun tools/local.ts --usb PACKAGE --net`.
 
 At the end the screen shows "INSTALLATION COMPLETE" and asks for the stick to be

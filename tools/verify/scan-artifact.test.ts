@@ -657,6 +657,35 @@ describe('file formats', () => {
   });
 });
 
+describe('a file that is accepted as a whole', () => {
+  const file = Buffer.concat([Buffer.from('\xfd7zXZ\0', 'latin1'), vendor.subarray(0, BLOCK_SIZE * 3)]);
+  const accepted = new Map([[createHash('sha256').update(file).digest('hex'), 'one decision']]);
+  const run = async (files: Record<string, Uint8Array>, list = accepted) => {
+    for (const [name, data] of Object.entries(files)) writeFileSync(join(dir, 'site', name), data);
+    const found = report(await scanDirectory(join(dir, 'site'), index, undefined, undefined, list));
+    for (const name of Object.keys(files)) rmSync(join(dir, 'site', name));
+    return found;
+  };
+
+  test('it is told, whatever its name, and all beside it is scanned', async () => {
+    expect(await run({ 'a.tgz': file, 'b.bin': file })).toEqual(['notice accepted a.tgz one decision', 'notice accepted b.bin one decision']);
+    const found = await run({ 'a.tgz': file, 'c.txt': vendor });
+    expect(found[0]).toBe('notice accepted a.tgz one decision');
+    expect(found).toContain('fail file c.txt whole file');
+  });
+
+  test('one changed byte, more bytes, or the same file inside another one is not accepted', async () => {
+    const changed = Buffer.from(file);
+    changed[changed.length - 1]! ^= 1;
+    for (const data of [changed, Buffer.concat([file, Buffer.from('x')]), gzipSync(file)]) {
+      const found = await run({ 'a.tgz': data });
+      expect(found.join()).not.toContain('accepted');
+      expect(found.some((f) => f.startsWith('fail block-4k'))).toBe(true);
+    }
+    expect((await run({ 'a.tgz': file }, new Map())).some((f) => f.startsWith('fail'))).toBe(true);
+  });
+});
+
 describe('approved screen recordings', () => {
   const FRAME = 800 * 480 * 4;
   /** Any tag and flags, valid or not. */

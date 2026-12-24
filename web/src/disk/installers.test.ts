@@ -21,6 +21,13 @@ test('only the right bytes are loaded', async () => {
   expect(loadInstaller(await one(null))).rejects.toThrow('cannot be loaded');
 });
 
+test('a wrong file of 76 MB is loaded twice, not five times', async () => {
+  const of = await one();
+  let loads = 0;
+  await expect(loadInstaller(of, { retryAfterMs: [0, 0, 0, 0], fetch: async () => { loads++; return new Response('pakcage'); } })).rejects.toThrow('checksum');
+  expect(loads).toBe(2);
+});
+
 test('a file of the visitor is checked', async () => {
   const of = await one();
   expect(await notInstaller(of, new Blob(['package']))).toBeNull();

@@ -1,7 +1,9 @@
 // Keeps chunks of the official package between visits, in the Cache API. The
 // key is the chunk's SHA-256, so versions share equal chunks and a partial
 // download continues where it stopped. The store does not check content: write
-// only verified chunks, and verify again after reading.
+// only verified chunks, and verify again after reading. Whole packages for the
+// stick are kept in the same way under a name of their own, since the picker
+// removes every chunk that it does not know.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 /** Methods may reject, for example when the quota is used up. */
@@ -14,14 +16,16 @@ export interface PackageStore {
 }
 
 // Other projects can share the origin (github.io), so the name is specific.
-const CACHE = "ad5m-emulator-firmware";
-const keyUrl = (sha256: string): string => new URL(`/ad5m-emulator-firmware/${sha256}`, location.origin).href;
+const CHUNKS = "ad5m-emulator-firmware";
+/** Whole packages for the stick. */
+export const WHOLE = "ad5m-emulator-packages";
 
 /** Null if this browser or window keeps nothing. */
-export async function openPackageStore(): Promise<PackageStore | null> {
+export async function openPackageStore(name: typeof CHUNKS | typeof WHOLE = CHUNKS): Promise<PackageStore | null> {
+  const keyUrl = (sha256: string): string => new URL(`/${name}/${sha256}`, location.origin).href;
   let cache: Cache;
   try {
-    cache = await caches.open(CACHE);
+    cache = await caches.open(name);
     await cache.keys(); // some private windows open a cache but refuse to use it
   } catch {
     return null;

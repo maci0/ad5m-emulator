@@ -23,26 +23,34 @@
 //   packs.ts machine
 //       prints VITE_MACHINE=DIR/ for the build of the site, or nothing if the
 //       list has no QEMU build
-//   packs.ts fetch SITE_DIR
+//   packs.ts forge-x KEEP_DIR
+//       downloads the package of Forge-X from its own release into KEEP_DIR,
+//       unless it is there, and prints VITE_FORGE_X=DIR/ for the build of the
+//       site. If the right file cannot be had it warns in the log of the
+//       workflow, prints nothing and succeeds: the visitor then downloads it.
+//   packs.ts fetch SITE_DIR [--forge-x KEEP_DIR]
 //       downloads the pinned packs and QEMU builds of the release and of all
-//       in "earlier" into SITE_DIR
+//       in "earlier" into SITE_DIR. With VITE_FORGE_X in the build, it copies
+//       the package from KEEP_DIR and its licence texts there too.
 //
-// The Pages workflow runs machine before the build and fetch after it.
+// The Pages workflow runs machine and forge-x before the build and fetch after it.
 // fetch stops, and leaves no downloaded file behind, if a file differs from its
 // pin, a recipe is not publishable, the source of the boot area or of QEMU is
 // not complete, a release lacks a source archive, the site already has a QEMU
-// build, was built without the address that machine prints, or would be larger
-// than MAX_SITE. Run scan-artifact.ts on SITE_DIR afterwards.
+// build, was built without the address that machine prints or with that of
+// Forge-X but without its package, or would be larger than MAX_SITE. Run scan-artifact.ts on SITE_DIR afterwards.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { FORGE_X } from '../../web/src/disk/installers.ts';
 import { packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../../web/src/disk/published.ts';
 
 const LIST = join(import.meta.dir, '../../web/src/disk/published-packs.json');
 const LICENCES = join(import.meta.dir, '../../web/src/licences/data.json');
+const TEXTS = join(import.meta.dir, '../../web/src/licences/texts');
 const REPOSITORY = 'https://github.com/maci0/ad5m-emulator';
 export const RELEASES = `${REPOSITORY}/releases/download/`;
 /** Directories that boot area, root file system, QEMU and the eboard bootloader are built from. */
@@ -88,6 +96,51 @@ export const machineDir = (qemu: PublishedQemu): string =>
 
 /** The line for the environment of the site's build. */
 export const machineEnv = (list: PublishedPacks): string => (list.qemu ? `VITE_MACHINE=${machineDir(list.qemu)}\n` : '');
+
+/** Directory of Forge-X in the site. It has the version, so a page never meets the file of another one. */
+export const FORGE_X_DIR = 'forge-x-1.4.2/';
+
+type Package = PinnedFile & { name: string; link: string };
+
+/** The package in `keep`, or null if it is not there or not the right one. */
+function kept(keep: string, { name, sha256: want }: Package): Uint8Array | null {
+  const path = join(keep, name);
+  const data = existsSync(path) ? readFileSync(path) : null;
+  return data && sha256(data) === want ? data : null;
+}
+
+/** Puts the package into `keep`, unless it is there. Rejects if it cannot be had; `keep` then has no file of that name. */
+export async function keepForgeX(keep: string, of: Package = FORGE_X, againAfterMs = 5000): Promise<void> {
+  if (kept(keep, of)) return;
+  rmSync(join(keep, of.name), { force: true });
+  const data = await download(of.link, of).catch(async () => {
+    await Bun.sleep(againAfterMs);
+    return download(of.link, of);
+  });
+  mkdirSync(keep, { recursive: true });
+  writeFileSync(join(keep, of.name), data);
+}
+
+/** The line for the environment of the site's build. */
+export const forgeXEnv = `VITE_FORGE_X=${FORGE_X_DIR}\n`;
+
+/** Whether the scripts of a built site name this directory. */
+const asksFor = (site: string, dir: string): boolean =>
+  readdirSync(site, { recursive: true, encoding: 'utf8' }).some((f) => f.endsWith('.js') && readFileSync(join(site, f), 'utf8').includes(dir));
+
+/** Puts the package and the texts of the licence page about it into a site that was built with its address. Returns whether it was. */
+export function addForgeX(site: string, keep: string | undefined, of: Package = FORGE_X): boolean {
+  const dir = join(site, FORGE_X_DIR);
+  rmSync(dir, { recursive: true, force: true });
+  if (!asksFor(site, FORGE_X_DIR)) return false;
+  const data = keep === undefined ? null : kept(keep, of);
+  if (!data) throw new Error(`the site was built with VITE_FORGE_X=${FORGE_X_DIR}, but ${keep === undefined ? '--forge-x is missing' : `${keep} does not have the right ${of.name}`}`);
+  const { components } = JSON.parse(readFileSync(LICENCES, 'utf8')) as { components: { group: string; texts: { name: string; file: string }[] }[] };
+  mkdirSync(dir);
+  writeFileSync(join(dir, of.name), data);
+  for (const { name, file } of components.filter((c) => c.group === 'forge-x').flatMap((c) => c.texts)) copyFileSync(join(TEXTS, file), join(dir, name), constants.COPYFILE_EXCL);
+  return true;
+}
 
 function checkRelease(list: PublishedRelease): void {
   const pinned = (f: PinnedFile | undefined) =>
@@ -235,7 +288,7 @@ export function checkSource(list: PublishedPacks, site: string, archives: Archiv
   if (own.length > 0) throw new Error(`the site has a QEMU build that is not from the release: ${own.join(', ')}`);
   if (!list.qemu) return;
   const dir = machineDir(list.qemu);
-  if (!files.some((f) => f.endsWith('.js') && readFileSync(join(site, f), 'utf8').includes(dir))) {
+  if (!asksFor(site, dir)) {
     throw new Error(`the site was built without VITE_MACHINE=${dir}`);
   }
 }
@@ -421,20 +474,31 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   return list;
 }
 
-const USAGE = 'usage: packs.ts machine | fetch SITE_DIR | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM] [--previous LIST] VERSION=DIR...';
+const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM] [--previous LIST] VERSION=DIR...';
 
 async function main(args: string[]): Promise<void> {
   const text = { type: 'string' } as const;
   const { values: v, positionals } = parseArgs({
-    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, previous: text },
+    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, previous: text, 'forge-x': text },
   });
   const [cmd, a, b, ...dirs] = positionals;
   const archives = readArchives(readFileSync(LICENCES, 'utf8'));
   const committed = () => parsePacks(readFileSync(LIST, 'utf8'));
   if (cmd === 'machine' && !a) {
     process.stdout.write(machineEnv(committed()));
+  } else if (cmd === 'forge-x' && a && !b) {
+    try {
+      await keepForgeX(a);
+      process.stdout.write(forgeXEnv);
+    } catch (err) {
+      // GitHub shows this line at the top of the run.
+      console.error(`::warning title=The site has no copy of Forge-X::${err instanceof Error ? err.message : String(err)}. Visitors download the package themselves until the next build.`);
+    }
   } else if (cmd === 'fetch' && a && !b) {
+    // First, so that the limit of the site counts it.
+    const forgeX = addForgeX(a, v['forge-x']);
     const made = await fetchPacks(committed(), a, archives);
+    if (forgeX) made.push(FORGE_X_DIR);
     console.log(`[packs] ${made.length ? made.join(', ') : 'nothing is published'}; the site has ${megabytes(siteSize(a))} of ${megabytes(MAX_SITE)}`);
   } else if (cmd === 'stage' && a && b && v.sources && v.public && v.commit && v.built && dirs.length > 0) {
     const list = stagePacks(a, b, v.sources, dirs.map((d) => {

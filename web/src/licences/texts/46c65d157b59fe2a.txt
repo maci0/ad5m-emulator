@@ -1,0 +1,70 @@
+Forge-X 1.4.2: where it comes from, and where its source code is
+================================================================
+
+Adventurer5MPro-ForgeX-1.4.2.tgz is an unchanged copy of the file that its
+author, Alexander K (https://github.com/DrA1ex), released at
+https://github.com/DrA1ex/ff5m/releases/tag/1.4.2
+SHA-256 7b1c9f3849d39acfdaa7aa1ee526045e1b85f7c1f7d890e2d6432cb2c2da7992
+
+It is here by the author's permission. It was not made by the ad5m-emulator
+project. LICENSE, LICENSE-BINARIES.md, LICENSE-KISSFFT.txt and
+LICENSE-LIBJPEG.txt are the files of its tag 1.4.2, unchanged.
+
+Source code that Forge-X's repository or the package names
+----------------------------------------------------------
+
+Forge-X itself: scripts, Python code, macros, configuration
+  https://github.com/DrA1ex/ff5m at tag 1.4.2
+  (commit daa334babe10005cdba9eeecfbf3fce5f7fd69ec)
+Klipper parts and c_helper.so
+  https://github.com/DrA1ex/klipper-ad5m
+  at commit f46b7e4695af6a1a5e4aa6f26d51d36d43aad9d7, named by
+  docs/klipper-ad5m-manifest.json of Forge-X
+Moonraker
+  Python source, in the package itself: mod/.root/moonraker in data.tar.xz.
+  The original project: https://github.com/Arksine/moonraker
+Mainsail 2.19.0
+  https://github.com/DrA1ex/mainsail at tag v2.19.0, named by its
+  release_info.json
+Fluidd 1.38.1
+  https://github.com/fluidd-core/fluidd at tag v1.38.1, named by its
+  release_info.json
+Guppy Screen 0.1.0
+  https://github.com/DrA1ex/guppyscreen at tag 0.1.0, named by its
+  release_info.json
+Kernel modules zram.ko and zsmalloc.ko
+  https://github.com/iLotusK9/linux_kernel_aw_t113, named by
+  .shell/boot/zram/README.md
+
+Source code that we did not find
+--------------------------------
+
+We looked in Forge-X's repository at tag 1.4.2 and in the package on
+2026-12-25. These programs are under open licences, but neither place says
+where the source of these builds is:
+
+- The system in buildroot.tar.xz. It was made with Buildroot
+  (https://buildroot.org) and names itself "zmod 1.0.5".
+- The programs in entware.tar.xz. They come from the Entware packages of
+  http://bin.entware.net/armv7sf-k3.2, the address in its opkg.conf. The
+  project: https://github.com/Entware/Entware
+- forge-x-streamer, the camera program, under GPL-2.0-or-later.
+- dropbearmulti and sftp-server in 3rd-party.tar.xz.
+- swapon_prio beside the kernel modules.
+
+Closed source
+-------------
+
+LICENSE-BINARIES.md lists programs of Forge-X's author without published
+source: boot_mcu, demo, fgx-fdt, fgx-lock, fgx-stress, t113-profilectl,
+forge-shaper, logged, netd, netd-cli, overlay, splash, typer and
+feather_engine.abi3.so. They may be passed on only unchanged and as part of an
+unchanged release, and must not be sold.
+
+Files of others
+---------------
+
+- The stock device tree of the printer (sunxi-stock.dtb) and FlashForge's
+  printer.base.cfg and printer.cfg for Klipper are the same files as in
+  FlashForge's firmware. stock-uboot.env is by its name from there too.
+- 13 MIDI files, some of known songs. We found no licence for them.

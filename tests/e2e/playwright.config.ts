@@ -6,7 +6,7 @@
 
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, firefox } from '@playwright/test';
+import { defineConfig, firefox, webkit } from '@playwright/test';
 import { MACHINE, PICKER, RESULTS_DIR, SITE } from './run.ts';
 
 const external = process.env.E2E_BASE_URL;
@@ -32,6 +32,9 @@ export default defineConfig({
     // One worker: Firefox can take 25 s to start on a busy host.
     ...(!external && existsSync(firefox.executablePath())
       ? [{ name: 'firefox', use: { browserName: 'firefox' as const }, testMatch: /picker\/.*\.spec/, workers: 1, timeout: 90_000, expect: { timeout: 20_000 } }]
+      : []),
+    ...(!external && existsSync(webkit.executablePath())
+      ? [{ name: 'webkit', use: { browserName: 'webkit' as const }, testMatch: /picker\/sticks\.spec/, workers: 1, timeout: 90_000, expect: { timeout: 20_000 } }]
       : []),
   ],
   ...(external

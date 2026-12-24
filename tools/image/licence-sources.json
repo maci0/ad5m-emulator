@@ -370,6 +370,31 @@
       "texts": [{ "name": "tools/local-licences.txt", "path": "tools/local-licences.txt" }]
     }
   },
+  "forge-x": {
+    "Forge-X": {
+      "version": "1.4.2",
+      "spdx": "GPL-3.0-only and others",
+      "contains": [
+        "programs of its author without published source, under LICENSE-BINARIES.md",
+        "a Linux system made with Buildroot, programs from Entware, Klipper, Moonraker, Mainsail, Fluidd and Guppy Screen, each under its own licence",
+        "a few files of FlashForge: the device tree of the printer and two configuration files for Klipper",
+        "MIDI files, some of known songs, for which we found no licence"
+      ],
+      "note": "An unchanged copy of the release at https://github.com/DrA1ex/ff5m/releases/tag/1.4.2, by permission of its author. Not made by us. SOURCE.txt says where the source code of its parts is, and for which we did not find it.",
+      "source": {
+        "url": "https://github.com/DrA1ex/ff5m/archive/refs/tags/1.4.2.tar.gz",
+        "file": "ff5m-1.4.2.tar.gz",
+        "sha256": "7c75f2582576e9f5c6ef812ba3ac743d85dc0c827ebb573e3622e831cf81ddce"
+      },
+      "texts": [
+        { "name": "LICENSE", "member": "LICENSE" },
+        { "name": "LICENSE-BINARIES.md", "member": "LICENSE-BINARIES.md" },
+        { "name": "LICENSE-KISSFFT.txt", "member": "LICENSE-KISSFFT.txt" },
+        { "name": "LICENSE-LIBJPEG.txt", "member": "LICENSE-LIBJPEG.txt" },
+        { "name": "SOURCE.txt", "path": "tools/image/forge-x-source.txt" }
+      ]
+    }
+  },
   "credits": [
     { "component": "qt", "text": "Portions of this software are copyright © 2009 The FreeType Project (www.freetype.org). All rights reserved." },
     { "component": "qt", "text": "This software is based in part on the work of the Independent JPEG Group." },

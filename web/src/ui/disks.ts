@@ -129,7 +129,7 @@ export class DisksView {
     this.full.setAttribute('role', 'alert');
     this.full.hidden = true;
     const why = document.createElement('p');
-    why.textContent = 'The printer stands still: this browser has no space left for its disk. Nothing is lost so far. Make room, for example by deleting files on this computer, the saved state or a printer that you no longer need, then try again.';
+    why.textContent = 'The printer stands still: this browser has no space left for its disk. Nothing is lost so far. Make room, for example by deleting files on this computer, the saved state, a kept package or a printer that you no longer need, then try again.';
     this.full.append(why, button('Try again', () => machine.retryDisk()));
     this.update();
   }

@@ -77,6 +77,17 @@ test("Bun is listed apart from the page, with the text that the executable print
   expect(render(data, texts, { ...none, release: "packs-1" })).not.toContain("The file is not published yet.");
 });
 
+test("Forge-X is told as a copy only where the site has one, and never as open source as a whole", () => {
+  const { texts } = reload();
+  const group = (html: string) => /<h2 id="forge-x">[\s\S]*?<table>/.exec(html)![0];
+  expect(group(render(data, texts, none, true))).toContain("This site has an unchanged copy of its release, by permission of its author");
+  expect(group(render(data, texts, none))).toContain("This site has no copy of it at the moment");
+  expect(group(render(data, texts, none))).toContain("Not all of it is open source.");
+  const forgeX = part("Forge-X");
+  expect(forgeX.contains.join()).toMatch(/without published source, under LICENSE-BINARIES\.md[\s\S]*a few files of FlashForge/);
+  expect(forgeX.texts.map((t) => t.name)).toEqual(["LICENSE", "LICENSE-BINARIES.md", "LICENSE-KISSFFT.txt", "LICENSE-LIBJPEG.txt", "SOURCE.txt"]);
+});
+
 test("no licence text holds lines of a patch", () => {
   const { texts } = reload();
   for (const [file, text] of texts) expect(/^\+?(?:diff --git |@@ |\+\+\+ )/m.test(text) ? file : "").toBe("");

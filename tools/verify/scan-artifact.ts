@@ -14,7 +14,8 @@
 // of stock start screens, but only in the screen records of a trace chunk that
 // approved-recordings.tsv lists; other chunks with screen records fail. So does
 // a file that is named like a chunk, or listed in a trace manifest next to it,
-// but cannot be read as one.
+// but cannot be read as one. One package is accepted as a whole, by its hash:
+// see ACCEPTED.
 //
 // Exit codes: 0 clean or notices only, 1 a finding, 2 no usable lists or
 // nothing to scan.
@@ -37,7 +38,7 @@ const TEXT_OVERLAP = 4096;
 
 export interface ScanFinding {
   path: string;
-  kind: 'file' | 'block-4k' | 'open-source' | 'start-screen' | 'recording' | 'secret-string' | 'unchecked' | 'file-type';
+  kind: 'file' | 'block-4k' | 'open-source' | 'start-screen' | 'recording' | 'secret-string' | 'unchecked' | 'file-type' | 'accepted';
   severity: Severity;
   detail: string;
 }
@@ -75,6 +76,14 @@ export function parseReviewed(text: string): Reviewed {
     }),
   );
 }
+
+/**
+ * Files that are not looked into although they hold vendor files: SHA-256 -> decision. Only for a file as it lies in the
+ * directory, never for the same bytes inside another one. A new version needs a new decision.
+ */
+export const ACCEPTED: ReadonlyMap<string, string> = new Map([
+  ['7b1c9f3849d39acfdaa7aa1ee526045e1b85f7c1f7d890e2d6432cb2c2da7992', 'Forge-X 1.4.2, 2026-12-25, Marcel W. Wysocki, see docs/provenance.md'],
+]);
 
 /** Trace chunks that may show stock start screens: SHA-256 -> decision. */
 export type Approved = Map<string, string>;
@@ -280,6 +289,7 @@ export async function scanDirectory(
   index: HashIndex,
   reviewed: Reviewed = new Map(),
   approved: Approved = new Map(),
+  accepted: ReadonlyMap<string, string> = ACCEPTED,
 ): Promise<ScanFinding[]> {
   const findings: ScanFinding[] = [];
   /** Files that decode as a trace chunk, with their number of screen records. */
@@ -404,7 +414,12 @@ export async function scanDirectory(
   const dangling: string[] = [];
   const files = walkFiles(dir, dangling);
   for (const path of dangling) findings.push({ path, kind: 'unchecked', severity: 'fail', detail: 'link without a target' });
-  for (const path of files) await scanBuffer(path, readFileSync(path), 0, true);
+  for (const path of files) {
+    const data = readFileSync(path);
+    const decision = accepted.get(createHash('sha256').update(data).digest('hex'));
+    if (decision === undefined) await scanBuffer(path, data, 0, true);
+    else findings.push({ path, kind: 'accepted', severity: 'notice', detail: decision });
+  }
   findings.push(...checkRecordings(files, chunks));
   return findings;
 }
