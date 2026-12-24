@@ -133,10 +133,36 @@ test.skipIf(process.getuid?.() === 0)('a directory without the right to write', 
 test('another system gets a sentence', async () => {
   const tools = join(home, 'tools');
   mkdirSync(tools);
-  writeFileSync(join(tools, 'uname'), '#!/bin/sh\n[ "$1" = -s ] && echo Darwin || echo arm64\n', { mode: 0o755 });
+  writeFileSync(join(tools, 'uname'), '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo riscv64\n', { mode: 0o755 });
   const r = await install({ path: `${tools}:` });
   expect([r.code, asked]).toEqual([1, []]);
-  expect(r.err).toContain('for Linux on x86-64 only, and this is Darwin arm64');
+  expect(r.err).toContain('there is no program for Linux riscv64');
+});
+
+test('a Mac gets the program of its processor, also from a shell for Intel', async () => {
+  const tools = join(home, 'tools');
+  mkdirSync(tools);
+  for (const [machine, translated, want] of [['arm64', 0, 'arm64'], ['x86_64', 1, 'arm64'], ['x86_64', 0, 'x64']] as const) {
+    writeFileSync(join(tools, 'uname'), `#!/bin/sh\n[ "$1" = -s ] && echo Darwin || echo ${machine}\n`, { mode: 0o755 });
+    writeFileSync(join(tools, 'sysctl'), `#!/bin/sh\necho ${translated}\n`, { mode: 0o755 });
+    const text = programOf(want);
+    answers.set('/download/v1.0.0/SHA256SUMS', () => new Response(`${sha(text)}  ad5m-emulator-macos-${want}\n`));
+    answers.set(`/download/v1.0.0/ad5m-emulator-macos-${want}`, () => new Response(text));
+    const r = await install({ path: `${tools}:` });
+    expect([r.code, start()]).toEqual([0, `ad5m-emulator ${want}\n`]);
+  }
+});
+
+test('the line for PATH goes into the file that the shell of the user reads', async () => {
+  const hint = async (shell: string) => /add this line to (\S+) and log in again:\n +(.*)\n/.exec((await install({ env: { SHELL: shell } })).out)!.slice(1);
+  const line = 'export PATH="$HOME/.local/bin:$PATH"';
+  expect(await hint('/usr/bin/zsh')).toEqual(['~/.zprofile', line]);
+  expect(await hint('/usr/bin/fish')).toEqual(['~/.config/fish/config.fish', 'fish_add_path "$HOME/.local/bin"']);
+  for (const shell of ['/bin/bash', '/bin/dash', '']) expect(await hint(shell)).toEqual(['~/.profile', line]);
+  writeFileSync(join(home, '.bash_login'), '');
+  expect((await hint('/bin/bash'))[0]).toBe('~/.bash_login');
+  writeFileSync(join(home, '.bash_profile'), '');
+  expect((await hint('/bin/bash'))[0]).toBe('~/.bash_profile');
 });
 
 test('a script that is cut off anywhere does nothing', async () => {

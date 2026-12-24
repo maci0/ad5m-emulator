@@ -313,6 +313,30 @@ replaced: programs of every version look for their parts there.
    line that does not work yet. Then run the line of the README in a new home
    directory, without `AD5M_RELEASES`.
 
+### Windows and macOS
+
+Not released yet: `tools/` has what these systems need, and `native-parts.json` has
+no QEMU for them. A push to the branch `trial/bundles` runs
+`.github/workflows/bundles.yml`, which builds the program on Linux, macOS (arm64 and
+x64) and Windows, since `bun compile` builds only for its own system (the one for Intel
+Macs with the Bun for Intel on Apple silicon, then tried on an Intel Mac), and tries it
+with `tools/verify/try-program.ts`: install script, page of `--browser`, update and
+rollback while it runs, end. It publishes nothing and loads no file of FlashForge.
+The native machine is not part of it.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| downloads | `~/.cache/ad5m-emulator/local` | `~/Library/Caches/ad5m-emulator` | `%LOCALAPPDATA%\ad5m-emulator\cache` |
+| printers | the same | `~/Library/Application Support/ad5m-emulator/printers` | `%LOCALAPPDATA%\ad5m-emulator\printers` |
+| program | `~/.local/bin` | `~/.local/bin` | `%LOCALAPPDATA%\Programs\ad5m-emulator` |
+| lock | abstract socket | `open` with `O_EXLOCK` | named pipe |
+| pause and end of QEMU | signals | signals | a second QMP socket |
+| QEMU ends with its starter | `setpriv --pdeathsig` | `-run-with exit-with-parent=on` | job of `Bun.spawn` |
+
+Windows renames a running `.exe` but does not overwrite it: an update moves it to
+`ad5m-emulator.previous.exe`, and one that still runs from the update before to
+`ad5m-emulator.old-TIME.exe`, which the next update deletes.
+
 ## Our own source
 
 The release holds this repository as `ad5m-emulator-COMMIT.tar.gz`. `COMMIT` is

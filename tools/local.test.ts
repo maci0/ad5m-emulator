@@ -13,7 +13,7 @@ import { servePage } from './bridge/live.ts';
 import { nativeAsset, systemName } from './native.ts';
 import { version } from './package.json' with { type: 'json' };
 import { INSTALLERS } from '../web/src/disk/installers.ts';
-import { alone, BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, forgeX, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
+import { alone, BROWSER_PORT, choosePrinter, controllerWarning, keptDisk, describe as describeFile, forgeX, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
 
 const VERSION = '5.2.0';
 /** As in the archive: the end of the address names the version. */
@@ -202,7 +202,7 @@ const program = (at: string, ...args: string[]) => {
   const site = join(dir, 'site');
   mkdirSync(site, { recursive: true });
   writeFileSync(join(site, 'index.html'), '');
-  const place = { command: 'ad5m-emulator', dir: at, list: join(dir, 'published-packs.json'), site };
+  const place = { command: 'ad5m-emulator', dir: at, elsewhere: 'XDG_CACHE_HOME=DIR before the command', list: join(dir, 'published-packs.json'), site };
   const code = `const { run } = await import(${JSON.stringify(resolve(import.meta.dir, 'local.ts'))}); process.argv = ['', '', ...${JSON.stringify(args)}]; await run(${JSON.stringify(place)});`;
   return Bun.spawn(['bun', '-e', code], { stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
 };
@@ -607,11 +607,6 @@ test('two starts at once get their files one after another', async () => {
   // Also after a failure.
   await expect(alone(dir, () => Promise.reject(new Error('broken')))).rejects.toThrow('broken');
   await alone(dir, () => Promise.resolve());
-});
-
-test('the executable keeps its files in the cache directory of the user', () => {
-  expect(cacheDir('/x/cache', '/h')).toBe('/x/cache/ad5m-emulator/local');
-  for (const none of [undefined, '', 'relative']) expect(cacheDir(none, '/h')).toBe('/h/.cache/ad5m-emulator/local');
 });
 
 test('a new release strands no kept printer: the one used last goes on, a new one is asked for, a reset deletes one', async () => {

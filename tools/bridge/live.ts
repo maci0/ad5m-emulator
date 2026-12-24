@@ -42,9 +42,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { END_SIGNALS, hasTwinHeader, type Machine, startMachine, staysWithoutTerminal, tied } from './machine.ts';
+import { END_SIGNALS, hasTwinHeader, type Machine, startMachine, staysWithoutTerminal } from './machine.ts';
 import { announce, pickPorts } from './net.ts';
 import { whyNothingStarts } from './stick.ts';
+import { SYSTEM, tied } from './system.ts';
 import { alive } from './twin-place.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -310,7 +311,9 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
     ended = true;
     // The bridge first: it tells the page that this is the end.
     if (bridge) {
-      bridge.proc.kill();
+      // A process of Windows has no signal that it could answer. It ends with its input.
+      if (SYSTEM === 'windows' && bridge.proc.stdin) void bridge.proc.stdin.end();
+      else bridge.proc.kill();
       const late = setTimeout(() => bridge!.proc.kill('SIGKILL'), 3000);
       await bridge.proc.exited;
       clearTimeout(late);

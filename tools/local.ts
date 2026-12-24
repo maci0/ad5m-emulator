@@ -39,7 +39,7 @@ import { createHash } from 'node:crypto';
 import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { FORGE_X } from '../web/src/disk/installers.ts';
@@ -51,10 +51,12 @@ import { type BootFiles, readBootFiles } from '../web/src/vm/boot-files.ts';
 import { buildSite, main as live, portOf, servePage } from './bridge/live.ts';
 import { END_SIGNALS } from './bridge/machine.ts';
 import { checkStick } from './bridge/stick.ts';
+import { SYSTEM } from './bridge/system.ts';
 import { assembleDisk, dataBytes, hashDisk } from './image/assemble.ts';
 import { type Lock, take } from './lock.ts';
 import { getNative, nativeAsset, nativeDir, NATIVE_FILES, type NativeParts, readNativeParts, systemName } from './native.ts';
 import { mb, progress } from './progress.ts';
+import { untilRead } from './terminal.ts';
 import { check, type Program, rollback, update, UpdateCheck } from './update.ts';
 import { checkPair, download, machineDir, packAsset, parsePacks, QEMU_FILES, recipeAsset, RELEASES } from './verify/packs.ts';
 
@@ -74,6 +76,10 @@ export interface Place {
   command: string;
   /** For everything that is downloaded or made. */
   dir: string;
+  /** For the kept printers. Default: `dir`. */
+  printers?: string;
+  /** What makes the program take another directory, for messages. */
+  elsewhere?: string;
   list: string;
   /** The built page. Without it the page is built from the clone. */
   site?: string;
@@ -93,10 +99,6 @@ const NO_CHECK = 'AD5M_NO_UPDATE_CHECK';
 
 /** A clone can build it. */
 const hasNative = ({ site, native }: Place): boolean => site === undefined || native !== undefined;
-
-/** Directory of the executable's files. The XDG specification ignores a relative path. */
-export const cacheDir = (xdg: string | undefined, home: string): string =>
-  join(xdg && isAbsolute(xdg) ? xdg : join(home, '.cache'), 'ad5m-emulator/local');
 
 /** The page of the browser way. Fixed, because its address is where the browser keeps the printers. Below the ports that systems hand out. */
 export const BROWSER_PORT = 17325;
@@ -168,7 +170,8 @@ ${rows.filter(([, , shown]) => shown !== false).map(([name, text]) => `  ${name.
   update --check    only tell whether there is a newer one
   update --rollback return to the version before the last update`}
 
-Files: ${place.dir}
+Files: ${place.dir}${place.printers === undefined || place.printers === place.dir ? '' : `
+Printers: ${place.printers}`}
 More: https://github.com/maci0/ad5m-emulator/blob/main/docs/running.md`;
 };
 
@@ -183,12 +186,12 @@ async function matches(path: string, want: PinnedFile): Promise<boolean> {
 }
 
 /** Throws with words for the user if nothing can be written to `dir`. */
-function needPlace({ dir, site }: Place): void {
+function needPlace(dir: string, { elsewhere }: Place): void {
   try {
     mkdirSync(dir, { recursive: true });
     accessSync(dir, constants.W_OK);
   } catch (e) {
-    throw new Error(`Nothing can be written to ${dir}: ${(e as NodeJS.ErrnoException).code}.${site === undefined ? '' : ' XDG_CACHE_HOME=DIR before the command names another place.'}`);
+    throw new Error(`Nothing can be written to ${dir}: ${(e as NodeJS.ErrnoException).code}.${elsewhere === undefined ? '' : ` ${elsewhere} names another place.`}`);
   }
 }
 
@@ -763,7 +766,8 @@ async function main(argv: string[], place: Place): Promise<number> {
   if (!inBrowser && place.site === undefined && !existsSync(v.qemu ?? place.qemu!)) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
   if (place.site === undefined && !existsSync(join(ROOT, 'web/node_modules'))) throw new Error('The page needs its packages once:\n  bun install --frozen-lockfile --cwd web');
   const { dir } = place;
-  needPlace(place);
+  const { printers = dir } = place;
+  for (const path of new Set([dir, printers])) needPlace(path, place);
   const newer = place.program && !v['no-update-check'] && !process.env[NO_CHECK] ? new UpdateCheck(place.program, dir) : null;
   newer?.start();
   if (inBrowser) {
@@ -773,14 +777,14 @@ async function main(argv: string[], place: Place): Promise<number> {
   const scratch = place.site === undefined ? join(ROOT, '.scratch') : dir;
   mkdirSync(scratch, { recursive: true });
   if (v.usb) needSpace(scratch, stick + SPARE_BYTES);
-  if (!v.fresh && !Bun.which('flock')) throw new Error('The program flock is missing; it comes with util-linux. With --fresh the start works without it, but keeps nothing.');
-  if (!v.fresh || v.reset) await hold(dir, version);
+  if (SYSTEM === 'linux' && !v.fresh && !Bun.which('flock')) throw new Error('The program flock is missing; it comes with util-linux. With --fresh the start works without it, but keeps nothing.');
+  if (!v.fresh || v.reset) await hold(printers, version);
   let kept: string | null = null;
   if (!v.fresh || v.reset) {
-    kept = choosePrinter(dir, pack, { printer: v.printer, anew: v.new, reset: v.reset });
+    kept = choosePrinter(printers, pack, { printer: v.printer, anew: v.new, reset: v.reset });
     if (v.reset) {
       reset(kept, version);
-      kept = choosePrinter(dir, pack, {});
+      kept = choosePrinter(printers, pack, {});
     }
   }
   const { files, iap, disk, qemu } = await alone(dir, async () => {
@@ -801,11 +805,11 @@ async function main(argv: string[], place: Place): Promise<number> {
   const keep: string[] = [];
   let recipe: DiskRecipe | null = files.recipe;
   if (!v.fresh && kept !== null) {
-    for (const other of keptDisks(dir, version)) {
+    for (const other of keptDisks(printers, version)) {
       if (other !== kept) console.log(`Also kept: the printer from ${describe(other)}. Go on with it: --printer ${nameOf(other)}`);
     }
     if (existsSync(kept)) {
-      const own = kept === keptDisk(dir, files.pack);
+      const own = kept === keptDisk(printers, files.pack);
       console.log(`Going on with the disk from ${describe(kept)}, printer ${nameOf(kept)}. ${own ? 'Factory state: --reset' : 'It was made from another release and keeps its base. A new printer from the present one: --new'}`);
       // Used last, even if it writes nothing.
       utimesSync(kept, new Date(), new Date());
@@ -813,7 +817,7 @@ async function main(argv: string[], place: Place): Promise<number> {
       const warning = await controllerWarning(controllers, () => readControllers(kept));
       if (warning) console.error(warning);
     } else console.log(`What the printer writes is kept in ${kept}. Factory state: --reset`);
-    needSpace(dir, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
+    needSpace(printers, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
     keep.push('--keep', kept);
   }
   const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p]), '--qemu', qemu, ...(place.site === undefined ? [] : ['--site', place.site])],
@@ -830,6 +834,7 @@ export async function run(place: Place): Promise<never> {
     process.exit(await main(process.argv.slice(2), place));
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e));
+    await untilRead();
     process.exit(1);
   }
 }

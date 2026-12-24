@@ -494,7 +494,8 @@ export class OpeningView implements TwinBackend {
    * Machine time per wall time of a live machine, and its clock at the end of
    * that measurement. One lasts RATE_MS, so that the number can be read, and
    * every place on the page shows the same one. null before the first. Call it
-   * a few times per second.
+   * a few times per second. It can be above 1 for some seconds: QEMU catches up
+   * after a stretch in which this computer was too slow.
    */
   liveRate(): { x: number; atNs: bigint } | null {
     const ns = this.machineTimeNs();

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from 'b
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { check, CHECK_EVERY_MS, compare, type Program, rollback, update, UpdateCheck } from './update.ts';
+import { check, CHECK_EVERY_MS, compare, type Program, rollback, swapRunning, update, UpdateCheck } from './update.ts';
 
 setDefaultTimeout(60_000);
 const ASSET = 'ad5m-emulator-linux-x64';
@@ -212,4 +212,24 @@ test('the look goes on while the program runs', async () => {
   stop();
   expect(told).toEqual(['ad5m-emulator 1.2.0 is out, this is 1.0.0. Install it: ad5m-emulator update']);
   expect(readFileSync(program.path, 'utf8')).toBe(programOf('1.0.0'));
+});
+
+test('the way of Windows: the running program is renamed, one before it that still runs is put aside, and a failure restores both', () => {
+  const at = (name: string) => join(dir, 'bin with ü', name);
+  rmSync(program.path);
+  const path = at('ad5m-emulator.exe');
+  const has = () => Object.fromEntries(beside().map((name) => [name, readFileSync(at(name), 'utf8')]));
+  writeFileSync(path, 'one');
+  writeFileSync(at('ad5m-emulator.new.exe'), 'two');
+  swapRunning(at('ad5m-emulator.new.exe'), path);
+  expect(has()).toEqual({ 'ad5m-emulator.exe': 'two', 'ad5m-emulator.previous.exe': 'one' });
+  // There is no new file: the last step fails.
+  expect(() => swapRunning(at('ad5m-emulator.new.exe'), path)).toThrow('ENOENT');
+  expect(has()).toEqual({ 'ad5m-emulator.exe': 'two', 'ad5m-emulator.previous.exe': 'one' });
+  // Left by an earlier update. A file of the user with a similar name stays.
+  writeFileSync(at('ad5m-emulator.old-123.exe'), 'zero');
+  writeFileSync(at('ad5m-emulator.old-mine.exe'), 'mine');
+  writeFileSync(at('ad5m-emulator.new.exe'), 'three');
+  swapRunning(at('ad5m-emulator.new.exe'), path);
+  expect(has()).toEqual({ 'ad5m-emulator.exe': 'three', 'ad5m-emulator.previous.exe': 'two', 'ad5m-emulator.old-mine.exe': 'mine' });
 });

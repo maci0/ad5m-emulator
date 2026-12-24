@@ -257,6 +257,9 @@ test('the page hears why the machine waits, also one that comes later, and that 
     await say('');
     await until('the end', () => told(first).length === 2 && told(late).length === 2);
     expect([told(first), told(late)]).toEqual([['The printer waits: why.', ''], ['The printer waits: why.', '']]);
+    // The end of its input is its end, for a system without signals.
+    await proc.stdin.end();
+    expect([await proc.exited, await first.closed, await late.closed]).toEqual([0, CLOSE_ENDED, CLOSE_ENDED]);
   } finally {
     proc.kill();
     await proc.exited;

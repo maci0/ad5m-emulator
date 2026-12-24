@@ -6,10 +6,11 @@
 import { closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC, HEADER_OFF } from './layout.ts';
 import { type Forward, nic } from './net.ts';
 import { makeStick } from './stick.ts';
+import { bySignals, ByQmp, type Control, isListed, ownDisk, socketBytes, SYSTEM, TAKEN, tiedQemu } from './system.ts';
 import { placeTwin, type TwinPlace } from './twin-place.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -30,8 +31,6 @@ const START_MS = 120_000;
 /** To copy a disk of 210 MB, on a busy computer too. */
 const TOOL_MS = 600_000;
 const STICK_FILE = 'stick.img';
-/** Of the path of a UNIX socket in Linux, without the zero at its end: sun_path in unix(7). */
-const SOCKET_BYTES = 107;
 /** Of the error text that is kept. */
 const ERROR_BYTES = 4000;
 
@@ -65,6 +64,8 @@ export interface MachineOptions {
   onWait?: ((why: string | null) => void) | undefined;
   /** Ports of the printer that this computer can reach. Default: no network. */
   net?: readonly Forward[] | undefined;
+  /** Pause and end the machine over a control socket. Default: only in Windows. */
+  controlSocket?: boolean;
 }
 
 export interface Machine {
@@ -86,22 +87,13 @@ export interface Machine {
   stop(): Promise<void>;
 }
 
-/** Exit code for a disk that another QEMU has. */
-const TAKEN = 75;
-
 /**
  * Started with nohup: the printer goes on when the terminal is closed. Read before
  * anything handles the signal. A child does not inherit it, so it needs a group of its own.
  */
 export const staysWithoutTerminal = existsSync('/proc/self/status') && (parseInt(/^SigIgn:\s*([0-9a-f]+)$/m.exec(readFileSync('/proc/self/status', 'utf8'))?.[1]?.slice(-1) ?? '0', 16) & 1) === 1;
-/** What ends the machine: Ctrl-C, kill, and a closed terminal. */
-export const END_SIGNALS: readonly NodeJS.Signals[] = staysWithoutTerminal ? ['SIGINT', 'SIGTERM'] : ['SIGINT', 'SIGTERM', 'SIGHUP'];
-
-/** The child gets `signal` when this process dies, however it dies. */
-export const tied = (command: string[], signal: 'TERM' | 'KILL' = 'TERM'): string[] => (Bun.which('setpriv') ? ['setpriv', '--pdeathsig', signal, '--', ...command] : command);
-
-/** QEMU itself holds the lock on `disk`: another one that outlived its starter must not write to it as well. */
-const alone = (disk: string, command: string[]): string[] => ['flock', '--exclusive', '--nonblock', '--no-fork', '--conflict-exit-code', String(TAKEN), disk, ...command];
+/** What ends the machine: Ctrl-C, kill, and a closed terminal. In Windows Ctrl-Break too; SIGHUP is its closed window. */
+export const END_SIGNALS: readonly NodeJS.Signals[] = SYSTEM === 'windows' ? ['SIGINT', 'SIGBREAK', 'SIGHUP'] : staysWithoutTerminal ? ['SIGINT', 'SIGTERM'] : ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 const quote = (path: string) => path.replaceAll(',', ',,');
 
@@ -220,8 +212,8 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
   const image = need(resolve(o.image), 'Image');
   need(o.qemu, 'QEMU (scripts/build-native.sh)');
   if (o.boot === 'flash' && !holdsBootChain(image)) throw new Error(`${image} holds no boot chain. Start with a boot area (--area) instead of --flash-boot.`);
-  for (const f of ['qmp', 'console', 'disk.qcow2', STICK_FILE]) rmSync(at(f), { force: true });
-  const [qemuImg, qemuIo] = ['qemu-img', 'qemu-io'].map((n) => join(dirname(o.qemu), n)) as [string, string];
+  for (const f of ['qmp', 'control', 'console', 'disk.qcow2', STICK_FILE]) rmSync(at(f), { force: true });
+  const [qemuImg, qemuIo] = ['qemu-img', 'qemu-io'].map((n) => join(dirname(o.qemu), n + extname(o.qemu))) as [string, string];
   const args: string[] = [];
   const make = (create: (file: string) => void) => {
     if (o.keep) makeKept(resolve(o.keep), image, qemuImg, create);
@@ -268,25 +260,28 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
 
   // discard: Forge-X runs fstrim at each start, which would else fill the kept disk.
   // With align=on QEMU writes to stdout each time it is late.
-  const short = Buffer.byteLength(at('console')) > SOCKET_BYTES ? mkdtempSync(join(tmpdir(), 'ad5m-')) : null;
-  const [con, qmp] = ['console', 'qmp'].map((n) => join(short ?? o.dir, n)) as [string, string];
+  const short = Buffer.byteLength(at('console')) > socketBytes(SYSTEM) ? mkdtempSync(join(tmpdir(), 'ad5m-')) : null;
+  const [con, qmp, own] = ['console', 'qmp', 'control'].map((n) => join(short ?? o.dir, n)) as [string, string, string];
+  const byQmp = o.controlSocket ?? SYSTEM === 'windows';
   // KILL: a machine that waits for disk space is stopped and would not act on TERM. The kept disk is raw, written in place.
-  const command = tied([o.qemu, '-M', machine, ...args, '-S', '-display', 'none', '-monitor', 'none', '-nic', o.net ? nic(o.net) : 'none',
+  const command = tiedQemu([o.qemu, '-M', machine, ...args, '-S', '-display', 'none', '-monitor', 'none', '-nic', o.net ? nic(o.net) : 'none',
     '-drive', `file=${quote(o.keep ? resolve(o.keep) : at('disk.qcow2'))},if=sd,format=${o.keep ? 'raw' : 'qcow2'},index=0,discard=unmap`,
     '-chardev', `socket,id=con,path=${quote(con)},server=on,wait=off${o.consoleLog ? `,logfile=${quote(at('console.log'))}` : ''}`, '-serial', 'chardev:con',
-    '-qmp', `unix:${quote(qmp)},server=on,wait=off`], 'KILL');
-  const qemu = Bun.spawn(o.keep ? alone(resolve(o.keep), command) : command, { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe', detached: staysWithoutTerminal });
+    '-qmp', `unix:${quote(qmp)},server=on,wait=off`, ...(byQmp ? ['-qmp', `unix:${quote(own)},server=on,wait=off`] : [])]);
+  const qemu = Bun.spawn(o.keep ? ownDisk(resolve(o.keep), command) : command, { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe', detached: staysWithoutTerminal });
   usedBy(qemu.pid);
   let text = '';
   const reading = (async () => {
     for await (const part of qemu.stderr) text = (text + new TextDecoder().decode(part)).slice(-ERROR_BYTES);
   })();
-  const synced = o.keep ? syncOften(resolve(o.keep), qemu.exited) : null;
+  let control: Control | null = byQmp ? null : bySignals(qemu);
+  // QEMU for Windows lets nobody else write to its disk, not even flush it.
+  const synced = o.keep && SYSTEM !== 'windows' ? syncOften(resolve(o.keep), qemu.exited) : null;
   const disk = dirname(o.keep ? resolve(o.keep) : o.dir);
   const freed = waitForSpace(() => {
     const { bavail, bsize } = statfsSync(disk);
     return bavail * bsize;
-  }, (on) => qemu.kill(on ? 'SIGSTOP' : 'SIGCONT'), (text, waits) => {
+  }, (on) => control?.pause(on), (text, waits) => {
     console.error(text);
     o.onWait?.(waits ? text : null);
   });
@@ -297,8 +292,9 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
   });
   const stop = async () => {
     freed();
-    qemu.kill('SIGCONT');
-    qemu.kill();
+    // It has no control socket yet, or no longer.
+    if (control) control.end();
+    else qemu.kill();
     const late = setTimeout(() => qemu.kill('SIGKILL'), STOP_MS);
     await qemu.exited;
     clearTimeout(late);
@@ -306,7 +302,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
   };
   const errors = () => text.trim();
   try {
-    for (const end = Date.now() + START_MS; !([qmp, con].every((f) => existsSync(f)) && hasTwinHeader(twin)); await Bun.sleep(50)) {
+    for (const end = Date.now() + START_MS; !([qmp, con, ...(byQmp ? [own] : [])].every(isListed) && hasTwinHeader(twin)); await Bun.sleep(50)) {
       if (qemu.exitCode !== null || qemu.signalCode !== null) {
         await Promise.race([reading, Bun.sleep(10_000)]);
         if (o.keep && qemu.exitCode === TAKEN) throw new Error(`Another QEMU still uses ${resolve(o.keep)}. End it first: fuser "${resolve(o.keep)}" names its process.`);
@@ -318,6 +314,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
     await stop();
     throw e;
   }
+  control ??= new ByQmp(own);
   return { qemu, twin, console: con, stick, usbImage: at(STICK_FILE), qmp, picture: at('camera.jpg'), powerOn: () => powerOn(qmp), errors, stop };
 }
 

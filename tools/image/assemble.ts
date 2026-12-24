@@ -9,7 +9,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { type FileHandle, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openPickedDisk } from '../../web/src/disk/recipe-disk.ts';
 import type { DiskRecipe } from '../../web/src/disk/resolver.ts';
@@ -23,6 +23,12 @@ function* pieces(recipe: DiskRecipe): Generator<{ at: number; length: number }> 
     const end = (e.start + e.count) * recipe.sector_size;
     for (let at = e.start * recipe.sector_size; at < end; at += STEP) yield { at, length: Math.min(STEP, end - at) };
   }
+}
+
+/** Gives the empty `file` at `path` its size. NTFS keeps the empty parts only in a file that is marked; without the mark the disk is right, but takes its full size. */
+export async function sizeSparse(file: FileHandle, path: string, size: number): Promise<void> {
+  if (process.platform === 'win32') Bun.spawnSync(['fsutil', 'sparse', 'setflag', path], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+  await file.truncate(size);
 }
 
 /** Bytes that a sparse disk takes. */
@@ -65,7 +71,7 @@ export async function assembleDisk(recipe: DiskRecipe, pack: Blob, ota: Blob, ou
       const disk = await openPickedDisk({ kind: 'recipe', recipe, packUrl: server.url.href, ota });
       const hash = createHash('sha256');
       let written = 0;
-      await file.truncate(disk.size);
+      await sizeSparse(file, out, disk.size);
       for (const { at, length } of pieces(recipe)) {
         const data = await disk.read(at, length);
         await file.write(data, 0, data.length, at);

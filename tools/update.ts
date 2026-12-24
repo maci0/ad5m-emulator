@@ -6,8 +6,9 @@
 // Nothing about the user or the computer is sent.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync, writeSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { SYSTEM, type System } from './bridge/system.ts';
 import { fetchBytes, type FetchBytesOptions } from '../web/src/fetch-bytes.ts';
 import { take } from './lock.ts';
 import { mb, progress } from './progress.ts';
@@ -85,16 +86,66 @@ function trial(path: string, version?: string): string {
   return found;
 }
 
-/** Puts `fresh` in the place of `path`, whose file stays as `.previous`. At every moment there is a whole program at `path`. One that runs goes on. */
-function swap(fresh: string, path: string): void {
-  const aside = `${path}.previous.new`;
+/** A file beside the program. Windows starts only an .exe. */
+const beside = (path: string, what: string): string => (path.endsWith('.exe') ? `${path.slice(0, -4)}.${what}.exe` : `${path}.${what}`);
+
+/** A scanner for viruses holds a new file for a moment. */
+function move(from: string, to: string): void {
+  for (let tries = 0; ; tries++) {
+    try {
+      return renameSync(from, to);
+    } catch (e) {
+      if (SYSTEM !== 'windows' || tries === 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(reason(e))) throw e;
+      Bun.sleepSync(100);
+    }
+  }
+}
+
+/** The files of programs that still ran when an update put them aside. */
+function removeOld(path: string): void {
+  const start = basename(beside(path, 'old-')).replace(/\.exe$/, '');
+  for (const name of readdirSync(dirname(path))) {
+    if (!name.startsWith(start) || !/^\d+(\.exe)?$/.test(name.slice(start.length))) continue;
+    try {
+      rmSync(join(dirname(path), name), { force: true });
+    } catch {
+      // It runs still. The next update removes it.
+    }
+  }
+}
+
+/** Windows renames a program that runs, but neither overwrites nor deletes it. For a moment there is none at `path`; a failure puts it back. */
+export function swapRunning(fresh: string, path: string): void {
+  const previous = beside(path, 'previous');
+  const old = beside(path, `old-${Date.now()}`);
+  const had = existsSync(previous);
+  if (had) move(previous, old);
+  try {
+    move(path, previous);
+    try {
+      move(fresh, path);
+    } catch (e) {
+      move(previous, path);
+      throw e;
+    }
+  } catch (e) {
+    if (had) move(old, previous);
+    throw e;
+  }
+  removeOld(path);
+}
+
+/** Puts `fresh` in the place of `path`, whose file stays as `previous`. One that runs goes on. Except in Windows there is a whole program at `path` at every moment. */
+function swap(fresh: string, path: string, system: System = SYSTEM): void {
+  if (system === 'windows') return swapRunning(fresh, path);
+  const aside = beside(path, 'previous.new');
   rmSync(aside, { force: true });
   try {
     linkSync(path, aside);
   } catch {
     copyFileSync(path, aside); // a file system without hard links
   }
-  renameSync(aside, `${path}.previous`);
+  renameSync(aside, beside(path, 'previous'));
   renameSync(fresh, path);
 }
 
@@ -104,12 +155,12 @@ async function replacing(program: Program, work: (path: string, fresh: string) =
   needWrite(path);
   const lock = await take(dirname(path), 'update');
   if (!lock) throw new Error('Another update is running. Wait for its end.');
-  const fresh = `${path}.new`;
+  const fresh = beside(path, 'new');
   try {
     rmSync(fresh, { force: true });
     await work(path, fresh);
   } finally {
-    for (const file of [fresh, `${path}.previous.new`]) rmSync(file, { force: true });
+    for (const file of [fresh, beside(path, 'previous.new')]) rmSync(file, { force: true });
     lock.release();
   }
 }
@@ -158,7 +209,7 @@ export async function update(program: Program): Promise<void> {
 
 export async function rollback(program: Program): Promise<void> {
   await replacing(program, async (path, fresh) => {
-    const previous = `${path}.previous`;
+    const previous = beside(path, 'previous');
     if (!existsSync(previous)) throw new Error(`There is no earlier version beside ${path}. An update puts it there.`);
     const version = trial(previous);
     try {

@@ -6,8 +6,10 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { cacheDir, run } from './local.ts';
+import { SYSTEM } from './bridge/system.ts';
+import { run } from './local.ts';
 import { readNativeParts, systemName } from './native.ts';
+import { placesOf } from './places.ts';
 import { movedToTerminal } from './terminal.ts';
 import { version } from './package.json' with { type: 'json' };
 
@@ -18,7 +20,7 @@ const command = 'ad5m-emulator';
 const system = systemName();
 
 // flock and setpriv start QEMU. An empty environment names no place for them.
-process.env['PATH'] ||= '/usr/local/bin:/usr/bin:/bin';
+if (SYSTEM !== 'windows') process.env['PATH'] ||= '/usr/local/bin:/usr/bin:/bin';
 
 if (process.argv[2] === '--licences') {
   // A pager that ends early closes the pipe.
@@ -30,7 +32,7 @@ if (process.argv[2] === '--licences') {
 } else if (!movedToTerminal()) {
   await run({
     command, list: join(inside, 'published-packs.json'), site: join(inside, 'site'),
-    dir: cacheDir(process.env['XDG_CACHE_HOME'], homedir()),
+    ...placesOf(SYSTEM, process.env, homedir()),
     native: readNativeParts(join(inside, 'native-parts.json'), system), bridge: [BRIDGE],
     program: {
       command, version, path: process.execPath, asset: `${command}-${system}${process.platform === 'win32' ? '.exe' : ''}`,

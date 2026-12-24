@@ -1,0 +1,132 @@
+# Builds ad5m-emulator on systems that we do not have, and tries it there. Runs
+# only for a push to trial/bundles. It releases nothing, and no file of
+# FlashForge is read, stored or cached here. The native machine is not tried:
+# that needs a QEMU for these systems, see docs/base-pack.md.
+name: Trial of the program
+on:
+  push:
+    branches: [trial/bundles]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-bundles
+  cancel-in-progress: true
+
+jobs:
+  # A job that is cancelled without any step never got a computer: no fault of the program.
+  program:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, system: linux-x64 }
+          - { os: macos-15, system: macos-arm64 }
+          # With the Bun for Intel under Rosetta: Homebrew has no ready packages for Intel any more.
+          - { os: macos-15, system: macos-x64 }
+          - { os: windows-2025, system: windows-x64, exe: .exe }
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The files inside the program are those of git, to the byte.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - name: Bun for Intel
+        if: matrix.system == 'macos-x64'
+        timeout-minutes: 5
+        run: |
+          /usr/bin/arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-darwin-x64-baseline.zip
+          echo '4a680c67c2534ead464546ef32f541a74de6559790ff9876e029e937d0dfc4ec  bun.zip' | shasum -a 256 -c
+          unzip -q bun.zip
+          echo "$RUNNER_TEMP/bun-darwin-x64-baseline" >>"$GITHUB_PATH"
+      - name: The Bun is the one for this system
+        if: matrix.system == 'macos-x64'
+        run: test "$(bun -p process.arch)" = x64
+      # Only for the build: the trial uses what a Mac has. If this step fails or runs out of time, Homebrew is the reason.
+      - name: GNU tools from Homebrew
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          brew install bash coreutils findutils grep gnu-sed
+          gnu=$(brew --prefix)/bin:
+          for name in coreutils findutils grep gnu-sed; do gnu=$(brew --prefix "$name")/libexec/gnubin:$gnu; done
+          echo "GNU=$gnu" >>"$GITHUB_ENV"
+      - run: PATH="${GNU:-}$PATH" scripts/build-local.sh
+      - name: The same with a higher version
+        run: |
+          export PATH="${GNU:-}$PATH"
+          sed -i 's/"version": "[0-9.]*"/"version": "99.0.0"/' tools/package.json
+          OUT="build/next/ad5m-emulator${{ matrix.exe }}" scripts/build-local.sh
+          git checkout tools/package.json
+      - name: Signature
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: codesign --verify --verbose build/ad5m-emulator
+      - name: Install, start, update, end
+        if: ${{ !cancelled() && matrix.system != 'macos-x64' }}
+        run: bun tools/verify/try-program.ts "build/ad5m-emulator${{ matrix.exe }}" "build/next/ad5m-emulator${{ matrix.exe }}"
+      - name: Tests of what differs by system
+        if: ${{ !cancelled() && matrix.system != 'macos-x64' }}
+        run: |
+          bun test --timeout 60000 tools/lock.test.ts tools/places.test.ts tools/sparse.test.ts tools/install-ps1.test.ts 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          # In Windows a skipped test is an installer that nobody tried.
+          if [ "$RUNNER_OS" = Windows ] && grep '^(skip)' "$RUNNER_TEMP/tests.log"; then exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ad5m-emulator-${{ matrix.system }}
+          path: build/ad5m-emulator${{ matrix.exe }}
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.system == 'macos-x64'
+        with:
+          name: next-macos-x64
+          path: build/next/ad5m-emulator
+          if-no-files-found: error
+          retention-days: 1
+
+  # The file from above on a Mac with an Intel processor, without the tools of the build.
+  intel:
+    needs: program
+    # Also if another system failed. Without the file its download fails.
+    if: ${{ !cancelled() }}
+    name: macos-x64 on Intel
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ad5m-emulator-macos-x64
+          path: build
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: next-macos-x64
+          path: build/next
+      # An artifact does not keep the mark of a program.
+      - run: chmod +x build/ad5m-emulator build/next/ad5m-emulator
+      - run: codesign --verify --verbose build/ad5m-emulator
+        if: ${{ !cancelled() }}
+      - name: Install, start, update, end
+        if: ${{ !cancelled() }}
+        run: bun tools/verify/try-program.ts build/ad5m-emulator build/next/ad5m-emulator
+      - name: Tests of what differs by system
+        if: ${{ !cancelled() }}
+        run: bun test --timeout 60000 tools/lock.test.ts tools/places.test.ts tools/sparse.test.ts

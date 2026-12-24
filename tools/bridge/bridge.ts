@@ -471,7 +471,8 @@ if (opts.waits) {
   createInterface({ input: process.stdin }).on('line', (why) => {
     waits = encodeFrame(FrameType.WAITS, new TextEncoder().encode(why));
     broadcast(waits, true);
-  });
+    // The program that started this one has ended, or wants the end where there are no signals.
+  }).on('close', () => shutdown());
 }
 
 const cors = (origin: string | null): Record<string, string> => (origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {});
