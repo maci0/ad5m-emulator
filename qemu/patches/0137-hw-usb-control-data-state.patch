@@ -1,0 +1,43 @@
+Subject: hw/usb: save the data of a control transfer between two stages
+
+A machine saved after the setup stage answered the data stage with what the
+new process had in the buffer, zeros.
+
+--- a/hw/usb/bus.c
++++ b/hw/usb/bus.c
+@@ -68,6 +68,24 @@
+     return 0;
+ }
+ 
++static bool usb_device_setup_data_needed(void *opaque)
++{
++    USBDevice *dev = opaque;
++
++    return dev->setup_state != 0; /* SETUP_STATE_IDLE */
++}
++
++static const VMStateDescription vmstate_usb_device_setup_data = {
++    .name = "USBDevice/setup-data",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = usb_device_setup_data_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT8_ARRAY(data_buf, USBDevice, 4096),
++        VMSTATE_END_OF_LIST(),
++    }
++};
++
+ const VMStateDescription vmstate_usb_device = {
+     .name = "USBDevice",
+     .version_id = 1,
+@@ -82,6 +100,10 @@
+         VMSTATE_INT32(setup_index, USBDevice),
+         VMSTATE_UINT8_ARRAY(setup_buf, USBDevice, 8),
+         VMSTATE_END_OF_LIST(),
++    },
++    .subsections = (const VMStateDescription * const []) {
++        &vmstate_usb_device_setup_data,
++        NULL
+     }
+ };
+ 

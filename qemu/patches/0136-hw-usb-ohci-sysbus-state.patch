@@ -1,0 +1,33 @@
+Subject: hw/usb/hcd-ohci-sysbus: save the state of the controller
+
+Only the PCI variant had a VMStateDescription. After a load the controller was
+in reset while the driver took it for running. Linux then waited 15 s and more
+for the devices of its bus ("device descriptor read/64, error -110").
+
+--- a/hw/usb/hcd-ohci-sysbus.c
++++ b/hw/usb/hcd-ohci-sysbus.c
+@@ -56,6 +56,16 @@
+     ohci_hard_reset(ohci);
+ }
+ 
++static const VMStateDescription vmstate_ohci_sysbus = {
++    .name = "ohci-sysbus",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT(ohci, OHCISysBusState, 1, vmstate_ohci_state, OHCIState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ static const Property ohci_sysbus_properties[] = {
+     DEFINE_PROP_STRING("masterbus", OHCISysBusState, masterbus),
+     DEFINE_PROP_UINT32("num-ports", OHCISysBusState, num_ports, 3),
+@@ -70,6 +80,7 @@
+     dc->realize = ohci_sysbus_realize;
+     set_bit(DEVICE_CATEGORY_USB, dc->categories);
+     dc->desc = "OHCI USB Controller";
++    dc->vmsd = &vmstate_ohci_sysbus;
+     device_class_set_props(dc, ohci_sysbus_properties);
+     device_class_set_legacy_reset(dc, ohci_sysbus_reset);
+ }

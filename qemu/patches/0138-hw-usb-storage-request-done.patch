@@ -1,0 +1,26 @@
+Subject: hw/usb/dev-storage: forget the request before its packet completes
+
+The OHCI model goes on with its lists while a packet completes. The next
+command then lost its request, and a class reset in the bulk list ended QEMU
+("s->req == NULL"), since the finished request cannot be cancelled.
+
+--- a/hw/usb/dev-storage.c
++++ b/hw/usb/dev-storage.c
+@@ -273,6 +273,9 @@
+     s->csw.residue = cpu_to_le32(s->data_len);
+     s->csw.status = req->status != 0;
+ 
++    /* OHCI goes on with its lists while a packet completes. */
++    s->req = NULL;
++
+     if (s->packet) {
+         if (s->data_len == 0 && s->mode == USB_MSDM_DATAOUT) {
+             /* A deferred packet with no write data remaining must be
+@@ -301,7 +304,6 @@
+         s->mode = USB_MSDM_CSW;
+     }
+     scsi_req_unref(req);
+-    s->req = NULL;
+ }
+ 
+ void usb_msd_request_cancelled(SCSIRequest *req)

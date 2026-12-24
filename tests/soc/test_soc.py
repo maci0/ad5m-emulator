@@ -187,13 +187,13 @@ class Registers(unittest.TestCase):
                 self.assertTrue(q.r(EHCI1 + 4) & (1 << 4), "no system error")
                 self.assertFalse(q.r(EHCI1) & 1, "still running")
 
-    def start_with_stick(self) -> Qtest:
+    def start_with_stick(self, *args: str) -> Qtest:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         stick = Path(tmp.name, "stick")
         stick.write_bytes(bytes(1 << 20))
         return self.start("-global", f"ad5m-usb-stick.image={stick}",
-                          "-global", "ad5m-usb-stick.plugged=on")
+                          "-global", "ad5m-usb-stick.plugged=on", *args)
 
     def test_ehci_pid_of_a_data_endpoint(self) -> None:
         """A setup or reserved pid on endpoint 1 does not end the emulator."""
@@ -287,6 +287,108 @@ class Registers(unittest.TestCase):
             q.step(1_000_000)
         self.assertGreater(q.r(OHCI1 + 0x3C) & 0xFFFF, 1)
         self.assertEqual(q.r(ed + 8), td)  # still in the list
+
+    def ohci1_bulk(self, q: Qtest, *lists: list[tuple[int, int, bytes | int]]) -> int:
+        """Bulk list with one endpoint per list of (endpoint, pid, data to send
+        or size to read), pid 0 setup, 1 out, 2 in. Returns where answers go."""
+        words = lambda *w: b"".join(x.to_bytes(4, "little") for x in w)
+        self.bulk = getattr(self, "bulk", DRAM + 0x10000) + 0x10000
+        for i, tds in enumerate(lists):
+            ed, td, buf = (self.bulk + 0x100 * i, self.bulk + 0x1000 * (i + 1),
+                           self.bulk + 0x8000 + 0x1000 * i)
+            for k, (_, pid, data) in enumerate(tds):
+                size = data if isinstance(data, int) else len(data)
+                if isinstance(data, bytes) and data:
+                    q.write(buf + 0x200 * k, data)
+                at = buf + 0x200 * k if size else 0
+                q.write(td + 0x20 * k, words(
+                    0xF << 28 | 1 << 18 | pid << 19, at, td + 0x20 * (k + 1),
+                    at + size - 1 if size else 0))
+            q.write(ed, words(64 << 16 | tds[0][0] << 7, td + 0x20 * len(tds),
+                              td, ed + 0x100 if i + 1 < len(lists) else 0))
+        q.w(OHCI1 + 0x28, self.bulk)
+        q.w(OHCI1 + 0x08, 1 << 2)
+        for _ in range(20):
+            q.step(1_000_000)
+            if all(q.r(self.bulk + 0x100 * i + 8) & ~0xF == self.bulk +
+                   0x1000 * (i + 1) + 0x20 * len(tds) for i, tds in enumerate(lists)):
+                break
+        for i, tds in enumerate(lists):
+            for k in range(len(tds)):
+                self.assertEqual(
+                    q.r(self.bulk + 0x1000 * (i + 1) + 0x20 * k) >> 28, 0,
+                    f"list {i}, transfer {k}")
+        return self.bulk + 0x8000
+
+    def ohci1_start(self, q: Qtest) -> None:
+        q.write(DRAM + 0x1000, bytes(256))
+        q.w(OHCI1 + 0x18, DRAM + 0x1000)
+        q.w(OHCI1 + 0x50, 1 << 16)  # power
+        q.w(OHCI1 + 0x54, 1 << 4)   # reset, which enables the port
+        self.assertTrue(q.r(OHCI1 + 0x54) & 1 << 1)
+        q.w(OHCI1 + 0x04, 2 << 6 | 1 << 5)
+
+    def test_ohci_goes_on_while_a_command_ends(self) -> None:
+        """OHCI serves its lists while a packet completes. What comes then must
+        not meet the request that has just ended."""
+        def command(tag: int, length: int, cdb: bytes) -> list:
+            return [(2, 1, struct.pack("<IIIBBB16s", 0x43425355, tag, length,
+                                       0x80, 0, len(cdb), cdb))]
+
+        read = bytes([0x28, 0, 0, 0, 0, 0, 0, 0, 1, 0])  # one block
+        reset = [(0, 0, bytes.fromhex("21ff000000000000")), (0, 2, 0)]
+        status = (1, 2, 13)
+        for name, answers, then in (
+                ("status and command", [(1, 2, 1024), status], command(2, 0, bytes(6))),
+                ("class reset", [(1, 2, 1024)], reset)):
+            with self.subTest(name):
+                q = self.start_with_stick()
+                self.ohci1_start(q)
+                self.ohci1_bulk(q, [(0, 0, bytes.fromhex("0009010000000000")), (0, 2, 0)])
+                self.ohci1_bulk(q, command(1, 0, bytes(6)))  # clears UNIT ATTENTION
+                self.ohci1_bulk(q, [status])
+                # Announces more than the block, so that the data packet ends with the command.
+                self.ohci1_bulk(q, command(1, 1024, read), answers, then)
+                if then is reset:
+                    self.ohci1_bulk(q, command(2, 0, bytes(6)))
+                at = self.ohci1_bulk(q, [status])
+                self.assertEqual(q.r(at), 0x53425355)
+                self.assertEqual(q.r(at + 4), 2)
+
+    def saved_and_loaded(self, start: Callable[..., Qtest], use: Callable[[Qtest], None]) -> Qtest:
+        """A machine that `use` has worked with, after a save and a load."""
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        a, b, state = (f"{tmp.name}/{n}" for n in ("a", "b", "state"))
+        q = start("-qmp", f"unix:{a},server=on,wait=off")
+        use(q)
+        qmp(a, "migrate", uri=f"file:{state}")
+        until(lambda: qmp(a, "query-migrate")["status"] == "completed")
+        r = start("-qmp", f"unix:{b},server=on,wait=off", "-incoming", f"file:{state}")
+        until(lambda: qmp(b, "query-migrate").get("status") == "completed")
+        return r
+
+    def test_saved_state_keeps_the_ohci(self) -> None:
+        r = self.saved_and_loaded(self.start_with_stick, self.ohci1_start)
+        self.assertEqual(r.r(OHCI1 + 0x04), 2 << 6 | 1 << 5)
+        self.assertEqual(r.r(OHCI1 + 0x18), DRAM + 0x1000)
+        self.assertTrue(r.r(OHCI1 + 0x54) & 1 << 1)
+        for _ in range(20):
+            r.step(1_000_000)
+        self.assertGreater(r.r(OHCI1 + 0x3C) & 0xFFFF, 1)  # frames go on
+        at = self.ohci1_bulk(r, [(0, 0, bytes.fromhex("8006000100001200")),
+                                 (0, 2, 18), (0, 1, 0)])
+        self.assertEqual(r.r(at + 0x200) & 0xFFFF, 0x0112)  # device descriptor
+
+    def test_saved_state_keeps_a_descriptor_on_its_way(self) -> None:
+        def setup(q: Qtest) -> None:
+            q.w(EHCI1 + 0x40, 1)
+            q.w(EHCI1 + 0x44, 1 << 12 | 1 << 8)
+            q.w(EHCI1 + 0x44, 1 << 12)
+            self.ehci1_transfer(q, 0, (2, bytes.fromhex("8006000100001200")))
+
+        r = self.saved_and_loaded(self.start_with_stick, setup)
+        self.assertEqual(self.ehci1_transfer(r, 0, (1, 18))[:2], b"\x12\x01")
 
     def test_iommu_counters_are_cleared_at_once(self) -> None:
         """The driver waits for it when its counters are switched on."""

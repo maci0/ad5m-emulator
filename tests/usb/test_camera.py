@@ -87,7 +87,7 @@ class Camera:
         self.show(data)
 
     def capture(self, *args):
-        self.m.start("PYTHONHOME=/opt/Python-3.7.11 python3 /tmp/cap.py "
+        self.m.start("PYTHONHOME=/opt/Python-3.7.11 /opt/Python-3.7.11/bin/python3.7 /tmp/cap.py "
                      + " ".join(map(str, args)) + " 2>&1")
         self.m.expect(b"on\r\n", 20)
 
