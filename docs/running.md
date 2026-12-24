@@ -296,6 +296,9 @@ file" does with a file of yours, in the browser and with the native machine.
   Before that the official firmware homes, heats the bed and the nozzle and measures
   the height with the nozzle at 140 °C, about 6 minutes. In a browser the clock is
   often slower than yours: the header says by how much.
+- WebKit, the engine of Safari, gets much slower after the first print, also when
+  the printer is switched off and on. Reload the page before the next one: the
+  printer keeps its disk. Seen in Playwright's WebKit on Linux; Safari was not tried.
 - An example is loaded when it is chosen, 12 to 105 kB, and checked by its SHA-256.
   On the stick it is `Snowflake-example.gcode`, so it takes the place of no file of yours.
 - All are for PLA and the 0.4 mm nozzle. Their start code has the `START_PRINT` that

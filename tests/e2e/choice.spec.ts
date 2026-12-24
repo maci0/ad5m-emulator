@@ -917,6 +917,24 @@ for (const [width, height, beside] of [[320, 568, false], [844, 390, false], [13
   });
 }
 
+test('a file that finds no room says so on every phone, also where the opening card covers the note', async ({ page }) => {
+  await page.addInitScript(() => {
+    FileSystemFileHandle.prototype.createWritable = () => Promise.reject(new DOMException('', 'QuotaExceededError'));
+  });
+  // Lower than a phone: without a recording the page has more room than the public one.
+  await page.setViewportSize({ width: 320, height: 500 });
+  await open(page);
+  const chosen = page.waitForEvent('filechooser');
+  await card(page).getByRole('button', { name: 'Print a G-code file' }).click();
+  await (await chosen).setFiles({ name: 'own.gcode', mimeType: 'text/plain', buffer: Buffer.from('G28\nG1 X1 Y1 E1\n') });
+  const [line, note] = [card(page), page.getByRole('list', { name: 'Faults and notes' })].map((e) => e.getByText('This browser has no room for that.'));
+  for (const [width, height, covered] of [[320, 500, true], [568, 320, true], [375, 667, false], [667, 375, false]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(line!).toBeVisible({ visible: covered });
+    await expect(covered ? line! : note!).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('an example that the browser cannot store says why in its place, a file of the visitor in a note', async ({ page }) => {
   await page.addInitScript(() => {
     FileSystemFileHandle.prototype.createWritable = () => Promise.reject(new DOMException('', 'QuotaExceededError'));

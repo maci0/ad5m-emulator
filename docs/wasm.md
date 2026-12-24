@@ -67,7 +67,7 @@ says so before it offers a download.
 |---|---|---|
 | Chromium, headless | 159 | All tests |
 | Firefox, Playwright's build, headless | 162.0.1 | All three requirements met. Smoke 16/16. Printer with stick, camera, touch, save, reload and resume passes. A stick written through the page and a link opened in a second browser (same state digest) pass. On the page with firmware 5.2.0: start, stick in and out, save, close, continue, stick again, save |
-| WebKit, Playwright's build for Linux, headless | 27.2 | All three requirements met. Smoke 16/16. On the page with firmware 5.2.0 the same steps as in Firefox pass; `printer.ts` was not tried |
+| WebKit, Playwright's build for Linux, headless | 27.2 | All three requirements met. Smoke 16/16. On the page with firmware 5.2.0 the same steps as in Firefox pass, a print too, but see below for a second one; `printer.ts` was not tried |
 
 Playwright's WebKit is not Safari: another system, other limits for memory and
 storage. Safari was not tested, nor was a phone or a tablet.
@@ -81,6 +81,16 @@ storage. Safari was not tested, nor was a phone or a tablet.
   and no machine. The page says which feature is missing.
 - WebKit never ends an `Atomics.waitAsync` whose timeout is over. The disk
   worker therefore waits without one.
+- WebKit slows down after the first print. Its compiled code, for the whole page,
+  has a pool of 1 GB and stays at three quarters of it (776 MB). The blocks that
+  QEMU compiled before are not given back, not by a flush and not when the
+  printer is switched off. After one print with firmware 5.2.0 the printer ran at
+  0.07 to 0.36x with the print over, and was not ready 3.5 minutes after it was
+  switched off and on. With `JSC_jitMemoryReservationSize=2040109465` in the
+  environment of the browser: 0.87 to 1.02x, and ready after 2 minutes. Reloading
+  the page helps: the disk is kept, and the firmware offers to go on with a print
+  that was cut off. `-accel tcg,tb-size=64` makes it worse, the pool is full after the start.
+  Firefox and Chromium do not slow down.
 - Firefox warns on its console that the `try` instruction is deprecated in favour
   of `try_table`, and that it reordered microtasks. Neither has an effect today.
   If a browser drops `try`, QEMU has to be linked with

@@ -71,6 +71,8 @@ export class Choice {
   private readonly about = document.createElement('span');
   /** Leads to a saved state that is not the way on offer. */
   private back: HTMLButtonElement | null = null;
+  /** What went wrong, where the card covers the note about it. */
+  private readonly trouble = document.createElement('p');
   /** The example prints, which can take the place of the ways. */
   examples: HTMLElement | null = null;
 
@@ -78,6 +80,8 @@ export class Choice {
   constructor(plays: keyof typeof OTHER, private readonly closed: () => void) {
     this.plays(plays);
     this.root.className = 'choice';
+    this.trouble.className = 'choice-trouble';
+    this.trouble.hidden = true;
     this.root.hidden = true;
     this.root.setAttribute('aria-label', 'What this page shows');
     document.addEventListener('pointerdown', (e) => {
@@ -130,7 +134,7 @@ export class Choice {
       const show = examples && button('Print an example', () => this.browse(true));
       others.append(button('Print a G-code file', print), ...(show ? [show] : []), button('Another version, a file or your own image', leave(more)));
       for (const b of others.children) b.className = 'other-way';
-      this.root.replaceChildren(...(real.kind === 'new' ? [other, go] : [go, other]), others);
+      this.root.replaceChildren(this.trouble, ...(real.kind === 'new' ? [other, go] : [go, other]), others);
       if (examples && show) this.root.append(this.shelf(examples, show));
     }
     this.root.removeAttribute('data-examples');
@@ -168,6 +172,19 @@ export class Choice {
       const line = this.root.querySelector(`[data-way="real"] ${e}`);
       if (line && line.textContent !== t) line.textContent = t;
     }
+  }
+
+  /** `why`: what went wrong, or ''. `note` tells it too, but not where the card lies over it. */
+  tellTrouble(why: string, note: HTMLElement): void {
+    const told = !this.trouble.hidden;
+    if (why === '' && !told) return;
+    // Without the line itself, which can push the card up to the note.
+    this.trouble.hidden = true;
+    const [card, n] = [this.root, note].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+    if (why === '' || n.height === 0 || n.bottom <= card.top || n.top >= card.bottom || n.right <= card.left || n.left >= card.right) return;
+    if (this.trouble.textContent !== why) this.trouble.textContent = why;
+    this.trouble.hidden = false;
+    if (!told) this.root.scrollTop = 0;
   }
 
   /** What plays goes on. */

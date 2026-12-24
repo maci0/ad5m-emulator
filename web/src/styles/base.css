@@ -1057,6 +1057,12 @@ button[aria-disabled="true"]:hover {
 button.way:active {
   filter: brightness(0.9);
 }
+.choice-trouble {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 2px 4px;
+  text-wrap: pretty;
+}
 .other-ways {
   grid-column: 1 / -1;
   display: flex;

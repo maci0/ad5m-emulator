@@ -708,6 +708,7 @@ async function run(): Promise<void> {
           ...(way === null || !S.power ? [] : [{ text: way }]),
           ...(look === null ? [] : [{ text: `Showing layer ${look + 1}. The printer goes on at layer ${top + 1}.` }]),
         ]);
+        if (!source.choice.root.hidden) source.choice.tellTrouble(stick.failure, alerts.list);
         source.tellWaiting(way !== null && !stick.usable && !alerts.list.checkVisibility({ visibilityProperty: true }) ? way : null);
         view.dataset['x'] = S.pos[0].toFixed(2);
         view.dataset['camera'] = rig.where();
