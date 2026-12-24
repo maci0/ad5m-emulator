@@ -713,6 +713,7 @@ judges it:
 - `--query N` asks klippy for its state every N virtual seconds, and `T:CMD`
   runs a command. Both need an image without a root password.
 - The disk is opened through an overlay and is not changed.
+- Klipper's log is read with `e2fsck` and `debugfs`, in the package `e2fsprogs`.
 
 It prints `PASS`, or the reasons why the run does not count, and exits with 0 or
 1. A run passes when Klipper configured both controllers, logged no shutdown and
@@ -733,6 +734,8 @@ It prints a line per step and saves a picture. The disk is not changed; the
 changes go to `disk.qcow2` in the work directory. The firmware looks for a
 package only while it starts. After a stock update the next start also flashes
 both controllers and restarts by itself.
+It needs mtools, dosfstools and `sfdisk`: on Ubuntu and Debian the package
+`fdisk`, elsewhere util-linux.
 
 For Forge-X see [above](#forge-x).
 

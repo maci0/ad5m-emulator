@@ -19,7 +19,7 @@ the pictures: a red one of an installer that gave up stands still too.
 A line per step: virtual seconds, host seconds, load, MB of changes.
 AD5M_AREA: boot area, default build/bootchain-own. AD5M_MCU_DIR: directory
 with Mainboard-20230831.bin and Eboard-20231012.hex.
-Needs mtools, dosfstools and util-linux.
+Needs mtools, dosfstools and sfdisk (Debian: fdisk, else util-linux).
 """
 
 import argparse

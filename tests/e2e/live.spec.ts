@@ -161,6 +161,8 @@ test('connects, hides the token, shows the speed and touches the machine', async
   await expect(page.locator('.tag:visible')).toHaveCount(1);
   await expect(page.locator('.ended')).toBeHidden();
   await expect(page.locator('.tag[data-live]:visible')).toBeVisible();
+  // It is local already.
+  await expect(page.locator('#locally')).toHaveAttribute('hidden');
 
   const controls = page.getByRole('button', { name: 'Controls', exact: true });
   await controls.click();

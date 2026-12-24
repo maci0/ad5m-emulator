@@ -50,9 +50,9 @@ export interface StickRules {
   out?: boolean;
 }
 
-/** StickRules.forgeXStarts. `forgeX`: as in shownBy(). `installs`: this start has installed a package, so the disk is another by now. */
+/** StickRules.forgeXStarts. `forgeX`: as in shownBy(), from before this start. `installs`: this start has installed a package, perhaps Forge-X. Where Forge-X was, it stays with either package. */
 export const startsForgeX = (forgeX: string | null | undefined, installs: boolean): boolean | null =>
-  forgeX === undefined || installs ? null : forgeX !== null;
+  forgeX === undefined || (installs && forgeX === null) ? null : forgeX !== null;
 
 /** `paths` as on the stick, newest file first where the order matters. */
 export function stickContent(paths: readonly string[], rules: StickRules): StickContent {
@@ -62,7 +62,8 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
   if (rules.forgeXStarts) return its ?? own;
   // Not known: both, where they differ.
   if (its === null || its.text === own.text) return own;
-  return { atStart: own.atStart || its.atStart, update: own.update || its.update, text: `${own.text} If Forge-X is on the printer: ${its.text}` };
+  const text = (forgeXStarts: boolean): string => stickContent(paths, { ...rules, forgeXStarts }).text;
+  return { atStart: own.atStart || its.atStart, update: own.update || its.update, text: `${text(false)} If Forge-X is on the printer: ${text(true)}` };
 }
 
 /** What Forge-X does with the stick before the official start script sees it; null: nothing. */

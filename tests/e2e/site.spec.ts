@@ -147,6 +147,38 @@ test('the memory map stands still when its rates become known', async ({ page })
   expect(seen.known).toEqual(seen.counting);
 });
 
+test('the public page leads to the program for your own computer, in its header or under "Controls"', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  const inHead = page.locator('.head').getByRole('link', { name: 'Run locally' });
+  const inControls = page.locator('#extra').getByRole('link', { name: 'Run locally' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('./');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
+  const leads = async (link: typeof inHead): Promise<void> => {
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute('href', 'https://github.com/maci0/ad5m-emulator/releases/latest');
+    // In its own tab: leaving the page would switch off a printer that runs.
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noreferrer');
+  };
+  await leads(inHead);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(inHead).toBeHidden();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await inControls.scrollIntoViewIfNeeded();
+  await leads(inControls);
+});
+
+test('the page of the local program does not offer itself', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.addInitScript(() => Object.assign(globalThis, { AD5M_LOCAL: {} }));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('./');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Run locally' })).toHaveCount(0);
+});
+
 test('no button can be pressed before the page can answer it', async ({ page, baseURL }) => {
   // Hold the page's program back; what index.html shows is there already.
   let go = () => {};

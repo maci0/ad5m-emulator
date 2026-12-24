@@ -57,6 +57,8 @@ const NO_RECORDING = 'data:application/json,{}#';
  * name. Without it the page cannot run the real firmware.
  */
 const MACHINE: unknown = import.meta.env['VITE_MACHINE'];
+/** What the programs of the release give. Only the systems that it has a program for. */
+const LOCALLY = 'The printer as a program on your own computer: faster, works offline after the first start, and slicers can reach it. For Linux.';
 
 /** Parts that the Electronics view shows. */
 const ON_MAINBOARD: ReadonlySet<string> = new Set(['soc_t113', 'mcu_main', 'emmc', 'wifi', 'tmc_x', 'tmc_y', 'tmc_z']);
@@ -457,6 +459,17 @@ async function run(): Promise<void> {
     field.value = hex;
     setFilament(hex);
   };
+  // For the public page: hidden where the page comes from this computer already.
+  const locally = el<HTMLAnchorElement>('locally');
+  locally.title = LOCALLY;
+  const local = document.createElement('p');
+  local.className = 'local';
+  local.hidden = true;
+  const toLocal = locally.cloneNode(true) as HTMLAnchorElement;
+  toLocal.removeAttribute('id');
+  toLocal.removeAttribute('title');
+  toLocal.hidden = false;
+  local.append(toLocal, ` ${LOCALLY}`);
   extra.append(
     filament,
     select('Colour by', VIEW_OPTIONS, 'plastic', (v) => {
@@ -464,7 +477,7 @@ async function run(): Promise<void> {
       stage.stale = true;
       updateLegend();
     }),
-    back, apart, switches, usb, why,
+    back, apart, switches, usb, why, local,
   );
   tools.hidden = false;
 
@@ -790,7 +803,10 @@ async function run(): Promise<void> {
       growth.update(page ? showing : line.now, S.temp.chamber, view, height);
     });
   };
-  if (!openSource(twin, askedPicture)) source.greet();
+  const native = openSource(twin, askedPicture);
+  if (!native) source.greet();
+  // tools/local.ts sends the page with this name.
+  locally.hidden = local.hidden = native || 'AD5M_LOCAL' in globalThis;
   requestAnimationFrame(frame);
   if (import.meta.env.DEV) Object.assign(window, { applyQuality, chamberPicture, sound, stage, growth, rig, line, twin, quality, go, SHOTS, link, setRoom, setThermal, dock });
 }

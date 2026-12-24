@@ -100,10 +100,14 @@ describe('Forge-X looks at the stick by rules of its own', () => {
     const two = stickContent(['Adventurer5MPro-5.2.0.tgz', 'Adventurer5MPro-5.1.9.tgz'], before).text;
     expect(two).toStartWith('The printer installs Adventurer5MPro-5.2.0.tgz when it starts. It is the newest');
     expect(two).toContain('If Forge-X is on the printer: The printer installs Adventurer5MPro-5.1.9.tgz');
+    const [official, forgeX] = two.split(' If Forge-X is on the printer: ');
+    expect(official).toEndWith('It writes the firmware of its controllers and restarts once more by itself.');
+    expect(forgeX).toEndWith('Forge-X stays on it and has written the firmware of the controllers by then.');
     expect(stickContent(['Adventurer5MPro-5.2.0.tgz'], before).text).not.toContain('If Forge-X');
     expect(startsForgeX(undefined, false)).toBeNull();
     expect(startsForgeX(null, true)).toBeNull();
     expect(startsForgeX('1.4.2', false)).toBe(true);
+    expect(startsForgeX('1.4.2', true)).toBe(true);
     expect(startsForgeX(null, false)).toBe(false);
   });
   test('it writes the controllers right after an official update, the official firmware at the next start', () => {

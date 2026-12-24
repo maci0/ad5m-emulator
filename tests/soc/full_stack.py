@@ -74,14 +74,15 @@ def touch(qmp: Qmp, x: int, y: int, down: bool) -> None:
     qmp.run("input-send-event", events=events)
 
 
-def save_log(disk: pathlib.Path, out: pathlib.Path) -> pathlib.Path:
+def save_log(qemu_img: pathlib.Path, disk: pathlib.Path,
+             out: pathlib.Path) -> pathlib.Path:
     """Copy klippy's log out of the data partition of a stopped machine."""
     log, part = out / "printer.log", out / "udisk.raw"
     log.unlink(missing_ok=True)
     image = (f"driver=raw,offset={UDISK_START * 512},"
              f"size={UDISK_SECTORS * 512},file.driver=qcow2,"
              f"file.file.driver=file,file.file.filename={disk}")
-    subprocess.run(["qemu-img", "convert", "-U", "--image-opts", "-O", "raw",
+    subprocess.run([qemu_img, "convert", "-U", "--image-opts", "-O", "raw",
                     image, str(part)], check=True, timeout=120)
     # The machine was switched off: replay the journal. 1 is "corrected".
     subprocess.run(["e2fsck", "-fy", str(part)], timeout=60,
@@ -165,11 +166,13 @@ def main() -> int:
         ap.error("--query needs --until 85 or more")
 
     o.out.mkdir(parents=True, exist_ok=True)
+    # scripts/build-native.sh builds both.
+    qemu_img = pathlib.Path(o.qemu).with_name("qemu-img")
     disk, sock = o.out / "disk.qcow2", o.out / "qmp.sock"
     twin_file, con = o.out / "twin", o.out / "con.sock"
     for p in (sock, twin_file, con, disk):
         p.unlink(missing_ok=True)
-    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw",
+    subprocess.run([qemu_img, "create", "-q", "-f", "qcow2", "-F", "raw",
                     "-b", str(pathlib.Path(o.disk).resolve()), str(disk)],
                    check=True)
     mcus = pathlib.Path(o.mcus)
@@ -257,7 +260,7 @@ def main() -> int:
         finally:
             child.stop(q, 20)
     lines = ""
-    log = save_log(disk, o.out)
+    log = save_log(qemu_img, disk, o.out)
     disk.unlink()
     if log.exists():
         lines = log.read_text(errors="replace")

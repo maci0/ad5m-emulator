@@ -224,7 +224,7 @@ button[aria-disabled="true"]:hover {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.head :is(h1, button) {
+.head :is(h1, button, a) {
   flex: none;
 }
 .head h1 {
@@ -235,6 +235,25 @@ button[aria-disabled="true"]:hover {
 .head h1 span {
   margin-left: 4px;
   font-weight: 400;
+  font-size: var(--small);
+  color: var(--muted);
+}
+.locally {
+  color: var(--muted);
+}
+@media (hover: hover) {
+  .locally:hover {
+    color: var(--text);
+  }
+}
+/* Narrower, the numbers of a printer that runs need the room; the link is under "Controls" too. */
+@media (max-width: 1240px) {
+  .head .locally {
+    display: none;
+  }
+}
+.local {
+  margin: 4px 0 0;
   font-size: var(--small);
   color: var(--muted);
 }
