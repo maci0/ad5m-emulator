@@ -55,7 +55,7 @@ test("the cut U-Boot archive names its origin", () => {
 test("our own programs name holder, licence text and source directory", () => {
   const { texts } = reload();
   const own = data.components.filter((c) => c.source.url === "https://github.com/maci0/ad5m-emulator");
-  expect(own.map((c) => `${c.group} ${c.name}`).sort()).toEqual(["boot ad5m-loader", "pack ad5m-emulator", "page ad5m-emulator", "qemu ad5m machine", "qemu eboard bootloader"]);
+  expect(own.map((c) => `${c.group} ${c.name}`).sort()).toEqual(["boot ad5m-loader", "native ad5m machine", "pack ad5m-emulator", "page ad5m-emulator", "qemu ad5m machine", "qemu eboard bootloader"]);
   for (const c of own) expect(c.copyright.join()).toMatch(/Copyright (\(c\) )?2026 Marcel W\. Wysocki/);
   const boot = part("eboard bootloader");
   expect(boot).toMatchObject({ licence: "MIT", source: { path: "firmware/eboard_iap" } });

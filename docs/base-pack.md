@@ -15,7 +15,7 @@ boot area of `tools/bootchain/own` (`6772dca9`). Regenerate the table with
 
 ## Release, step by step
 
-Only step 10 changes the public site. Until then the Pages workflow goes on with
+Only step 11 changes the public site. Until then the Pages workflow goes on with
 the release of the present list.
 
 `D` is `~/.cache/ad5m-emulator`, `WORK` a new directory outside the repository,
@@ -47,13 +47,14 @@ to choose, output directories have to be new. The commands are for bash.
        uv run tools/image/licence_data.py --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --download $D/upstream --collect SRC --check
 
    `--download` loads the archives that no build script leaves on the computer:
-   those of Buildroot, dtc, glib, zlib 1.3.2, Emscripten and meshoptimizer.
+   those of Buildroot, dtc, glib, zlib 1.3.2, Emscripten, meshoptimizer and the
+   group `native`.
    If `--check` finds a difference, run it without `--check` and commit the result.
    The licence page describes the published base, so a component that is new in the
    base comes onto it with the release and not before: iproute2 and sqlite with the
-   third one.
+   third one. The group `native` is the exception: it describes the archive of step 8.
 5. Commit the snapshot of the repository in a clone of the public one, with the old
-   list, and push it as a tag only. `main` follows in step 10: a site built in
+   list, and push it as a tag only. `main` follows in step 11: a site built in
    between would have the new page with the machine of the previous release, and
    a link made there could name a build that leaves the site. CI does not run for
    a tag, so go through the steps of `.github/workflows/ci.yml` in a fresh clone first.
@@ -85,14 +86,25 @@ to choose, output directories have to be new. The commands are for bash.
    contains the list. QEMU must never be embedded in it: QEMU is GPL-2.0-only as a
    whole, and Bun has parts under Apache-2.0, which only go with version 3.
    `build-local.sh` stops if it finds a `.wasm` among the files to embed.
-8. Upload as a draft, look at it, then publish it. The workflow cannot read a
+8. Make the archive with the native QEMU, in the same clone and after step 7:
+
+       LOCAL/scripts/build-bundle-qemu.sh    # LOCAL/build/bundle-qemu
+       LOCAL/scripts/build-bundle.sh OUT     # LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz
+       mkdir TRY && tar -xf LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz -C TRY
+       bun tools/verify/scan-artifact.ts TRY # only notices
+       cmp TRY/*/ad5m-emulator OUT/ad5m-emulator
+       cp LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz OUT/ && sha256sum OUT/*.tar.gz
+
+   Start the program in `TRY` once until the home screen, and write the hash into
+   `NOTES`. The list cannot pin this file either. See "The native QEMU for Linux".
+9. Upload as a draft, look at it, then publish it. The workflow cannot read a
    draft:
 
        gh release create TAG OUT/* --repo maci0/ad5m-emulator --verify-tag --draft --title TAG --notes-file NOTES
        gh release view TAG --repo maci0/ad5m-emulator --json assets --jq '.assets[] | "\(.size) \(.name)"'
        gh release edit TAG --repo maci0/ad5m-emulator --draft=false
 
-9. Try the site with the published release:
+10. Try the site with the published release:
 
        cp OUT/published-packs.json web/src/disk/
        bun tools/verify/packs.ts machine     # VITE_MACHINE=machine-.../
@@ -103,10 +115,10 @@ to choose, output directories have to be new. The commands are for bash.
        bun tools/verify/site-files.ts write dist
        bun tools/verify/scan-artifact.ts dist
 
-10. Commit `web/src/disk/published-packs.json`, and nothing but texts with it, on
+11. Commit `web/src/disk/published-packs.json`, and nothing but texts with it, on
     top of `COMMIT`, and push both to the public `main`. The Pages workflow does
     the rest.
-11. Check the live page:
+12. Check the live page:
 
         bun tools/verify/site-files.ts fetch https://maci0.github.io/ad5m-emulator/ LIVE
         bun tools/verify/scan-artifact.ts LIVE
@@ -295,7 +307,7 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | `machine-3`: largest file 242 MB; 55 files, 848 MB with the executable | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | `machine-3`: largest file 242 MB; 55 files, 848 MB with the executable. The native archive and its sources add 7 files, 199 MB | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 44 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
 | "Published GitHub Pages sites may be no larger than 1 GB" | 210 MB, 123 files: `machine-3`, `machine-2` as an earlier release and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,800 starts of the machine: 34 MB of the pack until 20 s after Klipper is ready, and 2 MB for QEMU | same page |
@@ -390,6 +402,39 @@ The list of linked parts comes from the linker trace of `feat/wasm` on
 2026-12-23. Its toolchain image is built without hash checks and takes the
 Emscripten base image by tag, so the archives are the same versions, but not
 proven to be the same bytes.
+
+### The native QEMU for Linux
+
+`ad5m-emulator-native-linux-x64.tar.gz` holds `qemu-system-arm` and `qemu-img`,
+linked statically, as programs of their own beside `ad5m-emulator`. They must not
+be in one file: QEMU is GPL-2.0-only as a whole, and the executable is under
+version 3 or later. `tools/bundle-files.ts` writes the notices and texts for all
+but the executable into `LICENCES.txt`, from the data of the licence page.
+
+The release needs the complete source of all that is linked in, the group `native`
+of `tools/image/licence-sources.json`. `licence_data.py --collect` copies it, and
+`stage` stops if one is missing. These come on top of the archives of the browser
+build:
+
+| Part | Archive | Bytes |
+|---|---|---:|
+| pcre2 10.50 | `pcre2-10.50.tar.bz2` | 2,570,952 |
+| libslirp 4.9.8 | `libslirp_4.9.8.orig.tar.bz2` | 139,255 |
+| glibc 2.41 | `glibc_2.41.orig.tar.xz` | 20,323,540 |
+| glibc, changes by Debian | `glibc_2.41-12_deb13u6.debian.tar.xz` | 538,464 |
+| GCC 14.2.0, for libgcc and libatomic | `gcc-14_14.2.0.orig.tar.gz` | 94,299,633 |
+| GCC, changes by Debian | `gcc-14_14.2.0-19.debian.tar.xz` | 2,577,016 |
+
+120 MB together. The licences of pcre2 and libslirp do not ask for the source, nor
+does the exception of GCC; they go along so that the build can be repeated. QEMU's
+own licence and the LGPL of glib and glibc do ask.
+
+`scripts/bundle/Dockerfile` pins the base image, the day of the Debian packages,
+the versions of `libc6-dev` and `gcc-14`, and the archives. When one changes, change
+`licence-sources.json` with it; a test compares the two. libslirp comes from
+Debian's snapshot archive: GitLab sent the same address once as gzip and once as
+bzip2. Version 4.9.9 is not there yet. It fixes a double free when a connection of
+the guest is refused, which `restrict=on` does not let the guest open.
 
 ### Files from `ad5m-decomp`
 

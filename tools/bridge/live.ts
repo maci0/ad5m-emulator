@@ -125,8 +125,8 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
   });
 }
 
-async function startBridge(twin: string, console: string | undefined, machine: Pick<Machine, 'usbImage' | 'qmp' | 'picture'> | null, pagePort: number) {
-  const proc = Bun.spawn(tied([process.execPath, join(import.meta.dir, 'bridge.ts'), '--twin', twin, '--port', '0',
+async function startBridge(command: readonly string[], twin: string, console: string | undefined, machine: Pick<Machine, 'usbImage' | 'qmp' | 'picture'> | null, pagePort: number) {
+  const proc = Bun.spawn(tied([process.execPath, ...command, '--twin', twin, '--port', '0',
     ...originsOf(pagePort).flatMap((origin) => ['--origin', origin]), ...(console ? ['--console', console] : []), ...(machine ? ['--stick', machine.usbImage, '--qmp', machine.qmp, '--picture', machine.picture] : [])]),
   { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit', detached: staysWithoutTerminal });
   let text = '';
@@ -152,8 +152,18 @@ export const portOf = (text: string): number | null => (/^\d{1,5}$/.test(text) &
 
 const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net] [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
 
+/** What differs where there is no clone. */
+export interface Own {
+  /** For the files of a run. */
+  scratch?: string | undefined;
+  /** Arguments that make this program the bridge. */
+  bridge?: readonly string[] | undefined;
+  /** Files that the page finds beside it. */
+  more?: Parameters<typeof servePage>[2];
+}
+
 /** The command line without the program name. Returns the exit code. */
-export async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), bridge: command = [join(import.meta.dir, 'bridge.ts')], more }: Own = {}): Promise<number> {
   const { values: v, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -193,9 +203,9 @@ export async function main(argv: string[]): Promise<number> {
   });
   const wasStopped = async () => await Promise.race([signalled, Bun.sleep(SIGNAL_MS)]) === 'signal';
 
-  mkdirSync(join(ROOT, '.scratch'), { recursive: true });
-  clearDead(join(ROOT, '.scratch'), 'live');
-  const dir = mkdtempSync(join(ROOT, `.scratch/live-${process.pid}-`));
+  mkdirSync(scratch, { recursive: true });
+  clearDead(scratch, 'live');
+  const dir = mkdtempSync(join(scratch, `live-${process.pid}-`));
   let machine: Machine | null = null;
   let page: ReturnType<typeof servePage> | null = null;
   let bridge: Awaited<ReturnType<typeof startBridge>> | null = null;
@@ -204,7 +214,7 @@ export async function main(argv: string[]): Promise<number> {
     if (!v.site) console.log('Building the page');
     const site = v.site ? resolve(v.site) : buildSite(dir);
     // Before the ports of the network are chosen: --port can name one of them.
-    page = servePage(site, port);
+    page = servePage(site, port, more);
     if (!v.site) rmSync(site, { recursive: true });
     const net = v.net ? await pickPorts() : undefined;
     if (v.attach === undefined) {
@@ -214,7 +224,7 @@ export async function main(argv: string[]): Promise<number> {
         boot: v.direct || v.kernel ? { kernel: v.kernel, dtb: v.dtb } : v['flash-boot'] ? 'flash' : { area: v.area ?? join(ROOT, 'build/bootchain-own') },
       });
     }
-    bridge = await startBridge(machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine, page.port!);
+    bridge = await startBridge(command, machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine, page.port!);
     await machine?.powerOn();
     if (machine?.stick) console.log(`On the USB stick: ${machine.stick}`);
     console.log(`Open http://127.0.0.1:${page.port}/#native=${bridge.address}${v['no-add-ons'] ? '&add-ons=no' : ''}${v['no-forge-x-usb'] ? '&forge-x-usb=no' : ''}\nCtrl-C ends the machine.`);

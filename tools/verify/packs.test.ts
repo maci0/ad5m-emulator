@@ -57,7 +57,7 @@ beforeEach(() => {
   mkdirSync(at('src'));
   mkdirSync(at('site'));
   writeFileSync(at('src', 'busybox.tar.bz2'), 'source');
-  writeFileSync(at('src', 'u-boot.zip'), 'u-boot.zip');
+  for (const name of ['u-boot.zip', 'libslirp-1.tar.gz']) writeFileSync(at('src', name), name);
   for (const repo of ['local', 'public']) git(dir, 'init', '-q', repo);
   git(at('public'), 'remote', 'add', 'origin', 'https://github.com/maci0/ad5m-emulator.git');
   build = {
@@ -83,13 +83,13 @@ afterEach(async () => {
 });
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const named = (...names: string[]) => new Map(names.map((name) => [name, hash(name)]));
-const archives: Archives = { boot: named('u-boot.zip'), qemu: named('qemu-1.tar.xz', 'dtc-1.tar.gz'), pack: new Map([['busybox.tar.bz2', hash('source')]]) };
+const archives: Archives = { boot: named('u-boot.zip'), qemu: named('qemu-1.tar.xz', 'dtc-1.tar.gz'), pack: new Map([['busybox.tar.bz2', hash('source')]]), native: named('libslirp-1.tar.gz') };
 const get = () => fetchPacks(list, at('site'), archives, `http://127.0.0.1:${server.port}/`);
 
 describe('packs', () => {
   test('the staged files reach the address the page asks for', async () => {
     expect(readdirSync(at('release')).sort()).toEqual([
-      ownSource(build.commit), 'base-5.1.9.pack', 'base-5.2.0.pack', 'busybox.tar.bz2', 'published-packs.json',
+      ownSource(build.commit), 'base-5.1.9.pack', 'base-5.2.0.pack', 'busybox.tar.bz2', 'libslirp-1.tar.gz', 'published-packs.json',
       'recipe-5.1.9.json', 'recipe-5.2.0.json', 'u-boot.zip',
     ]);
     expect(parsePacks(readFileSync(at('release', 'published-packs.json'), 'utf8'))).toEqual(list);
@@ -289,6 +289,21 @@ describe('packs', () => {
     expect(pins).toContain(`${found.boot.get('u-boot-2018.05-fc662c13f3fd-cut.tar.bz2')}\tu-boot-2018.05-fc662c13f3fd-cut.tar.bz2\t`);
     expect(found.boot.size).toBe(1);
     expect(() => readArchives(data.replace(/"sha256": "e115[0-9a-f]+"/, '"other": ""'))).toThrow('libfdt: source archive without SHA-256');
+  });
+
+  test('a release has the source of every library in the native QEMU', () => {
+    rmSync(at('src', 'libslirp-1.tar.gz'));
+    expect(() => stagePacks('packs-1', at('r'), at('src'), [['5.2.0', at('a')]], build)).toThrow('libslirp-1.tar.gz is missing');
+    const found = readArchives(readFileSync(join(import.meta.dir, '../../web/src/licences/data.json'), 'utf8')).native;
+    // What the container downloads and has from Debian, and what the QEMU build downloads.
+    const from = readFileSync(join(import.meta.dir, '../../scripts/bundle/Dockerfile'), 'utf8');
+    const pins = [...from.matchAll(/^\s+([0-9a-f]{64});/gm)].map((m) => m[1]!);
+    expect(pins).toHaveLength(4);
+    for (const pinned of pins) expect([...found.values()]).toContain(pinned);
+    const debian = [...from.matchAll(/libc6-dev\)" = (\S+)|gcc-14\)" = (\S+)/g)].map((m) => (m[1] ? `glibc_${m[1]}` : `gcc-14_${m[2]}`).replaceAll('+', '_'));
+    expect(debian).toHaveLength(2);
+    for (const version of debian) expect([...found.keys()]).toContain(`${version}.debian.tar.xz`);
+    expect([...found.keys()].map((n) => n.split(/[-_]/)[0]).sort()).toEqual(['dtc', 'gcc', 'gcc', 'glib', 'glibc', 'glibc', 'libslirp', 'pcre2', 'qemu', 'zlib']);
   });
 
   test('a recipe for local use, or of another pack, is neither staged nor fetched', () => {

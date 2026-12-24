@@ -6,9 +6,8 @@ Usage:
     --components tools/rootfs/components.json --sources DIR [--sources DIR]...
 
 The base pack part comes from components.json and the licence texts in
-rootfs.tar. The boot area, the browser build of QEMU, the parts of the page and those of the
-executable for Linux come from
-licence-sources.json, their texts from the source archives, which are checked
+rootfs.tar. The boot area, both builds of QEMU, the parts of the page and those
+of the executable for Linux come from licence-sources.json, their texts from the source archives, which are checked
 by SHA-256, and from web/. Copyright lines are read from the licence texts and
 from the source files named in licence-sources.json. A component without
 licence text or copyright line is an error.
@@ -38,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "web/src/licences"
 LICENCE_DIR = "usr/share/licenses/"
 # Groups of licence-sources.json that are not in components.json.
-HAND_GROUPS = ("boot", "qemu", "page", "local")
+HAND_GROUPS = ("boot", "qemu", "native", "page", "local")
 YEAR = re.compile(r"(?:19|20)\d\d")
 NOTICE = re.compile(r"(?:copyright|\(c\)|©).*", re.IGNORECASE)
 # Sentences about copyright, and the holder of the GNU licence texts themselves.

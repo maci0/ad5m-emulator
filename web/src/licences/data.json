@@ -1604,6 +1604,314 @@
    "note": "Written by Doug Lea."
   },
   {
+   "group": "native",
+   "name": "qemu",
+   "version": "11.2.0",
+   "licence": "GPL-2.0-only",
+   "contains": [
+    "Tiny Code Generator (MIT)",
+    "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"
+   ],
+   "copyright": [
+    "Copyright (c) 2008 Fabrice Bellard",
+    "Copyright (c) 2006, Fabrice Bellard",
+    "Copyright (c) 2003-2008 Fabrice Bellard"
+   ],
+   "source": {
+    "url": "https://download.qemu.org/qemu-11.2.0.tar.xz",
+    "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "139c64b7a9ae6285.txt"
+    },
+    {
+     "name": "COPYING",
+     "file": "bd41c14f6da6700e.txt"
+    },
+    {
+     "name": "COPYING.LIB",
+     "file": "2c1aa3fe1e2e0f4b.txt"
+    },
+    {
+     "name": "tcg/tcg.c",
+     "file": "1fce10fb9d1b6bee.txt"
+    },
+    {
+     "name": "fpu/softfloat.c",
+     "file": "9d050f1f3acba246.txt"
+    }
+   ],
+   "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. Many files have their own notices; they are in the source archive."
+  },
+  {
+   "group": "native",
+   "name": "ad5m machine",
+   "version": "in-tree",
+   "licence": "GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright 2026 Marcel W. Wysocki"
+   ],
+   "source": {
+    "url": "https://github.com/maci0/ad5m-emulator",
+    "path": "qemu/, scripts/, wasm/"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "bd41c14f6da6700e.txt"
+    }
+   ],
+   "note": "The emulated printer inside QEMU: devices in qemu/overlay, patches in qemu/patches, machine list in wasm/, build scripts in scripts/."
+  },
+  {
+   "group": "native",
+   "name": "libfdt",
+   "version": "b6910bec1161",
+   "licence": "GPL-2.0-or-later OR BSD-2-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2006 David Gibson, IBM Corporation."
+   ],
+   "source": {
+    "url": "https://gitlab.com/qemu-project/dtc/-/archive/b6910bec11614980a21e46fbccc35934b671bd81/dtc-b6910bec11614980a21e46fbccc35934b671bd81.tar.gz",
+    "file": "dtc-b6910bec1161.tar.gz",
+    "sha256": "e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7"
+   },
+   "texts": [
+    {
+     "name": "GPL",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "BSD-2-Clause",
+     "file": "6313108c23efffa3.txt"
+    }
+   ],
+   "note": "The QEMU archive does not contain it; the QEMU build downloads this commit."
+  },
+  {
+   "group": "native",
+   "name": "glib",
+   "version": "2.84.0",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1995-1997 Peter Mattis, Spencer Kimball and Josh MacDonald",
+    "Copyright 1998 Owen Taylor",
+    "Copyright 1998 Sebastian Wilhelmi; University of Karlsruhe",
+    "Copyright (C) 2000-2006 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://download.gnome.org/sources/glib/2.84/glib-2.84.0.tar.xz",
+    "sha256": "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a"
+   },
+   "texts": [
+    {
+     "name": "LGPL-2.1-or-later.txt",
+     "file": "fa6f36630bb1e0c5.txt"
+    }
+   ],
+   "note": "Only libglib-2.0, unchanged. scripts/bundle/Dockerfile builds it."
+  },
+  {
+   "group": "native",
+   "name": "pcre2",
+   "version": "10.50",
+   "licence": "BSD-3-Clause WITH PCRE2-exception",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 1997-2007 University of Cambridge",
+    "Copyright (c) 2007-2024 Philip Hazel",
+    "Copyright (c) 2010-2024 Zoltan Herczeg",
+    "Copyright (c) 2009-2024 Zoltan Herczeg"
+   ],
+   "source": {
+    "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2",
+    "sha256": "7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d"
+   },
+   "texts": [
+    {
+     "name": "LICENCE.md",
+     "file": "197d8a73ffee0d6b.txt"
+    }
+   ],
+   "note": "Part of glib. Built without its compiler for expressions."
+  },
+  {
+   "group": "native",
+   "name": "zlib",
+   "version": "1.3.2",
+   "licence": "Zlib",
+   "contains": [],
+   "copyright": [
+    "(C) 1995-2026 Jean-loup Gailly and Mark Adler"
+   ],
+   "source": {
+    "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz",
+    "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "e32ff4e00d9d9493.txt"
+    }
+   ]
+  },
+  {
+   "group": "native",
+   "name": "libslirp",
+   "version": "4.9.8",
+   "licence": "BSD-3-Clause AND MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 1995,1996 Danny Gasparovski",
+    "Copyright (c), 1995,1996",
+    "Copyright (c) 2004-2008 Fabrice Bellard",
+    "Copyright (c) 1982, 1986, 1988, 1990, 1993, 1994 The Regents of the University of California",
+    "Copyright (c) 1995 Danny Gasparovski."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/adb5990113b6703d23880dace53412570bad5e5f",
+    "file": "libslirp_4.9.8.orig.tar.bz2",
+    "sha256": "f801d68e0d296fea5df3bb450e5462f187d0a0c0ed9de9e49e4293007c012d2d"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "51f17bd705162210.txt"
+    },
+    {
+     "name": "COPYRIGHT",
+     "file": "5e81ad3841c9073b.txt"
+    },
+    {
+     "name": "src/slirp.c",
+     "file": "573bd0fe718488e4.txt"
+    }
+   ],
+   "note": "The network of the emulated printer, only in qemu-system-arm."
+  },
+  {
+   "group": "native",
+   "name": "glibc",
+   "version": "2.41-12+deb13u6",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1991 Regents of the University of California.",
+    "Copyright (C) 1993 by Digital Equipment Corporation.",
+    "Copyright (c) 1996-1999 by Internet Software Consortium.",
+    "Copyright (c) 2010, Oracle America, Inc.",
+    "Copyright (C) 1991,1990,1989 Carnegie Mellon University",
+    "Copyright (C) 1992 Eric Young",
+    "Copyright (C) 1998 WIDE Project.",
+    "Copyright 1995 by Tom Lord",
+    "Copyright 1992, 1993, 1994, 1997 Henry Spencer",
+    "Copyright (c) 1997-2003 University of Cambridge",
+    "Copyright (C) 1993 by Sun Microsystems, Inc",
+    "Copyright 2001 by Stephen L. Moshier <moshier@na-net.ornl.gov>",
+    "Copyright (c) 1995 IBM Corporation",
+    "Copyright (c) 2022-2024 Alexei Sibidanov. Paul Zimmermann.",
+    "Copyright (C) 1998-2025 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/ecf54de179ba3fb468949af843c8270979e53cc8",
+    "file": "glibc_2.41.orig.tar.xz",
+    "sha256": "f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998"
+   },
+   "texts": [
+    {
+     "name": "COPYING.LIB",
+     "file": "dbc8eab1421212bf.txt"
+    },
+    {
+     "name": "LICENSES",
+     "file": "203d021bd5e0a345.txt"
+    }
+   ],
+   "note": "The C library of Debian 13, from its package libc6-dev. The changes by Debian are listed next."
+  },
+  {
+   "group": "native",
+   "name": "glibc, changes by Debian",
+   "version": "2.41-12+deb13u6",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright: 1987-1982 Carnegie Mellon University License: Carnegie",
+    "Copyright: 1995 by Tom Lord",
+    "Copyright: 1992, 1993, 1994, 1997 Henry Spencer",
+    "Copyright: 1997-2003 University of Cambridge",
+    "Copyright: 1989 Carnegie Mellon University License: BSD-3-clause-Carnegie",
+    "Copyright: 1991-2024 Unicode, Inc.",
+    "Copyright: 2004 John Maddock",
+    "Copyright: 1993 by Sun Microsystems, Inc.",
+    "Copyright: 2022-2024 Alexei Sibidanov and Paul Zimmermann",
+    "Copyright: 1980-2011 Regents of the University of California",
+    "Copyright: 2001-2007 Miklos Szeredi",
+    "Copyright: 2010, Oracle America, Inc.",
+    "Copyright (c) 1997-2003 University of Cambridge",
+    "Copyright © 1991-2024 Unicoe, Inc."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/0bc4720b33c8edb9e65023a2805bc31f3a0a229b",
+    "file": "glibc_2.41-12_deb13u6.debian.tar.xz",
+    "sha256": "04dbed3792de0b90cef921e4c52720f62b1706703943dc3883d8249ecc2bf1e0"
+   },
+   "texts": [
+    {
+     "name": "copyright",
+     "file": "f5788886720a2605.txt"
+    }
+   ]
+  },
+  {
+   "group": "native",
+   "name": "gcc-runtime",
+   "version": "14.2.0-19",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1989-2024 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/40f4fae7a993865facd67321c28b95ef19aa7ab1",
+    "file": "gcc-14_14.2.0.orig.tar.gz",
+    "sha256": "e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29"
+   },
+   "texts": [
+    {
+     "name": "COPYING3",
+     "file": "3972dc9744f6499f.txt"
+    }
+   ],
+   "note": "Small parts of libgcc and libatomic that the compiler of Debian 13 puts into a program. The exception allows to pass them on in a program under another licence, here version 2 of the GPL. The changes by Debian are listed next."
+  },
+  {
+   "group": "native",
+   "name": "gcc, changes by Debian",
+   "version": "14.2.0-19",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2009 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/47c1fc8b2b6a5643058a6d903ba5734cae7c03b7",
+    "file": "gcc-14_14.2.0-19.debian.tar.xz",
+    "sha256": "31cbab4bafa48aa1c540497bd8098cbcf98e673778f927651ed944709f687781"
+   },
+   "texts": [
+    {
+     "name": "GCC Runtime Library Exception",
+     "file": "28e85c5aa4af9b4f.txt"
+    }
+   ]
+  },
+  {
    "group": "page",
    "name": "ad5m-emulator",
    "version": "this site",

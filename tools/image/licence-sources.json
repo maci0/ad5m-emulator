@@ -186,6 +186,111 @@
       "texts": [{ "name": "dlmalloc.c", "member": "system/lib/dlmalloc.c", "from": "This is a version (aka dlmalloc)", "to": "comments, complaints, performance data" }]
     }
   },
+  "native": {
+    "qemu": {
+      "version": "11.2.0",
+      "spdx": "GPL-2.0-only",
+      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"],
+      "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. Many files have their own notices; they are in the source archive.",
+      "source": { "url": "https://download.qemu.org/qemu-11.2.0.tar.xz", "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5" },
+      "offer": true,
+      "copyright_from": ["system/vl.c", "qemu-img.c"],
+      "texts": [
+        { "name": "LICENSE", "member": "LICENSE" },
+        { "name": "COPYING", "member": "COPYING" },
+        { "name": "COPYING.LIB", "member": "COPYING.LIB" },
+        { "name": "tcg/tcg.c", "member": "tcg/tcg.c", "from": "Tiny Code Generator", "to": "THE SOFTWARE." },
+        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" }
+      ]
+    },
+    "ad5m machine": {
+      "version": "in-tree",
+      "spdx": "GPL-2.0-or-later",
+      "note": "The emulated printer inside QEMU: devices in qemu/overlay, patches in qemu/patches, machine list in wasm/, build scripts in scripts/.",
+      "source": { "url": "https://github.com/maci0/ad5m-emulator", "path": "qemu/, scripts/, wasm/" },
+      "copyright": ["Copyright 2026 Marcel W. Wysocki"],
+      "texts": [{ "name": "LICENSE", "path": "LICENSE" }]
+    },
+    "libfdt": {
+      "version": "b6910bec1161",
+      "spdx": "GPL-2.0-or-later OR BSD-2-Clause",
+      "note": "The QEMU archive does not contain it; the QEMU build downloads this commit.",
+      "source": { "url": "https://gitlab.com/qemu-project/dtc/-/archive/b6910bec11614980a21e46fbccc35934b671bd81/dtc-b6910bec11614980a21e46fbccc35934b671bd81.tar.gz", "file": "dtc-b6910bec1161.tar.gz", "sha256": "e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7" },
+      "offer": true,
+      "copyright_from": ["libfdt/fdt.c"],
+      "texts": [{ "name": "GPL", "member": "GPL" }, { "name": "BSD-2-Clause", "member": "BSD-2-Clause" }]
+    },
+    "glib": {
+      "version": "2.84.0",
+      "spdx": "LGPL-2.1-or-later",
+      "note": "Only libglib-2.0, unchanged. scripts/bundle/Dockerfile builds it.",
+      "source": { "url": "https://download.gnome.org/sources/glib/2.84/glib-2.84.0.tar.xz", "sha256": "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a" },
+      "offer": true,
+      "copyright_from": ["glib/gmain.c", "glib/gthread.c", "glib/libcharset/localcharset.c"],
+      "texts": [{ "name": "LGPL-2.1-or-later.txt", "member": "LICENSES/LGPL-2.1-or-later.txt" }]
+    },
+    "pcre2": {
+      "version": "10.50",
+      "spdx": "BSD-3-Clause WITH PCRE2-exception",
+      "note": "Part of glib. Built without its compiler for expressions.",
+      "source": { "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2", "sha256": "7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d" },
+      "offer": true,
+      "texts": [{ "name": "LICENCE.md", "member": "LICENCE.md" }]
+    },
+    "zlib": {
+      "version": "1.3.2",
+      "spdx": "Zlib",
+      "source": { "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz", "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3" },
+      "offer": true,
+      "texts": [{ "name": "LICENSE", "member": "LICENSE" }]
+    },
+    "libslirp": {
+      "version": "4.9.8",
+      "spdx": "BSD-3-Clause AND MIT",
+      "note": "The network of the emulated printer, only in qemu-system-arm.",
+      "source": { "url": "https://snapshot.debian.org/file/adb5990113b6703d23880dace53412570bad5e5f", "file": "libslirp_4.9.8.orig.tar.bz2", "sha256": "f801d68e0d296fea5df3bb450e5462f187d0a0c0ed9de9e49e4293007c012d2d" },
+      "offer": true,
+      "copyright_from": ["src/tcp_input.c"],
+      "texts": [
+        { "name": "LICENSE", "member": "LICENSE" },
+        { "name": "COPYRIGHT", "member": "COPYRIGHT" },
+        { "name": "src/slirp.c", "member": "src/slirp.c", "from": "Copyright (c) 2004-2008 Fabrice Bellard", "to": "THE SOFTWARE." }
+      ]
+    },
+    "glibc": {
+      "version": "2.41-12+deb13u6",
+      "spdx": "LGPL-2.1-or-later",
+      "note": "The C library of Debian 13, from its package libc6-dev. The changes by Debian are listed next.",
+      "source": { "url": "https://snapshot.debian.org/file/ecf54de179ba3fb468949af843c8270979e53cc8", "file": "glibc_2.41.orig.tar.xz", "sha256": "f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998" },
+      "offer": true,
+      "copyright_from": ["csu/libc-start.c"],
+      "texts": [{ "name": "COPYING.LIB", "member": "COPYING.LIB" }, { "name": "LICENSES", "member": "LICENSES" }]
+    },
+    "glibc, changes by Debian": {
+      "version": "2.41-12+deb13u6",
+      "spdx": "LGPL-2.1-or-later",
+      "source": { "url": "https://snapshot.debian.org/file/0bc4720b33c8edb9e65023a2805bc31f3a0a229b", "file": "glibc_2.41-12_deb13u6.debian.tar.xz", "sha256": "04dbed3792de0b90cef921e4c52720f62b1706703943dc3883d8249ecc2bf1e0" },
+      "offer": true,
+      "texts": [{ "name": "copyright", "member": "copyright" }]
+    },
+    "gcc-runtime": {
+      "version": "14.2.0-19",
+      "spdx": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "note": "Small parts of libgcc and libatomic that the compiler of Debian 13 puts into a program. The exception allows to pass them on in a program under another licence, here version 2 of the GPL. The changes by Debian are listed next.",
+      "source": { "url": "https://snapshot.debian.org/file/40f4fae7a993865facd67321c28b95ef19aa7ab1", "file": "gcc-14_14.2.0.orig.tar.gz", "sha256": "e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29" },
+      "offer": true,
+      "copyright": ["Copyright (C) 1989-2024 Free Software Foundation, Inc."],
+      "texts": [{ "name": "COPYING3", "path": "tools/local-licences.txt", "from": "                    GNU GENERAL PUBLIC LICENSE", "to": "<https://www.gnu.org/licenses/why-not-lgpl.html>." }]
+    },
+    "gcc, changes by Debian": {
+      "version": "14.2.0-19",
+      "spdx": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "source": { "url": "https://snapshot.debian.org/file/47c1fc8b2b6a5643058a6d903ba5734cae7c03b7", "file": "gcc-14_14.2.0-19.debian.tar.xz", "sha256": "31cbab4bafa48aa1c540497bd8098cbcf98e673778f927651ed944709f687781" },
+      "offer": true,
+      "copyright": ["Copyright (C) 2009 Free Software Foundation, Inc."],
+      "texts": [{ "name": "GCC Runtime Library Exception", "member": "copyright", "from": "GCC RUNTIME LIBRARY EXCEPTION", "to": "requirements of the license of GCC." }]
+    }
+  },
   "page": {
     "ad5m-emulator": {
       "version": "this site",

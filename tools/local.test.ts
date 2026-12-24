@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
@@ -168,6 +168,21 @@ test('--ota takes the official package and refuses another file', async () => {
   expect(requests).not.toContain(OTA);
   damage(own, 5);
   await expect(start(own)).rejects.toThrow('is not the official package 5.2.0');
+});
+
+test('a file beside the program is used in its place, and one that differs is not', async () => {
+  const beside = join(dir, 'beside');
+  mkdirSync(beside);
+  const [pack, bootloader] = [`base-${VERSION}.pack`, 'eboard_iap_64k.bin'];
+  for (const f of [pack, bootloader]) writeFileSync(join(beside, f), served.get(f)!);
+  damage(join(beside, bootloader), 1);
+  source = { ...source, beside };
+  const { files, machine } = await start();
+  expect(files.basePack).toBe(join(beside, pack));
+  expect(machine[bootloader]).toBe(name(bootloader));
+  expect(requests).toContain(bootloader);
+  expect(requests).not.toContain(pack);
+  expect(existsSync(name(pack))).toBe(false);
 });
 
 test('an empty list, a missing version and a release without QEMU say what is wrong', async () => {
@@ -701,6 +716,32 @@ describe.skipIf(!EXECUTABLE)('the executable', () => {
       expect(await new Response(p.stderr).text()).toBe('');
     });
   }
+
+  test('has the native way only with a qemu-system-arm beside it, and says so', async () => {
+    const alone = exe();
+    let said = '';
+    for await (const part of alone.stdout) if (/http:/.test(said += new TextDecoder().decode(part))) break;
+    alone.kill('SIGINT');
+    expect(await alone.exited).toBe(0);
+    expect(said).toContain('There is no qemu-system-arm beside this program, so QEMU runs in your browser.');
+    const refused = exe('--net');
+    expect(await refused.exited).toBe(1);
+    expect(await new Response(refused.stderr).text()).toStartWith('--net is for the native machine, which needs qemu-system-arm beside this program.');
+
+    const beside = join(dir, 'bundle');
+    mkdirSync(beside);
+    copyFileSync(resolve(EXECUTABLE!), join(beside, 'ad5m-emulator'), constants.COPYFILE_FICLONE);
+    writeFileSync(join(beside, 'qemu-system-arm'), '');
+    const help = (path: string) => Bun.spawnSync([path, '--help'], { env: { HOME: dir }, timeout: 60_000 }).stdout.toString();
+    expect(help(join(beside, 'ad5m-emulator'))).toMatch(/^ {2}--net[^]*^ {2}--licences/m);
+    expect(help(resolve(EXECUTABLE!))).not.toContain('--net');
+  });
+
+  test('is the bridge of its native machine too', async () => {
+    const p = Bun.spawn([resolve(EXECUTABLE!), '--bridge', '--port', '0'], { env: {}, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
+    expect(await p.exited).toBe(1);
+    expect(await new Response(p.stderr).text()).toContain('Missing required --twin PATH');
+  });
 
   test('starts again from the files it kept', async () => {
     const first = exe();

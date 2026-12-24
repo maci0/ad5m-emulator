@@ -70,9 +70,20 @@ export interface Place {
   list: string;
   /** The built page. Without it the page is built from the clone. */
   site?: string;
+  /** The native QEMU. The executable has the native way only if it is there. */
+  qemu: string;
+  /** Directory whose files are used instead of those of the release if they are the same. */
+  beside?: string;
+  /** Arguments that make this program the bridge. */
+  bridge?: readonly string[];
 }
 
-const CLONE: Place = { command: 'bun tools/local.ts', dir: join(ROOT, 'build/local'), list: LIST };
+const CLONE: Place = { command: 'bun tools/local.ts', dir: join(ROOT, 'build/local'), list: LIST, qemu: join(ROOT, 'build/native/qemu-system-arm') };
+/** In the release: the executable with a native QEMU beside it, from scripts/build-bundle.sh. */
+const BUNDLE = 'ad5m-emulator-native-linux-x64.tar.gz';
+
+/** A clone can build it. */
+const hasNative = ({ site, qemu }: Place): boolean => site === undefined || existsSync(qemu);
 
 /** Directory of the executable's files. The XDG specification ignores a relative path. */
 export const cacheDir = (xdg: string | undefined, home: string): string =>
@@ -111,25 +122,28 @@ async function startsLikeOurs(answer: Response): Promise<boolean> {
   return answer.ok && new TextDecoder().decode(first?.value).startsWith(LOCAL_JS);
 }
 
-const usage = ({ command, site }: Place): string =>
-  `Usage: ${command} ${site === undefined ? '[--browser] ' : ''}[VERSION] ${site === undefined ? '[--printer NAME | --new] [--fresh] [--reset] [--usb PATH]... [--net] ' : ''}[--ota FILE] [--release DIR] [--port N]${site === undefined ? '' : `\n       ${command} --licences`}`;
+const usage = (place: Place): string => {
+  const { command, site } = place;
+  const native = hasNative(place);
+  return `Usage: ${command} ${native ? '[--browser] ' : ''}[VERSION] ${native ? '[--printer NAME | --new] [--fresh] [--reset] [--usb PATH]... [--net] ' : ''}[--ota FILE] [--release DIR] [--port N]${site === undefined ? '' : `\n       ${command} --licences`}`;
+};
 
 const help = (place: Place): string => {
-  const clone = place.site === undefined;
+  const native = hasNative(place);
   const rows: (readonly [string, string, boolean?])[] = [
     ['VERSION', 'firmware: 5.2.0, if not given, or 5.1.9'],
-    ['--browser', 'QEMU runs in the browser and needs no build', clone],
-    ['--port N', `port of the page. If not given: ${clone ? `with --browser ${BROWSER_PORT}, else a free one` : BROWSER_PORT}`],
-    ['', `${clone ? 'With --browser the' : 'The'} browser keeps your printers per port: use the same one each time`],
+    ['--browser', `QEMU runs in the browser${place.site === undefined ? ' and needs no build' : ''}`, native],
+    ['--port N', `port of the page. If not given: ${native ? `with --browser ${BROWSER_PORT}, else a free one` : BROWSER_PORT}`],
+    ['', `${native ? 'With --browser the' : 'The'} browser keeps your printers per port: use the same one each time`],
     ['--ota FILE', 'the official update package from this file, instead of a download'],
     ['--release DIR', 'our files from this directory, for a release that is not published'],
-    ['--printer NAME', 'go on with this kept printer; the start lists the names', clone],
-    ['--new', 'a new printer beside the kept ones', clone],
-    ['--fresh', 'start from the factory state and keep nothing', clone],
-    ['--reset', 'delete the kept printer, then start', clone],
-    ['--usb PATH', 'USB stick in the port at power on: files, folders or one raw .img', clone],
-    ['--net', 'network of the printer, which only this computer reaches', clone],
-    ['--licences', 'print the licences', !clone],
+    ['--printer NAME', 'go on with this kept printer; the start lists the names', native],
+    ['--new', 'a new printer beside the kept ones', native],
+    ['--fresh', 'start from the factory state and keep nothing', native],
+    ['--reset', 'delete the kept printer, then start', native],
+    ['--usb PATH', 'USB stick in the port at power on: files, folders or one raw .img', native],
+    ['--net', 'network of the printer, which only this computer reaches', native],
+    ['--licences', 'print the licences', place.site !== undefined],
     ['--help', 'this text'],
   ];
   return `${usage(place)}
@@ -287,6 +301,8 @@ export interface Source {
   list: PublishedPacks;
   /** URL of the directory that has the files, with a slash at its end. */
   base: string;
+  /** Directory that can have some of the files already. */
+  beside?: string | undefined;
 }
 
 /** Throws with words for the user if nothing is published yet. */
@@ -312,19 +328,22 @@ export interface Files {
   ota: string;
 }
 
-const getAsset = (base: string, name: string, want: PinnedFile, dir: string): Promise<string> => keep(join(dir, name), want, async (part) => {
-  needSpace(dir, want.size + SPARE_BYTES);
-  console.log(`Getting ${name}, ${mb(want.size)}`);
-  const data = await download(base + name, want, DOWNLOAD_MS).catch((e: unknown) => {
-    if (base.startsWith('file:')) throw e;
-    throw new Error(`${e instanceof Error ? e.message : String(e)}\nIs this computer online? Then try again: what is already in ${dir} is kept.`);
+async function getAsset({ base, beside }: Source, name: string, want: PinnedFile, dir: string): Promise<string> {
+  if (beside !== undefined && await matches(join(beside, name), want)) return join(beside, name);
+  return keep(join(dir, name), want, async (part) => {
+    needSpace(dir, want.size + SPARE_BYTES);
+    console.log(`Getting ${name}, ${mb(want.size)}`);
+    const data = await download(base + name, want, DOWNLOAD_MS).catch((e: unknown) => {
+      if (base.startsWith('file:')) throw e;
+      throw new Error(`${e instanceof Error ? e.message : String(e)}\nIs this computer online? Then try again: what is already in ${dir} is kept.`);
+    });
+    writeFileSync(part, data);
   });
-  writeFileSync(part, data);
-});
+}
 
-async function getRecipe({ base }: Source, pack: PublishedPack, dir: string): Promise<DiskRecipe> {
+async function getRecipe(source: Source, pack: PublishedPack, dir: string): Promise<DiskRecipe> {
   mkdirSync(dir, { recursive: true });
-  return JSON.parse(readFileSync(await getAsset(base, recipeAsset(pack.version), pack.recipe, dir), 'utf8')) as DiskRecipe;
+  return JSON.parse(readFileSync(await getAsset(source, recipeAsset(pack.version), pack.recipe, dir), 'utf8')) as DiskRecipe;
 }
 
 function packOf({ list }: Source, version: string): PublishedPack {
@@ -336,10 +355,9 @@ function packOf({ list }: Source, version: string): PublishedPack {
 /** Recipe, base pack and package of a version in `dir`, from there or downloaded. */
 export async function getFiles(source: Source, version: string, dir: string, ota?: string): Promise<Files> {
   const pack = packOf(source, version);
-  const { base } = source;
   mkdirSync(dir, { recursive: true });
-  const recipePath = await getAsset(base, recipeAsset(version), pack.recipe, dir);
-  const basePack = await getAsset(base, packAsset(version), pack.pack, dir);
+  const recipePath = await getAsset(source, recipeAsset(version), pack.recipe, dir);
+  const basePack = await getAsset(source, packAsset(version), pack.pack, dir);
   const text = readFileSync(recipePath);
   checkPair(version, text, readFileSync(basePack));
   const recipe = JSON.parse(text.toString()) as DiskRecipe;
@@ -354,13 +372,13 @@ export async function getFiles(source: Source, version: string, dir: string, ota
 }
 
 /** Eboard bootloader and, for the browser, QEMU. */
-export async function getMachine({ list, base }: Source, parts: readonly (keyof PublishedQemu)[], dir: string): Promise<Record<string, string>> {
-  const { qemu } = list;
+export async function getMachine(source: Source, parts: readonly (keyof PublishedQemu)[], dir: string): Promise<Record<string, string>> {
+  const { qemu } = source.list;
   if (!qemu) throw new Error('The release has no QEMU build and no eboard bootloader.');
   const got: Record<string, string> = {};
   for (const part of parts) {
     const name = QEMU_FILES[part];
-    got[name] = await getAsset(base, name, qemu[part], dir);
+    got[name] = await getAsset(source, name, qemu[part], dir);
   }
   return got;
 }
@@ -537,6 +555,10 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
   });
 }
 
+/** What tools/local-site.config.ts takes from the server. */
+const localJs = (release: { list: PublishedPacks; machine?: string; installers: Record<string, string> }): Blob =>
+  new Blob([`${LOCAL_JS}${JSON.stringify(release)};\n`], { type: 'text/javascript' });
+
 /** The recipe as the page gets it. It names the disks in the browser, so it must stay the same for a pack, byte for byte. */
 function localRecipe(pack: PublishedPack, recipe: DiskRecipe): { text: Blob; entry: PublishedPack; otaPath: string } {
   const otaPath = `ota/${pack.version}.tgz`;
@@ -582,9 +604,9 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
     const parts = once(() => alone(from.dir, () => getMachine(source, ['js', 'wasm', 'bootloader'], from.dir)));
     for (const name of Object.values(QEMU_FILES)) files.set(machineDir(qemu) + name, async () => Bun.file((await parts())[name]!));
   }
-  const release = JSON.stringify({ list: { ...list, packs: [own.entry], earlier: [...earlier.values()] }, machine: dir,
-    installers: { [`Adventurer5MPro-${pack.version}.tgz`]: own.otaPath, [FORGE_X.name]: FORGE_X_PATH } });
-  files.set('local.js', new Blob([`${LOCAL_JS}${release};\n`], { type: 'text/javascript' }));
+  const release = { list: { ...list, packs: [own.entry], earlier: [...earlier.values()] }, machine: dir,
+    installers: { [`Adventurer5MPro-${pack.version}.tgz`]: own.otaPath, [FORGE_X.name]: FORGE_X_PATH } };
+  files.set('local.js', localJs(release));
   return files;
 }
 
@@ -640,7 +662,7 @@ async function main(argv: string[], place: Place): Promise<number> {
   }
   const { values: v, positionals } = parsed;
   const version = positionals[0] ?? '5.2.0';
-  const inBrowser = v.browser || place.site !== undefined;
+  const inBrowser = v.browser || !hasNative(place);
   if (v.help) {
     console.log(help(place));
     return 0;
@@ -654,26 +676,28 @@ async function main(argv: string[], place: Place): Promise<number> {
     return 2;
   }
   // What the user has to do comes before any download.
-  const source = openSource(v.release, place.list);
+  const source: Source = { ...openSource(v.release, place.list), beside: place.beside };
   const pack = packOf(source, version);
   const native = (['fresh', 'reset', 'new', 'printer', 'usb', 'net'] as const).find((name) => v[name] !== undefined && v[name] !== false);
   if (inBrowser && native) {
     const page = native === 'net' ? '' : native === 'usb' ? ' On the page the stick is under "Controls".' : ' On the page your printers and "Reset to factory state" are in the start panel.';
-    throw new Error(`--${native} is for the native machine${v.browser ? ', without --browser' : ', which starts from a clone of the repository'}.${page}`);
+    throw new Error(`--${native} is for the native machine${v.browser ? ', without --browser' : `, which needs qemu-system-arm beside this program. ${BUNDLE} of the release has it`}.${page}`);
   }
   if (v.new && (v.printer !== undefined || v.fresh || v.reset) || v.printer !== undefined && v.fresh) throw new Error('--new, --printer and --fresh exclude each other, and a new printer needs no --reset.');
   if (port !== 0) await needPort(port, inBrowser);
-  if (v.usb) needSpace(ROOT, checkStick(v.usb) + SPARE_BYTES);
+  const stick = v.usb ? checkStick(v.usb) : 0;
   if (v.ota !== undefined && !existsSync(v.ota)) throw new Error(`--ota: ${v.ota} not found`);
-  if (place.site !== undefined) {
-    needPlace(place);
-    return browser(source, version, place, port, v.ota);
-  }
-  if (!v.browser && !existsSync(join(ROOT, 'build/native/qemu-system-arm'))) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
-  if (!existsSync(join(ROOT, 'web/node_modules'))) throw new Error('The page needs its packages once:\n  bun install --frozen-lockfile --cwd web');
+  if (!v.browser && place.site === undefined && !existsSync(place.qemu)) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
+  if (place.site === undefined && !existsSync(join(ROOT, 'web/node_modules'))) throw new Error('The page needs its packages once:\n  bun install --frozen-lockfile --cwd web');
   const { dir } = place;
   needPlace(place);
-  if (v.browser) return browser(source, version, place, port, v.ota);
+  if (inBrowser) {
+    if (!v.browser) console.log(`There is no qemu-system-arm beside this program, so QEMU runs in your browser. ${BUNDLE} of the release has it.`);
+    return browser(source, version, place, port, v.ota);
+  }
+  const scratch = place.site === undefined ? join(ROOT, '.scratch') : dir;
+  mkdirSync(scratch, { recursive: true });
+  if (v.usb) needSpace(scratch, stick + SPARE_BYTES);
   if (!v.fresh || v.reset) await hold(dir, version);
   let kept: string | null = null;
   if (!v.fresh || v.reset) {
@@ -713,7 +737,8 @@ async function main(argv: string[], place: Place): Promise<number> {
     needSpace(dir, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
     keep.push('--keep', kept);
   }
-  const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p])]);
+  const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p]), '--qemu', place.qemu, ...(place.site === undefined ? [] : ['--site', place.site])],
+  { scratch, bridge: place.bridge, more: place.site === undefined ? undefined : new Map([['local.js', localJs({ list: source.list, installers: {} })]]) });
   return code.catch(async (e: unknown) => {
     if (port !== 0) await needPort(port, false);
     throw e;

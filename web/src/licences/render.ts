@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Plugin } from "vite";
 import type { PublishedPacks } from "../disk/published";
 
-export type Group = "pack" | "boot" | "qemu" | "page" | "local";
+export type Group = "pack" | "boot" | "qemu" | "native" | "page" | "local";
 
 export interface Component {
   group: Group;
@@ -40,11 +40,12 @@ export interface LicenceData {
 const TITLES: Record<Group, string> = {
   page: "Parts of the page",
   qemu: "Emulator in the browser",
+  native: "Emulator for Linux",
   boot: "Boot loader of the emulated printer",
   pack: "Base system of the emulated printer",
   local: "Program for Linux",
 };
-const GROUPS: Group[] = ["page", "qemu", "boot", "pack", "local"];
+const GROUPS: Group[] = ["page", "qemu", "boot", "pack", "local", "native"];
 
 const HTML: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 const esc = (text: string): string => text.replace(/[&<>"]/g, (c) => HTML[c]!);
@@ -155,6 +156,9 @@ function intro(group: Group, packs: PublishedPacks): string {
   }
   if (group === "local") {
     return `Only in the file ad5m-emulator for download, which also has the page in it. As a whole that file is under the GNU GPL, version 3 or later: parts of Bun are under the Apache License 2.0, which does not go with version 2. Our own source stays under version 2 or later.${packs.release ? "" : " The file is not published yet."}`;
+  }
+  if (group === "native") {
+    return "Only in the archive ad5m-emulator-native-linux-x64.tar.gz for download: QEMU with the emulated printer as programs of their own beside ad5m-emulator, with these libraries linked in.";
   }
   return packs.packs.length > 0
     ? "Open software on the emulated printer's storage. FlashForge's own software is not in it: it comes from the firmware package that you choose."

@@ -12,6 +12,39 @@ Ctrl-C ends it. The next start shows the same printers, if you use the
 [same port and browser](#the-port-of-the-page). More under
 [As one executable](#as-one-executable).
 
+## The native printer, unpacked
+
+    tar -xf ad5m-emulator-native-linux-x64.tar.gz
+    cd ad5m-emulator-native-linux-x64
+    ./ad5m-emulator
+
+The archive comes with the release after `machine-3`, on the
+[release page](https://github.com/maci0/ad5m-emulator/releases); until then
+[make it yourself](#as-an-archive-with-qemu). It has 79 MB, unpacked 122 MB. It runs the printer in the native QEMU and shows it in the
+browser, as `bun tools/local.ts` does from a clone, with the same options: those
+of `./ad5m-emulator --help`. It needs Linux on x86-64 with glibc, nothing
+installed and no root. Tried as a normal user in containers of Debian 11 and 13,
+Ubuntu 22.04 and Fedora 43 without any package added, and on Arch-based CachyOS.
+Alpine has another C library: there `ad5m-emulator` does not start.
+
+| File | What it is |
+|---|---|
+| `ad5m-emulator` | the program of [One file](#one-file), byte for byte |
+| `qemu-system-arm`, `qemu-img` | QEMU with the emulated printer, linked statically |
+| `base-5.2.0.pack`, `recipe-5.2.0.json`, `eboard_iap_64k.bin` | our part of the disk and the eboard bootloader |
+| `LICENCES.txt`, `README.txt` | licences of all but `ad5m-emulator`, which prints its own with `--licences` |
+
+- The first start downloads only the official package, 69 MB; `5.1.9` also the base
+  pack of that version, 46 MB. `--ota FILE` takes the package from a file.
+- Everything it writes is in `${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/local`,
+  also the printers that it keeps: about 490 MB at first, and what a printer
+  writes on top. A program that empties `~/.cache` deletes them.
+- Our three files are used if their SHA-256 is the one that the program knows, else
+  it takes them from the release. It does not check QEMU: you may put one of your own
+  there.
+- Without `qemu-system-arm` beside it the program says so and runs QEMU in the
+  browser. `--browser` does that too.
+
 ## From a clone
 
     bun install --frozen-lockfile --cwd web
@@ -390,8 +423,9 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
 
 writes `build/ad5m-emulator`, 58 MB: `bun tools/local.ts --browser` as one file
 for Linux on x86-64, with the built page and `published-packs.json` as they are
-at that moment. It is the browser way only, so it has no `--browser`, `--new`,
-`--printer`, `--fresh`, `--reset`, `--usb` or `--net`. It needs neither git nor Bun.
+at that moment. It needs neither git nor Bun. With a `qemu-system-arm` and a
+`qemu-img` beside it, it has the native way too, else it has no `--browser`,
+`--new`, `--printer`, `--fresh`, `--reset`, `--usb` or `--net`.
 
 - Its files go to `${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/local`, about
   120 MB. It asks for 500 MB of free space.
@@ -403,6 +437,26 @@ at that moment. It is the browser way only, so it has no `--browser`, `--new`,
   tests the file.
 - `bun compile` builds only for the system it runs on. Other systems are not
   tried.
+
+### As an archive with QEMU
+
+    scripts/build-local.sh
+    scripts/build-bundle-qemu.sh
+    scripts/build-bundle.sh RELEASE_DIR
+
+write `build/ad5m-emulator-native-linux-x64.tar.gz`. `RELEASE_DIR` has
+`base-5.2.0.pack`, `recipe-5.2.0.json` and `eboard_iap_64k.bin` of the release in
+`published-packs.json`; `build/local` has them after a start of `bun tools/local.ts`.
+
+- `build-bundle-qemu.sh` needs docker. It builds in a container of Debian 13 with
+  the packages of a fixed day and with glib, pcre2, zlib and libslirp from pinned
+  archives, takes `qemu/` as it is, and leaves out VNC, PNG and all machines but
+  those of the browser build. `qemu-system-arm` then has 12 MB and needs no library.
+- In a start up to 28 s of printer time, with
+  `-icount shift=0,sleep=on,align=on`, it took 75.6 and 75.8 s of processor time,
+  and `build/native/qemu-system-arm` of the same source 79.5 and 79.8 s. The runs
+  were made in pairs on a Ryzen 9 9950X that was busy with other work.
+- The same source gives the same bytes.
 
 ### Packages for the native build
 

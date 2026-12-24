@@ -15,8 +15,8 @@
 //       from. --previous is the published-packs.json before this release: its
 //       release and those in its "earlier" go into the "earlier" of the new one.
 //       stage stops if --sources lacks an archive that the licence page names
-//       for the boot area, QEMU or a part of the packs whose licence asks for
-//       its source, if the two commits differ in BUILT_FROM, if the new list
+//       for the boot area, either QEMU or a part of the packs whose licence asks
+//       for its source, if the two commits differ in BUILT_FROM, if the new list
 //       lacks the release that the public main branch lists, or if a build
 //       script takes files from another repository of ours, which the release
 //       would lack.
@@ -180,6 +180,8 @@ export interface Archives {
    * a part of the next release before that is out.
    */
   pack: Map<string, string>;
+  /** Of the native QEMU in the archive of scripts/build-bundle.sh, with every library in it. Only for `stage`, too: the site does not have it. */
+  native: Map<string, string>;
 }
 
 /** As SOURCE in tools/image/component_list.py. Of a choice of licences the one that asks for less is taken. */
@@ -200,7 +202,7 @@ export function readArchives(data: string): Archives {
     if (found.size === 0) throw new Error(`no source archive of group ${wanted} is listed`);
     return found;
   };
-  return { boot: of('boot'), qemu: of('qemu'), pack: of('pack') };
+  return { boot: of('boot'), qemu: of('qemu'), pack: of('pack'), native: of('native') };
 }
 
 /** Loader, patches, devices and build scripts at the public commit. */
@@ -411,8 +413,8 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   const earlier = build.previous && [last, ...older];
   const text = `${JSON.stringify({ release, commit, packs, sources, ...(qemu && { qemu }), ...(earlier && { earlier }) }, null, 2)}\n`;
   const list = parsePacks(text);
-  const { boot, qemu: emulator, pack } = build.archives;
-  const gaps = sourceGaps(list, { boot: new Map([...boot, ...pack]), qemu: emulator });
+  const { boot, qemu: emulator, pack, native } = build.archives;
+  const gaps = sourceGaps(list, { boot: new Map([...boot, ...pack, ...native]), qemu: emulator });
   if (gaps.length > 0) throw new Error(`the source of the release is not complete: ${gaps.join('; ')}`);
   // "wx": not over a source archive of that name.
   writeFileSync(join(out, 'published-packs.json'), text, { flag: 'wx' });
