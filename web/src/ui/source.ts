@@ -14,7 +14,7 @@ import type { Trouble } from '../fetch-bytes';
 import { BootView, speedText } from './boot';
 import { Choice, loadOf, type Real, realWay } from './choice';
 import { button, clock, sentence } from './controls';
-import { DisksView } from './disks';
+import { DisksView, firmwareName } from './disks';
 import { drawn, icon } from './icon';
 import { type BrowserMachine, obstacle, type Progress } from './machine';
 import { isPack, PackFinder, type Printer } from './printers';
@@ -116,9 +116,9 @@ interface Choose { choose?: true; start?: string; recipe?: string | null; watch?
 /** Beside the button that starts firmware from the offered pack: what that means for the printers here that have it. */
 export function aboutStart(version: string, printers: readonly Printer[]): string | null {
   if (printers.length === 0) return null;
-  const goesOn = printers.some((p) => isPack(p.base) && p.base.offered);
+  const goesOn = printers.find((p) => isPack(p.base) && p.base.offered);
   const kept = printers.length === 1 ? 'The one that you have stays as it is, see above.' : 'Those that you have stay as they are, see above.';
-  return goesOn ? `Your printer with firmware ${version} goes on with its disk as you left it.` : `This starts a new printer. ${kept}`;
+  return goesOn ? `Your printer with firmware ${firmwareName(version, goesOn.software)} goes on with its disk as you left it.` : `This starts a new printer. ${kept}`;
 }
 
 /** How long a start waits for what is known of the printers here. */
@@ -294,7 +294,7 @@ export class SourceBar {
         if (now && fixed === root && at >= 0) (now === 'on' ? close : boot.title).focus();
         else if (at >= 0) held?.scrollIntoView({ block: 'nearest' });
       }
-      if (now) sources.power(now);
+      if (now) sources.power(now, machine.disk?.software);
     };
     if (machine && boot) machine.onChange = () => {
       // "Watch it start" goes with the start and would take the focus along.

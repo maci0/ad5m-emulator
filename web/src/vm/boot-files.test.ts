@@ -43,8 +43,8 @@ const logo = pattern(100_000, 3);
 const main = pattern(38_812, 4);
 const eboard = pattern(94_590, 5);
 
-/** `block` sets the ext4 block size; `control` the package directories. */
-async function image(name: string, block: number, control: Record<string, Record<string, Uint8Array>>, forgeX?: string) {
+/** `block` sets the ext4 block size; `control` the package directories; `software` those of the official software. */
+async function image(name: string, block: number, control: Record<string, Record<string, Uint8Array>>, forgeX?: string, software: readonly string[] = []) {
   const at = (n: string) => join(dir, `${name}-${n}`);
   writeFileSync(at('fat'), '');
   truncateSync(at('fat'), 36 * MIB);
@@ -64,6 +64,7 @@ async function image(name: string, block: number, control: Record<string, Record
     for (const [file, data] of Object.entries(files)) writeFileSync(join(to, file), data);
   }
   mkdirSync(join(at('tree'), 'opt/config/mod'), { recursive: true });
+  for (const version of software) mkdirSync(join(at('tree'), 'opt/PROGRAM/software', version), { recursive: true });
   if (forgeX !== undefined) {
     writeFileSync(join(at('tree'), 'opt/config/mod/version.txt'), forgeX);
     writeFileSync(join(at('tree'), 'opt/config/printer.cfg'), '');
@@ -89,7 +90,9 @@ for (const block of [1024, 4096]) {
       // Newer than 2.2.3 only if compared as numbers.
       '2.2.10': { ...many, 'Mainboard-20230831.bin': main, 'Eboard-20231012.hex': eboard },
       '2.3.0': { 'Mainboard-20240101.bin': dtb },
-    }, block === 1024 ? '1.4.2' : '<b>1.4</b>')));
+    }, block === 1024 ? '1.4.2' : '<b>1.4</b>', block === 1024 ? ['5.2.0', 'log'] : ['5.1.9', '5.2.0'])));
+    // Of two it is not known which one runs.
+    expect(r.software).toBe(block === 1024 ? '5.2.0' : null);
     expect(r.forgeX).toBe(block === 1024 ? '1.4.2' : null);
     expect(r.startedOnce).toBe(true);
     expect(same(r.kernel, kernel)).toBe(true);
@@ -104,6 +107,7 @@ test.skipIf(missing.length > 0)('an image without controller firmware, and damag
   const disk = await image('none', 4096, {});
   const r = await readBootFiles(reader(disk));
   expect(r.controllers).toBeNull();
+  expect(r.software).toBeNull();
   expect(r.startedOnce).toBe(false);
   const damage = async (at: number, length: number) => {
     const d = disk.slice();

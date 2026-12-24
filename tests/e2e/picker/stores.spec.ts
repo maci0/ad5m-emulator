@@ -132,7 +132,7 @@ test('a full browser keeps the machine saved before, and says why in plain words
   expect(await save(page, 2, 3_000_000)).toMatch(/^This browser has no room for it\. The state that you saved before is still there\./);
   expect(await kept(page)).toBe(1);
   await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
-  expect(await page.evaluate((id) => window.stores.disk.noteDisk(id, '5.2.0', null, null).then(() => null, (e: Error) => e.message), DISK))
+  expect(await page.evaluate((id) => window.stores.disk.noteDisk(id, { version: '5.2.0', recipe: null, forgeX: null, software: null }).then(() => null, (e: Error) => e.message), DISK))
     .toContain('no space left for the printer\'s disk. Make room');
 });
 
@@ -277,6 +277,31 @@ test('what a save replaces is told after a save in another tab too', async ({ co
   await expect(one.getByText('A new save replaces')).toHaveCount(0);
 });
 
+test('what an installation from a stick changed is known after the restart, although the printer boots as before', async ({ context }) => {
+  const page = await tab(context);
+  const seen = await page.evaluate(async (id) => {
+    const part = new Uint8Array(1);
+    const boot = { kernel: part, dtb: part, logo: part, controllers: null, forgeX: null as string | null, software: '5.1.9', startedOnce: true };
+    // Reads the boot files of the stored disk.
+    globalThis.Worker = class extends EventTarget {
+      postMessage() { setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { type: 'boot', files: { ...boot } } }))); }
+      terminate() {}
+    } as unknown as typeof Worker;
+    const own = await window.stores.machine.storedMachine({ moduleUrl: 'machine/qemu-system-arm.js', disk: { kind: 'blob', blob: new Blob() }, id, version: '5.1.9', restore: false });
+    const look = async () => {
+      const dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks')).getDirectoryHandle(id);
+      return { forgeX: own.forgeX, software: own.software, note: JSON.parse(await (await (await dir.getFileHandle('note.json')).getFile()).text()) as unknown };
+    };
+    const restart = async (now: Partial<typeof boot>) => {
+      const vm = { readBoot: async () => ({ ...boot, ...now }) } as unknown as Parameters<NonNullable<typeof own.options.again>>[0];
+      return { next: await own.options.again!(vm, 5) !== null, ...await look() };
+    };
+    return [await look(), await restart({ software: '5.2.0' }), await restart({ software: '5.2.0', forgeX: '1.4.2' }), await restart({ kernel: new Uint8Array(2), software: '5.2.0' })];
+  }, DISK);
+  const at = (software: string, forgeX: string | null) => ({ software, forgeX, note: { version: '5.1.9', recipe: null, software, forgeX } });
+  expect(seen).toEqual([at('5.1.9', null), { next: false, ...at('5.2.0', null) }, { next: false, ...at('5.2.0', '1.4.2') }, { next: true, ...at('5.2.0', null) }]);
+});
+
 test('a reset takes the print on the bed along with the saved state', async ({ context }) => {
   const page = await tab(context);
   const names = () => page.evaluate(async () => {
@@ -290,7 +315,7 @@ test('a reset takes the print on the bed along with the saved state', async ({ c
   }, [new URL('/' + PICKER.base.split('/')[1] + '/@fs' + fileURLToPath(new URL('../../../web/src/ui/disks.ts', import.meta.url)), PICKER.url).href, id] as const);
   await page.evaluate(async (id) => {
     const { state, plastic, disk } = window.stores;
-    for (const d of [id, 'b'.repeat(64)]) await disk.noteDisk(d, '5.2.0', null, null);
+    for (const d of [id, 'b'.repeat(64)]) await disk.noteDisk(d, { version: '5.2.0', recipe: null, forgeX: null, software: null });
     await state.storeState('k', new Uint8Array(9), { startTime: 1, disk: { id, moment: { at: 40, sum: 1 } }, history: [] });
     await plastic.storePlastic({ count: 1, tEnd: new Float64Array(1), f32: new Float32Array(6), meta: new Uint32Array(1) });
   }, DISK);

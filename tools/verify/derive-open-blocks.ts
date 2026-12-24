@@ -24,7 +24,9 @@ import { BLOCK_SIZE, encodeOpenList, HashIndex, type OpenEntry } from './hash-li
 interface Component extends Omit<OpenEntry, 'block'> {
   /** File that our build makes from the archive: member of `from`. */
   built?: { from: 'AD5M_ROOTFS_TAR' | 'AD5M_OWN_AREA'; path: string; sha256: string };
-  /** Returns bytes made from the unpacked archive or, if set, from `built`. */
+  /** What is unpacked of the archive, where `built` is not set. */
+  members?: readonly string[];
+  /** Returns bytes made from `members`, unpacked in the directory `source`, or from the file of `built`. */
   derive(source: string, work: string): Uint8Array[];
 }
 
@@ -51,6 +53,8 @@ function builtTables(release: Release, files: Record<string, string>, sections =
   }));
 }
 
+const KLIPPER_TMC = 'klipper-e02b725602067a2cd098a62be9a4bb10fc74a9bd/klippy/extras/tmc.py';
+const LINARO_LIBRARIES = ['libc', 'libm'].map((name) => `gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/arm-linux-gnueabi/libc/lib/${name}-2.21.so`);
 const OWN_AREA_SHA256 = '6772dca924205d5e6716af433fc678510b356affff436910d2bc7d47236e7462';
 
 export const COMPONENTS: Component[] = [
@@ -61,6 +65,7 @@ export const COMPONENTS: Component[] = [
     source: 'https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz',
     archiveSha256: '9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23',
     derivation: '.rodata of crc32.c compiled by clang for armv7a',
+    members: ['crc32.c', 'crc32.h', 'zconf.h', 'zlib.h', 'zutil.h'].map((name) => `zlib-1.3.1/${name}`),
     derive(source, work) {
       const object = join(work, 'crc32.o');
       const flags = ['--target=armv7a-linux-gnueabi', '-O2', '-ffreestanding', '-DZ_SOLO', '-DZ_U4=unsigned'];
@@ -75,9 +80,10 @@ export const COMPONENTS: Component[] = [
     source: 'https://github.com/Klipper3d/klipper/archive/e02b725602067a2cd098a62be9a4bb10fc74a9bd.tar.gz',
     archiveSha256: 'ac3b216cd541c6acfb5a8f86ff3607269394e105f44a100f7ab4f00f4618b8f3',
     derivation: 'klippy/extras/tmc.py as released, padded with zeros as in a filesystem',
+    members: [KLIPPER_TMC],
     derive: (source) => [
       Buffer.concat([
-        readFileSync(join(source, 'klipper-e02b725602067a2cd098a62be9a4bb10fc74a9bd/klippy/extras/tmc.py')),
+        readFileSync(join(source, KLIPPER_TMC)),
         Buffer.alloc(BLOCK_SIZE),
       ]),
     ],
@@ -90,10 +96,8 @@ export const COMPONENTS: Component[] = [
     source: 'https://github.com/YuzukiHD/sunxi-bsp-toolchains/releases/download/1.0.0/gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi.tar.xz',
     archiveSha256: '77cccd433d680251c8b9bfa01890cb6921548513a39fac35c1f4b9f0a47e5aa4',
     derivation: '.rodata of libc-2.21.so and libm-2.21.so in the toolchain',
-    derive: (source, work) =>
-      ['libc', 'libm'].map((name) =>
-        section('.rodata', join(source, `gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/arm-linux-gnueabi/libc/lib/${name}-2.21.so`), work),
-      ),
+    members: LINARO_LIBRARIES,
+    derive: (source, work) => LINARO_LIBRARIES.map((name) => section('.rodata', join(source, name), work)),
   },
   ...builtTables(
     {
@@ -230,8 +234,12 @@ export async function deriveOpenList(vendor: HashIndex): Promise<string> {
     try {
       let input = work;
       if (c.built) input = builtFile(c, c.built);
-      else execFileSync('tar', ['-xf', await archive(c), '-C', work], { timeout: 300_000 });
-      const { derive, built: _, ...evidence } = c;
+      else {
+        if (!c.members) throw new Error(`${c.component} ${c.version}: no members`);
+        // --occurrence: tar stops after the last of them, and fails if one is missing.
+        execFileSync('tar', ['-xf', await archive(c), '-C', work, '--occurrence=1', ...c.members], { timeout: 300_000 });
+      }
+      const { derive, built: _, members: _members, ...evidence } = c;
       for (const bytes of derive(input, work)) {
         vendor.scan(bytes, ({ sha }) => {
           if (!entries.has(sha)) entries.set(sha, { block: sha, ...evidence });

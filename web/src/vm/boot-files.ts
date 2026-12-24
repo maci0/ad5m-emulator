@@ -15,6 +15,8 @@ export interface BootFiles {
   controllers: { mainboard: Uint8Array; eboard: Uint8Array } | null;
   /** Version of an installed Forge-X. */
   forgeX: string | null;
+  /** Version of the official software that is installed. An update from a stick changes it. */
+  software: string | null;
   /** The stock software has run on this disk: it makes its Klipper configuration, which Forge-X needs, at its first start. */
   startedOnce: boolean;
 }
@@ -23,6 +25,7 @@ const SECTOR = 512;
 /** Larger than any file wanted here; bounds what a damaged image can ask for. */
 const MAX_FILE = 64 << 20;
 const CONTROL = 'opt/PROGRAM/control';
+const SOFTWARE = 'opt/PROGRAM/software';
 
 const viewOf = (d: Uint8Array) => new DataView(d.buffer, d.byteOffset, d.byteLength);
 
@@ -275,6 +278,13 @@ async function forgeX(fs: Ext4): Promise<string | null> {
   const text = new TextDecoder().decode(await fs.file('/opt/config/mod/version.txt') ?? new Uint8Array()).trim();
   return VERSION.test(text) ? text : null;
 }
+
+/** Its start scripts take the only folder there, and an update deletes the others (update_software() in flashforge_init.sh). */
+async function software(fs: Ext4): Promise<string | null> {
+  const found = (await fs.list(SOFTWARE)).filter((n) => VERSION.test(n));
+  return found.length === 1 ? found[0]! : null;
+}
+
 export const VERSION = /^\d{1,3}(\.\d{1,3}){1,3}$/;
 
 export async function readBootFiles(disk: { read: DiskRead }): Promise<BootFiles> {
@@ -288,5 +298,5 @@ export async function readBootFiles(disk: { read: DiskRead }): Promise<BootFiles
   checkKernel(kernel);
   checkDeviceTree(dtb);
   const fs = await Ext4.open(disk.read, rootfs);
-  return { kernel, dtb, logo, controllers: await controllers(fs), forgeX: await forgeX(fs), startedOnce: await fs.file('opt/config/printer.cfg') !== null };
+  return { kernel, dtb, logo, controllers: await controllers(fs), forgeX: await forgeX(fs), software: await software(fs), startedOnce: await fs.file('opt/config/printer.cfg') !== null };
 }

@@ -279,26 +279,45 @@ export function checkZip(d: Buffer): void {
   if (p !== end) throw new UndecodableError('zip has a damaged list of entries');
 }
 
-/** Decodes the table data of a WOFF2 font. */
+/**
+ * Decodes the table data of a WOFF2 font. It must be all that the file has:
+ * a decompressor stops at the end of its stream and says nothing of the rest.
+ */
 export function decodeWoff2(d: Buffer): Part {
   const tables = d.readUInt16BE(12);
   const compressed = d.readUInt32BE(20);
   if (ascii(d, 4, 8) === 'ttcf') throw new UndecodableError('WOFF2 collections are not supported');
   let p = 48;
   const base128 = () => {
-    while (d[p++]! & 0x80);
+    let value = 0;
+    let byte: number;
+    do {
+      byte = d[p++] ?? 0;
+      value = value * 128 + (byte & 0x7f);
+    } while (byte & 0x80);
+    return value;
   };
+  let size = 0;
   for (let i = 0; i < tables; i++) {
     const flags = d[p++];
     if (flags === undefined) throw new UndecodableError('WOFF2 is truncated');
     const tag = flags & 63;
     const version = flags >> 6;
     if (tag === 63) p += 4;
-    base128();
+    let length = base128();
     // glyf (10) and loca (11) are transformed in version 0, others elsewhere.
-    if (tag === 10 || tag === 11 ? version === 0 : version !== 0) base128();
+    if (tag === 10 || tag === 11 ? version === 0 : version !== 0) length = base128();
+    size += length;
   }
-  return { label: 'tables', data: brotliDecompressSync(d.subarray(p, p + compressed), LIMIT) };
+  const packed = d.subarray(p, p + compressed);
+  // With `info` the result has the decoder too, which counts what it has read. The types do not say so.
+  const { buffer: data, engine } = brotliDecompressSync(packed, { ...LIMIT, info: true }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+  if (data.length !== size) throw new UndecodableError(`WOFF2 has ${data.length} bytes of tables instead of ${size}`);
+  const rest = d.subarray(p + engine.bytesWritten);
+  if (engine.bytesWritten !== compressed || rest.length > 3 || rest.some((b) => b !== 0)) {
+    throw new UndecodableError('WOFF2 has other data behind its tables');
+  }
+  return { label: 'tables', data };
 }
 
 interface MeshoptDecoder {
@@ -339,25 +358,43 @@ function loadMeshopt(): Promise<MeshoptDecoder> {
   return meshopt;
 }
 
+/** Fails if a view leaves the data, or if there is data that no view names. */
+function checkViews(bin: Buffer, views: { start: number; end: number }[]): void {
+  let seen = 0;
+  for (const { start, end } of [...views, { start: bin.length, end: bin.length }].sort((a, b) => a.start - b.start)) {
+    if (!(start >= 0 && end >= start && end <= bin.length)) throw new UndecodableError('GLB has a view outside its data');
+    // Views start at multiples of 4 bytes, or of 16.
+    if (start - seen > 15 || bin.subarray(seen, Math.max(seen, start)).some((b) => b !== 0)) {
+      throw new UndecodableError(`GLB has data that no view names, from byte ${seen} on`);
+    }
+    seen = Math.max(seen, end);
+  }
+}
+
 /** Decodes the meshopt streams of a GLB and lists its images. */
 export async function decodeGlb(d: Buffer): Promise<Part[]> {
   let json: Gltf | undefined;
-  let bin: Buffer = Buffer.alloc(0);
-  for (let p = 12; p + 8 <= d.length; ) {
+  let bin: Buffer | undefined;
+  if (d.length < 12 || d.readUInt32LE(8) !== d.length) throw new UndecodableError('GLB has another length than it says');
+  for (let p = 12; p < d.length; ) {
+    if (p + 8 > d.length || p + 8 + d.readUInt32LE(p) > d.length) throw new UndecodableError('GLB is cut off');
     const length = d.readUInt32LE(p);
     const type = ascii(d, p + 4, p + 8);
     const body = d.subarray(p + 8, p + 8 + length);
-    if (type === 'JSON') json = JSON.parse(body.toString('utf8')) as Gltf;
-    else if (type === 'BIN\0') bin = body;
-    else throw new UndecodableError('GLB has an unknown chunk');
+    if (type === 'JSON' && !json) json = JSON.parse(body.toString('utf8')) as Gltf;
+    else if (type === 'BIN\0' && !bin) bin = body;
+    else throw new UndecodableError('GLB has an unknown or second chunk');
     p += 8 + length;
   }
   if (!json) throw new UndecodableError('GLB has no JSON chunk');
+  bin ??= Buffer.alloc(0);
   const known = [...MESHOPT, 'KHR_mesh_quantization'];
   const other = (json.extensionsUsed ?? []).filter((e) => /compression|draco|spz/i.test(e) && !known.includes(e));
   if (other.length) throw new UndecodableError(`GLB uses ${other.join(', ')}`);
 
   const views = json.bufferViews ?? [];
+  const inBin = views.flatMap((v) => [v, ...MESHOPT.flatMap((e) => v.extensions?.[e] ?? [])]).filter((v) => v.buffer === 0);
+  checkViews(bin, inBin.map(({ byteOffset = 0, byteLength }) => ({ start: byteOffset, end: byteOffset + byteLength })));
   const parts: Part[] = [];
   const decoded: Buffer[] = [];
   for (const view of views) {
@@ -372,8 +409,9 @@ export async function decodeGlb(d: Buffer): Promise<Part[]> {
   }
   if (decoded.length) parts.push({ label: 'meshopt', data: Buffer.concat(decoded) });
   (json.images ?? []).forEach((image, i) => {
-    const view = image.bufferView === undefined ? undefined : views[image.bufferView];
-    if (!view) return; // an external file, scanned on its own
+    if (image.bufferView === undefined) return; // an external file, scanned on its own
+    const view = views[image.bufferView];
+    if (view?.buffer !== 0) throw new UndecodableError(`GLB has no data for image ${i}`);
     const start = view.byteOffset ?? 0;
     parts.push({ label: `image${i}`, data: bin.subarray(start, start + view.byteLength), whole: true });
   });

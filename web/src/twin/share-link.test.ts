@@ -43,7 +43,7 @@ describe('link to a machine', () => {
     const b = new Uint8Array(1);
     const { args, files } = await ad5mMachine({
       disk: { kind: 'blob', blob: new Blob() }, startTime: new Date(0), eboardBoot: b, still: b,
-      boot: { kernel: b, dtb: b, logo: b, controllers: { mainboard: b, eboard: b }, forgeX: null, startedOnce: false },
+      boot: { kernel: b, dtb: b, logo: b, controllers: { mainboard: b, eboard: b }, forgeX: null, software: null, startedOnce: false },
     });
     const all = [
       await declared('layout.gen.ts', '\0'), await declared('../vm/bridge.ts', 'export class VmBridge'),

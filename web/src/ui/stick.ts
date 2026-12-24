@@ -38,6 +38,8 @@ export interface UsbPort {
   snapshot?(): Pick<TwinSnapshot, 'vtimeNs'> | null;
   /** This emulator can switch the printer off and on. Known once it runs. */
   readonly canRestart: boolean;
+  /** Only where the run of a link can be repeated: that goes on, and the port takes nothing. StickControl.started() tells the end. */
+  readonly repeats?: boolean;
 }
 
 /** What the page knows about the next or present machine. */
@@ -75,6 +77,7 @@ export type ReadLeft = (image: UsbImage, mark: string, used: (read: FatRead) => 
 const FORGE_X = 'https://github.com/DrA1ex/ff5m/releases';
 const NAMES = 3;
 const LATER = 'The stick goes into the port once the official software has started, which Forge-X needs.';
+const REPEATS = 'The stick goes into the port once the run of the link is over.';
 const BEFORE = 'The stick in the port was there before the page opened: from --usb, or from another page.';
 const MEANWHILE = 'The stick in the port was put in from another page or the instruments.';
 /** The printer counts as busy with the stick for this long. */
@@ -253,7 +256,8 @@ export class StickControl {
   }
 
   private get waits(): string {
-    return this.later && !this.plugged ? LATER : '';
+    if (this.later && !this.plugged) return LATER;
+    return this.port?.repeats && this.store?.plugged ? REPEATS : '';
   }
 
   private content(store: StickStore): string {
@@ -282,7 +286,7 @@ export class StickControl {
     this.draw();
   }
 
-  /** A machine has just been switched on. Its firmware looks at the stick a few seconds later. */
+  /** A machine has just been switched on, and its firmware looks at the stick a few seconds later. Or it has repeated its run. */
   started(port: UsbPort): void {
     this.take(port);
     if (port === this.shown) this.restart.hidden = !port.canRestart;
@@ -616,7 +620,7 @@ export class StickControl {
     void this.turn(async () => {
       const { port, store } = this;
       // A change is on its way, which settles it.
-      if (!port || !store || this.back !== null) return;
+      if (!port || !store || this.back !== null || port.repeats) return;
       if (!store.plugged) {
         if (this.holder) await this.pull(this.holder);
         this.holder = null;

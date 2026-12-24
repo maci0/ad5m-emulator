@@ -12,6 +12,13 @@ test('a remembered machine is read back', () => {
   expect(readSaved(store(JSON.stringify({ ...SAVED, version: null })))?.version).toBeNull();
 });
 
+test('the version that an update has installed is kept with it, and nothing else in its place', () => {
+  const updated = { ...SAVED, version: '5.1.9', software: '5.2.0' };
+  expect(readSaved(store(JSON.stringify(updated)))).toEqual(updated);
+  expect(replacesText(updated)).toContain('a printer with firmware 5.2.0 (delivered with 5.1.9), 1:30 after');
+  for (const software of [null, 5, '<b>5</b>']) expect(readSaved(store(JSON.stringify({ ...SAVED, software })))).toEqual(SAVED);
+});
+
 test('one that an earlier version of this page saved has no recipe', () => {
   const { recipe: _, ...old } = SAVED;
   expect(readSaved(store(JSON.stringify({ ...old, bytes: 6e7 })))).toEqual({ ...SAVED, recipe: null });

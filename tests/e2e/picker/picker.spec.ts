@@ -106,7 +106,7 @@ test('asks before it stops a printer that runs, and not one that only starts', a
 });
 
 test('says that the firmware is ready only until the power is on', async ({ page }) => {
-  const power = (now: 'starting' | 'on') => page.evaluate((n) => (window as unknown as Hooked).hooks.power(n), now);
+  const power = (now: 'starting' | 'on', software?: string) => page.evaluate(([n, v]) => (window as unknown as Hooked).hooks.power(n!, v), [now, software] as const);
   const line = page.locator('.source-picker .sp-view p').first();
   await open(page);
   await start(page).click();
@@ -119,6 +119,11 @@ test('says that the firmware is ready only until the power is on', async ({ page
   await expect(line).toHaveText('Firmware 5.2.0 runs.');
   await expect(page.getByRole('status')).toHaveText('Firmware 5.2.0 runs.');
   await expect(page.getByText('is ready')).toHaveCount(0);
+  // After a restart with another package on the stick.
+  await power('on', '5.2.0');
+  await expect(line).toHaveText('Firmware 5.2.0 runs.');
+  await power('on', '5.1.9');
+  await expect(line).toHaveText('Firmware 5.1.9 runs. The printer was delivered with 5.2.0.');
   await expect(stopped(page)).toBeFocused();
   await stopped(page).click();
   // The next one is off again.

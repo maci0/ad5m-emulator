@@ -176,6 +176,23 @@ test('asks past the cache at once when a range brings the whole file, as after a
   expect(troubles).toEqual([]);
 });
 
+test('takes a whole file that the browser puts together from its parts', async () => {
+  // Chromium, once it has loaded all parts of the file and they are out of date.
+  const asked: unknown[] = [];
+  const answer = (body: string) => async (_: string, init: RequestInit) => {
+    asked.push(init.headers ?? null);
+    return new Response(asked.length === 1 ? body : TEXT.slice(3), { status: 206 });
+  };
+  const o = { ...limits, size: TEXT.length, sha256: right };
+  expect(new TextDecoder().decode(await fetchBytes('http://localhost/a.tgz', { ...o, fetch: answer(TEXT) }))).toBe(TEXT);
+  expect(asked).toEqual([null]);
+  // A server that answers so on its own may have sent less.
+  asked.length = 0;
+  expect(new TextDecoder().decode(await fetchBytes('http://localhost/a.tgz', { ...o, fetch: answer(TEXT.slice(0, 3)) }))).toBe(TEXT);
+  expect(asked).toEqual([null, { Range: 'bytes=3-' }]);
+  await expect(fetchBytes('http://localhost/a.tgz', { ...limits, fetch: answer(TEXT) })).rejects.toThrow('HTTP 206');
+});
+
 test('a slow download goes on, and one waits longer behind others', async () => {
   // One byte every 60 ms: 600 ms in all, four times the silence that ends a try.
   const drip = Bun.serve({

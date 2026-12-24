@@ -7,7 +7,7 @@ import type { Picker } from '../disk/source-state';
 import { DiskInUse, diskInUse, storedDisks, writtenAfter } from '../vm/disk-store';
 import { type About, dropState, keptState, onStateChange, readAbout, StateFull, stateKey, type StateNote, StorageRefused } from '../vm/state-store';
 import { button, clock, sentence } from './controls';
-import { dateText, megabytes, UPDATED } from './disks';
+import { dateText, firmwareName, megabytes, UPDATED } from './disks';
 import type { BrowserMachine } from './machine';
 import { dropPlastic } from './plastic-store';
 import { type Base, isPack, PackFinder } from './printers';
@@ -67,7 +67,7 @@ function copySaved(store: Store, s: About | null): void {
   }
 }
 
-const what = (s: About) => (s.version === null ? 'a printer with your own image' : `a printer with firmware ${s.version}`);
+const what = (s: About) => (s.version === null ? 'a printer with your own image' : `a printer with firmware ${firmwareName(s.version, s.software)}`);
 
 /** Only one is kept. */
 export const replacesText = (s: About): string => ` A new save replaces the one of ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.`;

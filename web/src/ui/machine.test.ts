@@ -3,8 +3,9 @@ import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage, Ad5mInput } from '../twin/layout.gen';
+import type { StateDigest } from '../twin/wasm-backend';
 import { longText, startingText } from './boot';
-import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, unfit } from './machine';
+import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, type SharedRun, unfit } from './machine';
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
 
@@ -58,13 +59,17 @@ function fake() {
       calls.push('keep');
       return 61;
     },
-    disk: { id: 'd', recipe: null, stores: true, shared: false, startedOnce: null, forgeX: undefined, bytes: 0, full: false, onChange: null },
+    disk: { id: 'd', recipe: null, stores: true, shared: false, startedOnce: null, forgeX: undefined, software: undefined, bytes: 0, full: false, onChange: null },
     run: { startTime: 0, history: () => [], digest: () => Promise.reject(new Error('unused')), repeated: null },
   };
   return {
     machine, made, calls,
     load: (done: number, total: number) => {
       status = { phase: 'loading', label: 'Loading QEMU', done, total };
+    },
+    pause: () => {
+      status = { phase: 'paused' };
+      for (const fn of heard) fn(status);
     },
     print: (n: number, value: number) => print(new Uint8Array(n).fill(value)),
     show: (px: Uint8ClampedArray | null) => void (picture = px),
@@ -278,6 +283,28 @@ test('a stick can go in as soon as the machine runs, once', async () => {
   expect(attached).toEqual([]);
 });
 
+test('and again once the run of a link is repeated', async () => {
+  const f = fake();
+  const done = Promise.withResolvers<StateDigest>();
+  f.made.run.repeated = done.promise;
+  const { m } = page(async () => f.made);
+  const ran: unknown[] = [];
+  m.onRun = (port) => ran.push(port);
+  const shared: SharedRun = { machine: '0123456789ab', recipe: '0123456789ab', version: '5.2.0', startTime: 0, inputs: [], until: 5n, digest: 'd', filament: '#ffffff', dir: '', current: true };
+  void m.start(DISK, false, '5.2.0', shared);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
+  expect(ran).toEqual([f.machine]);
+  // Its port takes a stick only once it goes on.
+  f.pause();
+  done.resolve({ at: 5n, digest: 'd' });
+  await settle();
+  expect(f.calls).toEqual(['resume']);
+  expect(ran).toEqual([f.machine]);
+  f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
+  expect(ran).toEqual([f.machine, f.machine]);
+});
+
 test('Forge-X is for an own image, and for a recipe that says so', async () => {
   const recipe = (more: object) => ({ kind: 'recipe', recipe: { version: 2, ...more } }) as unknown as PickedDisk;
   for (const [disk, want] of [[DISK, true], [recipe({}), false], [recipe({ add_ons: false }), false], [recipe({ add_ons: true }), true]] as const) {
@@ -455,7 +482,11 @@ test('a saved machine goes on at once; the machine runs again after it was saved
   expect(m.progress()).toMatchObject({ done: true, restored: true });
   expect(m.takePlastic()).toBe(plastic);
   expect(m.takePlastic()).toBeNull();
-  expect(await m.save(WHAT)).toMatchObject({ bytes: 61, about: { ...WHAT, own: 1.5 } });
+  expect((await m.save(WHAT)).about).not.toHaveProperty('software');
+  f.calls.length = 0;
+  // An update from a stick.
+  Object.assign(f.made.disk, { software: '5.3.0' });
+  expect(await m.save(WHAT)).toMatchObject({ bytes: 61, about: { ...WHAT, software: '5.3.0', own: 1.5 } });
   expect(f.calls).toEqual(['read', 'keep', 'resume']);
 });
 

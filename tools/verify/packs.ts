@@ -54,7 +54,7 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const MAX_ASSET = 2 ** 31 - 1;
 /**
  * GitHub: "Published GitHub Pages sites may be no larger than 1 GB", read as
- * 10^9 bytes. A new pack pair and QEMU build take about 94 MB, so a site that
+ * 10^9 bytes. A new pack pair and QEMU build take about 98 MB, so a site that
  * reaches this limit still has room for one urgent release, for which the limit
  * can be raised, before links have to be given up.
  */
@@ -167,7 +167,7 @@ export async function download(url: string, want: PinnedFile, timeoutMs = TIMEOU
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   const data = new Uint8Array(Buffer.concat(parts));
   if (data.byteLength !== want.size) throw new Error(`${url}: ${data.byteLength} bytes, expected ${want.size}`);
-  if (sha256(data) !== want.sha256) throw new Error(`${url}: SHA-256 differs from published-packs.json`);
+  if (sha256(data) !== want.sha256) throw new Error(`${url}: SHA-256 differs from the expected one`);
   return data;
 }
 

@@ -37,6 +37,8 @@ export interface StoredMachine {
   startedOnce: boolean | null;
   /** Its version on the disk at the last start, null without it. undefined: not known, because the disk is not stored. */
   readonly forgeX: string | null | undefined;
+  /** See BootFiles, at the last start. undefined: not known, because the disk is not stored. */
+  readonly software: string | null | undefined;
   /** The printer's clock at power on, ms. */
   startTime: number;
   restored: boolean;
@@ -99,7 +101,7 @@ function sameBoot(a: BootFiles, b: BootFiles): boolean {
 }
 
 const NOTHING = new Uint8Array();
-const NO_BOOT = { kernel: NOTHING, dtb: NOTHING, logo: NOTHING, controllers: { mainboard: NOTHING, eboard: NOTHING }, forgeX: null, startedOnce: false };
+const NO_BOOT = { kernel: NOTHING, dtb: NOTHING, logo: NOTHING, controllers: { mainboard: NOTHING, eboard: NOTHING }, forgeX: null, software: null, startedOnce: false };
 
 async function open(o: StoredMachineOptions, canStore: boolean, free: () => void): Promise<StoredMachine> {
   let startTime = o.repeat?.startTime ?? Date.now();
@@ -123,8 +125,9 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
   const finger = saved && (saved.note.finger ?? (typeof before === 'object' ? fingerAfter(before) : null) ?? null);
   let boot = store ? await readStoredBoot(o.disk, { ...store, ...(moment && { returnTo: moment }) }, o.on) : null;
   const first = await parts(boot);
+  const note = (b: BootFiles | null) => noteDisk(o.id, { version: o.version, recipe: o.recipe ?? null, forgeX: b?.forgeX ?? null, software: b?.software ?? null });
   if (stores) {
-    await noteDisk(o.id, o.version, o.recipe ?? null, boot?.forgeX ?? null);
+    await note(boot);
     // Without it the browser may delete the disk when it needs room. It can ask the visitor, so nobody waits.
     void navigator.storage.persist?.().catch(() => false);
   }
@@ -133,9 +136,10 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     if (!store || !boot) return null;
     const now = await vm.readBoot();
     // A restart needs no room where nothing has changed.
-    if (now.forgeX !== boot.forgeX) await noteDisk(o.id, o.version, o.recipe ?? null, now.forgeX);
-    if (sameBoot(boot, now)) return null;
+    if (now.forgeX !== boot.forgeX || now.software !== boot.software) await note(now);
+    const same = sameBoot(boot, now);
     boot = now;
+    if (same) return null;
     startTime += ranMs;
     const { args, files } = await parts(boot);
     return { args, ...(files && { files }), store: { ...store, kept: await keptMoment(o.id) } };
@@ -146,6 +150,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     startTime,
     startedOnce: boot?.startedOnce ?? null,
     get forgeX() { return boot?.forgeX; },
+    get software() { return boot?.software; },
     restored: saved !== null,
     stores,
     apart: canStore && !stores,

@@ -55,6 +55,15 @@ describe('the stick of a browser', () => {
     expect(await onStick(s)).toEqual({ 'Strasse.gcode': 'Strasse.gcode', 'STRAßE.gcode': 'new', 'kapi.gcode': 'kapi.gcode', 'kapı.gcode': 'kapı.gcode' });
   });
 
+  test('one that never had a file is still in at the next visit, which gets what the printer wrote to it', async () => {
+    const place = new Place();
+    const s = await StickStore.from(place);
+    s.setPlugged(true);
+    s.lend('a');
+    const again = await StickStore.from(place);
+    expect([again.plugged, again.lent, again.entries]).toEqual([true, 'a', []]);
+  });
+
   test('files come, change and go, and the next visit finds them', async () => {
     const place = new Place();
     const s = await StickStore.from(place);
@@ -115,6 +124,23 @@ describe('the stick of a browser', () => {
     expect(place.files.size).toBe(0);
     expect(s.free).toBeGreaterThan(7.9e9);
     expect(s.size).toBe(STICK_BYTES);
+  });
+
+  test('a stick that was stored with a too full folder can be emptied step by step', async () => {
+    const place = new Place();
+    // Four entries of 32 bytes for each name: 16,384 names are 2 MiB.
+    const names = Array.from({ length: 16_390 }, (_, i) => `a name of three entries ${String(i).padStart(5, '0')}`);
+    names.forEach((_, i) => place.files.set(i + 1, new Blob(['x'])));
+    place.text = JSON.stringify({ whole: null, entries: names.map((path, i) => ({ path, folder: false, size: 1, modified: 0, id: i + 1 })) });
+    const s = await StickStore.from(place);
+    expect([s.entries.length, s.free]).toEqual([names.length, 0]);
+    expect(() => s.usb()).toThrow('Too many files for one folder');
+    await expect(s.add([file('b')])).rejects.toThrow('Too many files for one folder');
+    await s.remove([names[0]!.toUpperCase()]);
+    expect([s.entries.length, s.free, place.files.size]).toEqual([names.length - 1, 0, names.length - 1]);
+    await s.remove(names.slice(0, 16_000));
+    expect((await StickStore.from(place)).entries.length).toBe(390);
+    expect(s.free).toBeGreaterThan(7.9e9);
   });
 
   test('an image stands in place of the files and gives them back', async () => {

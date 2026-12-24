@@ -22,8 +22,8 @@ export interface SourcePicker {
   readonly root: HTMLElement;
   /** PickerOptions.about has something new to say. */
   refresh(): void;
-  /** How far the machine is that was made from the source. Until the first call its power is off. */
-  power(now: "starting" | "on"): void;
+  /** How far the machine is that was made from the source. Until the first call its power is off. `software`: the version on its disk, if known. */
+  power(now: "starting" | "on", software?: string | null): void;
   /** The machine ended by itself or did not start: tells why and offers what comes next. The first call counts. */
   stopped(title: string, why: string, again: Again | null): void;
   /** Cancels, stops the machine through onRelease, deletes copies and empties the container. */
@@ -263,6 +263,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
   let lastPhase: PickerState["phase"] | null = null;
   let ended: { title: string; why: string; again: Again | null } | null = null;
   let power: "off" | "starting" | "on" = "off";
+  let software: string | null = null;
 
   function say(text: string): void {
     if (text === said) return;
@@ -339,8 +340,10 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
           return;
         }
         const image = state.way === "image";
+        // Another version was installed from a stick.
+        const updated = !image && power !== "off" && software !== null && software !== state.version;
         const what = power === "off" ? `${image ? "The image of your printer" : `Firmware ${state.version}`} is ready.`
-          : `${image ? "The firmware of your image" : `Firmware ${state.version}`} ${power === "on" ? "runs" : "is starting"}.`;
+          : `${image ? "The firmware of your image" : `Firmware ${updated ? software : state.version}`} ${power === "on" ? "runs" : "is starting"}.${updated ? ` The printer was delivered with ${state.version}.` : ""}`;
         const origin =
           state.way === "official" ? officialOrigin(state)
           : state.way === "package" ? "Your file matches the official package."
@@ -436,9 +439,10 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     picker,
     root,
     refresh: () => choice?.refresh(),
-    power(now) {
-      if (power === now || picker.state().phase !== "ready") return;
+    power(now, on = null) {
+      if ((power === now && software === on) || picker.state().phase !== "ready") return;
       power = now;
+      software = on;
       render(picker.state());
     },
     stopped(title, why, again) {

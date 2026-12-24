@@ -418,7 +418,19 @@ function glb(json: object, bin: Buffer): Buffer {
     head.write(type, 4, 'latin1');
     return Buffer.concat([head, body]);
   };
-  return Buffer.concat([Buffer.from('glTF\x02\0\0\0\0\0\0\0'), chunk('JSON', Buffer.from(JSON.stringify(json))), chunk('BIN\0', bin)]);
+  const file = Buffer.concat([Buffer.from('glTF\x02\0\0\0\0\0\0\0'), chunk('JSON', Buffer.from(JSON.stringify(json))), chunk('BIN\0', bin)]);
+  file.writeUInt32LE(file.length, 8);
+  return file;
+}
+
+/** A font with one table that says to be 4,096 bytes long, and what comes after its compressed data. */
+function woff2(table: Buffer, after = Buffer.alloc(0), counted = 0): Buffer {
+  const body = brotliCompressSync(table);
+  const head = Buffer.alloc(48);
+  head.write('wOF2\0\x01\0\0', 'latin1');
+  head.writeUInt16BE(1, 12);
+  head.writeUInt32BE(body.length + counted, 20);
+  return Buffer.concat([head, Buffer.from([0x01, 0xa0, 0x00]), body, after]);
 }
 
 describe('file formats', () => {
@@ -468,17 +480,21 @@ describe('file formats', () => {
   });
 
   test('WOFF2 tables and base64 in scripts', async () => {
-    const body = brotliCompressSync(lateBlock);
-    const head = Buffer.alloc(48);
-    head.write('wOF2\0\x01\0\0', 'latin1');
-    head.writeUInt16BE(1, 12);
-    head.writeUInt32BE(body.length, 20);
-    const directory = Buffer.from([0x01, 0xa0, 0x00]); // head table, 4,096 bytes
-    expect(await types('f.woff2', Buffer.concat([head, directory, body]))).toEqual([
+    expect(await types('f.woff2', woff2(lateBlock))).toEqual([
       'fail block-4k f.woff2#woff2:tables 1 blocks, first at offset 0',
     ]);
     const script = Buffer.from(`const a = "${lateBlock.toString('base64')}";`);
     expect((await types('a.js', script)).join()).toContain('a.js#base64@11 1 blocks');
+  });
+
+  test('WOFF2: data behind the tables, and tables of another size', async () => {
+    const [clean, hidden] = [Buffer.alloc(BLOCK_SIZE, 'harmless '), brotliCompressSync(lateBlock)];
+    expect(await types('f.woff2', woff2(clean))).toEqual([]);
+    expect(await types('f.woff2', woff2(clean, Buffer.alloc(3)))).toEqual([]);
+    for (const counted of [0, hidden.length]) {
+      expect(await types('f.woff2', woff2(clean, hidden, counted))).toEqual(['fail unchecked f.woff2 woff2: WOFF2 has other data behind its tables']);
+    }
+    expect(await types('f.woff2', woff2(clean.subarray(1)))).toEqual(['fail unchecked f.woff2 woff2: WOFF2 has 4095 bytes of tables instead of 4096']);
   });
 
   test('base64 in lines, joined strings, after a letter, in packed text and in an executable', async () => {
@@ -592,6 +608,9 @@ describe('file formats', () => {
     const image = Buffer.from('RIFF0000WEBPVP8 ');
     const withImage = glb({ bufferViews: [{ buffer: 0, byteLength: image.length }], images: [{ bufferView: 0 }] }, image);
     expect((await types('a.glb', withImage)).join()).toContain('a.glb#glb:image0 WebP, cannot be looked into');
+    const outside = glb({ bufferViews: [{ buffer: 0, byteLength: image.length }, { buffer: 0, byteOffset: 900, byteLength: 16 }], images: [{ bufferView: 1 }] }, image);
+    expect((await types('a.glb', outside)).join()).toContain('GLB has a view outside its data');
+    expect((await types('a.glb', withImage.subarray(0, -1))).join()).toContain('GLB has another length than it says');
     const draco = glb({ extensionsUsed: ['KHR_draco_mesh_compression'] }, Buffer.alloc(4));
     expect((await types('a.glb', draco)).join()).toContain('KHR_draco_mesh_compression');
   });
@@ -607,6 +626,13 @@ describe('file formats', () => {
     const json = { bufferViews: [{ buffer: 1, byteLength: BLOCK_SIZE, extensions: { EXT_meshopt_compression: view } }] };
     expect(await types('a.glb', glb(json, coded))).toEqual([
       'fail block-4k a.glb#glb:meshopt 1 blocks, first at offset 0',
+    ]);
+    // Beside a stream that decodes, one that no view names.
+    const clean = Buffer.from(MeshoptEncoder.encodeVertexBuffer(Buffer.alloc(BLOCK_SIZE, 1), BLOCK_SIZE / 16, 16));
+    const other = { bufferViews: [{ buffer: 1, byteLength: BLOCK_SIZE, extensions: { EXT_meshopt_compression: { ...view, byteLength: clean.length } } }] };
+    expect(await types('a.glb', glb(other, clean))).toEqual([]);
+    expect(await types('a.glb', glb(other, Buffer.concat([clean, coded])))).toEqual([
+      `fail unchecked a.glb glb: GLB has data that no view names, from byte ${clean.length} on`,
     ]);
   });
 

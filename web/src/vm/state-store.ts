@@ -5,6 +5,7 @@ import type { Moment } from '../disk/changes';
 import type { Input, Place } from '../twin/command-ring';
 import { impatient, type Patience } from '../fetch-bytes';
 import type { Obstacle } from '../twin/wasm-backend';
+import { VERSION } from './boot-files';
 import { emulatorName } from './emulator';
 
 const DIRECTORY = 'ad5m-vm';
@@ -15,8 +16,10 @@ const CHANGES = 'ad5m-vm-store';
 
 /** What the page tells the visitor of a saved machine. */
 export interface About {
-  /** Firmware of the machine, or null for the visitor's own image, which has to be chosen again. */
+  /** Firmware of its base disk, or null for the visitor's own image, which has to be chosen again. */
   version: string | null;
+  /** Version of the official software on its disk. Missing if it is not known, and in the notes of earlier versions of this page. */
+  software?: string;
   /** Wall time of the save, ms. */
   at: number;
   /** The machine's own clock, s. */
@@ -28,10 +31,10 @@ export interface About {
 }
 
 export function readAbout(v: unknown): About | null {
-  const { version, at, own, build, recipe } = (v ?? {}) as Partial<Record<keyof About, unknown>>;
+  const { version, software, at, own, build, recipe } = (v ?? {}) as Partial<Record<keyof About, unknown>>;
   if (version !== null && typeof version !== 'string') return null;
   if (typeof at !== 'number' || typeof own !== 'number' || typeof build !== 'string') return null;
-  return { version, at, own, build, recipe: typeof recipe === 'string' ? recipe : null };
+  return { version, ...(typeof software === 'string' && VERSION.test(software) && { software }), at, own, build, recipe: typeof recipe === 'string' ? recipe : null };
 }
 
 /** What a saved machine goes with. */

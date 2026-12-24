@@ -222,7 +222,7 @@ export function forgeX(dir: string, want: PinnedFile = FORGE_X, link: string = F
   return async () => {
     if (!now && await matches(path, want)) return Bun.file(path);
     if (!now) {
-      const mine = now = new Arriving((onPart) => alone(dir, () => keep(path, want, async (part) => {
+      const mine = now = new Arriving(want.size, (onPart) => alone(dir, () => keep(path, want, async (part) => {
         needSpace(dir, want.size + SPARE_BYTES);
         console.log(`Downloading ${FORGE_X.label}, ${mb(want.size)}, from GitHub`);
         await Bun.write(part, await download(link, want, DOWNLOAD_MS, undefined, onPart));
@@ -245,7 +245,7 @@ class Arriving {
   private more = Promise.withResolvers<void>();
   readonly end: Promise<unknown>;
 
-  constructor(load: (onPart: (part: Uint8Array) => void) => Promise<unknown>) {
+  constructor(private readonly size: number, load: (onPart: (part: Uint8Array) => void) => Promise<unknown>) {
     this.end = load((part) => {
       this.parts.push(part);
       this.more.resolve();
@@ -262,15 +262,22 @@ class Arriving {
     return this.some ? Promise.resolve(true) : Promise.race([this.more.promise.then(() => true), this.end.then(() => false)]);
   }
 
-  /** From the first byte on. It ends after `load`, which has checked and kept the file; too early if that fails, which the page sees by the size. */
+  /**
+   * From the first byte on. It ends with the last one: checking and keeping the file can take longer on a busy disk than
+   * the page waits. The page checks the bytes itself, and sees by the size if `load` fails before.
+   */
   stream(): ReadableStream<Uint8Array> {
     let next = 0;
+    let sent = 0;
     return new ReadableStream({
       pull: async (to) => {
+        if (sent >= this.size) return to.close();
         while (next === this.parts.length) {
           if (await Promise.race([this.more.promise.then(() => false), this.end.then(() => true, () => true)]) && next === this.parts.length) return to.close();
         }
-        to.enqueue(this.parts[next++]!);
+        const part = this.parts[next++]!;
+        sent += part.length;
+        to.enqueue(part);
       },
     });
   }

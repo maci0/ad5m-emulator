@@ -462,6 +462,27 @@ describe('a ready-made stick', () => {
   });
 });
 
+test('a stick that is in when a link is opened waits until the run is repeated', async () => {
+  const port = new class extends Quiet {
+    repeats = true;
+    override async plugUsb() {
+      if (this.repeats) throw new Error('The printer is not ready');
+      await super.plugUsb();
+    }
+  }();
+  const store = new StickStore(null, '');
+  await store.add([file('a.txt')]);
+  store.setPlugged(true);
+  const { control, text } = await page(port, {}, store);
+  expect([port.calls, store.plugged]).toEqual([[], true]);
+  expect(text()).toStartWith('The stick goes into the port once the run of the link is over. On the stick: a.txt.');
+  port.repeats = false;
+  control.started(port);
+  await settled();
+  expect([port.calls, store.plugged]).toEqual([['in'], true]);
+  expect(text()).toStartWith('On the stick: a.txt.');
+});
+
 describe('a G-code file', () => {
   const idle = { vtimeNs: 0n, bootStage: Ad5mBootStage.AD5M_STAGE_KLIPPER, duty: { bed: 0, hotend: 0 }, motorStepHz: [0, 0, 0, 0] } as unknown as TwinSnapshot;
   const heats = { ...idle, duty: { ...idle.duty, bed: 0.5 } };

@@ -4,7 +4,7 @@ import { writtenAfter } from '../vm/disk-store';
 import { noteText, readNote } from '../vm/state-store';
 import { aboutDisk, diskText, doneText, megabytes, resetText } from './disks';
 
-const DISK = { id: 'd', version: '5.1.9', recipe: null, base: null, forgeX: '1.4.2', used: new Date(2026, 11, 23, 10, 2).getTime(), bytes: 994e6, length: 1000 };
+const DISK = { id: 'd', version: '5.1.9', recipe: null, base: null, forgeX: '1.4.2', software: null, used: new Date(2026, 11, 23, 10, 2).getTime(), bytes: 994e6, length: 1000 };
 
 test('the reset names firmware, date and size, and the saved machine if it goes too', () => {
   for (const text of [diskText(DISK), resetText(DISK, true, false)]) {
@@ -39,6 +39,15 @@ test('a disk with a few files is not called a megabyte', () => {
 test('an installed Forge-X is named only when it was found', () => {
   expect(diskText(DISK)).toContain('Forge-X 1.4.2 was on it at its last start');
   expect(diskText({ ...DISK, forgeX: null })).not.toContain('Forge-X');
+});
+
+test('a printer with an update has the name of what is installed, and is the delivered one again after a reset', () => {
+  const updated = { ...DISK, software: '5.2.0' };
+  expect(diskText(updated)).toStartWith('The printer with firmware 5.2.0 (delivered with 5.1.9) has changes on its disk');
+  expect(resetText(updated, false, true)).toStartWith('Delete everything that the printer with firmware 5.2.0 (delivered with 5.1.9) has written');
+  expect(doneText(updated)).toBe('The printer with firmware 5.1.9 is as it came from the factory.');
+  expect(diskText({ ...DISK, software: '5.1.9' })).toStartWith('The printer with firmware 5.1.9 has changes on its disk');
+  expect(diskText({ ...updated, version: null })).toStartWith('The printer with your own image has changes');
 });
 
 test('a disk that was written to after a save is told from one that was not', () => {

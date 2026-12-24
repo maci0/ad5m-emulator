@@ -35,7 +35,8 @@ describe('what a stick does', () => {
     const after = ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.';
     expect(on(true)).toBe(`${installs}${after}`);
     expect(on(null)).toBe(`${installs} Before that, the printer must have started once without the stick.${after}`);
-    expect(on(false)).toContain('pull it, restart, and wait for the home screen');
+    expect(on(false)).toContain('without the stick: pull it, restart, and wait for the home screen.');
+    expect(stickContent([name], { forgeX: true, startedOnce: false, forgeXReads: true, forgeXRuns: false, out: true }).text).toContain('without the stick: wait for the home screen.');
   });
   test.each([
     ['Adventurer5M-5.1.9.tgz', 'This is the Pro'],

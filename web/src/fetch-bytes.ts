@@ -168,8 +168,10 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
         resumes = false;
         throw new Failure('broken', 'the connection broke off');
       }
+      // Chromium answers so for a whole file of which it has every part, once they are out of date. Only a known size tells that it is whole.
+      const fromParts = !ranged && want !== undefined && res.status === 206;
       if (whole) restart();
-      else if (res.status !== (ranged ? 206 : 200)) {
+      else if (!fromParts && res.status !== (ranged ? 206 : 200)) {
         void res.body?.cancel().catch(() => {}); // a 200 would send the whole file
         throw failed(res.status, serverName(address) === 'this computer', ranged && res.status === 200 ? ' to a range request' : '');
       }

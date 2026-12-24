@@ -16,7 +16,7 @@ The path comparison for gate G5 is described in `docs/path-comparison.md`.
 
 ## Files it cannot look into
 
-WebP, KTX2, JPEG, audio, video and unknown types fail, as do encrypted or damaged archives, files that only start like one, gzip and zstd files with other bytes behind the last member, and PNG pictures with more data than their size says. Two ways out: ship a format it decodes, or add the file's SHA-256 to `reviewed-files.tsv` with its origin and licence. A row turns this one finding into a NOTICE; vendor matches in the file still fail. Any change to the file needs a new row.
+WebP, KTX2, JPEG, audio, video and unknown types fail, as do encrypted or damaged archives, files that only start like one, gzip and zstd files with other bytes behind the last member, PNG pictures with more data than their size says, WOFF2 fonts with anything behind their tables (also metadata) or tables of another size than they say, and GLB files that are cut off or have data that no view names. Two ways out: ship a format it decodes, or add the file's SHA-256 to `reviewed-files.tsv` with its origin and licence. A row turns this one finding into a NOTICE; vendor matches in the file still fail. Any change to the file needs a new row.
 
 ## Open source that vendor files contain too
 

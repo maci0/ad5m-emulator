@@ -23,7 +23,7 @@ const machine = Object.assign(run, {
 const made: Made = {
   machine, restored: false, plastic: null,
   read: () => Promise.reject(new Error('stand-in')), keep: () => Promise.reject(new Error('stand-in')),
-  disk: { id: 'd', recipe: null, stores: false, shared: false, startedOnce: null, forgeX: undefined, bytes: 0, full: false, onChange: null },
+  disk: { id: 'd', recipe: null, stores: false, shared: false, startedOnce: null, forgeX: undefined, software: undefined, bytes: 0, full: false, onChange: null },
   run: { startTime: 0, history: () => [], digest: () => Promise.reject(new Error('stand-in')), repeated: null },
 };
 

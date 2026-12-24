@@ -52,7 +52,7 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
     const more = root.filter((n) => PACKAGE.test(n)).length > 1 ? ' It is the newest package on the stick; the others are not used.' : '';
     // Forge-X changes the printer.cfg that the stock software writes at its first start.
     const first = isForgeX(pack) && rules.startedOnce !== true
-      ? ` Before that, the printer must have started once without the stick${rules.startedOnce === null ? '' : ': pull it, restart, and wait for the home screen'}.` : '';
+      ? ` Before that, the printer must have started once without the stick${rules.startedOnce === null ? '' : `: ${rules.out ? '' : 'pull it, restart, and '}wait for the home screen`}.` : '';
     // Forge-X's boot guard starts the stock software once after a start that was cut short.
     const after = isForgeX(pack) ? ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.'
       : ' At "Upgrade completed!" take the stick out here, then restart the printer. It writes the firmware of its controllers and restarts once more by itself.';

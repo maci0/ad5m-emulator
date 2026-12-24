@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
-import { detail, leaveText, told } from './source';
+import type { Printer } from './printers';
+import { aboutStart, detail, leaveText, told } from './source';
 
 test('a page that can start a machine does not say that this version cannot', () => {
   expect(detail('simulated', false)).toBe('The official printer firmware is not running in this version yet.');
@@ -37,4 +38,11 @@ test('the question before the recording says what is lost', () => {
   expect(leaveText(true, true)).toBe('This switches the printer off. Its disk stays in this browser. What it does at the moment, for example a print, is lost, unless you save it first.');
   expect(leaveText(false, false)).toBe('This switches the printer off. Nothing of it is kept.');
   expect(leaveText(true, false, true)).toStartWith('The address now holds a link to another printer. Opening it switches this one off. Its disk stays');
+});
+
+test('the way to an updated printer from the version that it was delivered with names both', () => {
+  const pack = { name: 'a', version: '5.1.9', offered: true } as Printer['base'];
+  const printer: Printer = { id: 'd', version: '5.1.9', recipe: 'a', forgeX: null, software: null, used: 1, bytes: 5, length: 100, base: pack };
+  expect(aboutStart('5.1.9', [printer])).toBe('Your printer with firmware 5.1.9 goes on with its disk as you left it.');
+  expect(aboutStart('5.1.9', [{ ...printer, software: '5.2.0' }])).toBe('Your printer with firmware 5.2.0 (delivered with 5.1.9) goes on with its disk as you left it.');
 });

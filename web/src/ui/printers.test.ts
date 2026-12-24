@@ -13,7 +13,7 @@ const LIST: PublishedPacks = {
 };
 const known = knownPacks(LIST);
 const named = (c: string) => known.find((p) => p.name === c.repeat(12))!;
-const printer = (id: string, version: string | null, base: Base, used = 1): Printer => ({ id, version, recipe: null, forgeX: null, used, bytes: 5e6, length: 100, base });
+const printer = (id: string, version: string | null, base: Base, used = 1): Printer => ({ id, version, recipe: null, forgeX: null, software: null, used, bytes: 5e6, length: 100, base });
 const finder = (load = async (p: { name: string }) => `id-${p.name}`, updated = false) => new PackFinder(known, load, async () => updated);
 
 test('the packs of earlier releases are known, each once, and only the present ones are offered', () => {

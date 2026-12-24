@@ -136,9 +136,11 @@ export class StickStore {
     const ids = await place.ids();
     this.last = Math.max(0, ...ids);
     const text = await place.index();
+    // An empty stick can be in the port too.
+    this.wish = place.plugged;
+    this.mark = place.lent;
     if (text === null) return;
     const { whole, entries } = parseIndex(text);
-    this.mark = place.lent;
     const there = new Set(ids);
     const node = async (e: IndexEntry): Promise<Node | null> => {
       if (e.folder) return { ...e, id: 0, data: new Blob() };
@@ -152,7 +154,6 @@ export class StickStore {
       else this.lend(null);
     }
     this.whole = whole && await node(whole);
-    this.wish = place.plugged;
     await this.sweep();
   }
 
@@ -167,10 +168,18 @@ export class StickStore {
   /** Bytes of the contents in this browser. */
   get stored(): number { return [...this.nodes.values(), ...(this.whole ? [this.whole] : [])].reduce((n, e) => n + e.size, 0); }
   get size(): number { return this.whole?.size ?? STICK_BYTES; }
-  /** Room for files, or null for a whole image. */
-  get free(): number | null { return this.whole ? null : this.files().free; }
+  /** Room for files, or null for a whole image. A stick from before MAX_FOLDER that is over it has none. */
+  get free(): number | null {
+    if (this.whole) return null;
+    try {
+      return this.files().free;
+    } catch (e) {
+      if (e instanceof StickError) return 0;
+      throw e;
+    }
+  }
 
-  /** For the port. */
+  /** For the port. Throws StickError if the files do not go on a stick. */
   usb(): UsbImage {
     return this.whole ? { blob: this.whole.data, size: this.whole.size } : this.files();
   }
@@ -285,7 +294,8 @@ export class StickStore {
   /** With everything in the folders among them. */
   remove(paths: readonly string[]): Promise<void> {
     return this.change(async (next) => {
-      for (const path of paths) for (const [k, e] of next) if (k === key(path) || within(e.path, path)) next.delete(k);
+      const gone = new Set(paths.map(key));
+      for (const k of [...next.keys()]) for (let at = k; at !== ''; at = parent(at)) if (gone.has(at)) next.delete(k);
     });
   }
 
@@ -344,7 +354,7 @@ export class StickStore {
 
   private async commit(nodes: Map<string, Node>, whole: Node | null): Promise<void> {
     // Before anything is written: it may not fit on the stick.
-    const built = nodes === this.nodes ? this.built : build(nodes);
+    const built = nodes === this.nodes ? this.built : this.fitting(nodes);
     const old = new Set([...this.nodes.values(), ...(this.whole ? [this.whole] : [])].map((n) => n.id));
     if (this.place) {
       try {
@@ -365,6 +375,16 @@ export class StickStore {
     this.whole = whole;
     this.built = built && this.place ? build(nodes) : built;
     await this.sweep();
+  }
+
+  /** null for a stick that was too full before and only loses files: that is the way out. */
+  private fitting(nodes: Map<string, Node>): StickImage | null {
+    try {
+      return build(nodes);
+    } catch (e) {
+      if (e instanceof StickError && [...nodes].every(([k, n]) => this.nodes.get(k) === n)) return null;
+      throw e;
+    }
   }
 
   private async writeIndex(nodes: Map<string, Node>, whole: Node | null): Promise<void> {

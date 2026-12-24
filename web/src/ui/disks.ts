@@ -15,7 +15,10 @@ export const megabytes = (bytes: number): string => (bytes < 1e6 ? 'less than 1\
 /** The day stays with its month. */
 export const dateText = (ms: number): string => new Date(ms).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' }).replace(' ', '\u00a0');
 
-export const printerName = (version: string | null): string => (version === null ? 'The printer with your own image' : `The printer with firmware ${version}`);
+/** `version`: of its base disk. `software`: what is on it now, if that is known. */
+export const firmwareName = (version: string, software: string | null | undefined): string => software && software !== version ? `${software} (delivered with ${version})` : version;
+
+export const printerName = ({ version, software }: Pick<StoredDisk, 'version' | 'software'>): string => (version === null ? 'The printer with your own image' : `The printer with firmware ${firmwareName(version, software)}`);
 
 /** What helps a page that is older than what it finds here. */
 export const UPDATED = 'The site was updated after the page was opened. Reload the page.';
@@ -30,14 +33,14 @@ function baseText(base: Base): string {
 }
 
 export const diskText = (d: Printer): string =>
-  `${printerName(d.version)} has changes on its disk: last used on ${dateText(d.used)}, ${megabytes(d.bytes)} in this browser.${d.forgeX === null ? '' : ` Forge-X ${d.forgeX} was on it at its last start.`} ${baseText(d.base)}`;
+  `${printerName(d)} has changes on its disk: last used on ${dateText(d.used)}, ${megabytes(d.bytes)} in this browser.${d.forgeX === null ? '' : ` Forge-X ${d.forgeX} was on it at its last start.`} ${baseText(d.base)}`;
 
 /** The factory state of such a printer is one that a new printer no longer has. */
 const outdated = (base: Base): boolean => base === 'gone' || (isPack(base) && base.old);
 
 /** `ran`: the printer on this page. Its present size stands above the question; the stored one is older. */
 export const resetText = (d: Printer, withSaved: boolean, ran: boolean): string =>
-  `Delete everything that ${printerName(d.version).replace('The', 'the')} has written to its disk since ${d.version === null ? 'its first start here' : 'it was new'}${ran ? '' : `, ${megabytes(d.bytes)}, last used on ${dateText(d.used)}`}?` +
+  `Delete everything that ${printerName(d).replace('The', 'the')} has written to its disk since ${d.version === null ? 'its first start here' : 'it was new'}${ran ? '' : `, ${megabytes(d.bytes)}, last used on ${dateText(d.used)}`}?` +
   `${withSaved ? ' The saved state needs this disk and is deleted too.' : ''} This cannot be undone.`;
 
 /** What becomes of what a running printer writes. `safe`: the browser does not delete it on its own. */
@@ -50,7 +53,7 @@ export const aboutDisk = (d: Pick<DiskUse, 'shared' | 'stores' | 'bytes'>, safe:
     `${safe ? '' : ' The browser may delete it when the computer runs out of space.'}`;
 
 /** An own image is not the factory's: the reset leads back to the image. */
-export const doneText = (d: Printer): string => outdated(d.base) ? `${printerName(d.version)} is deleted.` : `${printerName(d.version)} is ${d.version === null ? 'back to that image' : 'as it came from the factory'}.`;
+export const doneText = (d: Printer): string => outdated(d.base) ? `${printerName(d)} is deleted.` : `${printerName({ ...d, software: null })} is ${d.version === null ? 'back to that image' : 'as it came from the factory'}.`;
 
 /** The parts of vm/disk-store.ts and vm/stored-machine.ts that are used. */
 export interface DiskStore {

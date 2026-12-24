@@ -24,14 +24,16 @@ type SyncCapable = FileSystemFileHandle & { createSyncAccessHandle(): Promise<Sy
 export interface StoredDisk {
   /** Hash of the base disk. */
   id: string;
-  /** Firmware, or null for the visitor's own image. */
+  /** Firmware of its base, or null for the visitor's own image. */
   version: string | null;
-  /** Its note is damaged: version, recipe and forgeX are not known, and null here. */
+  /** Its note is damaged: version, recipe, forgeX and software are not known, and null here. */
   unnoted?: true;
   /** Recipe of the base as recipeName() names it. null: an own image, or not noted by an earlier version of this page. */
   recipe: string | null;
   /** Version of Forge-X that was on it at its last start. */
   forgeX: string | null;
+  /** Version of the official software that was on it at its last start. null: not known, or not noted by an earlier version of this page. */
+  software: string | null;
   /** Wall time of the last write, ms. */
   used: number;
   bytes: number;
@@ -114,11 +116,11 @@ export async function clearSticks(): Promise<void> {
 }
 
 /** Called when a machine starts on this disk. */
-export async function noteDisk(id: string, version: string | null, recipe: string | null, forgeX: string | null): Promise<void> {
+export async function noteDisk(id: string, note: Pick<StoredDisk, 'version' | 'recipe' | 'forgeX' | 'software'>): Promise<void> {
   try {
     const dir = await (await root(true)).getDirectoryHandle(id, { create: true });
     const out = await (await dir.getFileHandle(NOTE, { create: true })).createWritable();
-    await out.write(JSON.stringify({ version, recipe, forgeX }));
+    await out.write(JSON.stringify(note));
     await out.close();
   } catch (e) {
     throw e instanceof DOMException && e.name === 'QuotaExceededError' ? new StorageFull(e) : e;
@@ -147,17 +149,19 @@ async function look(dir: FileSystemDirectoryHandle, id: string): Promise<StoredD
   let version: string | null = null;
   let recipe: string | null = null;
   let forgeX: string | null = null;
+  let software: string | null = null;
   let noted = false;
   try {
-    const note = JSON.parse(await (await (await dir.getFileHandle(NOTE)).getFile()).text()) as { version?: unknown; recipe?: unknown; forgeX?: unknown } | null;
+    const note = JSON.parse(await (await (await dir.getFileHandle(NOTE)).getFile()).text()) as Partial<Record<'version' | 'recipe' | 'forgeX' | 'software', unknown>> | null;
     noted = note !== null && (typeof note.version === 'string' || note.version === null);
     if (typeof note?.version === 'string') version = note.version;
     if (typeof note?.recipe === 'string' && /^[0-9a-f]{12}$/.test(note.recipe)) recipe = note.recipe;
     if (typeof note?.forgeX === 'string' && VERSION.test(note.forgeX)) forgeX = note.forgeX;
+    if (typeof note?.software === 'string' && VERSION.test(note.software)) software = note.software;
   } catch {
     // Damaged.
   }
-  return { id, version, recipe, forgeX, ...(!noted && { unnoted: true }), used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
+  return { id, version, recipe, forgeX, software, ...(!noted && { unnoted: true }), used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
 }
 
 /** Someone deleted the data of this site while a page had the disk. No write succeeds any more, and no visit finds it again. */

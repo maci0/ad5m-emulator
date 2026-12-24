@@ -44,13 +44,13 @@ export function realWay(version: string, load: Load | null, saved: About | null,
   if (saved) {
     const then = load?.local ? 'Everything comes from this computer.' : `It downloads ${loads(load)} first.`;
     return {
-      kind: 'saved', version: saved.version, title: `Go on where you stopped, ${saved.version === null ? 'with your own image' : `firmware ${saved.version}`}`,
+      kind: 'saved', version: saved.version, title: `Go on where you stopped, ${saved.version === null ? 'with your own image' : `firmware ${saved.software ?? saved.version}`}`,
       text: `The real firmware, saved on ${dateText(saved.at)}. ${saved.version === null ? own : then}`,
     };
   }
   if (printer) {
     return {
-      kind: 'printer', version: printer.version, title: `Go on with your printer, ${printer.version === null ? 'your own image' : `firmware ${printer.version}`}`,
+      kind: 'printer', version: printer.version, title: `Go on with your printer, ${printer.version === null ? 'your own image' : `firmware ${printer.software ?? printer.version}`}`,
       text: `The real firmware, with ${printer.forgeX === null ? 'the disk' : `Forge-X ${printer.forgeX} and the disk`} as you left it. ${printer.version === null ? own : start}`,
     };
   }

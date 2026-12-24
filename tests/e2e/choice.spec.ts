@@ -512,7 +512,7 @@ async function withRealState(page: Page): Promise<{ saved: number; now: number }
   // The name of the state: the emulator, the disk and QEMU's arguments.
   const { args } = await ad5mMachine({
     disk: { kind: 'blob', blob: new Blob() }, eboardBoot: EMULATOR_FILES['eboard_iap_64k.bin'], startTime: new Date(0),
-    boot: { kernel: EMPTY, dtb: EMPTY, logo: EMPTY, controllers: { mainboard: EMPTY, eboard: EMPTY }, forgeX: null, startedOnce: false },
+    boot: { kernel: EMPTY, dtb: EMPTY, logo: EMPTY, controllers: { mainboard: EMPTY, eboard: EMPTY }, forgeX: null, software: null, startedOnce: false },
   });
   const wasm = sha(EMULATOR_FILES['qemu-system-arm.wasm']);
   const name = (...parts: string[]) => sha([wasm, ...parts].join('\0')).slice(0, 24);

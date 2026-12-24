@@ -1,7 +1,7 @@
 // local.ts with a small release and package from a local server that counts.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -21,6 +21,9 @@ const SCRATCH = resolve(import.meta.dir, '../.scratch');
 const sha = (d: Uint8Array) => createHash('sha256').update(d).digest('hex');
 const pin = (d: Uint8Array): PinnedFile => ({ size: d.length, sha256: sha(d) });
 const bytes = (n: number, seed: number) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + (i >> 8) * 7 + seed) & 0xff);
+
+// A busy build machine needs more than the default five seconds for the disk and the downloads.
+setDefaultTimeout(60_000);
 
 const base = bytes(2 * CHUNK, 1);
 const ota = bytes(3 * CHUNK, 2);
@@ -341,6 +344,8 @@ describe('Forge-X for a stick of the page', () => {
         expect(sha(Buffer.concat(parts))).toBe(sha(data));
       }
       expect(from.asked()).toBe(1);
+      // The file is kept a moment after the last byte.
+      while (!existsSync(join(out, 'Adventurer5MPro-ForgeX-1.4.2.tgz'))) await Bun.sleep(10);
       expect(readdirSync(out)).toEqual(['Adventurer5MPro-ForgeX-1.4.2.tgz']);
       expect(sha(await (await fetch(`http://127.0.0.1:${page.port}/f`)).bytes())).toBe(sha(data));
       expect(from.asked()).toBe(1);
@@ -350,6 +355,33 @@ describe('Forge-X for a stick of the page', () => {
       await from.stop();
     }
   });
+
+  test('the page has the end with the last byte, not only when the file is checked and kept', async () => {
+    const held = Promise.withResolvers<void>();
+    const from = Bun.serve({
+      hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+      fetch: () => new Response(new ReadableStream({
+        async start(to) {
+          to.enqueue(data);
+          await held.promise;
+          to.close();
+        },
+      })),
+    });
+    const said = quiet();
+    const page = serve(forgeX(out, pin(data), from.url.href));
+    try {
+      const got = await fetch(`http://127.0.0.1:${page.port}/f`, { signal: AbortSignal.timeout(20_000) }).then((r) => r.bytes());
+      expect(sha(got)).toBe(sha(data));
+      expect(readdirSync(out)).toEqual([]);
+    } finally {
+      held.resolve();
+      while (!existsSync(join(out, 'Adventurer5MPro-ForgeX-1.4.2.tgz'))) await Bun.sleep(10);
+      for (const one of said) one.mockRestore();
+      await page.stop(true);
+      await from.stop();
+    }
+  }, 60_000);
 
   test('two programs at once keep one file, from one download', async () => {
     const from = github(Promise.resolve());

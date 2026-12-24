@@ -4,7 +4,9 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { BridgeWord as W, VmBridge } from '../vm/bridge';
 import { Vm, type VmOptions } from '../vm/machine';
-import { AD5M_TWIN_ABI, AD5M_TWIN_MAGIC, Ad5mInput, Ad5mTwinHeaderLayout as Header, Ad5mTwinStateLayout as State } from './layout.gen';
+import {
+  AD5M_CMD_RECORD_SIZE, AD5M_TWIN_ABI, AD5M_TWIN_MAGIC, Ad5mCmdOp as Op, Ad5mCmdRecordLayout as Cmd, Ad5mInput, Ad5mTwinHeaderLayout as Header, Ad5mTwinStateLayout as State,
+} from './layout.gen';
 import { WasmBackend, type WasmBackendOptions } from './wasm-backend';
 
 const BRIDGE = 1024;
@@ -13,6 +15,7 @@ const RINGS = 4096;
 const PICTURE = 8192;
 const REGION = 16384;
 const STATE = 48;
+const COMMANDS = 4096;
 /** Of struct WasmBridge, in 64-bit units: vtime_ns, stop_at_ns, stopped_ns. */
 const Clock = { vtime: 7, stopAt: 14, stopped: 15 } as const;
 const WANTED = 1;
@@ -27,6 +30,8 @@ class Machine {
   /** What was begun, in order. */
   readonly steps: string[] = [];
   ended = false;
+  /** It takes this long to end. */
+  leaving = Promise.resolve();
   /** Ends the save that runs. */
   saved = () => {};
   constructor() {
@@ -40,7 +45,8 @@ class Machine {
     const region = new DataView(this.memory, REGION);
     region.setUint32(Header.abi, AD5M_TWIN_ABI, true);
     region.setUint32(Header.off_state, STATE, true);
-    for (const at of [Header.off_dep_ring, Header.off_uart_ring, Header.off_mmio_ring, Header.off_cmd_ring]) region.setUint32(at, 1024, true);
+    for (const at of [Header.off_dep_ring, Header.off_uart_ring, Header.off_mmio_ring]) region.setUint32(at, 1024, true);
+    region.setUint32(Header.off_cmd_ring, COMMANDS, true);
     region.setUint32(Header.magic, AD5M_TWIN_MAGIC, true);
   }
   set running(on: boolean) { this.words[W.running] = on ? 1 : 0; }
@@ -79,8 +85,11 @@ async function start(options: Partial<WasmBackendOptions>) {
     m.running = true;
     started.push(m);
     return {
-      bridge: m.bridge, twinAddress: () => REGION, dispose: async () => { m.ended = true; }, saveState: () => m.save(), setUsbImage: () => m.steps.push('stick'),
-      clearUsbImage: async () => { m.steps.push('clear'); }, readUsb: async () => JPEG,
+      bridge: m.bridge, twinAddress: () => REGION, dispose: async () => { await m.leaving; m.ended = true; }, saveState: () => m.save(), setUsbImage: () => m.steps.push('stick'),
+      clearUsbImage: async () => { m.steps.push('clear'); }, readUsb: async () => {
+        if (m.steps.findLast((step) => step !== 'save') !== 'stick') throw new Error('The USB stick cannot be read now');
+        return JPEG;
+      },
     } as unknown as Vm;
   }));
   const backend = new WasmBackend({ moduleUrl: 'none', args: [], ...options });
@@ -282,18 +291,56 @@ test('a printer that restarts while it is saved is not kept as it was, and goes 
   await until(() => asked === 1 && machine.words[W.ctl] !== 0);
 });
 
-test('a restart with other boot files leaves the old machine until what the printer wrote to its stick is read', async () => {
-  const { backend, started, machine } = await start({ again: async () => ({ args: ['new'] }) });
-  const port = (plugged: boolean) => {
-    new Uint32Array(machine.memory, REGION + STATE + State.inputs, 1)[0] = plugged ? Ad5mInput.AD5M_IN_USB_STICK : 0;
-    machine.words[W.usbAddr] = plugged ? 1 : 0;
-  };
+/** What QEMU tells of the port. */
+function port(m: Machine, plugged: boolean): void {
+  new Uint32Array(m.memory, REGION + STATE + State.inputs, 1)[0] = plugged ? Ad5mInput.AD5M_IN_USB_STICK : 0;
+  m.words[W.usbAddr] = plugged ? 1 : 0;
+}
+
+/** This window can store what the printer writes to a stick. */
+function keepSticks(backend: WasmBackend): void {
   spies.push(spyOn(backend, 'keepsUsb', 'get').mockReturnValue(true));
   const locks = Object.getOwnPropertyDescriptor(navigator, 'locks');
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_: string, __: unknown, fn: (lock: unknown) => unknown) => await fn({}) } });
   spies.push({ mockRestore: () => { if (locks) Object.defineProperty(navigator, 'locks', locks); else Reflect.deleteProperty(navigator, 'locks'); } });
+}
+
+test('a stick that is taken out while the restart makes a new machine is read, and does not go into that one', async () => {
+  const { backend, started, machine } = await start({ again: async () => ({ args: ['new'] }) });
   await until(() => backend.status().phase === 'running');
-  port(true);
+  keepSticks(backend);
+  port(machine, true);
+  await backend.plugUsb(new Blob());
+  const loaded = Promise.withResolvers<void>();
+  machine.leaving = loaded.promise;
+  machine.running = false;
+  machine.words[W.resets] = 1;
+  await until(() => backend.status().phase === 'loading');
+  const written: Uint8Array[] = [];
+  const out = backend.unplugUsb(async (read) => { written.push(await read(0, 512)); });
+  loaded.resolve();
+  await until(() => started.length === 2);
+  const word = (offset: number) => new Uint32Array(started[1]!.memory, REGION + STATE + offset, 1);
+  // Stands in for QEMU, which takes what is in the ring.
+  const takes = setInterval(() => { word(State.cmd_tail)[0] = word(State.cmd_head)[0]!; }, 5);
+  spies.push({ mockRestore: () => clearInterval(takes) });
+  await out;
+  expect(written).toEqual([JPEG]);
+  await rounds();
+  const next = started[1]!;
+  expect(next.steps).toEqual(['stick', 'clear']);
+  const ring = new DataView(next.memory, REGION + COMMANDS);
+  for (let i = 0; i < word(State.cmd_head)[0]!; i++) {
+    const at = i * AD5M_CMD_RECORD_SIZE;
+    if (ring.getUint32(at + Cmd.arg0, true) === Ad5mInput.AD5M_IN_USB_STICK) expect(ring.getUint32(at + Cmd.arg1, true)).toBe(0);
+  }
+});
+
+test('a restart with other boot files leaves the old machine until what the printer wrote to its stick is read', async () => {
+  const { backend, started, machine } = await start({ again: async () => ({ args: ['new'] }) });
+  await until(() => backend.status().phase === 'running');
+  keepSticks(backend);
+  port(machine, true);
   await backend.plugUsb(new Blob());
   const reading = Promise.withResolvers<void>();
   let begun = false;
@@ -302,7 +349,7 @@ test('a restart with other boot files leaves the old machine until what the prin
     await reading.promise;
     expect(await read(0, 512)).toBe(JPEG);
   });
-  port(false);
+  port(machine, false);
   await until(() => begun);
   machine.running = false;
   machine.words[W.resets] = 1;
@@ -315,4 +362,42 @@ test('a restart with other boot files leaves the old machine until what the prin
   await rounds();
   // It is out, and stays out.
   expect(started[1]?.steps).toEqual([]);
+});
+
+test('a restart with other boot files keeps the switches, the faults and the trace, and what is set during it', async () => {
+  const { backend, started, machine } = await start({ again: async () => ({ args: ['new'] }) });
+  await until(() => backend.status().phase === 'running');
+  const word = (m: Machine, offset: number) => new Uint32Array(m.memory, REGION + STATE + offset, 1);
+  const { AD5M_IN_DOOR_CLOSED: door, AD5M_IN_LID_CLOSED: lid, AD5M_IN_FILAMENT: filament } = Ad5mInput;
+  // Its door was opened, perhaps before it was saved.
+  word(machine, State.inputs)[0] = lid | filament;
+  word(machine, State.faults)[0] = 8;
+  backend.send({ op: 'mmioTrace', coreMask: 7 });
+  await rounds();
+  const loaded = Promise.withResolvers<void>();
+  machine.leaving = loaded.promise;
+  machine.running = false;
+  machine.words[W.resets] = 1;
+  await until(() => backend.status().phase === 'loading');
+  backend.send({ op: 'input', bit: lid, active: false });
+  backend.send({ op: 'fault', bit: 32, on: true });
+  // Over by the time the machine runs.
+  backend.send({ op: 'touch', x: 1, y: 2, down: true });
+  backend.send({ op: 'reset' });
+  const shown = () => [backend.snapshot()!.inputs, backend.snapshot()!.faults];
+  expect(shown()).toEqual([filament, 40]);
+  loaded.resolve();
+  await until(() => started.length === 2);
+  const next = started[1]!;
+  word(next, State.inputs)[0] = door | lid | filament;
+  await until(() => word(next, State.cmd_head)[0]! > 0);
+  const ring = new DataView(next.memory, REGION + COMMANDS);
+  const sent = Array.from({ length: word(next, State.cmd_head)[0]! }, (_, i) => [Cmd.op, Cmd.arg0, Cmd.arg1].map((at) => ring.getUint32(i * AD5M_CMD_RECORD_SIZE + at, true)));
+  expect(sent).toEqual([[Op.AD5M_CMD_INPUT, door, 0], [Op.AD5M_CMD_INPUT, lid, 0], [Op.AD5M_CMD_INPUT, filament, 1], [Op.AD5M_CMD_FAULT, 40, 1], [Op.AD5M_CMD_MMIO_TRACE, 7, 0]]);
+  await rounds();
+  // The new machine has not taken them yet: the door does not shut for a moment.
+  expect(shown()).toEqual([filament, 40]);
+  word(next, State.inputs)[0] = filament;
+  word(next, State.cmd_tail)[0] = sent.length;
+  await until(() => shown()[1] === 0);
 });

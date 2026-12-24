@@ -60,6 +60,16 @@ export type NextStart = Pick<VmOptions, 'args' | 'files' | 'store'>;
 
 const isOff = (s: TwinSnapshot): boolean => (s.inputs & Ad5mInput.AD5M_IN_SWITCHED_OFF) !== 0;
 
+/** They stay as the visitor leaves them. A new machine starts with all of them closed (plant.c). */
+const SWITCHES: readonly number[] = [Ad5mInput.AD5M_IN_DOOR_CLOSED, Ad5mInput.AD5M_IN_LID_CLOSED, Ad5mInput.AD5M_IN_FILAMENT];
+
+/** The same machine after this command, as far as that outlasts a restart. */
+function withCommand(s: TwinSnapshot, cmd: TwinCommand): TwinSnapshot {
+  const set = (mask: number, bit: number, on: boolean) => (on ? mask | bit : mask & ~bit) >>> 0;
+  if (cmd.op === 'fault') return { ...s, faults: set(s.faults, cmd.bit, cmd.on) };
+  return cmd.op === 'input' && SWITCHES.includes(cmd.bit) ? { ...s, inputs: set(s.inputs, cmd.bit, cmd.active) } : s;
+}
+
 export interface WasmBackendOptions extends Omit<VmOptions, 'onProgress' | 'onExit' | 'signal' | 'prepare'> {
   /** Go through these inputs without waiting, then pause. See replayed(). */
   replay?: Replay;
@@ -92,8 +102,8 @@ export class WasmBackend implements TwinBackend {
   /** Counts the starts, so that a machine that has ended is not heard any more. */
   private run = 0;
   private resets = 0;
-  /** What is in the USB port. `writes`: name of the store for what the printer writes, or null. */
-  private stick: { image: UsbImage; writes: string | null } | null = null;
+  /** What is in the USB port of `vm`. `writes`: name of the store for what the printer writes, or null. */
+  private stick: { image: UsbImage; writes: string | null; vm: Vm } | null = null;
   /** Known after the first stick. */
   private storable = true;
   private freeStick = () => {};
@@ -124,6 +134,10 @@ export class WasmBackend implements TwinBackend {
   private fastStart = new FastStart();
   private pictureBusy = false;
   private replaying: boolean;
+  /** This machine took the place of another, and has not got the switches and faults of `latest` yet. */
+  private renewed = false;
+  /** Of the last mmioTrace. */
+  private traced = 0;
   /** The machine is stopped for a digest. */
   private holding = false;
   private readonly replayDone = Promise.withResolvers<StateDigest>();
@@ -219,7 +233,8 @@ export class WasmBackend implements TwinBackend {
 
     if (!r) return;
     const s = r.readSnapshot();
-    if (s) {
+    if (this.renewed && this.commands?.idle) this.renewed = false;
+    if (s && !this.renewed) {
       this.latest = { ...s, timeRatio: this.timeRatio };
       if (this.booting && (isOff(s) || this.fastStart.over(s.bootStage, s.vtimeNs))) this.setTurbo(false);
     }
@@ -250,7 +265,16 @@ export class WasmBackend implements TwinBackend {
     if (this.options.replay) this.commands.push(...this.options.replay.inputs);
     // That finger is long gone. As inputs, so that a link repeats them.
     else if (this.options.finger) this.commands.push(...liftInputs(this.options.finger));
+    else if (this.renewed && this.latest) this.commands.push(...this.standing(this.latest));
     return this.reader;
+  }
+
+  /** What a new machine has to be told to be like the one before. */
+  private standing({ inputs, faults }: TwinSnapshot): Input[] {
+    const all: TwinCommand[] = SWITCHES.map((bit) => ({ op: 'input', bit, active: (inputs & bit) !== 0 }));
+    if (faults !== 0) all.push({ op: 'fault', bit: faults, on: true });
+    if (this.traced !== 0) all.push({ op: 'mmioTrace', coreMask: this.traced });
+    return all.map(commandInput);
   }
 
   private async takePicture(vm: Vm): Promise<void> {
@@ -291,6 +315,9 @@ export class WasmBackend implements TwinBackend {
     bridge.stopAt(stop, stop === goal);
     bridge.resume();
   }
+
+  /** It takes no input and no stick until the replay is over. */
+  get repeats(): boolean { return this.replaying; }
 
   /** Settles when the replay has reached its end. The machine is paused then. */
   replayed(): Promise<StateDigest> { return this.replayDone.promise; }
@@ -392,6 +419,7 @@ export class WasmBackend implements TwinBackend {
     this.run++;
     // A replay has one machine from power on.
     this.obstacle ??= 'restart';
+    this.renewed = true;
     this.vm = null;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
@@ -476,15 +504,19 @@ export class WasmBackend implements TwinBackend {
     }
     const store = this.keepsUsb ? writes : null;
     if (fresh && store !== null) this.freeStick = await lockStick(store);
-    vm.setUsbImage(image, store === null ? undefined : { id: store, size: image.size, kept: null });
+    this.hold(vm, image, store);
     this.obstacle ??= 'stick';
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: true });
     if (await this.waitUsb(true)) {
-      this.stick = { image, writes: store };
+      this.stick = { image, writes: store, vm };
       return;
     }
     await this.pullOut();
     throw new Error('The USB stick could not be plugged in');
+  }
+
+  private hold(vm: Vm, image: UsbImage, store: string | null): void {
+    vm.setUsbImage(image, store === null ? undefined : { id: store, size: image.size, kept: null });
   }
 
   /** Whether this build takes { op: 'reset' } and carries an update through. Known once it runs. */
@@ -511,8 +543,11 @@ export class WasmBackend implements TwinBackend {
     const vm = this.running();
     this.send({ op: 'input', bit: Ad5mInput.AD5M_IN_USB_STICK, active: false });
     if (!await this.waitUsb(false)) throw new Error('The USB stick could not be unplugged');
+    const { stick } = this;
     try {
-      if (this.stick?.writes != null) await used?.((offset, length) => vm.readUsb(offset, length));
+      // The printer restarted as another machine, which did not get the stick yet.
+      if (used && stick && stick.vm !== vm) this.hold(vm, stick.image, stick.writes);
+      if (stick?.writes != null) await used?.((offset, length) => vm.readUsb(offset, length));
     } finally {
       this.stick = null;
       await vm.clearUsbImage();
@@ -595,9 +630,12 @@ export class WasmBackend implements TwinBackend {
   mmioCounts(): Uint32Array | null { return this.reader?.mmioCounts() ?? null; }
   dramHeat(): Uint8Array | null { return this.reader?.dramHeat() ?? null; }
 
-  /** Ignored during a replay, which it would change. */
+  /** Ignored during a replay, which it would change. While a new machine is made, only what lasts counts. */
   send(cmd: TwinCommand): void {
-    if (!this.replaying) this.commands?.push(commandInput(cmd));
+    if (this.replaying) return;
+    if (cmd.op === 'mmioTrace') this.traced = cmd.coreMask;
+    if (this.commands) this.commands.push(commandInput(cmd));
+    else if (this.latest) this.latest = withCommand(this.latest, cmd);
   }
   consoleInput(bytes: Uint8Array): void {
     if (this.replaying) return;

@@ -70,6 +70,8 @@ export interface DiskUse {
   startedOnce: boolean | null;
   /** The version of Forge-X on it at the last start of the printer, null without it; undefined: not known. */
   readonly forgeX: string | null | undefined;
+  /** The version of the official software on it at that start; null, undefined: not known. */
+  readonly software: string | null | undefined;
   /** Bytes of it. */
   bytes: number;
   /** The browser has no room for a write, and the machine stands still. */
@@ -199,7 +201,7 @@ export interface Progress {
 export class BrowserMachine {
   /** The start got further, ended or failed. */
   onChange: (() => void) | null = null;
-  /** A machine has begun to run, before its system starts. */
+  /** A machine has begun to run, before its system starts. Again once that of a link has repeated its run. */
   onRun: ((port: UsbPort) => void) | null = null;
   /** A machine ends, or is not started after all. */
   onEnd: (() => void) | null = null;
@@ -286,7 +288,7 @@ export class BrowserMachine {
     if (a.trouble) throw new Error('it stands still until a part of its disk has come');
     try {
       const state = await read();
-      const about = { ...what, at: Date.now(), own: Number((machine.snapshot()?.vtimeNs ?? 0n) / 1_000_000n) / 1000 };
+      const about = { ...what, ...(disk.software && { software: disk.software }), at: Date.now(), own: Number((machine.snapshot()?.vtimeNs ?? 0n) / 1_000_000n) / 1000 };
       return { bytes: await keep(state, about), about };
     } finally {
       machine.resume();
@@ -328,11 +330,7 @@ export class BrowserMachine {
       mine.machine = machine;
       made.disk.onChange = () => this.onChange?.();
       mine.timer = setInterval(() => this.poll(mine), POLL_MS);
-      const heard = machine.onStatus((s) => {
-        if (s.phase !== 'running') return;
-        heard();
-        if (this.attempt === mine) this.onRun?.(machine);
-      });
+      this.onceRuns(mine, machine);
       // The page says at once that it stopped, so nothing may go on counting.
       machine.onStatus((s) => {
         if (s.phase === 'error' && mine.shown) this.poll(mine);
@@ -353,10 +351,20 @@ export class BrowserMachine {
     this.attempt?.trouble?.again();
   }
 
+  private onceRuns(mine: Attempt, machine: Machine): void {
+    const heard = machine.onStatus((s) => {
+      if (s.phase !== 'running') return;
+      heard();
+      if (this.attempt === mine) this.onRun?.(machine);
+    });
+  }
+
   private arrived(mine: Attempt, d: StateDigest): void {
     if (this.attempt !== mine || !mine.shared) return;
     mine.same = d.digest === mine.shared.digest;
     this.show();
+    // It is paused, and its port takes nothing until it runs.
+    if (mine.machine) this.onceRuns(mine, mine.machine);
     mine.machine?.resume();
     this.onChange?.();
   }
@@ -542,7 +550,7 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
         ...(shared && { repeat: { startTime: shared.startTime, replay: { inputs: shared.inputs, until: shared.until } } }) });
       const use: DiskUse = {
         id, recipe, stores: lasting.stores, shared: shared !== null || lasting.apart, startedOnce: lasting.startedOnce,
-        get forgeX() { return lasting.forgeX; }, bytes: 0, full: false, onChange: null,
+        get forgeX() { return lasting.forgeX; }, get software() { return lasting.software; }, bytes: 0, full: false, onChange: null,
       };
       const machine: WasmBackend = new WasmBackend({
         fastBoot: true, chamberPicture, ...lasting.options, onDiskLoaded,

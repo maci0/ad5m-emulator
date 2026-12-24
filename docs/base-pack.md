@@ -295,12 +295,12 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | largest file 242 MB; 54 files, 845 MB with the executable | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
-| "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 42 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
-| "Published GitHub Pages sites may be no larger than 1 GB" | 112 MB with both packs, the QEMU build and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | `machine-3`: largest file 242 MB; 55 files, 848 MB with the executable | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 44 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
+| "Published GitHub Pages sites may be no larger than 1 GB" | 210 MB, 123 files: `machine-3`, `machine-2` as an earlier release and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,800 starts of the machine: 34 MB of the pack until 20 s after Klipper is ready, and 2 MB for QEMU | same page |
 | Deployment stops after 10 minutes | 14 s with 112 MB | same page |
-| The artifact has to be "under 10GB", 1 GB recommended, without links | about 112 MB, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
+| The artifact has to be "under 10GB", 1 GB recommended, without links | about 210 MB, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
 
 ### How Pages delivers the files
 

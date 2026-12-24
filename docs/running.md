@@ -249,6 +249,11 @@ At "Upgrade completed!" of an official update, untick "Plugged in" and press
 firmware of its controllers and restarts once more by itself. For the end of a
 Forge-X install see [Forge-X](#forge-x).
 
+A printer in this browser keeps the disk that it was made with, so the page then
+names both versions: "firmware 5.2.0 (delivered with 5.1.9)". "Factory state"
+goes back to the delivered one. A window that stores nothing goes on naming the
+version that it was started with.
+
 #### The stick of the page
 
 The page has one USB stick, in the browser and with the native machine alike. It
@@ -286,7 +291,8 @@ goes to the top of the stick, and the stick into the port.
 - A single `.img` file can stand in place of the files as a whole stick. The tab
   lists what is in it if its file system is FAT32.
 - After it was in the port, there is no link to the state of the printer, and the
-  printer cannot be saved while it is in.
+  printer cannot be saved while it is in. A stick that is in when a link is
+  opened goes into the port once the run of the link is over.
 
 ### Network
 
@@ -348,9 +354,9 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
   Klipper, the stock start shows "E0120: Restarted" and Klipper does not run.
   Forge-X 1.4.2 has then put its settings into `printer.cfg`, and the unpatched
   Klipper refuses them. Restart the printer: Forge-X starts and patches Klipper.
-- The network is off at first. On the welcome screen press I'LL SET IT UP
-  MYSELF, then SKIP SETUP; on the home screen NETWORK, then ETHERNET. The choice
-  is kept.
+- The network is off at first, unless Ethernet was on in the official software
+  before the install. On the welcome screen press I'LL SET IT UP MYSELF, then SKIP
+  SETUP; on the home screen NETWORK, then ETHERNET. The choice is kept.
 - **The chamber camera**, native with `--net`: send `SET_MOD PARAM=camera VALUE=1`
   in the console of Fluidd or Mainsail. Fluidd then shows Forge-X's own entry
   `4gx_camera`. Mainsail asks port 80 for it, not 8080, and shows an error until
