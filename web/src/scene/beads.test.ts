@@ -96,6 +96,19 @@ describe('PrintGrowth', () => {
     expect(heights(one)).toEqual([0.2, 0.4]);
   });
 
+  test('a layer that follows the bed mesh is one layer', () => {
+    const g = new PrintGrowth();
+    let t = 0;
+    // Forge-X 1.4.2 with a new bed mesh: each layer rises and falls by 0.03 mm.
+    for (const z of [0.2, 0.4, 0.6]) t = lay(g, t, [-9, -9, 9, -9, z - 0.01], [9, -9, 9, 9, z + 0.02], [9, 9, -9, 9, z - 0.01]);
+    expect(heights(g)).toEqual([0.19, 0.39, 0.59]);
+    expect(g.layers[2]!.tEnd).toBe(t);
+    // Thin layers are still told apart.
+    const thin = new PrintGrowth();
+    lay(thin, 0, [-9, -9, 9, -9, 0.2], [-9, -9, 9, -9, 0.28], [-9, -9, 9, -9, 0.36]);
+    expect(heights(thin)).toEqual([0.2, 0.28, 0.36]);
+  });
+
   test('plastic below the layer inside the part begins no new count', () => {
     const g = new PrintGrowth();
     lay(g, 0, [-9, -9, 9, -9, 0.2], [9, -9, 9, 9, 0.2], [-9, -9, 9, -9, 0.4], [-9, 0, 9, 0, 0.3], [-9, 5, 9, 5, 0.2], [-9, -9, 9, -9, 0.6]);

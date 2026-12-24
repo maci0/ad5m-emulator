@@ -75,7 +75,7 @@ test('a file that Forge-X stops because nothing homes the printer', async () => 
 
 test('the way on the display', () => {
   expect(wayText('a.gx', 'official', false)).not.toContain('Forge-X');
-  expect(wayText('a.gcode', 'forge-x', true)).toBe('On the display: MENU, PRINT FILES, USB, a.gcode, START PRINT.');
+  expect(wayText('a.gcode', 'forge-x', true)).toBe("On the display: MENU, PRINT FILES, USB, a.gcode, START PRINT. If it still welcomes you: I'LL SET IT UP MYSELF, SKIP SETUP.");
   expect(wayText('a.gcode', 'forge-x', false)).toBe('Forge-X cannot read the stick. Print with the official firmware instead.');
   expect(wayText('a.gcode', 'forge-x', true, ['a.gcode'])).toBe('Forge-X will stop a.gcode with "Must home axis first". Put START_PRINT into the start G-code of the slicer and slice again.');
   expect(wayText(null, 'forge-x', true, ['a', 'b', 'c', 'd'])).toMatch(/stop a, b, c and 1 more with .* For any other: MENU, PRINT FILES, USB, the file, START PRINT\.$/);

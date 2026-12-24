@@ -106,7 +106,7 @@ test('asks before it stops a printer that runs, and not one that only starts', a
 });
 
 test('says that the firmware is ready only until the power is on', async ({ page }) => {
-  const power = (now: 'starting' | 'on', software?: string) => page.evaluate(([n, v]) => (window as unknown as Hooked).hooks.power(n!, v), [now, software] as const);
+  const power = (now: 'starting' | 'on' | 'switched off', software?: string) => page.evaluate(([n, v]) => (window as unknown as Hooked).hooks.power(n!, v), [now, software] as const);
   const line = page.locator('.source-picker .sp-view p').first();
   await open(page);
   await start(page).click();
@@ -124,6 +124,10 @@ test('says that the firmware is ready only until the power is on', async ({ page
   await expect(line).toHaveText('Firmware 5.2.0 runs.');
   await power('on', '5.1.9');
   await expect(line).toHaveText('Firmware 5.1.9 runs. The printer was delivered with 5.2.0.');
+  await power('switched off', '5.2.0');
+  await expect(line).toHaveText('The printer with firmware 5.2.0 is switched off.');
+  await power('on', '5.2.0');
+  await expect(line).toHaveText('Firmware 5.2.0 runs.');
   await expect(stopped(page)).toBeFocused();
   await stopped(page).click();
   // The next one is off again.
@@ -131,6 +135,8 @@ test('says that the firmware is ready only until the power is on', async ({ page
   await expect(line).toHaveText('The image of your printer is ready.');
   await power('on');
   await expect(line).toHaveText('The firmware of your image runs.');
+  await power('switched off');
+  await expect(line).toHaveText('The printer with your image is switched off.');
 });
 
 test('official firmware: another version, straight from FlashForge if it allows that', async ({ page }) => {

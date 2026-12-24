@@ -6,7 +6,7 @@
 
 import '../../../web/src/styles/tokens.css';
 import '../../../web/src/styles/base.css';
-import { mountSourcePicker, type PickedDisk } from '../../../web/src/disk/source-picker';
+import { type MachinePower, mountSourcePicker, type PickedDisk } from '../../../web/src/disk/source-picker';
 import { openPickedDisk } from '../../../web/src/disk/recipe-disk';
 
 export interface PickerTestHooks {
@@ -15,7 +15,7 @@ export interface PickerTestHooks {
   /** Reads the disk that was handed over last, as the VM's worker does. */
   read(offset: number, length: number): Promise<number[]>;
   /** The machine that was made from the disk. `software`: the version on it. */
-  power(now: 'starting' | 'on', software?: string): void;
+  power(now: MachinePower, software?: string): void;
   /** The machine ends by itself; `again` names the button that starts it anew. */
   end(why: string, again: string | null): void;
 }

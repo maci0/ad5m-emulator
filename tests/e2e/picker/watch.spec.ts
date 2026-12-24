@@ -4,6 +4,7 @@
 
 import { expect, test } from '@playwright/test';
 import { Ad5mBootStage } from '../../../web/src/twin/layout.gen.ts';
+import { small } from '../../../web/src/disk/test-image';
 import { PICKER } from '../run.ts';
 
 for (const [name, show] of [
@@ -36,4 +37,18 @@ test('a saved printer that is switched off is not one that starts, and can be sa
   // This page has no style for it.
   await expect(panel.locator('section', { hasText: 'Save this printer' })).not.toHaveAttribute('hidden');
   await expect(panel.locator('.boot-steps ol')).toHaveAttribute('hidden');
+});
+
+test('the start panel does not say that the firmware of a printer that has switched itself off runs', async ({ page }) => {
+  // Any other answer is asked for again for 15 s.
+  await page.route('**/recipe.json', (r) => r.fulfill({ status: 404 }));
+  await page.goto(`${PICKER.url}watch.html?choose`);
+  await page.getByRole('button', { name: /^Real firmware/ }).press('Enter');
+  const panel = page.locator('#start');
+  await panel.getByLabel('eMMC image').setInputFiles({ name: 'mine.img', mimeType: 'application/octet-stream', buffer: small() });
+  const line = panel.locator('.source-picker .sp-view p').first();
+  await expect(line).toHaveText('The firmware of your image is starting.');
+  await page.evaluate((s) => (window as unknown as { stage(s: number): void }).stage(s), Ad5mBootStage.AD5M_STAGE_KLIPPER);
+  await page.evaluate(() => (window as unknown as { switchOff(): void }).switchOff());
+  await expect(line).toHaveText('The printer with your image is switched off.');
 });

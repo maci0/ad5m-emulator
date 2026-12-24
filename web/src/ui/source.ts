@@ -294,7 +294,7 @@ export class SourceBar {
         if (now && fixed === root && at >= 0) (now === 'on' ? close : boot.title).focus();
         else if (at >= 0) held?.scrollIntoView({ block: 'nearest' });
       }
-      if (now) sources.power(now, machine.disk?.software);
+      if (p && now) sources.power(p.off ? 'switched off' : now, machine.disk?.software);
     };
     if (machine && boot) machine.onChange = () => {
       // "Watch it start" goes with the start and would take the focus along.

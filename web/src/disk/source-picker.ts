@@ -16,14 +16,17 @@ export interface Again {
   go: () => void;
 }
 
+/** "switched off": by its own firmware. The machine is still there, and its power button starts it. */
+export type MachinePower = "starting" | "on" | "switched off";
+
 export interface SourcePicker {
   readonly picker: Picker;
   /** What stands in the container. Its `data-phase` is that of the picker; `data-runs` while the machine runs. */
   readonly root: HTMLElement;
   /** PickerOptions.about has something new to say. */
   refresh(): void;
-  /** How far the machine is that was made from the source. Until the first call its power is off. `software`: the version on its disk, if known. */
-  power(now: "starting" | "on", software?: string | null): void;
+  /** How far the machine is that was made from the source. Until the first call there is none. `software`: the version on its disk, if known. */
+  power(now: MachinePower, software?: string | null): void;
   /** The machine ended by itself or did not start: tells why and offers what comes next. The first call counts. */
   stopped(title: string, why: string, again: Again | null): void;
   /** Cancels, stops the machine through onRelease, deletes copies and empties the container. */
@@ -262,7 +265,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
   let said = "";
   let lastPhase: PickerState["phase"] | null = null;
   let ended: { title: string; why: string; again: Again | null } | null = null;
-  let power: "off" | "starting" | "on" = "off";
+  let power: "none" | MachinePower = "none";
   let software: string | null = null;
 
   function say(text: string): void {
@@ -285,9 +288,10 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     if (!running) step = null;
     if (state.phase !== "ready") {
       ended = null;
-      power = "off";
+      power = "none";
     }
-    root.toggleAttribute("data-runs", power === "on" && !ended);
+    const started = power === "on" || power === "switched off";
+    root.toggleAttribute("data-runs", started && !ended);
 
     switch (state.phase) {
       case "loading":
@@ -341,15 +345,18 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         }
         const image = state.way === "image";
         // Another version was installed from a stick.
-        const updated = !image && power !== "off" && software !== null && software !== state.version;
-        const what = power === "off" ? `${image ? "The image of your printer" : `Firmware ${state.version}`} is ready.`
-          : `${image ? "The firmware of your image" : `Firmware ${updated ? software : state.version}`} ${power === "on" ? "runs" : "is starting"}.${updated ? ` The printer was delivered with ${state.version}.` : ""}`;
+        const updated = !image && power !== "none" && software !== null && software !== state.version;
+        const version = updated ? software : state.version;
+        const now = power === "none" ? `${image ? "The image of your printer" : `Firmware ${version}`} is ready.`
+          : power === "switched off" ? `The printer with ${image ? "your image" : `firmware ${version}`} is switched off.`
+          : `${image ? "The firmware of your image" : `Firmware ${version}`} ${power === "on" ? "runs" : "is starting"}.`;
+        const what = `${now}${updated ? ` The printer was delivered with ${state.version}.` : ""}`;
         const origin =
           state.way === "official" ? officialOrigin(state)
           : state.way === "package" ? "Your file matches the official package."
           : "Your image stays in this browser and is not uploaded.";
         const change = button("Stop and choose another firmware", () => {
-          const lost = power === "on" ? options.leaving?.() : undefined;
+          const lost = started ? options.leaving?.() : undefined;
           if (lost === undefined) return void picker.change();
           const stay = button("Keep it running", () => {
             question.replaceWith(row);
@@ -364,7 +371,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         body.replaceChildren(
           h("p", {}, what),
           // Of a machine that runs, the page tells more about its disk.
-          quiet(power === "on" || options.keeps?.() === false ? origin : `${origin} What the printer writes to its disk is kept in this browser.`),
+          quiet(started || options.keeps?.() === false ? origin : `${origin} What the printer writes to its disk is kept in this browser.`),
           row,
         );
         say(what);

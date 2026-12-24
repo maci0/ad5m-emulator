@@ -290,6 +290,13 @@ export interface BeadStyle {
   roughness: number;
 }
 
+/**
+ * Heights of one layer differ by up to this much, in mm: with a bed mesh the
+ * printer follows the plate. Seen with Forge-X 1.4.2: 0.19 to 0.22. Below the
+ * thinnest usual layer, 0.08.
+ */
+const SAME_LAYER = 0.05;
+
 /** Plastic above this height, mm, belongs to the part and not to a purge line. */
 const OFF_PLATE = 0.7;
 /** Lower plastic is a purge line if it is narrower than this, mm, and else a part of one layer. */
@@ -715,9 +722,9 @@ export class PrintGrowth {
     if (L && L.z < 1 && z < L.z - 0.02 && purged) this.layers.length = 0;
     // A spiral vase rises while it is laid. There one turn is a layer.
     this.climbs = joined && (this.climbs || z > pz);
-    const rise = this.climbs ? Math.max(0.02, gap) : 0.02;
+    const rise = this.climbs ? Math.max(SAME_LAYER, gap) : SAME_LAYER;
     if (!L || purged && this.layers.length === 0 || z > L.z + rise) this.layers.push({ z, tEnd: t, first: this.records });
-    else if (z > L.z - 0.02) L.tEnd = t;
+    else if (z > L.z - SAME_LAYER) L.tEnd = t;
     const dx = (x - px) / len;
     const dy = (y - py) / len;
     const dz = (z - pz) / len;

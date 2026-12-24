@@ -107,7 +107,8 @@ export function wayText(file: string | null, shown: Shown, forgeXReads: boolean,
     const names = unhomed.slice(0, 3).join(', ') + (unhomed.length > 3 ? ` and ${unhomed.length - 3} more` : '');
     return `Forge-X will stop ${names} with "Must home axis first". Put START_PRINT into the start G-code of the slicer and slice again.${file === null ? ` For any other: ${forgeX}.` : ''}`;
   }
-  if (shown === 'forge-x') return forgeXReads ? `On the display: ${forgeX}.` : CANNOT;
+  // Its welcome screen, up until the setup is done or skipped, has no MENU.
+  if (shown === 'forge-x') return forgeXReads ? `On the display: ${forgeX}. If it still welcomes you: I'LL SET IT UP MYSELF, SKIP SETUP.` : CANNOT;
   return `On the display: ${official}.${shown === null ? ` With Forge-X: ${forgeXReads ? forgeX : 'its display cannot read the stick'}.` : ''}`;
 }
 
