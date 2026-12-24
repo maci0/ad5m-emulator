@@ -34,6 +34,7 @@ import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
 import { isWarm, type PrinterRules, StickControl, touchedLately } from './ui/stick';
 import { StickFiles } from './ui/stick-files';
 import { Installers } from './ui/installers';
+import { Examples } from './ui/examples';
 import { readLeftStick } from './vm/machine';
 import { TouchInput, type TouchPoint } from './ui/touch';
 
@@ -321,8 +322,12 @@ async function run(): Promise<void> {
     return { shows, home: live && stockHome, comes: source.comes, off: !S.power || (!source.comes && (!live || twin.state().ended)), forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
   }
   const installers = new Installers(stick);
-  const files = new StickFiles(stick, installers.view());
-  stick.choice.querySelector('.why')?.before(installers.view());
+  const examples = new Examples(stick);
+  const files = new StickFiles(stick, examples.folded(), installers.view());
+  const { toggle, list } = examples.folded();
+  // Beside "Print a G-code file".
+  stick.choice.querySelector('button')?.after(toggle);
+  stick.choice.querySelector('.why')?.before(list, installers.view());
   stick.onFiles = () => dock.reveal(files.id);
   stick.onQuestion = () => {
     if (extra.hidden && !stick.ready) dock.reveal(files.id);
@@ -536,6 +541,7 @@ async function run(): Promise<void> {
     part.control.addEventListener('click', () => showExtra(false));
   }
   source.onPrint = () => stick.choosePrints();
+  source.choice.examples = examples.list();
   // A start is text for most of its time, and the display dark.
   source.onWatch = () => dock.reveal('console');
   source.onShow = () => {

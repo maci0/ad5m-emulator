@@ -235,7 +235,8 @@ which goes in with the same switch.
 
 #### Print a G-code file from the page
 
-"Print a G-code file" takes `.gcode`, `.gx` and sliced `.3mf` files. It stands in
+"Print a G-code file" takes `.gcode`, `.gx` and sliced `.3mf` files. For a print
+without a file of your own see [example prints](#example-prints). It stands in
 the bar at the bottom while real firmware runs, else under "Controls", in the
 start panel and in the card that opens with the page. A file dropped on the page does the same. It goes
 to the top of the page's stick, beside what is there, and the stick into the
@@ -257,6 +258,38 @@ The way disappears when the print starts or the stick comes out.
   `G28` gets a note that Forge-X stops it, in the place of the way.
 - Emoji, and scripts that the display of 5.2.0 does not draw, for example Hebrew,
   Arabic, Thai and Devanagari, are taken out of the name.
+
+#### Example prints
+
+"Print an example" stands in the card that opens with the page, in the start panel
+and in the tab "USB stick" of the instruments. One press does what "Print a G-code
+file" does with a file of yours, in the browser and with the native machine.
+
+| Example | What to watch | Layers | Time | Filament |
+|---|---|---|---|---|
+| Snowflake | The quick one: short, fast strokes | 5 | 2 min | 0.25 m |
+| First layer | Squares over the whole bed, seen best from above | 1 | 6 min | 0.78 m |
+| Name plate | The plate first, then only the letters | 19 | 7 min | 1.22 m |
+| Cube | The classic of 20 mm with X, Y and Z: walls, filling, lid | 100 | 9 min | 1.17 m |
+| Vase | One wall in a spiral, the nozzle never stops | 161 | 10 min | 1.73 m |
+| Bridges | Four spans in the air, 10 to 40 mm | 74 | 10 min | 1.12 m |
+| Hinge | Two leaves in one print that move at once | 42 | 11 min | 1.69 m |
+| Small printer | This printer in small, which prints a cube itself | 198 | 25 min | 4.87 m |
+
+- The times are the slicer's, by the clock of the printer. Before that the official
+  firmware homes, heats the bed and the nozzle and measures the height with the
+  nozzle at 140 °C, about 6 minutes. In a browser the clock is often slower than
+  yours: the header says by how much.
+- An example is loaded when it is chosen, 12 to 105 kB, and checked by its SHA-256.
+  On the stick it is `Snowflake-example.gcode`, so it takes the place of no file of yours.
+- All are for PLA and the 0.4 mm nozzle. Their start code has the `START_PRINT` that
+  Forge-X needs; the official firmware passes over it.
+
+The models, the settings of the slicer and the code at the start and the end of a
+print are our own, under the licence of this project, and stand in `tools/examples`.
+`bun tools/examples/make.ts [NAME...]` makes the G-code, the pictures and
+`web/src/examples/list.json` again. It needs OrcaSlicer 2.5.4 on the `PATH`, or its
+program in `ORCA`, and gives it a data directory and a home of its own.
 
 #### Ready-made sticks
 

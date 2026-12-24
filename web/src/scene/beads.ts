@@ -292,6 +292,8 @@ export interface BeadStyle {
 
 /** Plastic above this height, mm, belongs to the part and not to a purge line. */
 const OFF_PLATE = 0.7;
+/** Lower plastic is a purge line if it is narrower than this, mm, and else a part of one layer. */
+const LINE = 15;
 
 type Bounds = Omit<Extent, 'top'>;
 const nothing = (): Bounds => ({ x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
@@ -331,6 +333,8 @@ export class PrintGrowth {
   private lt = 0;
   private has = false;
   private lastExtruded = false;
+  /** The path that is laid has risen since it began. */
+  private climbs = false;
   private lastDir: [number, number, number] = [0, 0, 0];
   private lastArea = 0;
   private lastGap = 0;
@@ -458,8 +462,9 @@ export class PrintGrowth {
 
   /** The part where it lies on the plate, also after it came loose; null while there is only the purge line. */
   lies(): Extent | null {
-    const { x0, x1, y0, y1 } = this.tall;
-    if (x1 < x0) return null;
+    const low = this.tall.x1 < this.tall.x0;
+    const { x0, x1, y0, y1 } = low ? this.all : this.tall;
+    if (low && !(Math.min(x1 - x0, y1 - y0) > LINE)) return null;
     const { uLoose, uNow, uShift, uPivot, uTopY } = this.uniforms;
     const top = uTopY.value;
     if (uNow.value <= uLoose.value.x) return { x0, x1, y0, y1, top };
@@ -708,7 +713,10 @@ export class PrintGrowth {
     // A purge line can be two beads high. The part then begins lower, and beside
     // it: a seam that begins below its layer does so inside the part.
     if (L && L.z < 1 && z < L.z - 0.02 && purged) this.layers.length = 0;
-    if (!L || purged && this.layers.length === 0 || z > L.z + 0.02) this.layers.push({ z, tEnd: t, first: this.records });
+    // A spiral vase rises while it is laid. There one turn is a layer.
+    this.climbs = joined && (this.climbs || z > pz);
+    const rise = this.climbs ? Math.max(0.02, gap) : 0.02;
+    if (!L || purged && this.layers.length === 0 || z > L.z + rise) this.layers.push({ z, tEnd: t, first: this.records });
     else if (z > L.z - 0.02) L.tEnd = t;
     const dx = (x - px) / len;
     const dy = (y - py) / len;

@@ -71,6 +71,8 @@ export class Choice {
   private readonly about = document.createElement('span');
   /** Leads to a saved state that is not the way on offer. */
   private back: HTMLButtonElement | null = null;
+  /** The example prints, which can take the place of the ways. */
+  examples: HTMLElement | null = null;
 
   /** `closed`: gets the focus if the card had it. */
   constructor(plays: keyof typeof OTHER, private readonly closed: () => void) {
@@ -124,11 +126,35 @@ export class Choice {
       this.back = saved && (open || behind) ? button(`Go back to the state saved on ${dateText(saved.at)}`, leave(more)) : null;
       if (this.back) others.append(this.back);
       this.reach(behind);
-      others.append(button('Another version, a file or your own image', leave(more)), button('Print a G-code file', print));
+      const { examples } = this;
+      const show = examples && button('Print an example', () => this.browse(true));
+      others.append(button('Print a G-code file', print), ...(show ? [show] : []), button('Another version, a file or your own image', leave(more)));
       for (const b of others.children) b.className = 'other-way';
       this.root.replaceChildren(...(real.kind === 'new' ? [other, go] : [go, other]), others);
+      if (examples && show) this.root.append(this.shelf(examples, show));
     }
+    this.root.removeAttribute('data-examples');
     this.root.hidden = false;
+  }
+
+  /** `from`: gets the focus back. */
+  private shelf(examples: HTMLElement, from: HTMLElement): HTMLElement {
+    const [shelf, head, title] = [document.createElement('div'), document.createElement('div'), document.createElement('h2')];
+    shelf.className = 'choice-examples';
+    head.className = 'choice-head';
+    title.textContent = 'Print an example';
+    head.append(title, button('Back', () => {
+      this.browse(false);
+      from.focus();
+    }));
+    shelf.append(head, examples);
+    return shelf;
+  }
+
+  private browse(on: boolean): void {
+    this.root.toggleAttribute('data-examples', on);
+    this.root.scrollTop = 0;
+    if (on) this.examples?.querySelector('button')?.focus({ preventScroll: true });
   }
 
   private reach(behind: boolean): void {

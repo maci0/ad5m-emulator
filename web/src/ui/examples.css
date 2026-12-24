@@ -1,0 +1,118 @@
+/* The example prints: a picture, its name and time, and what to watch. Colours and sizes come from tokens.css. */
+.examples:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+.example {
+  display: grid;
+  grid-template: "picture name time" auto "picture line line" 1fr / 72px minmax(0, 1fr) auto;
+  gap: 1px 8px;
+  align-items: start;
+  padding: 3px 9px 3px 4px;
+  border-color: transparent;
+  background: var(--surface-2);
+  text-align: left;
+  white-space: normal;
+}
+.example img {
+  grid-area: picture;
+  display: block;
+  width: 72px;
+  height: 54px;
+}
+.example-name {
+  grid-area: name;
+  margin-top: 5px;
+  font-weight: 600;
+}
+.example-time {
+  grid-area: time;
+  margin-top: 5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.example-line {
+  grid-area: line;
+  min-width: 0;
+  font-size: var(--small);
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.example:active {
+  background: var(--line);
+}
+.example[aria-busy="true"] {
+  cursor: progress;
+}
+.example[data-failed] {
+  border-color: var(--danger);
+}
+.example[data-failed] .example-line {
+  color: var(--danger);
+}
+.examples-note {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  font-size: var(--small);
+  color: var(--muted);
+}
+.stick > .examples {
+  flex: 1 0 100%;
+}
+.examples-toggle {
+  scroll-margin-top: 6px;
+}
+.examples-toggle .icon {
+  width: 10px;
+  height: 10px;
+}
+.examples-toggle[aria-expanded="true"] {
+  border-color: var(--text);
+}
+.examples-toggle[aria-expanded="true"] .icon {
+  rotate: 180deg;
+}
+
+/* In the card that the page opens with they take the place of the ways. */
+.choice-examples {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.choice[data-examples] > :not(.choice-examples),
+.choice:not([data-examples]) > .choice-examples {
+  display: none;
+}
+/* It stays in reach while the examples scroll. */
+.choice-head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 -6px;
+  padding: 0 6px 6px 10px;
+  background: var(--surface);
+  /* Up to the edge: a browser may keep it below the card's padding. */
+  box-shadow: 0 -8px var(--surface);
+}
+.choice-head h2 {
+  margin: 0;
+  font-size: var(--title);
+  line-height: 1.3;
+}
+.choice[data-examples] {
+  scroll-padding-top: calc(var(--tap) + 12px);
+}
+/* On a phone held sideways two of them stand side by side. */
+@container view (max-height: 420px) and (min-width: 680px) {
+  .choice[data-examples] {
+    width: min(540px, calc(100% - 128px));
+  }
+}

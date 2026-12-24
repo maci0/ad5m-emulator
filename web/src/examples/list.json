@@ -1,0 +1,90 @@
+[
+ {
+  "name": "Snowflake",
+  "line": "The quick one: short, fast strokes in five layers.",
+  "seconds": 146,
+  "layers": 5,
+  "filamentMm": 253,
+  "grams": 0.75,
+  "bytes": 234304,
+  "size": 35923,
+  "sha256": "a75b9751e6b7c682180d0069cf494ef11dff3c5ceca0d3070a902407d553a575"
+ },
+ {
+  "name": "First layer",
+  "line": "One layer over the whole bed. Watch from above.",
+  "seconds": 342,
+  "layers": 1,
+  "filamentMm": 780,
+  "grams": 2.33,
+  "bytes": 61970,
+  "size": 11741,
+  "sha256": "16e9ddf9bfd55eac85d2d9d40da3bb20722caf50eccb43ace3d709155064f85b"
+ },
+ {
+  "name": "Name plate",
+  "line": "The plate first, then only the letters.",
+  "seconds": 406,
+  "layers": 19,
+  "filamentMm": 1222,
+  "grams": 3.65,
+  "bytes": 378890,
+  "size": 46907,
+  "sha256": "dfc047d4020ed782a35acd55def2f7aba6a6b8a35261d9aea96ced36369a488a"
+ },
+ {
+  "name": "Cube",
+  "line": "The classic of 20 mm: walls, filling, lid.",
+  "seconds": 542,
+  "layers": 100,
+  "filamentMm": 1166,
+  "grams": 3.48,
+  "bytes": 263279,
+  "size": 35969,
+  "sha256": "914e6e28b259cdf3a7816183fe1d0d844a74dc5d5e73f24d4da833a1e86a986c"
+ },
+ {
+  "name": "Vase",
+  "line": "One line without an end. The nozzle never stops.",
+  "seconds": 584,
+  "layers": 161,
+  "filamentMm": 1728,
+  "grams": 5.15,
+  "bytes": 266360,
+  "size": 66265,
+  "sha256": "1e578aa329158d20ff6712bed58cf9b641fc604483f2ea911726539f10063ed4"
+ },
+ {
+  "name": "Bridges",
+  "line": "Four spans in the air, the longest 40 mm.",
+  "seconds": 585,
+  "layers": 74,
+  "filamentMm": 1119,
+  "grams": 3.34,
+  "bytes": 396196,
+  "size": 25482,
+  "sha256": "ca4613e94968d9664012b015f98e6f5f5abf7d4b59200a14dace2c2859544baa"
+ },
+ {
+  "name": "Hinge",
+  "line": "Two leaves in one print. It moves at once.",
+  "seconds": 660,
+  "layers": 42,
+  "filamentMm": 1693,
+  "grams": 5.05,
+  "bytes": 661399,
+  "size": 105366,
+  "sha256": "5406b35195840f5fa569bd7edcdcdb67e71f48c79e6a972c3db67ed8b366ece4"
+ },
+ {
+  "name": "Small printer",
+  "line": "The printer prints itself, and that one prints too.",
+  "seconds": 1501,
+  "layers": 198,
+  "filamentMm": 4865,
+  "grams": 14.51,
+  "bytes": 1109102,
+  "size": 60027,
+  "sha256": "ead73e5177cb1779b71e73da60486d18057a5f977519a6414aa6822ed5b04317"
+ }
+]

@@ -102,6 +102,22 @@ describe('PrintGrowth', () => {
     expect(heights(g)).toEqual([0.2, 0.4, 0.6]);
   });
 
+  test('a turn of a spiral vase is one layer, though it rises all the time', () => {
+    const g = new PrintGrowth();
+    const [turns, parts, radius, high] = [12, 240, 15, 0.3];
+    const [f32, tEnd]: [number[], number[]] = [[radius, 0, 0.2, 0, 1, 200], [100]];
+    for (let i = 1; i <= turns * parts; i++) {
+      const a = (i / parts) * 2 * Math.PI;
+      // The first turn lies level on the plate. One step of the motor is 0.0025 mm, so not every bead rises.
+      f32.push(radius * Math.cos(a), radius * Math.sin(a), 0.2 + Math.round((high * Math.max(0, i / parts - 1)) / 0.0025) * 0.0025, 0.026, 0.05, 200);
+      tEnd.push(100 + i * 0.05);
+    }
+    g.add({ count: tEnd.length, f32: new Float32Array(f32), meta: Uint32Array.from(tEnd, (_, i) => Math.min(i, 1)), tEnd: new Float64Array(tEnd) });
+    // Heights below the nozzle are known to about 0.01 mm.
+    expect(Math.abs(g.layers.length - turns)).toBeLessThanOrEqual(1);
+    expect(g.layers.at(-1)!.tEnd).toBeCloseTo(tEnd.at(-1)!, 6);
+  });
+
   test('tells where the part lies and how long nothing was laid', () => {
     const { g, end } = squares(5);
     g.update(end, 30, camera, 500, [0, 0, 2]);
@@ -121,6 +137,15 @@ describe('PrintGrowth', () => {
     g.clear();
     expect(g.lies()).toBeNull();
     expect(g.idle(end)).toBe(Infinity);
+  });
+
+  test('a print of one layer is a part, a purge line is none', () => {
+    const g = new PrintGrowth();
+    const t = lay(g, 0, [-60, -107, 60, -107, 0.3], [60, -106.4, -60, -106.4, 0.3]);
+    expect(g.lies()).toBeNull();
+    lay(g, t, [58, 58, 90, 58, 0.2], [90, 58, 90, 90, 0.2]);
+    const { x0, x1, y0, y1 } = g.lies()!;
+    expect([x0, x1, y0, y1].map(Math.round)).toEqual([-60, 90, -107, 90]);
   });
 
   test('a loose print is pushed only while the nozzle is over it', () => {

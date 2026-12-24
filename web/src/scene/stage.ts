@@ -303,6 +303,8 @@ void main(){
     front.renderOrder = 11;
     add('door', front, 176, 37, 5.3);
     const plate = plateText();
+    // It stands 0.06 mm above the plate. An offset in depth would lift it over plastic of 0.2 mm.
+    (plate.material as THREE.Material).polygonOffset = false;
     const warning = headLabel();
     const mark = hotendText();
     for (const m of [plate, warning, mark]) (m.material as THREE.Material).userData['inside'] = true;

@@ -51,8 +51,8 @@ export class StickFiles implements Panel {
   /** Of the present image, once it is read. */
   private image: { of: Blob; shelf: Shelf | null; why: string } | null = null;
 
-  /** `ready`: the ready-made sticks. */
-  constructor(private readonly stick: StickControl, ready: HTMLElement) {
+  /** `examples`: prints that come with the page. `ready`: the ready-made sticks. */
+  constructor(private readonly stick: StickControl, examples: { toggle: HTMLElement; list: HTMLElement }, ready: HTMLElement) {
     this.toggle = button('Plugged in', () => void stick.toggle(), false);
     this.status.setAttribute('role', 'status');
     this.question.hidden = this.form.hidden = true;
@@ -111,7 +111,7 @@ export class StickFiles implements Panel {
     };
     this.table = make('table', 'files', make('thead', '', make('tr', '', head(cellOf(this.all)), head('Name'), head('Size'), head('Date'))), this.rows);
     this.root.classList.add('usb-files');
-    this.root.append(make('div', 'files-port', this.toggle, this.restart), ready, this.status, this.question, this.way, this.table, this.none, this.form, this.actions, this.room);
+    this.root.append(make('div', 'files-port', this.toggle, examples.toggle, this.restart), examples.list, ready, this.status, this.question, this.way, this.table, this.none, this.form, this.actions, this.room);
     this.root.addEventListener('dragover', (e) => {
       if (e.dataTransfer?.types.includes('Files')) this.root.toggleAttribute('data-drop', true);
     });
