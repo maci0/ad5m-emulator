@@ -79,6 +79,32 @@ test('only one of several versions is called the newest', async ({ page }) => {
   await expect(page.locator('.source-picker')).not.toContainText('newest');
 });
 
+test('asks before it stops a printer that runs, and not one that only starts', async ({ page }) => {
+  const power = (now: 'starting' | 'on') => page.evaluate((n) => (window as unknown as Hooked).hooks.power(n), now);
+  const released = () => page.evaluate(() => (window as unknown as Hooked).hooks.released);
+  await open(page, 'ok', '&leaving');
+  await start(page).click();
+  await ready(page);
+  await power('on');
+  await stopped(page).press('Enter');
+  const stay = page.getByRole('button', { name: 'Keep it running' });
+  await expect(page.getByText('This switches the printer off.')).toBeVisible();
+  await expect(stay).toBeFocused();
+  await stay.press('Enter');
+  await expect(stopped(page)).toBeFocused();
+  expect(await released()).toBe(0);
+  await stopped(page).click();
+  await page.getByRole('button', { name: 'Switch it off' }).click();
+  await expect(start(page)).toBeVisible();
+  expect(await released()).toBe(1);
+  await start(page).click();
+  await ready(page);
+  await power('starting');
+  await stopped(page).click();
+  await expect(start(page)).toBeVisible();
+  expect(await released()).toBe(2);
+});
+
 test('says that the firmware is ready only until the power is on', async ({ page }) => {
   const power = (now: 'starting' | 'on') => page.evaluate((n) => (window as unknown as Hooked).hooks.power(n), now);
   const line = page.locator('.source-picker .sp-view p').first();
@@ -300,6 +326,8 @@ test('a page without a machine shows a notice and nothing to start', async ({ pa
 });
 
 test('without a publishable pack the own image is offered alone, with the reason', async ({ page }) => {
+  // Opens the page three times.
+  test.setTimeout(60_000);
   for (const name of ['none', 'local']) {
     await open(page, name);
     await expect(page.getByText(/^The official firmware is not offered yet, because/)).toBeVisible();
@@ -312,6 +340,28 @@ test('without a publishable pack the own image is offered alone, with the reason
     await expect(page.getByRole('alert')).toContainText('not an Adventurer 5M image');
   }
   await open(page, 'local', '&local');
+  await expect(start(page)).toBeVisible();
+});
+
+test('a version whose list does not come is named, and the other one is offered', async ({ page }) => {
+  await page.route('**/fw/ok/5.2.0/recipe.json', (r) => r.fulfill({ status: 403 }));
+  await open(page);
+  await expect(page.getByText(/^Firmware 5\.2\.0 cannot be offered now\. .+HTTP 403/)).toBeVisible();
+  await expect(page.getByText('Version 5.1.9', { exact: true })).toBeVisible();
+  await expect(start(page)).toBeVisible();
+  await page.unrouteAll();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Version' }).locator('option')).toHaveCount(2);
+  await expect(page.getByText(/cannot be offered now/)).toHaveCount(0);
+});
+
+test('after another try for the lists the official firmware is selected', async ({ page }) => {
+  await page.route('**/fw/ok/*/recipe.json', (r) => r.fulfill({ status: 403 }));
+  await open(page);
+  await expect(page.getByText(/^The official firmware cannot be offered now\. .+HTTP 403/)).toBeVisible();
+  await page.unrouteAll();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'Official firmware', exact: true })).toBeChecked();
   await expect(start(page)).toBeVisible();
 });
 

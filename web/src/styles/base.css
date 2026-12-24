@@ -929,15 +929,14 @@ button[aria-disabled="true"]:hover {
 .start .source-picker:has(.sp-ways) + .stick {
   margin-top: -10px;
 }
-:is(.usb, .stick) > :is(legend, p, .why) {
+:is(.usb, .stick) > :is(h3, p, .why) {
   grid-column: 1 / -1;
   flex: 1 0 100%;
   min-width: 0;
 }
-/* Floated, it stands inside the border and not on it. */
-.stick > legend {
-  float: left;
-  padding: 0;
+.stick > h3 {
+  margin: 0;
+  font-size: inherit;
   font-weight: 600;
 }
 .stick > p {
@@ -1238,6 +1237,10 @@ button.way:active {
 }
 .ended > p {
   margin-bottom: 8px;
+}
+/* The second button. */
+.ended > :nth-child(3) {
+  margin-left: 6px;
 }
 /* The start panel tells the end of the machine itself. */
 .stopped:has(~ .start:not([hidden])) {
@@ -1632,6 +1635,100 @@ button.way:active {
     padding-inline: 2px;
   }
 }
+/* Not all names fit into their parts of the bar: the one that plays shows. */
+@media (max-height: 480px) and (max-width: 640px) {
+  .chapter:not([aria-current]) {
+    font-size: 0;
+  }
+  .chapter[aria-current] {
+    overflow: visible;
+    white-space: nowrap;
+  }
+}
+/* 1280 px at 400 percent zoom: the bar has a row of its own, the views have two columns. */
+@media (max-height: 480px) and (max-width: 480px) {
+  .head h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .tag,
+  #dock-toggle {
+    padding-inline: 5px;
+    font-size: var(--small);
+  }
+  /* Speed and time are in the instruments too. */
+  .tag > .now {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .foot {
+    flex-wrap: wrap;
+    gap: 2px 6px;
+  }
+  .transport {
+    display: contents;
+  }
+  .timebar {
+    order: -1;
+    flex: 1 0 100%;
+    height: 24px;
+  }
+  /* The note has the last line, the views stand above it. */
+  .shots {
+    bottom: calc(100% + 26px);
+    display: grid;
+    grid-template-columns: auto auto;
+  }
+  .shots button,
+  .shots button:is(:first-child, :last-child) {
+    min-height: 24px;
+    margin: 0;
+    border-radius: 0;
+  }
+  .hint {
+    top: 0;
+  }
+  .extra {
+    right: 0;
+    left: 0;
+    width: auto;
+  }
+  #app:has(:is(#start, #extra, .choice):not([hidden])) .shots {
+    display: none;
+  }
+  #app:not(:has(#dock:not([hidden]))) .note {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-width: none;
+    border-radius: 0;
+    text-align: center;
+  }
+  /* Beside the picture of the chamber camera is no room for its line. */
+  #view[data-eye] .hint {
+    display: none;
+  }
+  /* The instruments take the place of the printer. */
+  #dock,
+  #dock[data-wide] {
+    grid-column: 1 / -1;
+    width: auto;
+    min-width: 0;
+    z-index: 1;
+  }
+  #app:has(#dock:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 0;
+  }
+  #app:has(#dock:not([hidden])) #view {
+    visibility: hidden;
+  }
+}
 
 @media (max-width: 600px) and (min-height: 481px) {
   #app {
@@ -1703,6 +1800,14 @@ button.way:active {
   .chapter {
     min-width: 24px;
     padding-inline: 2px 4px;
+  }
+  @media (max-width: 340px) {
+    .timebar {
+      gap: 1px;
+    }
+    .chapter {
+      padding-inline: 0 2px;
+    }
   }
   .shots {
     order: 1;
@@ -1802,5 +1907,34 @@ button.way:active {
   }
   .read div {
     gap: 3px;
+  }
+}
+
+/* The colours of the visitor leave no background of ours, and that is how these show what is chosen or how far it is. */
+@media (forced-colors: active) {
+  button:is([aria-pressed="true"], [aria-selected="true"]):not(:has(.pic)):not(:is(.tools, .switches, .usb, .stick, .usb-files) *) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+  :is(.tools, .switches, .usb, .stick, .usb-files) button[aria-pressed="true"]::before,
+  .legend i,
+  .mm-legend i,
+  #dock canvas {
+    forced-color-adjust: none;
+  }
+  /* Drawn in our inks. */
+  #dock canvas {
+    background: var(--surface);
+  }
+  .part-time::before {
+    background: GrayText;
+  }
+  .part-time > i:not(.head-mark) {
+    background: Highlight;
+  }
+  .head-mark {
+    background: CanvasText;
   }
 }

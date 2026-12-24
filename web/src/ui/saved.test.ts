@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
-import { StateFull, StorageRefused } from '../vm/state-store';
 import { knownPacks, machineDirs } from '../disk/published';
-import { stateKey } from '../vm/state-store';
-import { emulatorOf, notSaved, pageStore, readSaved, replacesText, type Saved } from './saved';
+import { type About, noteText, readNote, StateFull, stateKey, StorageRefused } from '../vm/state-store';
+import { emulatorOf, notSaved, pageStore, readSaved, replacesText } from './saved';
 
 const store = (text: string | null) => ({ getItem: () => text, setItem: () => {}, removeItem: () => {} });
-const SAVED: Saved = { version: '5.2.0', at: 1_000, own: 90.5, bytes: 6e7, build: 'b1', recipe: 'a1c63b1568eb' };
+const SAVED: About = { version: '5.2.0', at: 1_000, own: 90.5, build: 'b1', recipe: 'a1c63b1568eb' };
 
 test('a remembered machine is read back', () => {
   expect(readSaved(store(JSON.stringify(SAVED)))).toEqual(SAVED);
@@ -15,7 +14,15 @@ test('a remembered machine is read back', () => {
 
 test('one that an earlier version of this page saved has no recipe', () => {
   const { recipe: _, ...old } = SAVED;
-  expect(readSaved(store(JSON.stringify(old)))).toEqual({ ...SAVED, recipe: null });
+  expect(readSaved(store(JSON.stringify({ ...old, bytes: 6e7 })))).toEqual({ ...SAVED, recipe: null });
+});
+
+test('the note of a state carries what the page tells of it, and one of an earlier version does without', () => {
+  const note = { startTime: 5, disk: null, history: [], about: SAVED };
+  expect(readNote(noteText(note))).toEqual(note);
+  expect(readNote('{"startTime":5,"disk":null,"history":[]}')).toEqual({ startTime: 5, disk: null, history: [] });
+  // The machine goes on without its words.
+  expect(readNote('{"startTime":5,"disk":null,"history":[],"about":{"version":7}}')).toEqual({ startTime: 5, disk: null, history: [] });
 });
 
 test('the emulator that saved a machine is found by its build among all that the site has', async () => {

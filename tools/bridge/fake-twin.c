@@ -74,6 +74,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    /* The file is new, so all of it reads as zero. */
     uint8_t *base = mmap(NULL, AD5M_TWIN_REGION_SIZE,
                          PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (base == MAP_FAILED) {
@@ -81,7 +82,6 @@ int main(int argc, char **argv)
         close(fd);
         return 1;
     }
-    memset(base, 0, AD5M_TWIN_REGION_SIZE);
 
     uint32_t off = align_up(sizeof(Ad5mTwinHeader), 64);
     uint32_t off_state = off;

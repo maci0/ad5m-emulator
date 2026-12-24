@@ -34,17 +34,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { createHash } from 'node:crypto';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { createOtaReader, type RecipeOta } from '../web/src/disk/ota-source.ts';
+import { createOtaReader, OtaUnavailableError, type RecipeOta } from '../web/src/disk/ota-source.ts';
 import { packDir, recipeName, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../web/src/disk/published.ts';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { type BootFiles, readBootFiles } from '../web/src/vm/boot-files.ts';
-import { buildSite, main as live, servePage } from './bridge/live.ts';
+import { buildSite, main as live, portOf, servePage } from './bridge/live.ts';
+import { END_SIGNALS } from './bridge/machine.ts';
 import { checkStick } from './bridge/stick.ts';
 import { assembleDisk, dataBytes, hashDisk } from './image/assemble.ts';
 import { checkPair, download, machineDir, packAsset, parsePacks, QEMU_FILES, recipeAsset, RELEASES } from './verify/packs.ts';
@@ -78,6 +79,8 @@ export const cacheDir = (xdg: string | undefined, home: string): string =>
 
 /** The page of the browser way. Fixed, because its address is where the browser keeps the printers. Below the ports that systems hand out. */
 export const BROWSER_PORT = 17325;
+/** For the program at a taken port to say what it is. A busy computer needs more than a second. */
+const OURS_MS = 10_000;
 /** How local.js begins. */
 const LOCAL_JS = 'globalThis.AD5M_LOCAL = ';
 
@@ -91,7 +94,7 @@ export async function needPort(port: number, keepsPrinters = true): Promise<void
   if (!failed) return;
   if (failed.code !== 'EADDRINUSE') throw new Error(`Port ${port} of 127.0.0.1 cannot be used: ${failed.code ?? failed.message}. Choose another one with --port N.`);
   const url = `http://127.0.0.1:${port}/`;
-  const ours = await fetch(`${url}local.js`, { redirect: 'error', signal: AbortSignal.timeout(1000) }).then(startsLikeOurs, () => false);
+  const ours = await fetch(`${url}local.js`, { redirect: 'error', signal: AbortSignal.timeout(OURS_MS) }).then(startsLikeOurs, () => false);
   if (!keepsPrinters) throw new Error(`Port ${port} of 127.0.0.1 is taken. End the program that has it, choose another one with --port N, or leave --port out for a free one.`);
   const why = 'The browser keeps your printers per port: under another one they are not there, so none is taken by itself.';
   throw new Error(ours
@@ -108,8 +111,35 @@ async function startsLikeOurs(answer: Response): Promise<boolean> {
 }
 
 const usage = ({ command, site }: Place): string =>
-  `Usage: ${command} ${site === undefined ? '[--browser] ' : ''}[VERSION] ${site === undefined ? '[--printer NAME | --new] [--fresh] [--reset] [--usb PATH]... [--net] ' : ''}[--ota FILE] [--release DIR] [--port N]${site === undefined ? '' : `\n       ${command} --licences`}
---port: ${site === undefined ? `with --browser ${BROWSER_PORT}, else a free one` : BROWSER_PORT}, if not given. The browser keeps your printers per port, so use the same one each time.`;
+  `Usage: ${command} ${site === undefined ? '[--browser] ' : ''}[VERSION] ${site === undefined ? '[--printer NAME | --new] [--fresh] [--reset] [--usb PATH]... [--net] ' : ''}[--ota FILE] [--release DIR] [--port N]${site === undefined ? '' : `\n       ${command} --licences`}`;
+
+const help = (place: Place): string => {
+  const clone = place.site === undefined;
+  const rows: (readonly [string, string, boolean?])[] = [
+    ['VERSION', 'firmware: 5.2.0, if not given, or 5.1.9'],
+    ['--browser', 'QEMU runs in the browser and needs no build', clone],
+    ['--port N', `port of the page. If not given: ${clone ? `with --browser ${BROWSER_PORT}, else a free one` : BROWSER_PORT}`],
+    ['', `${clone ? 'With --browser the' : 'The'} browser keeps your printers per port: use the same one each time`],
+    ['--ota FILE', 'the official update package from this file, instead of a download'],
+    ['--release DIR', 'our files from this directory, for a release that is not published'],
+    ['--printer NAME', 'go on with this kept printer; the start lists the names', clone],
+    ['--new', 'a new printer beside the kept ones', clone],
+    ['--fresh', 'start from the factory state and keep nothing', clone],
+    ['--reset', 'delete the kept printer, then start', clone],
+    ['--usb PATH', 'USB stick in the port at power on: files, folders or one raw .img', clone],
+    ['--net', 'network of the printer, which only this computer reaches', clone],
+    ['--licences', 'print the licences', !clone],
+    ['--help', 'this text'],
+  ];
+  return `${usage(place)}
+
+Runs the emulated printer with its official firmware. Ctrl-C ends it.
+
+${rows.filter(([, , shown]) => shown !== false).map(([name, text]) => `  ${name.padEnd(16)}${text}`).join('\n')}
+
+Files: ${place.dir}
+More: https://github.com/maci0/ad5m-emulator/blob/main/docs/running.md`;
+};
 
 const mb = (bytes: number): string => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.ceil(bytes / 1e6)} MB`);
 
@@ -121,6 +151,16 @@ async function sha256(path: string): Promise<string> {
 
 async function matches(path: string, want: PinnedFile): Promise<boolean> {
   return existsSync(path) && statSync(path).size === want.size && (await sha256(path)) === want.sha256;
+}
+
+/** Throws with words for the user if nothing can be written to `dir`. */
+function needPlace({ dir, site }: Place): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+    accessSync(dir, constants.W_OK);
+  } catch (e) {
+    throw new Error(`Nothing can be written to ${dir}: ${(e as NodeJS.ErrnoException).code}.${site === undefined ? '' : ' XDG_CACHE_HOME=DIR before the command names another place.'}`);
+  }
 }
 
 function needSpace(dir: string, bytes: number): void {
@@ -161,6 +201,9 @@ export async function fetchOta(ota: RecipeOta, part: string): Promise<void> {
       }
     }));
     for (const one of all) if (one.status === 'rejected') throw one.reason;
+  } catch (e) {
+    if (!(e instanceof OtaUnavailableError)) throw e;
+    throw new Error(`The official package could not be downloaded.${e.refused.map((r) => `\n  ${r.source.label}: ${r.reason}`).join('')}\n${e.refused.every((r) => r.wrongBytes) ? '' : 'Is this computer online? '}If you have the package as a file: --ota FILE`);
   } finally {
     await file.close();
   }
@@ -176,7 +219,12 @@ export interface Source {
 export function openSource(release?: string, list = LIST): Source {
   const from = release === undefined ? list : join(release, 'published-packs.json');
   if (!existsSync(from)) throw new Error(`${from} not found. --release takes a directory made by tools/verify/packs.ts stage.`);
-  const packs = parsePacks(readFileSync(from, 'utf8'));
+  let packs: PublishedPacks;
+  try {
+    packs = parsePacks(readFileSync(from, 'utf8'));
+  } catch (e) {
+    throw new Error(`${from} is damaged: ${e instanceof Error ? e.message : String(e)}`);
+  }
   if (packs.packs.length === 0) {
     throw new Error('No release with the base pack is published yet, so there is nothing to download.\nWith files of your own, from tools/verify/packs.ts stage: --release DIR');
   }
@@ -193,12 +241,11 @@ export interface Files {
 const getAsset = (base: string, name: string, want: PinnedFile, dir: string): Promise<string> => keep(join(dir, name), want, async (part) => {
   needSpace(dir, want.size + SPARE_BYTES);
   console.log(`Getting ${name}, ${mb(want.size)}`);
-  try {
-    writeFileSync(part, await download(base + name, want, DOWNLOAD_MS));
-  } catch (e) {
+  const data = await download(base + name, want, DOWNLOAD_MS).catch((e: unknown) => {
     if (base.startsWith('file:')) throw e;
-    throw new Error(`${e instanceof Error ? e.message : String(e)}\nIs this computer online? Start again: what is already in ${dir} is kept.`);
-  }
+    throw new Error(`${e instanceof Error ? e.message : String(e)}\nIs this computer online? Then try again: what is already in ${dir} is kept.`);
+  });
+  writeFileSync(part, data);
 });
 
 async function getRecipe({ base }: Source, pack: PublishedPack, dir: string): Promise<DiskRecipe> {
@@ -485,11 +532,18 @@ async function browser(source: Source, version: string, { dir, site }: Place, po
     return siteFiles(files, machine, source.list, await recipesOf(others(source, files.pack, dir)));
   });
   const built = site ?? buildSite(dir, join(import.meta.dir, 'local-site.config.ts'));
-  const page = servePage(built, port, more);
-  if (site === undefined) rmSync(built, { recursive: true });
+  let page: ReturnType<typeof servePage>;
+  try {
+    page = servePage(built, port, more);
+  } catch (e) {
+    // Another program can have taken it since the first look.
+    if (port !== 0) await needPort(port);
+    throw e;
+  } finally {
+    if (site === undefined) rmSync(built, { recursive: true });
+  }
   const signalled = new Promise<void>((done) => {
-    // SIGHUP: the terminal was closed.
-    for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(name, () => done());
+    for (const name of END_SIGNALS) process.on(name, () => done());
   });
   const url = `http://127.0.0.1:${page.port}/`;
   console.log(`Open ${url} and choose "Run the real firmware". ${url}#run starts it at once.\nCtrl-C ends the server.`);
@@ -504,29 +558,43 @@ async function main(argv: string[], place: Place): Promise<number> {
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: { browser: { type: 'boolean', default: false }, fresh: { type: 'boolean', default: false }, reset: { type: 'boolean', default: false }, new: { type: 'boolean', default: false }, printer: text, usb: { ...text, multiple: true }, net: { type: 'boolean', default: false }, ota: text, release: text, port: text, help: { type: 'boolean', short: 'h', default: false } } });
   } catch (e) {
-    console.error(`${(e as Error).message}\n${usage(place)}`);
+    // The advice at the end is about names that begin with "-", which nothing here takes.
+    console.error(`${(e as Error).message.split(/\s+To specify /)[0]}\n${usage(place)}`);
     return 2;
   }
   const { values: v, positionals } = parsed;
   const version = positionals[0] ?? '5.2.0';
   const inBrowser = v.browser || place.site !== undefined;
-  const port = Number(v.port ?? (inBrowser ? BROWSER_PORT : 0));
-  if (v.help || positionals.length > 1 || !/^\d+\.\d+\.\d+$/.test(version) || !Number.isInteger(port) || port < 0 || port > 65535) {
-    console.error(usage(place));
-    return v.help ? 0 : 2;
+  if (v.help) {
+    console.log(help(place));
+    return 0;
+  }
+  const port = v.port === undefined ? (inBrowser ? BROWSER_PORT : 0) : portOf(v.port);
+  const wrong = positionals.length > 1 ? `Only one firmware version at a time, not ${positionals.join(' and ')}` : !/^\d+\.\d+\.\d+$/.test(version) ? `Not a firmware version: ${version}` : port === null ? `--port: ${v.port === '' ? 'the number is missing' : `${v.port} is no port`}` : null;
+  if (wrong !== null || port === null) {
+    console.error(`${wrong}\n${usage(place)}`);
+    return 2;
   }
   // What the user has to do comes before any download.
   const source = openSource(v.release, place.list);
   const pack = packOf(source, version);
-  if (inBrowser && (v.fresh || v.reset || v.new || v.printer !== undefined || v.usb || v.net)) throw new Error('--fresh, --reset, --new, --printer, --usb and --net are for the native machine.');
+  const native = (['fresh', 'reset', 'new', 'printer', 'usb', 'net'] as const).find((name) => v[name] !== undefined && v[name] !== false);
+  if (inBrowser && native) {
+    const page = native === 'net' ? '' : native === 'usb' ? ' On the page the stick is under "Controls".' : ' On the page your printers and "Reset to factory state" are in the start panel.';
+    throw new Error(`--${native} is for the native machine${v.browser ? ', without --browser' : ', which starts from a clone of the repository'}.${page}`);
+  }
   if (v.new && (v.printer !== undefined || v.fresh || v.reset) || v.printer !== undefined && v.fresh) throw new Error('--new, --printer and --fresh exclude each other, and a new printer needs no --reset.');
   if (port !== 0) await needPort(port, inBrowser);
-  if (v.usb) checkStick(v.usb);
+  if (v.usb) needSpace(ROOT, checkStick(v.usb) + SPARE_BYTES);
   if (v.ota !== undefined && !existsSync(v.ota)) throw new Error(`--ota: ${v.ota} not found`);
-  if (place.site !== undefined) return browser(source, version, place, port, v.ota);
+  if (place.site !== undefined) {
+    needPlace(place);
+    return browser(source, version, place, port, v.ota);
+  }
   if (!v.browser && !existsSync(join(ROOT, 'build/native/qemu-system-arm'))) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
   if (!existsSync(join(ROOT, 'web/node_modules'))) throw new Error('The page needs its packages once:\n  bun install --frozen-lockfile --cwd web');
   const { dir } = place;
+  needPlace(place);
   if (v.browser) return browser(source, version, place, port, v.ota);
   if (!v.fresh || v.reset) await hold(dir, version);
   let kept: string | null = null;
@@ -567,7 +635,11 @@ async function main(argv: string[], place: Place): Promise<number> {
     needSpace(dir, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
     keep.push('--keep', kept);
   }
-  return live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p])]);
+  const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p])]);
+  return code.catch(async (e: unknown) => {
+    if (port !== 0) await needPort(port, false);
+    throw e;
+  });
 }
 
 /** Runs the command line and ends the process. */

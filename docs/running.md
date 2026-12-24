@@ -21,7 +21,7 @@ Ctrl-C ends it. The next start shows the same printers, if you use the
 The last command gets what it needs, writes the disk, starts the official
 firmware in the native QEMU and prints the address of the page that shows it.
 Ctrl-C ends all of it. `bun tools/local.ts 5.1.9` starts that firmware instead of
-5.2.0.
+5.2.0. QEMU cannot be built in a directory whose path has a space or a colon.
 
 `bun tools/local.ts --browser` needs no `build-native.sh`: it serves the page of
 the public site from this computer, and QEMU runs as WebAssembly in the browser.
@@ -77,14 +77,19 @@ In OrcaSlicer, the Wi-Fi symbol beside the printer opens "Physical Printer":
 |---|---|
 | Host Type | `Flashforge`. The profile starts with `Octo/Klipper` |
 | Hostname, IP or URL | `127.0.0.1`, without a port |
-| "Serial Number", and "API Key / Password" for the check code | both empty, or both filled in |
+| "Serial Number", and "API Key / Password" for the check code | both filled in, or both empty |
 
-- Both empty: OrcaSlicer sends to port 8899.
-- Both filled in: it uses the newer interface at port 8898. The check code is the
-  "Printer ID" on the display: gear, second tab, "Network Mode". The display does
-  not show the serial number; the answer of
+- Both filled in: OrcaSlicer uses the newer interface at port 8898 and waits
+  until the printer has the file. The check code is the "Printer ID" on the
+  display: gear, second tab, "Network Mode". The display does not show the serial
+  number; the answer of
   `printf '~M115\r\n' | timeout 3 nc 127.0.0.1 8899` has it as `SN`. A printer
   from the published disks has `AD5MTWIN0001` and `00000000`.
+- Both empty: it sends to port 8899, only good for small files here. By its
+  source it lets the printer close the file 3 s after sending the last part. The
+  machine took 0.3 to 1.3 MB per second on a computer with other work, so the end
+  of a 3 MB file came too late: it was cut off or missing, and the display said
+  "File does not exist".
 - "Upload" puts the file into the printer's own memory, the first tab behind the
   printing symbol. "Upload and Print" starts it too. A list that is open on the
   display does not show new files: leave it and come back.
@@ -140,12 +145,14 @@ is still there at the next start.
   kept, it needs `--printer NAME` and deletes only that one.
 - With `--browser` the browser keeps the printers. The server has the recipes of
   earlier releases for them, 77 kB each, and gets a pack or an emulator of one
-  only when such a printer starts.
+  only when such a printer starts: the first time that needs the network.
 - `--fresh` starts from the factory state once and keeps nothing.
 - One machine at a time can use the kept disk of a version. A second start is
   refused; with `--fresh` it works.
 - Ctrl-C is a power cut for the printer. Wait until it has finished writing, for
-  example after an update. Closing the terminal counts as Ctrl-C. If QEMU itself
+  example after an update. Closing the terminal counts as Ctrl-C, unless the
+  start was `nohup bun tools/local.ts > printer.log &`: the printer then goes on,
+  the address is in `printer.log`, and `kill` ends it. If QEMU itself
   is killed, all that it has written is there. The disk goes to the medium every
   5 s, for a crash of this computer.
 - In the browser a closed or crashed page loses nothing that the printer has
@@ -155,7 +162,8 @@ is still there at the next start.
   possible. "Reset to factory state" is then the way out. After an install, wait
   some seconds before you switch the computer off.
 - With less than 300 MB of free disk space the printer waits, and the terminal
-  says so. It goes on by itself when there is more.
+  says so. It goes on by itself when there is more. A stick from the page that
+  would leave less than 500 MB is refused.
 - The flash of the two controller boards is not kept. It starts with the images
   of the factory disk each time. If the kept disk holds other images, the start
   prints a warning.
@@ -165,7 +173,8 @@ is still there at the next start.
     bun tools/local.ts --usb Adventurer5M.gcode --usb more/
     bun tools/local.ts --usb stick.img
 
-puts a stick into the port before power on: files and folders, or one raw image.
+puts a stick into the port before power on: up to 10,000 files and folders with
+2 GB together, or one raw image.
 The printer gets a copy and what it writes there is lost at the end; the
 originals stay as they are. While the machine runs, "USB stick in" under
 "Controls" on the page takes this stick out. The page has a stick of its own,
@@ -210,12 +219,16 @@ goes to the top of the stick, and the stick into the port.
 - A change while it is in takes it out for about a second. The page asks first
   if the printer has just read from it, or prints and may do so from the stick:
   the official firmware copies a file before it prints, Forge-X does not. A warm
-  printer counts as printing here and for "Restart the printer", since the page
-  cannot tell a paused print from one that has just ended.
+  or moving printer counts as printing here and for "Restart the printer", since
+  the page cannot tell a paused print from one that has just ended. The restart
+  also asks for 10 s of the printer's clock after a touch on its display: a
+  print is copied before anything moves.
 - Files, folders and whether it is in stay in this browser between visits, apart
   from the disks of the printers. "Factory state" does not touch them. They take
   as much room as the files have. In a private window, or in a second tab while
   the first has the stick, it ends with the page.
+- On a busy disk the native machine can need seconds to write the stick. The page
+  says so until the stick is in the port.
 - The native page knows its stick again after a reload while the machine runs.
   It has another port at every start, which is another place for the browser, so
   its stick starts empty. With `--port N` it is the same each time.
@@ -397,12 +410,19 @@ the disk are discarded.
   picture.
 - The page can be opened late or reloaded: the bridge keeps the plastic and the
   console text from before.
+- The console takes a login only on an image of which you know the root password.
+  That of the official firmware was set by FlashForge.
 - Page and bridge listen on 127.0.0.1 only. The address holds a token that allows
   control of the machine, so do not pass it on. The page takes it out of the
   address bar and keeps it for the tab. A page from any other address, the
   public site included, does not connect.
 - `--attach FILE` shows a machine that already runs, given the file of
   `run-native.sh --twin FILE`. Tested with `tools/bridge/fake-twin.c` only.
+- What the machine shares with the bridge, 8 MB, is a file in a directory
+  `/dev/shm/ad5m-twin-...`, deleted at the end; what a killed start left goes at
+  the next one. Without room there it is in `.scratch/live-...`. QEMU writes to it
+  all the time, and on a busy disk each write can stop the machine for seconds:
+  give `run-native.sh --twin` a file in `/dev/shm` too.
 
 ## By hand
 
@@ -454,6 +474,9 @@ OP-TEE and U-Boot, see [bootchain.md](bootchain.md).
 - `align=on` prints "The guest is now late by ... seconds" when the host is too
   slow. The guest then falls behind the wall clock. Its own time stays
   consistent, so the controllers and Klipper do not notice.
+  When the host has time to spare again, the guest makes up all of it and its
+  clock runs fast meanwhile: 1.4 to 2 virtual seconds per second after a start
+  that was 85 s late.
 - With `off` a pause of the host reaches the guest. Klipper then loses the
   controllers and shuts them down.
 

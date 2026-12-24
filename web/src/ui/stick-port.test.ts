@@ -10,7 +10,7 @@ import { DiskChanges } from '../disk/changes';
 import { type StickPlace, StickStore } from '../disk/stick-store';
 import type { FatRead } from '../disk/fat32';
 import { buildUsbStick, STICK_BYTES, type StickFile, type UsbImage } from '../disk/usb-stick';
-import { isWarm, type PrinterRules, type ReadLeft, StickControl, type UsbPort } from './stick';
+import { isWarm, type PrinterRules, type ReadLeft, StickControl, touchedLately, type UsbPort } from './stick';
 
 class Element {
   textContent = '';
@@ -77,6 +77,20 @@ const settled = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(0); }
 /** Longer than a stick stays out for a change. */
 const back = async () => { await Bun.sleep(1100); await settled(); };
 
+test('tells of a package only while it is in the port', async () => {
+  const { control, toggle } = await page(new Port(false));
+  await control.change((s) => s.add([file('part.gcode')], ''));
+  expect(control.packaged).toBe(false);
+  await control.change((s) => s.add([file('Adventurer5MPro-1.tgz')], ''));
+  expect(control.packaged).toBe(false);
+  toggle.click();
+  await back();
+  expect(control.packaged).toBe(true);
+  toggle.click();
+  await settled();
+  expect(control.packaged).toBe(false);
+});
+
 test('a restart asks first while the printer prints', async () => {
   const press = async (printing: boolean, answer?: boolean) => {
     const port = new Port(null);
@@ -102,7 +116,7 @@ test('a restart also asks while a print is paused or heats up', async () => {
   const { control } = await page(port, { warm: true });
   (control.tools[2] as unknown as Element).click();
   await settled();
-  expect(control.question?.text).toBe('The printer is still warm, so a print may be paused or about to begin. A restart ends it.');
+  expect(control.question?.text).toBe('The printer is warm or heating, so a print may be paused or about to begin. A restart ends it.');
   control.question!.answer(false);
   await settled();
   expect(port.calls).toEqual([]);
@@ -110,6 +124,21 @@ test('a restart also asks while a print is paused or heats up', async () => {
   // As the emulator showed a print of 35 °C on the bed, two minutes after the pause.
   expect(at(131, 35)).toBe(true);
   expect([at(25, 25), at(26, 27), at(26, 35), at(190, 25), at(25, 25, 0.4)]).toEqual([false, false, true, true, true]);
+});
+
+test('a restart also asks in the seconds before a print heats', async () => {
+  const asks = async (rules: Partial<PrinterRules>) => {
+    const { control } = await page(new Port(null), rules);
+    (control.tools[2] as unknown as Element).click();
+    await settled();
+    return control.question?.text ?? null;
+  };
+  expect(await asks({ moves: true })).toBe('The printer is moving, so a print may be about to begin. A restart ends it.');
+  expect(await asks({ touched: true })).toBe('The display was touched a moment ago, so a print may be about to begin. A restart ends it.');
+  expect(await asks({})).toBeNull();
+  // Measured with 5.2.0: 3 s from the touch to the first step.
+  const s = 1_000_000_000n;
+  expect([touchedLately(103n * s, 100n * s), touchedLately(111n * s, 100n * s), touchedLately(5n * s, 100n * s), touchedLately(5n * s, null)]).toEqual([true, false, false, false]);
 });
 
 describe('a port that others use too', () => {
@@ -269,7 +298,8 @@ describe('the port of the machine in the browser', () => {
     await back();
     expect(port.calls).toEqual(['in', 'out']);
     port.at = 1_000_000_000n;
-    await Bun.sleep(150);
+    // A busy computer needs longer than the page.
+    for (let i = 0; i < 200 && port.calls.length < 3; i++) await Bun.sleep(20);
     expect(port.calls).toEqual(['in', 'out', 'in']);
   });
 
@@ -299,6 +329,18 @@ describe('the port of the machine in the browser', () => {
     if (!asks) return;
     p.control.question!.answer(false);
     expect([await done, port.calls, p.store.entries.length]).toEqual([false, ['in'], 0]);
+  });
+
+  test('files that are not to print are named too', async () => {
+    const p = await page(null);
+    await p.control.bring([file('photo.jpg')]);
+    expect(p.control.note).toBe('On the stick: photo.jpg. Nothing on it starts by itself.');
+    p.control.hush();
+    expect(p.control.note).toBe('');
+    await p.control.bring([file('Adventurer5MPro-1.tgz')]);
+    expect(p.control.note).toContain('The printer installs Adventurer5MPro-1.tgz when it starts');
+    await p.control.bring([file('a.gcode')]);
+    expect(p.control.note).toBe('');
   });
 
   test('an update stays out of an emulator that cannot restart the printer', async () => {
@@ -349,6 +391,30 @@ describe('a G-code file', () => {
     p.toggle.click();
     await settled();
     expect(p.control.wayNow(idle)).toBeNull();
+  });
+
+  test('that takes long to write is not said to be in the port', async () => {
+    let written = () => {};
+    const port = new Port(false);
+    const plug = port.plugUsb.bind(port);
+    port.plugUsb = async () => {
+      await new Promise<void>((resolve) => { written = resolve; });
+      await plug();
+    };
+    const p = await page(port);
+    await p.control.bring([file('a.gcode')]);
+    const said = 'The stick is on its way into the port, which can take some seconds.';
+    for (const end = Date.now() + 5000; !p.text().includes(said) && Date.now() < end;) await Bun.sleep(20);
+    expect(p.text()).toContain(said);
+    expect(p.control.wayNow({ ...idle, vtimeNs: 200_000_000_000n })).toBe('a.gcode is on the way to the printer.');
+    p.toggle.click();
+    await settled();
+    expect(p.text()).not.toContain(said);
+    p.toggle.click();
+    written();
+    await settled();
+    expect([port.calls, p.text().includes(said)]).toEqual([['in'], false]);
+    expect(p.control.wayNow({ ...idle, vtimeNs: 200_000_000_000n })).toStartWith('On the display');
   });
 
   test('is not told to start a firmware that is on its way', async () => {

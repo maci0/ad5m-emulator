@@ -10,6 +10,29 @@ import { emulatorName } from './emulator';
 const DIRECTORY = 'ad5m-vm';
 /** Held while a machine is stored or deleted: another tab would take the unfinished files for left ones. */
 const LOCK = 'ad5m-vm-store';
+/** Tells the tabs of this browser that a machine was stored or deleted. */
+const CHANGES = 'ad5m-vm-store';
+
+/** What the page tells the visitor of a saved machine. */
+export interface About {
+  /** Firmware of the machine, or null for the visitor's own image, which has to be chosen again. */
+  version: string | null;
+  /** Wall time of the save, ms. */
+  at: number;
+  /** The machine's own clock, s. */
+  own: number;
+  /** Maker.build() of the emulator that saved it. */
+  build: string;
+  /** Recipe of its disk as recipeName() names it. null: an own image, or not noted by an earlier version of this page. */
+  recipe: string | null;
+}
+
+export function readAbout(v: unknown): About | null {
+  const { version, at, own, build, recipe } = (v ?? {}) as Partial<Record<keyof About, unknown>>;
+  if (version !== null && typeof version !== 'string') return null;
+  if (typeof at !== 'number' || typeof own !== 'number' || typeof build !== 'string') return null;
+  return { version, at, own, build, recipe: typeof recipe === 'string' ? recipe : null };
+}
 
 /** What a saved machine goes with. */
 export interface StateNote {
@@ -21,6 +44,8 @@ export interface StateNote {
   history: readonly Input[] | Obstacle;
   /** Where a finger was on the display. Missing in the notes of earlier versions of this page. */
   finger?: Place | null;
+  /** Missing in the notes of earlier versions of this page, which kept it in localStorage only. */
+  about?: About;
 }
 
 const hex = async (data: BufferSource) =>
@@ -42,14 +67,15 @@ export class StorageRefused extends Error {
   }
 }
 
-async function directory(): Promise<FileSystemDirectoryHandle> {
+/** Calls `use` with the directory of the states under the lock. It is opened there: another tab can delete it before. */
+async function locked<T>(mode: LockMode, use: (dir: FileSystemDirectoryHandle) => Promise<T>): Promise<T> {
   let root: FileSystemDirectoryHandle;
   try {
     root = await navigator.storage.getDirectory();
   } catch (e) {
     throw new StorageRefused(e);
   }
-  return root.getDirectoryHandle(DIRECTORY, { create: true });
+  return await navigator.locks.request(LOCK, { mode }, async () => await use(await root.getDirectoryHandle(DIRECTORY, { create: true })));
 }
 
 /** The browser has no room for a machine. The one that was kept before is still there. */
@@ -87,8 +113,7 @@ async function keepOnly(dir: FileSystemDirectoryHandle, kept: Pick<Kept, 'name'>
 
 /** Takes the place of every earlier state, which is there until this one is complete. Returns the stored size. */
 export async function storeState(key: string, state: Uint8Array, note: StateNote): Promise<number> {
-  const dir = await directory();
-  return await navigator.locks.request(LOCK, async () => {
+  return await locked('exclusive', async (dir) => {
     const old = await newest(dir);
     await keepOnly(dir, old);
     const name = `${key}-${(old?.number ?? 0) + 1}`;
@@ -100,6 +125,7 @@ export async function storeState(key: string, state: Uint8Array, note: StateNote
       await ok.write(noteText(note));
       await ok.close();
       await keepOnly(dir, { name });
+      changed();
       return (await part.getFile()).size;
     } catch (e) {
       await keepOnly(dir, old);
@@ -108,25 +134,34 @@ export async function storeState(key: string, state: Uint8Array, note: StateNote
   });
 }
 
-/** null: none, or refused. Waits while another tab stores one. */
-async function look<T>(use: (dir: FileSystemDirectoryHandle, kept: Kept | null) => Promise<T>): Promise<T | null> {
-  try {
-    const dir = await directory();
-    return await navigator.locks.request(LOCK, { mode: 'shared' }, async () => await use(dir, await newest(dir)));
-  } catch {
-    return null;
-  }
-}
+/** Waits while another tab stores one. */
+const look = <T>(use: (dir: FileSystemDirectoryHandle, kept: Kept | null) => Promise<T>): Promise<T> =>
+  locked('shared', async (dir) => await use(dir, await newest(dir)));
 
+/** null: none, or it cannot be loaded. */
 export const loadState = (key: string): Promise<{ state: Uint8Array; note: StateNote } | null> => look(async (dir, kept) => {
   if (kept?.key !== key) return null;
   const file = await (await dir.getFileHandle(`${kept.name}.part`)).getFile();
   return { note: kept.note, state: new Uint8Array(await new Response(
     file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) };
-});
+}).catch(() => null);
 
-/** The note of the machine that is kept, whatever build and disk it belongs to. */
+/**
+ * The note of the machine that is kept, whatever build and disk it belongs to, or null. Rejects if that cannot be told
+ * now, with StorageRefused where this window stores nothing.
+ */
 export const keptState = (): Promise<StateNote | null> => look(async (_, kept) => kept?.note ?? null);
+
+function changed(): void {
+  const all = new BroadcastChannel(CHANGES);
+  all.postMessage(null);
+  all.close();
+}
+
+/** Calls after every change of the kept machine, by this tab or another. */
+export function onStateChange(fn: () => void): void {
+  new BroadcastChannel(CHANGES).onmessage = fn;
+}
 
 /** JSON with the times of the inputs as text: they are longer than a number. */
 export const noteText = (n: StateNote): string => JSON.stringify(n, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
@@ -153,17 +188,18 @@ function readPlace(v: unknown): Pick<StateNote, 'finger'> {
 /** null for the note of an earlier version of this page. */
 export function readNote(text: string): StateNote | null {
   try {
-    const v = JSON.parse(text) as { startTime?: unknown; history?: unknown; finger?: unknown; disk?: { id?: unknown; moment?: { at?: unknown; sum?: unknown } } | null } | null;
+    const v = JSON.parse(text) as { startTime?: unknown; history?: unknown; finger?: unknown; about?: unknown; disk?: { id?: unknown; moment?: { at?: unknown; sum?: unknown } } | null } | null;
     if (typeof v?.startTime !== 'number' || !Number.isFinite(v.startTime)) return null;
     const history = readHistory(v.history);
     if (!history) return null;
-    const finger = readPlace(v.finger);
-    if (v.disk === null) return { startTime: v.startTime, disk: null, history, ...finger };
+    const about = readAbout(v.about);
+    const more = { ...readPlace(v.finger), ...(about && { about }) };
+    if (v.disk === null) return { startTime: v.startTime, disk: null, history, ...more };
     const id = v.disk?.id;
     const at = v.disk?.moment?.at;
     const sum = v.disk?.moment?.sum;
     if (typeof id !== 'string' || typeof at !== 'number' || typeof sum !== 'number') return null;
-    return { startTime: v.startTime, disk: { id, moment: { at, sum } }, history, ...finger };
+    return { startTime: v.startTime, disk: { id, moment: { at, sum } }, history, ...more };
   } catch {
     return null;
   }
@@ -172,4 +208,5 @@ export function readNote(text: string): StateNote | null {
 export async function dropState(): Promise<void> {
   const root = await navigator.storage.getDirectory();
   await navigator.locks.request(LOCK, () => root.removeEntry(DIRECTORY, { recursive: true }).catch(() => {}));
+  changed();
 }

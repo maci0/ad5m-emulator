@@ -29,8 +29,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/display")]
 import child
+
+# Not later: Python drops the exit of the SIGTERM handler during an import.
+from run import state_offset
 
 P1_OFFSET = 73728 * 512
 UI_TIMEOUT = 150
@@ -68,8 +71,6 @@ class Twin:
     CMD_TOUCH = 1
 
     def __init__(self, path):
-        sys.path.insert(0, str(ROOT / "tests/display"))
-        from run import state_offset
         with open(path, "r+b") as f:
             self.mem = mmap.mmap(f.fileno(), 0)
         self.off = state_offset

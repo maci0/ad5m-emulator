@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statfsSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test as base, type Page } from '@playwright/test';
@@ -47,19 +47,51 @@ interface Machine {
   again(): Promise<void>;
 }
 
-const test = base.extend<{ features: number; machine: Machine }>({
+/** `length` bytes of the twin file, which has 8 MB: a busy host is slow to read them all. */
+function bytes(twin: string, at: number, length: number): Buffer {
+  const b = Buffer.alloc(length);
+  const fd = openSync(twin, 'r');
+  try {
+    readSync(fd, b, 0, length, at);
+  } finally {
+    closeSync(fd);
+  }
+  return b;
+}
+
+const u32 = (twin: string, at: number) => bytes(twin, at, 4).readUInt32LE(0);
+
+const scratch = () => {
+  mkdirSync(join(ROOT, '.scratch'), { recursive: true });
+  return mkdtempSync(join(ROOT, '.scratch/e2e-live-'));
+};
+
+const test = base.extend<{ features: number; machine: Machine }, { fake: string }>({
+  /** The program of fake-twin.c, compiled once per worker. */
+  fake: [async ({}, use) => {
+    const dir = scratch();
+    try {
+      const fake = join(dir, 'fake-twin');
+      execFileSync('cc', ['-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(ROOT, 'tools/bridge/fake-twin.c'), '-lm'], { timeout: 60_000 });
+      await use(fake);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, { scope: 'worker' }],
   /** Ad5mTwinState.features. */
   features: [1, { option: true }],
-  machine: async ({ features }, use) => {
-    mkdirSync(join(ROOT, '.scratch'), { recursive: true });
-    const dir = mkdtempSync(join(ROOT, '.scratch/e2e-live-'));
-    const [fake, twin] = [join(dir, 'fake-twin'), join(dir, 'twin.bin')];
-    execFileSync('cc', ['-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(ROOT, 'tools/bridge/fake-twin.c'), '-lm'], { timeout: 20_000 });
+  machine: async ({ fake, features }, use) => {
+    // A disk that is busy can hold up a write to a mapped page for seconds, and
+    // the stand-in with it. A stick of 17 MB has taken 10 s and more. In a
+    // container the place can be too small for the space that the bridge wants.
+    const shm = existsSync('/dev/shm') ? statfsSync('/dev/shm') : null;
+    const dir = shm && shm.bavail * shm.bsize > 1e9 ? mkdtempSync('/dev/shm/ad5m-e2e-') : scratch();
+    const twin = join(dir, 'twin.bin');
     const writer = spawn(fake, ['--twin', twin, '--features', String(features)], { stdio: 'ignore' });
     const procs = [writer];
     try {
-      // A busy host has taken more than 5 s to run it.
-      await expect.poll(() => writer.exitCode !== null ? 'ended' : existsSync(twin) && statSync(twin).size > 0 && readFileSync(twin).readUInt32LE(0) !== 0, { timeout: 20_000 }).toBe(true);
+      // Ad5mTwinHeader.magic is written last.
+      await expect.poll(() => writer.exitCode !== null ? 'ended' : existsSync(twin) && u32(twin, 0) !== 0, { timeout: 20_000 }).toBe(true);
       const serve = async (...more: string[]) => {
         const bridge = spawn('bun', [join(ROOT, 'tools/bridge/bridge.ts'), '--twin', twin, '--stick', join(dir, 'stick.img'), '--origin', new URL(SITE.url).origin, ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
         procs.push(bridge);
@@ -69,33 +101,23 @@ const test = base.extend<{ features: number; machine: Machine }>({
       await use({
         address: `${m[1]}:${m[2]}`,
         bridge,
-        commands: () => {
-          const b = readFileSync(twin);
-          // Ad5mTwinHeader.off_state, Ad5mTwinState.cmd_tail
-          return b.readUInt32LE(b.readUInt32LE(12) + 248);
-        },
-        lastCommand: () => {
-          const b = readFileSync(twin);
-          // off_cmd_ring; 256 records of 32 bytes
-          return b.readUInt32LE(b.readUInt32LE(40) + ((b.readUInt32LE(b.readUInt32LE(12) + 248) - 1) & 255) * 32);
-        },
+        // Ad5mTwinHeader.off_state, Ad5mTwinState.cmd_tail
+        commands: () => u32(twin, u32(twin, 12) + 248),
+        // off_cmd_ring; 256 records of 32 bytes
+        lastCommand: () => u32(twin, u32(twin, 40) + ((u32(twin, u32(twin, 12) + 248) - 1) & 255) * 32),
         stick: join(dir, 'stick.img'),
-        stickIn: () => {
-          const b = readFileSync(twin);
-          // Ad5mTwinState.inputs, AD5M_IN_USB_STICK
-          return (b.readUInt32LE(b.readUInt32LE(12) + 216) & (1 << 8)) !== 0;
-        },
+        // Ad5mTwinState.inputs, AD5M_IN_USB_STICK
+        stickIn: () => (u32(twin, u32(twin, 12) + 216) & (1 << 8)) !== 0,
         plug: () => {
           // As the command ring takes it: the one writer of `inputs` is the machine.
-          const b = readFileSync(twin);
-          const at = b.readUInt32LE(12) + 244;
-          const head = b.readUInt32LE(at);
+          const at = u32(twin, 12) + 244;
+          const head = u32(twin, at);
           const record = Buffer.alloc(32);
           for (const [i, v] of [3, 1 << 8, 1].entries()) record.writeUInt32LE(v, i * 4);
           const next = Buffer.alloc(4);
           next.writeUInt32LE(head + 1);
           const fd = openSync(twin, 'r+');
-          writeSync(fd, record, 0, 32, b.readUInt32LE(40) + (head & 255) * 32);
+          writeSync(fd, record, 0, 32, u32(twin, 40) + (head & 255) * 32);
           writeSync(fd, next, 0, 4, at);
           closeSync(fd);
         },

@@ -16,17 +16,20 @@ Inputs, read-only (override with the environment variable):
 import argparse
 import concurrent.futures
 import contextlib
+import fcntl
 import functools
 import itertools
 import json
 import operator
 import os
 import select
+import signal
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 import traceback
@@ -64,6 +67,7 @@ ICOUNT = ["-icount", "shift=3,sleep=on"]
 EXTRA_ARGS: list[str] = []  # for every QEMU started
 CLOCK_HZ = 144_000_000
 FLASH = 0x08000000
+SRAM = 0x20000000
 # periodic_event() in Klipper's sched.c wakes all tasks at multiples of this.
 WAKE_CLOCKS = CLOCK_HZ // 10
 UNREAD_CLOCKS = 7 * CLOCK_HZ
@@ -361,6 +365,12 @@ class Machine:
             s.sendall(f"set_irq_in /machine/{self.soc} {name} {n} {level}\n".encode())
             s.settimeout(self.left(10))
             check(s.recv(64).startswith(b"OK"), "qtest set_irq_in")
+
+    def readl(self, addr: int) -> int:
+        with self.connect(self.qtest_path) as s:
+            s.sendall(f"readl {addr:#x}\n".encode())
+            s.settimeout(self.left(10))
+            return int(s.recv(64).split()[1], 16)
 
     def configure(self, oids: int, *config: tuple[str, Params]) -> None:
         self.send("allocate_oids", count=oids)
@@ -1137,6 +1147,33 @@ def slow_wait_iap(tmp: Path, before_wfi: str) -> Path:
     )
 
 
+def case_iap_fast_host(tmp: Path, m: Machine) -> str:
+    """A block that comes while the bootloader still erases the application.
+
+    The model never shows a busy flash. The stop makes the host as fast as
+    can be, whatever the load.
+    """
+    m.recv_until(b"Ready.\r\n")
+    g = GdbRemote(tmp / "gdb", m.left(10))
+    check(g.call("Z2,40022004,4") == "OK", "no watchpoint on FLASH_KEY")
+    m.socks[0].sendall(b"C")
+    g.call("c")
+    data = EBOARD_BIN.read_bytes()[:1024]
+    crc = struct.pack("<H", crc_xmodem(data))
+    m.socks[0].sendall(struct.pack("<BBH", 1, 0, 1024) + data + crc)
+    left = struct.pack("i", 1)
+    while any(left):  # until QEMU has all of it
+        m.left()
+        time.sleep(0.01)
+        left = fcntl.ioctl(m.socks[0], termios.TIOCOUTQ, left)
+    g.call("z2,40022004,4")
+    g.call("D")
+    g.close()
+    m.recv_until(b"\x06\x06")
+    check(late_bytes(tmp) == 0, f"{late_bytes(tmp)} bytes read too late")
+    return "a block during the erase, every byte read in time"
+
+
 def case_iap_wakeup(tmp: Path, m: Machine) -> str:
     """A byte that arrives between the flag test and WFI ends the WFI."""
     n = download(m, limit=3)
@@ -1251,6 +1288,41 @@ def case_mainboard_rom(tmp: Path, m: Machine) -> str:
     return f"{len(image)} bytes programmed, application answers after the reset"
 
 
+def case_rom_new_code(tmp: Path, m: Machine) -> str:
+    """After the ROM loader the core runs the new flash, not translated old code.
+
+    The new image is the old one with an endless loop at its entry.
+    """
+    check_dict(m.identify())
+    while select.select([m.socks[0]], [], [], m.left(0.3))[0]:
+        m.recv()
+    old = MAINBOARD.read_bytes()
+    entry = struct.unpack_from("<I", old, 4)[0] - 1 - FLASH
+    page = entry // 2048 * 2048
+    enter_rom(m)
+    info = bytes.fromhex("aa551000000000000000ef")
+    while not select.select([m.socks[0]], [], [], m.left(0.5))[0]:
+        m.socks[0].sendall(info)
+    r = b""
+    while len(r) < 40:
+        r += m.recv()
+    new = bytearray(old[page : page + 2048].ljust(2048, b"\xff"))
+    struct.pack_into("<H", new, entry - page, 0xE7FE)
+    check(rom_call(m, 0x30, 1 << 16 | page // 2048) == 0xA000, "erase")
+    for i in range(0, 2048, 128):
+        data = bytes(new[i : i + 128])
+        block = bytes(16) + data + struct.pack("<I", crc_words(data))
+        check(rom_call(m, 0x31, FLASH + page + i, block) == 0xA000, "program")
+    check(rom_call(m, 0x50) == 0xA000, "reset")
+    m.link, m.seq = b"", 0
+    try:
+        m.deadline = time.monotonic() + 5
+        m.identify()
+    except TimeoutError:
+        return f"entry at {FLASH + entry:#x} replaced, the core stays in the loop"
+    raise AssertionError("the application answers although its entry is a loop")
+
+
 def discard(s: socket.socket) -> None:
     with contextlib.suppress(OSError):
         while s.recv(4096):
@@ -1302,9 +1374,63 @@ def gdb_eboard(
     return eboard(tmp, [*gdb, *extra], iap=iap)
 
 
+def gdb_empty_eboard(tmp: Path, extra: Sequence[str] = ()) -> Machine:
+    gdb = ("-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off")
+    return empty_eboard(tmp, [*gdb, *extra])
+
+
 def gdb_mainboard(tmp: Path, extra: Sequence[str] = ()) -> Machine:
     gdb = ("-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off")
     return mainboard(tmp, [*gdb, *extra], log=False)
+
+
+# At FLASH: the vectors of the stack, the reset and SysTick, then
+#   reset: ldr r0, =0xE0001000; ldr r2, =0xE000E010; mov.w r4, #0x20000000
+#          movs r1, #1; str r1, [r0]            DWT_CTRL
+#          movw r1, #7999; str r1, [r2, #4]     1 ms of the 8 MHz HSI
+#          movs r1, #0; str r1, [r2, #8]; str r1, [r4]; str r1, [r4, #4]
+#          ldr r6, [r0, #4]; movs r1, #7; str r1, [r2]
+#   1:     wfi; b 1b
+#   tick:  ldr r1, [r0, #4]                     DWT_CYCCNT
+#          subs r2, r1, r6; mov r6, r1; ldr r3, [r4]; cmp r2, r3
+#          bls 2f; str r2, [r4]                 longest gap
+#   2:     ldr r3, [r4, #4]; adds r3, #1; str r3, [r4, #4]; bx lr
+SLEEPER = struct.pack(
+    "<16I", 0x20002000, FLASH + 0x41, *[0] * 13, FLASH + 0x65
+) + bytes.fromhex(
+    "0e480f4a4ff000540121016041f63f71516000219160216061604668"
+    "0721116030bffde741688a1b0e4623689a4200d92260636801336360"
+    "704700bf001000e010e000e0"
+)
+
+
+def sleeper(tmp: Path, *clock: str) -> Machine:
+    app = tmp / "sleeper"
+    app.write_bytes(SLEEPER)
+    return Machine(tmp, "ad5m-mainboard", "-kernel", str(app), *clock)
+
+
+def case_late_idle(tmp: Path, m: Machine) -> str:
+    """A core that sleeps between ticks gets each on time, however late the host.
+
+    Every pause leaves the host behind at the end of an idle period.
+    """
+    gap, ticks = SRAM, SRAM + 4
+    for _ in range(5):
+        seen = m.readl(ticks)
+        while m.readl(ticks) < seen + 5:
+            m.left()
+            time.sleep(0.01)
+        os.kill(m.proc.pid, signal.SIGSTOP)
+        time.sleep(0.02)
+        os.kill(m.proc.pid, signal.SIGCONT)
+    seen = m.readl(ticks)
+    while m.readl(ticks) < seen + 5:
+        m.left()
+        time.sleep(0.01)
+    late = m.readl(gap) - 8000
+    check(late < 80, f"a tick of 1 ms came {late / 8:.0f} us late")
+    return f"{m.readl(ticks)} ticks, none late"
 
 
 def fast_mainboard(tmp: Path) -> Machine:
@@ -1322,6 +1448,10 @@ CASES: dict[str, Case] = {
     "iap_hsi": (hsi_eboard, case_iap_hsi),
     "iap_invalid": (empty_eboard, case_iap_invalid),
     "iap_jump": (gdb_eboard, case_iap_jump),
+    "iap_fast_host": (
+        lambda tmp: gdb_empty_eboard(tmp, [*HSI_SPEED, *guest_log(tmp)]),
+        case_iap_fast_host,
+    ),
     "iap_wakeup": (
         lambda tmp: hsi_eboard(tmp, slow_wait_iap(tmp, "")),
         case_iap_wakeup,
@@ -1351,6 +1481,7 @@ CASES: dict[str, Case] = {
     "watchdog": (eboard, case_watchdog),
     "mainboard_identify": (mainboard, case_mainboard_identify),
     "mainboard_rom": (empty_mainboard, case_mainboard_rom),
+    "rom_new_code": (mainboard, case_rom_new_code),
     "rom_idle": (
         # The loop halts the core only if another one can run.
         lambda tmp: both(tmp, IDLE_SKIP, soc="mainboard"),
@@ -1391,6 +1522,11 @@ CASES: dict[str, Case] = {
     "tmcuart": (mainboard, case_tmcuart),
     "sensor_uarts": (lambda tmp: mainboard(tmp, ports=5), case_sensor_uarts),
     "unread_uart": (lambda tmp: mainboard(tmp, ports=5), case_unread_uart),
+    "late_idle": (sleeper, case_late_idle),
+    "late_idle_align": (
+        lambda tmp: sleeper(tmp, "-icount", "shift=0,sleep=on,align=on"),
+        case_late_idle,
+    ),
     "skip_refused": (mainboard, case_skip_refused),
     "power_button": (mainboard, case_power_button),
 }

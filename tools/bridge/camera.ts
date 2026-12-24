@@ -49,6 +49,11 @@ export class ChamberCamera {
     return mine;
   }
 
+  /** The connection is gone, and with it the machine. */
+  get ended(): boolean {
+    return this.broken !== null;
+  }
+
   close(): void {
     this.sock.destroy();
   }
@@ -59,7 +64,7 @@ export class ChamberCamera {
     return new Promise((ok, bad) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
-        bad(new Error('QMP does not answer'));
+        bad(new Error(`QEMU did not answer within ${ANSWER_MS / 1000} s`));
       }, ANSWER_MS);
       this.waiting.set(id, {
         done: (v) => { clearTimeout(timer); ok(v); },

@@ -68,6 +68,22 @@ for (const path of ['./panels.html', './licences.html']) {
   });
 }
 
+test('a contrast theme shows what is chosen', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  const back = (l: Locator, part?: string) => l.evaluate((e, p) => getComputedStyle(e, p).backgroundColor, part);
+  const views = page.getByRole('group', { name: 'Camera views' });
+  expect(await back(views.getByRole('button', { pressed: true }))).not.toBe(await back(views.getByRole('button', { pressed: false }).first()));
+  expect(await back(page.getByRole('tab', { selected: true }))).not.toBe(await back(page.getByRole('tab', { selected: false }).first()));
+  await page.getByRole('button', { name: 'Controls' }).click();
+  const lights = page.getByRole('button', { name: 'Room lights' });
+  const on = await back(lights, '::before');
+  await lights.click();
+  expect(await back(lights, '::before')).not.toBe(on);
+});
+
 test('synthetic backend advances the clock', async ({ page }) => {
   await openIsolated(page, './panels.html');
   const vitals = page.getByRole('region', { name: 'Emulator vitals and boot timeline' });
@@ -367,6 +383,34 @@ test('the open controls of a phone leave the display of the printer free', async
   await expect(page.locator('#view')).toHaveAttribute('data-touch', /^7\d\d,4\d\d,up$/);
   const hint = (await page.locator('.hint').boundingBox())!;
   expect(hint.y + hint.height).toBeLessThan(90);
+});
+
+test('every control can be reached at 400 percent zoom on a screen of 1280x1024', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.setViewportSize({ width: 320, height: 256 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  const wrong = () => page.evaluate(() => {
+    const out: string[] = [];
+    for (const e of document.querySelectorAll<HTMLElement>('.head button, .foot button, .foot select, .dock-head button')) {
+      const box = e.getBoundingClientRect();
+      if (!e.checkVisibility({ visibilityProperty: true }) || box.width === 0) continue;
+      const name = e.getAttribute('aria-label') ?? e.innerText;
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      const top = document.elementFromPoint(x, y);
+      // The tabs of the instruments scroll.
+      if (e.matches('[role="tab"]')) continue;
+      if (box.left < 0 || box.right > innerWidth) out.push(`${name} is outside`);
+      else if (!top || !(e.contains(top) || top.contains(e))) out.push(`${name} is covered`);
+    }
+    return out;
+  });
+  expect(await wrong()).toEqual([]);
+  await page.keyboard.press('Escape');
+  expect(await wrong()).toEqual([]);
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  await expect(page.locator('#dock')).toBeVisible();
+  expect(await wrong()).toEqual([]);
 });
 
 test('on a phone the start panel and the controls do not lie over each other', async ({ page }) => {

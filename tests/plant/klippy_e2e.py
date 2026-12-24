@@ -1,6 +1,7 @@
 """Drive ad5m-boards with the real Klipper host and check the plant.
 
 usage: klippy_e2e.py SCENARIO...   (see SCENARIOS, and safety.py)
+home, print and probe are run by guest_motion.py.
 
 KLIPPER is a Klipper tree whose chelper builds for this host, KLIPPY_PYTHON
 its interpreter, AD5M_CONFIG the stock config directory, MCU_IMAGES the
@@ -38,9 +39,8 @@ import child
 PERIOD_NS = int(os.environ.get("PERIOD_NS", "100000"))
 # How far the emulator may run ahead of Klipper. This does not protect homing
 # with two MCUs, which needs an answer within 25 ms (TRSYNC_TIMEOUT in
-# klippy/mcu.py): on a busy host it sometimes fails with "Communication timeout
-# during homing". A limit of 15 ms did not prevent that and cost most of the
-# speed.
+# klippy/mcu.py); see GUEST_ONLY. A limit of 15 ms did not prevent that and cost
+# most of the speed.
 LAG_NS = int(os.environ.get("LAG_NS", "150000000"))
 
 
@@ -496,6 +496,10 @@ def sensors(r: Rig) -> None:
 
     def filament() -> bool:
         return r.query("filament_switch_sensor e0_sensor")["filament_detected"]
+
+    r.gcode("DUMP_TMC STEPPER=stepper_x REGISTER=MSCNT")
+    # The chip stands in the middle of a microstep, here of 16 units.
+    assert "mscnt=8" in "\n".join(r.output), r.output
     r.wait("filament seen", filament, 3)
     r.twin.command("INPUT", ENUMS["AD5M_IN_FILAMENT"], 0)
     r.wait("runout", lambda: not filament(), 3)
@@ -617,6 +621,10 @@ SCENARIOS: dict[str, Callable[[Rig], None]] = {
 ICOUNT = {"print": "shift=4", "power": "shift=5", "hotend": "shift=5", "bed": "shift=5",
           "sensors": "shift=4", "faults": "shift=4", "adxl": "shift=4"}
 
+# These home. A busy host delays Klipper past the 25 ms that allows, so they run
+# in guest_motion.py only.
+GUEST_ONLY = ("home", "print", "probe")
+
 SCENARIOS |= safety.CASES
 SCENARIOS |= safety.TUNED
 ICOUNT |= dict.fromkeys(safety.CASES | safety.TUNED, "shift=5")
@@ -625,6 +633,10 @@ ICOUNT |= dict.fromkeys(safety.CASES | safety.TUNED, "shift=5")
 def main() -> int:
     # Let the finally below stop the emulator when timeout(1) ends this.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    if homing := [name for name in sys.argv[1:] if name in GUEST_ONLY]:
+        print(f"{' '.join(homing)}: run by tests/plant/guest_motion.py",
+              file=sys.stderr)
+        return 2
     failed = 0
     for name in sys.argv[1:]:
         created = time.monotonic()

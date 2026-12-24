@@ -42,6 +42,10 @@ const DIRECTORY = 'ad5m-stick';
 const INDEX = 'index.json';
 const LOCK = 'ad5m-stick';
 const PLUGGED = 'ad5m-stick-plugged';
+/** A tab that was closed gives the stick back a moment after another one is shown. */
+const GIVEN_BACK_MS = 3000;
+const OWN = 'This tab has a stick of its own, which is gone when the page is closed.';
+const ELSEWHERE = `Your stored stick is in use in another tab. ${OWN}`;
 
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const base = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -65,17 +69,24 @@ export class StickStore {
   private mark: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
-  /** `lasting`: null, or why the stick ends with this page. */
-  constructor(private readonly place: StickPlace | null, readonly lasting: string | null) {}
+  /** `elsewhere`: another tab has the stored stick, see look(). */
+  constructor(private place: StickPlace | null, private why: string | null, readonly elsewhere = false) {}
+
+  /** null, or why the stick ends with this page. */
+  get lasting(): string | null { return this.why; }
 
   /** The stick of this browser. Another tab may have it; then this one gets an empty stick of its own. */
   static async open(): Promise<StickStore> {
-    let why = 'This window does not let the page store anything, so the stick is gone when the page is closed.';
+    const why = 'This window does not let the page store anything, so the stick is gone when the page is closed.';
     try {
       if ('locks' in navigator) {
-        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIRECTORY, { create: true });
-        if (await locked()) return await StickStore.from(opfs(dir));
-        why = 'Your stored stick is in use in another tab. This tab has a stick of its own, which is gone when the page is closed.';
+        const place = await opfs();
+        const free = await lock();
+        if (!free) return new StickStore(null, ELSEWHERE, true);
+        return await StickStore.from(place).catch((e: unknown) => {
+          free();
+          throw e;
+        });
       }
     } catch (e) {
       console.warn('The stored USB stick cannot be opened:', e);
@@ -87,6 +98,38 @@ export class StickStore {
     const store = new StickStore(place, null);
     await store.load(place);
     return store;
+  }
+
+  /**
+   * Where another tab had the stored stick: whether it still has. If not, this tab takes it, unless its own stick was
+   * used. Returns whether anything is different now. Only for a tab that the visitor looks at: another one could take the
+   * stick from a page that is loaded again.
+   */
+  async look(waitMs = GIVEN_BACK_MS): Promise<boolean> {
+    if (!this.elsewhere || this.why === null) return false;
+    const free = await lock(waitMs);
+    return this.exclusive(async () => {
+      const before = this.why;
+      // Taken by an earlier call.
+      if (before === null) return false;
+      const used = this.nodes.size > 0 || this.whole !== null || this.wish;
+      if (free && !used) {
+        // Read as a whole first: what is missing here would be deleted there by the next change.
+        const stored = await opfs().then((place) => StickStore.from(place)).catch((e: unknown) => {
+          free();
+          throw e;
+        });
+        ({ place: this.place, nodes: this.nodes, whole: this.whole, last: this.last, mark: this.mark } = stored);
+        this.built = null;
+        this.why = null;
+        // It was in the port of the other tab's printer.
+        this.setPlugged(false);
+      } else {
+        free?.();
+        this.why = free ? `Your stored stick is free again, because the tab that used it was closed. Reload the page to get it. ${OWN}` : ELSEWHERE;
+      }
+      return this.why !== before;
+    });
   }
 
   private async load(place: StickPlace): Promise<void> {
@@ -393,17 +436,19 @@ function parseIndex(text: string): Index {
   }
 }
 
-/** Keeps the stick for this page until it closes. */
-function locked(): Promise<boolean> {
+/** Keeps the stick for this page until it closes or calls the answer. null: another page has it, for as long as `waitMs`. */
+function lock(waitMs = 0): Promise<(() => void) | null> {
   return new Promise((resolve, reject) => {
-    void navigator.locks.request(LOCK, { ifAvailable: true }, (lock) => {
-      resolve(lock !== null);
-      return lock ? new Promise<void>(() => {}) : undefined;
-    }).catch(reject);
+    void navigator.locks.request(LOCK, waitMs > 0 ? { signal: AbortSignal.timeout(waitMs) } : { ifAvailable: true }, (lock) => {
+      if (lock) return new Promise<void>((free) => resolve(free));
+      resolve(null);
+      return undefined;
+    }).catch((e: unknown) => (named(e, 'TimeoutError') ? resolve(null) : reject(e)));
   });
 }
 
-function opfs(dir: FileSystemDirectoryHandle): StickPlace {
+async function opfs(): Promise<StickPlace> {
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIRECTORY, { create: true });
   const write = async (name: string, data: Blob | string) => {
     const handle = await dir.getFileHandle(name, { create: true });
     const out = await handle.createWritable();

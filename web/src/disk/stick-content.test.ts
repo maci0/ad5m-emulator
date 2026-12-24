@@ -12,6 +12,11 @@ describe('what a stick does', () => {
     // The package comes first, as in auto_run.sh.
     expect(at('flashforge_init.sh', 'Adventurer5MPro-x.tgz').text).toContain('Adventurer5MPro-x.tgz');
   });
+  test('a stick that is out does nothing at the start', () => {
+    const out = (name: string) => stickContent([name], { forgeX: true, startedOnce: true, forgeXReads: true, forgeXRuns: false, out: true }).text;
+    expect(out('Adventurer5MPro-5.2.0.tgz')).toBe('The printer installs Adventurer5MPro-5.2.0.tgz when it starts with the stick in.');
+    expect(out('flashforge_init.sh')).toBe('The printer runs flashforge_init.sh when it starts with the stick in.');
+  });
   test('Forge-X needs a base system that can take it', () => {
     const name = 'Adventurer5MPro-ForgeX-1.4.2.tgz';
     expect(at(name)).toEqual({ atStart: false, update: false, text: `${name}: this version of the base system cannot install Forge-X yet.` });

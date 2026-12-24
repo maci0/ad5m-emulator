@@ -16,7 +16,7 @@ test('the switch tells how far the real firmware is', () => {
   const live = { source: 'live', ended: false } as const;
   expect(words(told(idle, null, null, null))).toEqual(['', null, null]);
   expect(words(told(idle, null, null, { phase: 'choose', error: null }))).toEqual(['', null, null]);
-  expect(words(told(idle, null, null, { phase: 'connect', version: '5.2.0' }))).toEqual(['loading', 'Progress', 0]);
+  expect(words(told(idle, null, null, { phase: 'connect', version: '5.2.0', trouble: null }))).toEqual(['loading', 'Progress', 0]);
   expect(words(told(idle, null, null, { phase: 'download', version: '5.2.0', source: { id: 'a', label: 'a', url: '', kind: 'archive' }, vendorRefused: true, done: 17e6, total: 68e6, trouble: null }))).toEqual(['loading, 25 %', 'Progress', 0.25]);
   // It starts while the recording goes on, then is shown before it is ready. The time does not jump there.
   const starting = { done: false, ended: null, waited: 43.7, steps: STEPS(2) };

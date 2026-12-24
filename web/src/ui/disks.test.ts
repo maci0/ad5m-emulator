@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { writtenAfter } from '../vm/disk-store';
 import { noteText, readNote } from '../vm/state-store';
-import { diskText, doneText, megabytes, resetText } from './disks';
+import { aboutDisk, diskText, doneText, megabytes, resetText } from './disks';
 
 const DISK = { id: 'd', version: '5.1.9', recipe: null, base: null, forgeX: '1.4.2', used: new Date(2026, 11, 23, 10, 2).getTime(), bytes: 994e6, length: 1000 };
 
@@ -61,4 +61,12 @@ test('the note of a saved machine is taken only when it is whole', () => {
   for (const text of ['', '{', 'null', '7', '{}', '{"startTime":5}', '{"startTime":"5","disk":null}', '{"startTime":5,"disk":{"id":"d"}}', '{"startTime":5,"disk":{"id":"d","moment":{"at":"1","sum":1}}}']) {
     expect(readNote(text)).toBeNull();
   }
+});
+
+test('a printer of a link is not blamed on the window', () => {
+  const link = aboutDisk({ shared: true, stores: false, bytes: 0 }, true);
+  expect(link).toStartWith('This printer came from a link.');
+  expect(link).toContain('unless you save the printer');
+  expect(aboutDisk({ shared: false, stores: false, bytes: 0 }, true)).toStartWith('This window does not let the page store anything.');
+  expect(aboutDisk({ shared: false, stores: true, bytes: 5e6 }, false)).toContain('5\u00a0MB so far');
 });

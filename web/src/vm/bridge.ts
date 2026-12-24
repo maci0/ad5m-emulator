@@ -29,6 +29,8 @@ export const PICTURE_SIZE = 614_400;
 export const STATE_FILE = '/vmstate';
 
 export class VmBridge {
+  /** Values of BridgeWord.save. */
+  private static readonly SAVE = ['idle', 'running', 'done', 'failed'] as const;
   readonly memory: ArrayBufferLike;
   readonly address: number;
   private readonly words: Int32Array;
@@ -97,9 +99,13 @@ export class VmBridge {
   resume(): void { this.control(Ctl.resume); }
   quit(): void { this.control(Ctl.quit); }
   /** Pause and write the machine to STATE_FILE; watch saveProgress. */
-  save(): void { this.control(Ctl.save); }
+  save(): void {
+    // QEMU writes this word only once the disk has answered all it was asked, and until then it told of an earlier save.
+    Atomics.store(this.words, BridgeWord.save, VmBridge.SAVE.indexOf('running'));
+    this.control(Ctl.save);
+  }
   get saveProgress(): 'idle' | 'running' | 'done' | 'failed' {
-    return (['idle', 'running', 'done', 'failed'] as const)[this.word(BridgeWord.save)] ?? 'failed';
+    return VmBridge.SAVE[this.word(BridgeWord.save)] ?? 'failed';
   }
 
   /** On: idle time takes no real time, so boots finish sooner. */

@@ -479,9 +479,12 @@ static void plant_tmc_live(Ad5mPlant *s, int i)
 
     /*
      * MSCNT counts down while DIR is high: Klipper mirrors it for a motor
-     * whose direction is not inverted (tmc.py _handle_sync_mcu_pos).
+     * whose direction is not inverted (tmc.py _handle_sync_mcu_pos). The chip
+     * stands in the middle of a microstep: 8 after power on at 16 microsteps,
+     * 4 at 32 and 2 at 64 (sources at microstep_current()).
      */
-    t->mscnt = (i == MOT_E ? m->elec : -m->elec) & (ELEC_CYCLE - 1);
+    t->mscnt = ((i == MOT_E ? m->elec : -m->elec) +
+                tmc2209_microstep_units(t) / 2) & (ELEC_CYCLE - 1);
     tmc2209_live(t, m, unit_mm[i], plant_now());
 }
 

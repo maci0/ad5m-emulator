@@ -28,6 +28,8 @@ from pathlib import Path
 from machine import QEMU_IMG, QEMU_IO, ROOT, Machine
 
 sys.path.append(str(ROOT / "tests/display"))
+# Not later: Python drops the exit of the SIGTERM handler during an import.
+from run import state_offset
 
 P6_OFFSET = 219148 * 512
 STAGES = (
@@ -94,8 +96,6 @@ class Screen:
     TOUCH = 1
 
     def __init__(self, path: Path) -> None:
-        from run import state_offset
-
         self.offset = state_offset
         with path.open("r+b") as f:
             self.mem = mmap.mmap(f.fileno(), 0)

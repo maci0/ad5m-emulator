@@ -15,6 +15,7 @@ licence text or copyright line is an error.
 
 --check compares with the files in web/src/licences instead of writing.
 --collect DIR copies the archives marked "offer", for `packs.ts stage`.
+--download DIR loads archives that are in no --sources directory into DIR.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import re
 import shutil
 import sys
 import tarfile
+import urllib.request
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -121,26 +123,56 @@ def cut(text: str, part: dict[str, str], name: str) -> str:
     return "\n".join(lines[first : last + 1]) + "\n"
 
 
+def sha256_of(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def find_archive(name: str, dirs: list[Path]) -> Path | None:
+    """Return the file with this name below the directories."""
+    # Near the top first: a walk through an unpacked source tree is slow.
+    found = (p for pattern in (name, f"*/{name}", f"**/{name}") for d in dirs for p in sorted(d.glob(pattern)))
+    return next((p for p in found if p.is_file()), None)
+
+
+def download(source: dict[str, Any], path: Path) -> None:
+    """Load an archive from its address if it is not there. A file with another SHA-256 is not kept."""
+    if path.is_file():
+        return
+    if not source["url"].startswith("https://"):
+        raise ValueError(f"{path.name}: {source['url']} is not https")
+    print(f"downloading {source['url']}", file=sys.stderr)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f"{path.name}.part")
+    with urllib.request.urlopen(source["url"], timeout=60) as reply, part.open("wb") as stream:
+        shutil.copyfileobj(reply, stream, 1 << 20)
+    digest = sha256_of(part)
+    if digest != source.get("sha256"):
+        part.unlink()
+        raise ValueError(f"{source['url']}: SHA-256 {digest}, expected {source.get('sha256')}")
+    part.replace(path)
+
+
 class Builder:
     """Collects components and their texts."""
 
-    def __init__(self, source_dirs: list[Path]) -> None:
+    def __init__(self, source_dirs: list[Path], downloads: Path | None = None) -> None:
         self.source_dirs = source_dirs
+        self.downloads = downloads
         self.texts: dict[str, str] = {}
         self.used: dict[str, Path] = {}
 
     def archive(self, source: dict[str, Any]) -> Path:
         name = source.get("file") or source["url"].rsplit("/", 1)[-1]
-        # Directly in a directory first: a walk through a build tree is slow.
-        near = (d / name for d in self.source_dirs)
-        path = next((p for p in near if p.is_file()), None) or next(
-            (p for d in self.source_dirs for p in sorted(d.rglob(name)) if p.is_file()), None
-        )
+        path = self.used.get(name) or find_archive(name, self.source_dirs)
+        # One with "from" is made by a build script of ours, not loaded.
+        if path is None and self.downloads and "from" not in source:
+            path = self.downloads / name
+            download(source, path)
         if path is None:
             raise ValueError(f"source archive {name} not found")
         if path not in self.used.values():
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            digest = sha256_of(path)
             if digest != source.get("sha256"):
                 raise ValueError(f"{path}: SHA-256 {digest}, expected {source.get('sha256')}")
         self.used[name] = path
@@ -176,7 +208,7 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
     pack, patches = listed["components"], listed["patches"]
     if gone := [p["path"] for p in patches if "change" in p and not (ROOT / p["path"]).is_file()]:
         raise ValueError(f"not in this repository: {', '.join(gone)}")
-    builder = Builder(args.sources)
+    builder = Builder(args.sources, args.download)
     in_rootfs = rootfs_texts(args.rootfs)
     if set(in_rootfs) != set(pack):
         raise ValueError(f"texts and components differ: {', '.join(sorted(set(in_rootfs) ^ set(pack)))}")
@@ -258,6 +290,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--collect", type=Path)
+    parser.add_argument("--download", type=Path)
     args = parser.parse_args(argv)
     data, builder = build(args)
     files = {"data.json": json.dumps(data, indent=1, ensure_ascii=False) + "\n"}

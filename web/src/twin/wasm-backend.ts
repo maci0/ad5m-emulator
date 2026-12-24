@@ -95,7 +95,13 @@ export class WasmBackend implements TwinBackend {
   /** Known after the first stick. */
   private storable = true;
   private freeStick = () => {};
-  private usbQueue: Promise<void> = Promise.resolve();
+  private turns: Promise<void> = Promise.resolve();
+  /** Until the machine that is being saved goes on. */
+  private saving: Promise<void> | null = null;
+  /** Ends that. */
+  private goOn = (): void => {};
+  /** The printer has reset itself, and the page looks whether its disk has other boot files now. */
+  private restarting = false;
   private obstacle: Obstacle | null;
   private vm: Vm | null = null;
   private reader: TwinReader | null = null;
@@ -186,7 +192,7 @@ export class WasmBackend implements TwinBackend {
   private pump(): void {
     const vm = this.vm;
     if (!vm) return;
-    if (vm.bridge.resets !== this.resets && !vm.bridge.running) void this.afterReset(vm);
+    this.lookForReset();
     const out = vm.bridge.readConsole();
     if (out) this.consoleL.emit(out);
     this.flushInput(vm);
@@ -197,14 +203,14 @@ export class WasmBackend implements TwinBackend {
     if (this.replaying) this.stepReplay(vm);
 
     // The short stops for a digest or for more inputs are not shown.
-    const phase = vm.bridge.running || this.holding || this.replaying ? 'running' : 'paused';
+    const phase = vm.bridge.running || this.holding || this.restarting || this.replaying ? 'running' : 'paused';
     if (this.st.phase === 'loading' ? phase === 'running' : this.st.phase !== phase) {
       this.ratio.reset();
       this.setStatus({ phase });
     }
     this.timeRatio = this.ratio.update(vm.bridge.vtimeNs, performance.now());
     // The state of a digest, and that at the end of a replay, are those without a picture.
-    const still = this.replaying || this.holding || !vm.bridge.running;
+    const still = this.replaying || this.holding || this.restarting || !vm.bridge.running;
     if (vm.bridge.pictureWanted && !this.pictureBusy && !still) void this.takePicture(vm);
 
     if (!r) return;
@@ -303,7 +309,11 @@ export class WasmBackend implements TwinBackend {
   history(): readonly Input[] | Obstacle { return this.obstacle ?? this.inputs(); }
 
   /** Digest of the state at the next tick. The machine goes on after it. */
-  async digest(): Promise<StateDigest> {
+  digest(): Promise<StateDigest> {
+    return this.inTurn(() => this.takeDigest());
+  }
+
+  private async takeDigest(): Promise<StateDigest> {
     const vm = this.vm;
     if (!vm || this.replaying || this.holding) throw new Error('The printer is not ready');
     const { bridge } = vm;
@@ -343,6 +353,11 @@ export class WasmBackend implements TwinBackend {
     }
   }
 
+  private lookForReset(): void {
+    const { vm } = this;
+    if (vm && vm.bridge.resets !== this.resets && !vm.bridge.running) void this.afterReset(vm);
+  }
+
   private async afterReset(vm: Vm): Promise<void> {
     this.resets = vm.bridge.resets;
     this.fastStart = new FastStart();
@@ -350,8 +365,9 @@ export class WasmBackend implements TwinBackend {
       this.booting = true;
       vm.bridge.setTurbo(true);
     }
-    this.holding = true;
+    this.restarting = true;
     try {
+      await this.saving;
       const next = await this.options.again?.(vm, Number(vm.bridge.vtimeNs / 1_000_000n)) ?? null;
       if (this.vm !== vm) return;
       if (next) await this.renew(vm, next);
@@ -359,7 +375,7 @@ export class WasmBackend implements TwinBackend {
     } catch (e) {
       this.fail(e instanceof Error ? e.message : String(e));
     } finally {
-      this.holding = false;
+      this.restarting = false;
     }
   }
 
@@ -387,33 +403,58 @@ export class WasmBackend implements TwinBackend {
       if (s.phase === 'loading') return;
       off();
       // The visitor may have taken it out during the restart.
-      if (s.phase === 'running') void this.usbTurn(async () => { if (this.stick === stick) await this.insert(stick.image, stick.writes); })
+      if (s.phase === 'running') void this.inTurn(async () => { if (this.stick === stick) await this.insert(stick.image, stick.writes); })
         .catch((e: unknown) => console.warn('The USB stick is out after the restart:', e));
     });
   }
 
   pause(): void { this.vm?.bridge.pause(); }
-  resume(): void { this.vm?.bridge.resume(); }
-  /** The paused machine, for the resumeFrom option of a later start. */
-  async saveState(): Promise<SavedState> {
-    if (!this.vm) throw new Error('The printer is not running');
-    return this.vm.saveState();
+  resume(): void {
+    // After a restart it goes on by itself, perhaps as another machine.
+    if (!this.restarting) this.vm?.bridge.resume();
+    this.goOn();
+  }
+  /**
+   * The paused machine, for the resumeFrom option of a later start. A stick on its way into the port or out of it comes
+   * first, and one that is moved after this waits for resume(), which has to follow also when this rejects.
+   */
+  saveState(): Promise<SavedState> {
+    return new Promise((saved, failed) => {
+      this.inTurn(async () => {
+        const { vm } = this;
+        if (!vm) throw new Error('The printer is not running');
+        const { resets } = vm.bridge;
+        this.saving = new Promise<void>((r) => { this.goOn = r; });
+        await vm.saveState().then((state) => {
+          // Its boot files may be older than those on its disk.
+          if (vm.bridge.resets !== resets) throw new Error('it restarted in this moment. Save it again');
+          saved(state);
+        }).catch(failed);
+        await this.saving;
+        this.saving = null;
+        await until(() => {
+          this.pump();
+          return this.st.phase !== 'paused';
+        }, USB_LIMIT_MS, PUMP_MS);
+      }).catch(failed);
+    });
   }
   /** See the methods of Vm. */
   releaseDisk(kept: Moment | null): void { this.vm?.releaseDisk(kept); }
   retryDisk(): void { this.vm?.retryDisk(); }
   /** Plug in a USB stick with this image. Rejects if the printer does not take it. Waits while the printer restarts. */
   plugUsb(image: UsbImage | Blob, mark: string = crypto.randomUUID()): Promise<void> {
-    return this.usbTurn(() => this.insert(image instanceof Blob ? { blob: image, size: image.size } : image, mark, true));
+    return this.inTurn(() => this.insert(image instanceof Blob ? { blob: image, size: image.size } : image, mark, true));
   }
 
-  /** Changes of the port come one after another. */
-  private usbTurn(work: () => Promise<void>): Promise<void> {
-    const mine = this.usbQueue.then(async () => {
-      while (this.st.phase === 'loading') await new Promise((r) => setTimeout(r, PUMP_MS));
-      await work();
+  /** Changes of the port, saves and digests: each stops the machine or needs it to run. */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.turns.then(async () => {
+      this.lookForReset();
+      while (this.restarting || this.st.phase === 'loading') await new Promise((r) => setTimeout(r, PUMP_MS));
+      return work();
     });
-    this.usbQueue = mine.catch(() => {});
+    this.turns = mine.then(() => {}, () => {});
     return mine;
   }
 
@@ -451,7 +492,7 @@ export class WasmBackend implements TwinBackend {
 
   /** Settles when nothing reads the image any more. `used` gets a reader of the stick as the printer left it, if that is kept. */
   unplugUsb(used?: (read: FatRead) => Promise<void>): Promise<void> {
-    return this.usbTurn(() => this.pullOut(used));
+    return this.inTurn(() => this.pullOut(used));
   }
 
   private async pullOut(used?: (read: FatRead) => Promise<void>): Promise<void> {
@@ -513,6 +554,7 @@ export class WasmBackend implements TwinBackend {
     this.reader = null;
     this.commands = null;
     this.setStatus({ phase: 'idle' });
+    this.goOn();
     await this.starting;
     await vm?.dispose();
     this.freeStick();

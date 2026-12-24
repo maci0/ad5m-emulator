@@ -6,6 +6,7 @@ import { LocalImageError, openLocalImage, planLocalImage, removeStaleCopies, typ
 import { DownloadError, fetchBytes, type FetchBytesOptions, sha256Hex, type Trouble } from "../fetch-bytes";
 import { createOtaReader, OtaUnavailableError, type OtaReader, type OtaReaderOptions, type OtaSource, type RecipeOta } from "./ota-source";
 import { openPackageStore, type PackageStore } from "./package-store";
+import { isPackage } from "./stick-content";
 import type { PickedDisk } from "./recipe-disk";
 import type { DiskRecipe } from "./resolver";
 
@@ -31,7 +32,7 @@ export type PickerState =
   /** The page has no live machine. */
   | { phase: "unavailable" }
   | { phase: "choose"; error: string | null }
-  | { phase: "connect"; version: string }
+  | { phase: "connect"; version: string; trouble: Trouble | null }
   | { phase: "download"; version: string; source: OtaSource; vendorRefused: boolean; done: number; total: number; trouble: Trouble | null }
   | { phase: "check"; way: Way; done: number; total: number }
   | { phase: "confirm"; needed: number; free: number | undefined }
@@ -42,8 +43,14 @@ export type PickerState =
 /** What became of the wish to keep the package. */
 export type KeepResult = "not-asked" | "kept" | "failed";
 
-/** Why the official firmware can or cannot be offered. `failed`: a recipe exists but could not be read. `gone`: this page is older than the site. */
-export type PackState = "ready" | "none" | "failed" | "gone";
+/** Why the official firmware can or cannot be offered. `failed`: a recipe exists but could not be read. */
+export type PackState = "ready" | "none" | "failed";
+export interface PacksError {
+  versions: string[];
+  why: string;
+  /** The site was updated: only a new page has the present lists. */
+  gone: boolean;
+}
 
 export interface StoredPackage {
   version: string;
@@ -69,6 +76,8 @@ export interface PickerOptions {
   about?: (version: string) => string | null;
   /** Whether what this machine writes to its disk outlasts the page. It does without an answer. */
   keeps?: () => boolean;
+  /** What is lost with the machine that runs. The visitor is asked with it before a stop, and without it is not asked. */
+  leaving?: () => string;
 }
 
 /** Replaced in tests. */
@@ -86,8 +95,8 @@ export interface Picker {
   state(): PickerState;
   firmware(): readonly Firmware[];
   packs(): PackState;
-  /** Why packs() is `failed` or `gone`, or null. */
-  packsError(): string | null;
+  /** Why the list of a version did not come, which can be one of several that are offered. */
+  packsError(): PacksError | null;
   /** After a download that stopped: goes on with what is still missing. */
   again(): void;
   /** False in a browser or window that keeps nothing. */
@@ -142,7 +151,7 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
   let image: LocalImage | null = null;
   let waiting: Blob | null = null;
   let packs: PackState = "none";
-  let packsError: string | null = null;
+  let packsError: PacksError | null = null;
   let goOn: (() => void) | null = null;
   let store: PackageStore | null = null;
   let held = new Set<string>();
@@ -212,11 +221,11 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
     return `The firmware could not be downloaded. ${last?.reason ?? ""} What has come so far is kept. Try again, or cancel and use a package you downloaded yourself.`;
   }
 
-  async function loadOne(ref: FirmwareRef, onTrouble?: (text: string | null) => void): Promise<Firmware | null> {
+  async function loadOne(ref: FirmwareRef, onTrouble: (text: string | null) => void, signal?: AbortSignal): Promise<Firmware | null> {
     const url = new URL(ref.recipeUrl, globalThis.document?.baseURI);
     let data: ArrayBuffer;
     try {
-      data = await fetchBytes(url.href, { what: "The list of the firmware's parts", ...ref.recipe, ...deps.limits, fetch: deps.fetch, onTrouble });
+      data = await fetchBytes(url.href, { what: "The list of the firmware's parts", ...ref.recipe, ...deps.limits, fetch: deps.fetch, onTrouble, signal });
     } catch (e) {
       // A page that knows the content was made with the file on its site.
       if (e instanceof DownloadError && e.status === 404 && !ref.recipe) return null;
@@ -287,23 +296,24 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
         if (state.phase === "loading") set({ phase: "loading", trouble: text === null ? null : { text, state: "again" } });
       })));
       firmware = found.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []));
-      const failed = found.some((r) => r.status === "rejected");
+      const failed = options.firmware.flatMap((ref, i) => (found[i]!.status === "rejected" ? [ref.version] : []));
       const errors = found.flatMap((r) => (r.status === "rejected" ? [r.reason as unknown] : []));
       const gone = errors.find((e) => e instanceof DownloadError && e.gone);
-      packs = firmware.length > 0 ? "ready" : gone ? "gone" : failed ? "failed" : "none";
-      packsError = failed ? describe(gone ?? errors[0]) : null;
+      packs = firmware.length > 0 ? "ready" : failed.length > 0 ? "failed" : "none";
+      packsError = failed.length > 0 ? { versions: failed, why: describe(gone ?? errors[0]), gone: gone !== undefined } : null;
       store = firmware.length > 0 ? await deps.openStore().catch(() => null) : null;
       await readHeld();
       // Chunks of versions that are no longer offered could not be shown or deleted.
-      if (!failed) await prune(new Set(firmware.flatMap((f) => f.recipe.ota.chunks)));
+      if (failed.length === 0) await prune(new Set(firmware.flatMap((f) => f.recipe.ota.chunks)));
       set({ phase: "choose", error: null });
     },
 
     download: (which, keep) =>
       attempt(async (signal, show) => {
         // Its recipe comes over the network first.
-        if (typeof which !== "string") show({ phase: "connect", version: which.version });
-        const chosen = typeof which === "string" ? firmware.find((f) => f.version === which) : await loadOne(which);
+        const connect = (text: string | null) => show({ phase: "connect", version: typeof which === "string" ? which : which.version, trouble: text === null ? null : { text, state: "again" } });
+        if (typeof which !== "string") connect(null);
+        const chosen = typeof which === "string" ? firmware.find((f) => f.version === which) : await loadOne(which, connect, signal);
         signal.throwIfAborted();
         if (!chosen) throw new Refusal(`This page does not offer firmware ${typeof which === "string" ? which : which.version}. Choose another one.`);
         const { version } = chosen;
@@ -330,10 +340,18 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
         };
         if (missing.length === 0) return finish(null);
 
-        show({ phase: "connect", version });
+        connect(null);
         let trouble: Trouble | null = null;
+        /** Bytes of the chunks that are on their way. On a slow line they take half a minute to become whole. */
+        const coming = new Map<number, number>();
+        let shown = 0;
+        const arrived = () => [...coming.values()].reduce((sum, n) => sum + n, done);
         const reader = deps.createReader(ota, {
           signal, probeTimeoutMs: VENDOR_PROBE_MS, limits: deps.limits,
+          onProgress: (i, bytes) => {
+            coming.set(i, bytes);
+            if (Math.abs(arrived() - shown) >= ota.chunk_bytes / 4) update();
+          },
           onTrouble: (text) => {
             if (trouble?.state === "stopped") return;
             trouble = text === null ? null : { text, state: "again" };
@@ -378,12 +396,13 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
           source = status.active ?? source;
           if (signal.aborted || !source) return;
           const vendorRefused = status.refused.some((r) => r.source.kind === "vendor");
-          set({ phase: "download", version, source, vendorRefused, done, total: ota.size, trouble });
+          set({ phase: "download", version, source, vendorRefused, done: shown = arrived(), total: ota.size, trouble });
         };
         reader.subscribe(update);
         await each(missing, signal, async (i) => {
           const data = new Uint8Array(await read(i)); // verified
           parts[i] = data;
+          coming.delete(i);
           done += data.length;
           update();
           if (result !== "kept") return;
@@ -398,8 +417,9 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
       attempt(async (signal, show) => {
         const chosen = firmware.find((f) => f.recipe.ota.size === file.size);
         if (!chosen) {
+          const stick = file instanceof File && isPackage(file.name) ? " If it is another version, or another firmware such as Forge-X, the printer can install it: start one of these versions with the file on the USB stick." : "";
           const names = firmware.map((f) => `${f.version} (${f.recipe.ota.size.toLocaleString("en")} bytes)`).join(" or ");
-          throw new Refusal(`This is not FlashForge's package for the Adventurer 5M Pro with firmware ${names}. The file has ${file.size.toLocaleString("en")} bytes. It may be for another printer or another version, or an incomplete download.`);
+          throw new Refusal(`This is not FlashForge's package for the Adventurer 5M Pro with firmware ${names}. The file has ${file.size.toLocaleString("en")} bytes. It may be for another printer or another version, or an incomplete download.${stick}`);
         }
         const { ota } = chosen.recipe;
         for (let done = 0, i = 0; i < ota.chunks.length; i++) {

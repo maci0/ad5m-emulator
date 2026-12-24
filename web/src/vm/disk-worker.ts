@@ -7,7 +7,7 @@ import { type BootFiles, readBootFiles } from './boot-files';
 import { BridgeWord } from './bridge';
 import { type DiskRead, type DiskWrite, serveDisk } from './disk-ring';
 import { type DiskSource, openDisk } from './disk-source';
-import { DiskDeleted, openChanges, whyFailed } from './disk-store';
+import { checkDisk, DiskDeleted, openChanges, whyFailed } from './disk-store';
 
 export interface StoreStart {
   /** Name of the disk in disk-store.ts. The page holds its lock. */
@@ -16,8 +16,8 @@ export interface StoreStart {
   size: number;
   /** Drop what was written after this moment, which must be stored. */
   returnTo?: Moment;
-  /** The moment of the saved machine that is kept, if it is stored. The space of others is freed. */
-  kept: Moment | null;
+  /** The moment of the saved machine that is kept, if it is stored. The space of others is freed. undefined: not known, so none is. */
+  kept: Moment | null | undefined;
 }
 export interface DiskWorkerStart {
   type: 'start';
@@ -139,7 +139,7 @@ async function open(store: StoreStart, slot: 'emmc' | 'usb' = 'emmc'): ReturnTyp
   const opened = await openChanges(store.id, store.size, slot);
   try {
     if (store.returnTo) opened.changes.returnTo(store.returnTo);
-    opened.changes.release(store.kept && opened.changes.has(store.kept) ? store.kept : null);
+    if (store.kept !== undefined) opened.changes.release(store.kept && opened.changes.has(store.kept) ? store.kept : null);
   } catch (e) {
     opened.close();
     throw e;
@@ -251,6 +251,8 @@ self.onmessage = async (ev: MessageEvent<DiskWorkerRequest>) => {
       break;
     case 'pin':
       try {
+        // A saved machine needs its disk on the next visit.
+        if (changes) await checkDisk(stored);
         post({ type: 'pinned', moment: changes?.pin() ?? null });
       } catch (e) {
         const why = await whyFailed(stored, e);

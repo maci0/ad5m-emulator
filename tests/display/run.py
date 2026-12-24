@@ -9,7 +9,6 @@ QEMU; all run in parallel.
 """
 import json
 import os
-import shutil
 import socket
 import struct
 import subprocess
@@ -613,11 +612,10 @@ def test_boot_logo(m):
         eq((p.returncode, b"boot logo:" in p.stderr), (1, True), what)
 
 
-LOGO_FILE = Path(tempfile.mkdtemp()) / "logo.bmp"
 POINTERCAL = (Path(__file__).resolve().parents[2] /
               "tools/rootfs/overlay/opt/tslib-1.12/etc/pointercal")
 EXTRA_ARGS = {
-    test_boot_logo: ("-global", f"t113-de.boot-logo={LOGO_FILE}"),
+    test_boot_logo: ("-global", "t113-de.boot-logo={tmp}/logo.bmp"),
     test_twi_and_gt911: ("-device", "gt911,bus=i2c,address=0x14"),
 }
 
@@ -660,7 +658,11 @@ def run(name, fn):
     with tempfile.TemporaryDirectory(prefix="ad5m-display-") as tmp:
         m = None
         try:
-            m = Machine(tmp, *EXTRA_ARGS.get(fn, ()))
+            (Path(tmp) / "logo.bmp").write_bytes(bmp(3, 2, bytes(
+                [1, 2, 3, 2, 0, 0, 3, 0, 0, 0, 0, 0,
+                 4, 0, 0, 5, 0, 0, 6, 0, 0, 0, 0, 0])))
+            m = Machine(tmp, *(arg.format(tmp=tmp)
+                               for arg in EXTRA_ARGS.get(fn, ())))
             fn(m)
             return name, None
         except Exception:  # noqa: BLE001, one failure must not end the others
@@ -671,8 +673,6 @@ def run(name, fn):
 
 
 def main():
-    LOGO_FILE.write_bytes(bmp(3, 2, bytes(
-        [1, 2, 3, 2, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 0, 5, 0, 0, 6, 0, 0, 0, 0, 0])))
     tests = {k[5:]: v for k, v in globals().items() if k.startswith("test_")}
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         results = list(pool.map(lambda kv: run(*kv), tests.items()))
@@ -680,7 +680,6 @@ def main():
         print(f"{'ok  ' if err is None else 'FAIL'} {name}")
         if err:
             print("     " + err.strip().replace("\n", "\n     "))
-    shutil.rmtree(LOGO_FILE.parent)
     failed = sum(err is not None for _, err in results)
     print(f"{len(results) - failed} of {len(results)} passed")
     return 1 if failed else 0

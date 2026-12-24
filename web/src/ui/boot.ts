@@ -4,15 +4,24 @@
 
 import type { Trouble } from '../fetch-bytes';
 import { button, clock } from './controls';
-import type { BrowserMachine } from './machine';
+import type { BrowserMachine, Progress } from './machine';
 
 /** Against the real printer, whose clock runs like ours. */
 export const speedText = (x: number): string => `${x.toFixed(2)} times the real speed`;
 
 const STARTING = 'This takes about two minutes on a fast computer. Waiting times are skipped until Klipper is ready. After that this printer is never faster than a real one, and clearly slower while it prints.';
 
-/** Of the printer's own clock. The longest step of a start that goes well takes about 15 s. */
-const LONG_S = 60;
+/** Of the printer's own clock. A step takes 15 s at most in a usual start, and 65 s in the one after an update, which writes both boards. */
+const LONG_S = 120;
+
+/** What a start takes. Not said of an install, which takes longer and ends with a message instead of the next step. */
+export const startingText = (p: Pick<Progress, 'installs'>): string => (p.installs ? '' : STARTING);
+
+/** Said while a package is installed, and when no step has come for LONG_S. Else empty. */
+export const longText = (p: Pick<Progress, 'still' | 'installs' | 'shown'>): string => (p.still === null || (!p.installs && p.still < LONG_S) ? '' : (p.installs
+  ? 'The printer found a package on the stick. An install takes some minutes. How far it is, when it is done and what to do then stands on its display'
+  : `The last step came ${clock(p.still)} of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments"`) +
+  `${p.shown ? '' : ', after "Watch it start"'}.`);
 
 /** What keeps a file from coming, and the way on. */
 class Hindrance {
@@ -90,7 +99,8 @@ export class BootView {
     this.title.textContent = p.ended !== null ? `Its start, until it stopped after ${clock(p.waited)}`
       : p.done ? (p.restored ? 'The saved printer goes on' : 'The printer has started')
       : stands ? `The start waits for a file: ${clock(p.waited)}` : `The printer is starting: ${clock(p.waited)}`;
-    this.note.textContent = stands ? '' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : STARTING;
+    this.note.textContent = stands ? '' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : startingText(p);
+    if (this.note.textContent === '') this.note.hidden = true;
     this.steps.replaceChildren(...p.steps.map(({ name, at }) => {
       const li = document.createElement('li');
       const time = document.createElement('span');
@@ -99,8 +109,8 @@ export class BootView {
       li.toggleAttribute('data-done', at !== null);
       return li;
     }));
-    this.long.hidden = p.ended !== null || p.restored === true || p.still === null || p.still < LONG_S;
-    this.long.textContent = this.long.hidden ? '' : `The last step came ${clock(p.still!)} of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments"${p.shown ? '' : ', after "Watch it start"'}.`;
+    this.long.textContent = p.ended !== null || p.restored === true ? '' : longText(p);
+    this.long.hidden = this.long.textContent === '';
     const last = p.steps.findLast((q) => q.at !== null)?.name ?? '';
     if (this.said.textContent !== last) this.said.textContent = last;
     const other = p.restored === false ? 'The saved state cannot go on: it is damaged, or belongs to another image or to an earlier version of this page. So the printer starts from power on. ' : '';

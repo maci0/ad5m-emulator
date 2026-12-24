@@ -18,7 +18,7 @@ export const consolePanel: Panel = {
     const termHost = make('div', 'inst-term');
     // The dock mounts its panels again when the source changes.
     const takes = twin.kind === 'wasm' || twin.kind === 'native';
-    root.append(make('p', 'inst-small', takes ? 'Click it and type. Tab and Escape go to the printer, Shift+Tab leaves.' : 'What the printer writes. Only the real firmware takes input.'), termHost);
+    root.append(make('p', 'inst-small', takes ? 'Click it and type. Tab and Escape go to the printer, Shift+Tab leaves. The login of the official firmware has a password that FlashForge set; it is not known here.' : 'What the printer writes. Only the real firmware takes input.'), termHost);
     host.append(root);
 
     const cs = getComputedStyle(document.documentElement);

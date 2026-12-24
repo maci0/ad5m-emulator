@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage } from '../twin/layout.gen';
+import { longText, startingText } from './boot';
 import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, unfit } from './machine';
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
@@ -17,6 +18,9 @@ function home(): Uint8ClampedArray {
 }
 
 /** A machine whose state the test sets. */
+/** For a save. */
+const WHAT = { version: '5.2.0', build: 'b', recipe: null };
+
 function fake() {
   const calls: string[] = [];
   let status: BackendStatus = { phase: 'idle' };
@@ -178,6 +182,53 @@ test('tells how long no step has come, by the clock of the printer, until it is 
   f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER, 90);
   look();
   expect(m.progress()).toMatchObject({ done: true, still: null });
+});
+
+test('tells an install from a start that is stuck, until the printer starts again', async () => {
+  const f = fake();
+  const { m, look } = page(async () => f.made);
+  let packaged = true;
+  m.packaged = () => packaged;
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 47);
+  look();
+  f.run(Ad5mBootStage.AD5M_STAGE_UI, 103);
+  look();
+  f.run(Ad5mBootStage.AD5M_STAGE_UI, 192);
+  look();
+  expect(m.progress()).toMatchObject({ still: 89, installs: true });
+  expect(longText({ still: 1, installs: true, shown: true })).toBe('The printer found a package on the stick. An install takes some minutes. How far it is, when it is done and what to do then stands on its display.');
+  // "About two minutes" would stand right below it.
+  expect([startingText({ installs: true }), startingText({ installs: false })]).toEqual(['', expect.stringContaining('about two minutes')]);
+  // At its end the stick is taken out, and the display waits for a press.
+  packaged = false;
+  f.run(Ad5mBootStage.AD5M_STAGE_UI, 400);
+  look();
+  expect(m.progress()!.installs).toBe(true);
+  f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 410);
+  look();
+  f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 480);
+  look();
+  expect(m.progress()).toMatchObject({ still: 70, installs: false });
+  // The start after an update of the official firmware writes both boards in a step of this length.
+  expect(longText({ still: 70, installs: false, shown: false })).toBe('');
+  expect(longText({ still: 130, installs: false, shown: false })).toBe('The last step came 2:10 of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments", after "Watch it start".');
+});
+
+test('a package that comes after the printer has looked is not installed', async () => {
+  const f = fake();
+  const { m, look } = page(async () => f.made);
+  let packaged = false;
+  m.packaged = () => packaged;
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_USERSPACE, 5);
+  look();
+  packaged = true;
+  f.run(Ad5mBootStage.AD5M_STAGE_UI, 17);
+  look();
+  expect(m.progress()!.installs).toBe(false);
 });
 
 test('a stick can go in as soon as the machine runs, once', async () => {
@@ -371,7 +422,7 @@ test('a saved machine goes on at once; the machine runs again after it was saved
   expect(m.progress()).toMatchObject({ done: true, restored: true });
   expect(m.takePlastic()).toBe(plastic);
   expect(m.takePlastic()).toBeNull();
-  expect(await m.save()).toEqual({ bytes: 61, own: 1.5 });
+  expect(await m.save(WHAT)).toMatchObject({ bytes: 61, about: { ...WHAT, own: 1.5 } });
   expect(f.calls).toEqual(['read', 'keep', 'resume']);
 });
 
@@ -397,26 +448,24 @@ test('only a machine that was shown uses the page up', async () => {
 test('a machine that cannot be saved runs on', async () => {
   const f = fake();
   const { m } = page(async () => ({ ...f.made, keep: () => Promise.reject(new Error('no room')) }));
-  await expect(m.save()).rejects.toThrow('No printer');
+  await expect(m.save(WHAT)).rejects.toThrow('No printer');
   void m.start(DISK);
   await settle();
-  await expect(m.save()).rejects.toThrow('no room');
+  await expect(m.save(WHAT)).rejects.toThrow('no room');
   expect(f.calls).toEqual(['read', 'resume']);
   expect(m.progress()!.restored).toBeNull();
 });
 
-test('the note of a saved machine is due before its print is stored', async () => {
+test('a state is stored together with what the page tells of it', async () => {
   const f = fake();
-  const print = Promise.withResolvers<void>();
-  const { m } = page(async () => ({ ...f.made, keep: async (_, stored) => { stored(60); await print.promise; return 61; } }));
+  const kept: unknown[] = [];
+  const { m } = page(async () => ({ ...f.made, keep: async (_, about) => { kept.push(about); return 61; } }));
   void m.start(DISK);
   await settle();
-  const heard: number[] = [];
-  const saved = m.save(({ bytes }) => heard.push(bytes));
-  await settle();
-  expect(heard).toEqual([60]);
-  print.resolve();
-  expect((await saved).bytes).toBe(61);
+  const from = Date.now();
+  const { about } = await m.save(WHAT);
+  expect(kept).toEqual([about]);
+  expect(about.at).toBeGreaterThanOrEqual(from);
 });
 
 test('nothing is stored when the state cannot be read', async () => {
@@ -424,7 +473,7 @@ test('nothing is stored when the state cannot be read', async () => {
   const { m } = page(async () => ({ ...f.made, read: () => Promise.reject(new Error('Take the USB stick out')) }));
   void m.start(DISK);
   await settle();
-  await expect(m.save()).rejects.toThrow('Take the USB stick out');
+  await expect(m.save(WHAT)).rejects.toThrow('Take the USB stick out');
   expect(f.calls).toEqual(['resume']);
 });
 
@@ -438,4 +487,25 @@ test('a browser that gives too little memory is named before anything is downloa
   expect(obstacle(() => null, () => false)).toContain('2 GB of memory in one piece');
   // The feature first: without isolation there is no shared memory either.
   expect(obstacle(() => 'WebAssembly tail calls', () => false)).toBe(unfit('WebAssembly tail calls'));
+});
+
+test('a printer that waits for its disk is not saved, and says why', async () => {
+  const f = fake();
+  let trouble: Loading['onTrouble'] = () => {};
+  const { m, look } = page(async (_disk, _restore, _version, _shared, on) => {
+    trouble = on.onTrouble;
+    return f.made;
+  });
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
+  look();
+  f.made.disk.full = true;
+  await expect(m.save(WHAT)).rejects.toThrow('no room for its disk. Make room first');
+  f.made.disk.full = false;
+  trouble({ text: 'no data came', state: 'stopped' }, () => {});
+  await expect(m.save(WHAT)).rejects.toThrow('until a part of its disk has come');
+  trouble(null, () => {});
+  expect(f.calls).toEqual([]);
+  expect((await m.save(WHAT)).bytes).toBe(61);
 });

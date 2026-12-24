@@ -52,7 +52,8 @@ import {
 import { Ad5mInput } from '../../web/src/twin/layout.gen.ts';
 import { CLOSE_ENDED, decodeFrame, encodeFrame, FrameType } from './protocol.ts';
 import { ChamberCamera } from './camera.ts';
-import { writeImage } from './stick.ts';
+import { LEAST_FREE } from './machine.ts';
+import { NoRoomError, writeImage } from './stick.ts';
 
 interface BridgeOptions {
   twinPath: string;
@@ -423,6 +424,8 @@ const deposited = new History(64 << 20);
 const said = new History(1 << 20);
 /** More than a full stick of the page. */
 const MAX_STICK_BYTES = 8.1e9;
+/** Below LEAST_FREE the machine pauses; it writes to the same disk. */
+const STICK_SPARE = LEAST_FREE + 200_000_000;
 /** The whole history, and as much that came since. */
 const MAX_QUEUE = 130 << 20;
 /** Records per frame, 2 MB. */
@@ -490,10 +493,11 @@ async function takeStick(req: Request, query: URLSearchParams, origin: string | 
   stickBusy = true;
   stickId = null;
   try {
-    await writeImage(req.body, opts.stick, size);
+    await writeImage(req.body, opts.stick, size, STICK_SPARE);
     stickId = query.get('id');
     return say(204, null);
   } catch (e) {
+    if (e instanceof NoRoomError) return say(507, `This computer has too little free disk space for the stick: ${STICK_SPARE / 1e6} MB have to stay free for the printer.`);
     console.error(`[bridge] USB stick: ${e instanceof Error ? e.message : String(e)}`);
     return say(500, 'The image could not be written');
   } finally {
@@ -522,7 +526,8 @@ async function feedCamera(req: Request, origin: string | null): Promise<Response
     cameraFails = false;
     return say(204, null);
   } catch (e) {
-    if (!cameraFails) console.error(`[bridge] camera: ${e instanceof Error ? e.message : String(e)}. It is tried again.`);
+    // The end of the machine is told by its starter.
+    if (!cameraFails && !camera?.ended) console.error(`[bridge] The chamber camera gets no picture now: ${e instanceof Error ? e.message : String(e)}. It is tried again.`);
     cameraFails = true;
     return say(500, 'The camera did not take the picture');
   }

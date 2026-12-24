@@ -8,19 +8,21 @@ Usage:
 SUMMARY.json is the output of make_recipe.py. The source archives are looked up
 by name below the --sources directories and checked against the SHA-256 in
 components.json. Loader and U-Boot come from licence-sources.json. --collect DIR also copies the archives and patches that have
-to be offered, for `packs.ts stage`. The table goes to stdout as Markdown.
+to be offered, for `packs.ts stage`. --download DIR loads those that are in no
+--sources directory into DIR. The table goes to stdout as Markdown.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
+
+from licence_data import download, find_archive, sha256_of
 
 # What the licences ask of someone who distributes binaries. A reading of the
 # texts, not legal advice.
@@ -66,12 +68,11 @@ def duties(name: str, spdx: str, contains: list[str]) -> list[str]:
     return list(found)
 
 
-def find_archive(name: str, sha256: str | None, dirs: list[Path]) -> Path | None:
-    for path in (p for d in dirs for p in sorted(d.rglob(name)) if p.is_file()):
-        if sha256 and hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
-            raise ValueError(f"{path}: SHA-256 differs from components.json")
-        return path
-    return None
+def checked_archive(name: str, sha256: str | None, dirs: list[Path]) -> Path | None:
+    path = find_archive(name, dirs)
+    if path and sha256 and sha256_of(path) != sha256:
+        raise ValueError(f"{path}: SHA-256 differs from components.json")
+    return path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -80,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--components", type=Path, required=True)
     parser.add_argument("--sources", type=Path, action="append", required=True)
     parser.add_argument("--collect", type=Path)
+    parser.add_argument("--download", type=Path)
     args = parser.parse_args(argv)
     sizes: dict[str, int] = json.loads(args.summary.read_text())["base_bytes_by_component"]
     listed = json.loads(args.components.read_text())
@@ -106,7 +108,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"| {name} | {entry['version']} | {entry['spdx']} | {sizes[name]:,} | this repository | | {'; '.join(asked)} |")
             continue
         file_name = source.get("file") or source["url"].rsplit("/", 1)[-1]
-        path = find_archive(file_name, source.get("sha256"), args.sources)
+        path = checked_archive(file_name, source.get("sha256"), args.sources)
+        # One with "from" is made by a build script of ours, not loaded.
+        if path is None and args.download and SOURCE in asked and "from" not in source:
+            path = args.download / file_name
+            download(source, path)
         size = f"{path.stat().st_size:,}" if path else "not downloaded"
         extra = f"; contains {', '.join(entry['contains'])}" if entry.get("contains") else ""
         # An archive of ours, made from the one at the address.

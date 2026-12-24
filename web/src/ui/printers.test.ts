@@ -14,7 +14,7 @@ const LIST: PublishedPacks = {
 const known = knownPacks(LIST);
 const named = (c: string) => known.find((p) => p.name === c.repeat(12))!;
 const printer = (id: string, version: string | null, base: Base, used = 1): Printer => ({ id, version, recipe: null, forgeX: null, used, bytes: 5e6, length: 100, base });
-const finder = (load = async (p: { name: string }) => `id-${p.name}`) => new PackFinder(known, load);
+const finder = (load = async (p: { name: string }) => `id-${p.name}`, updated = false) => new PackFinder(known, load, async () => updated);
 
 test('the packs of earlier releases are known, each once, and only the present ones are offered', () => {
   expect(known.map((p) => [p.version, p.name[0], p.release, p.offered, p.old, p.bytes])).toEqual([
@@ -36,6 +36,17 @@ test('a printer goes on with the pack it was made with, never with another of it
   expect(await f.find({ ...old, id: 'other' })).toBe('gone');
   expect(await f.find({ ...old, id: 'other', version: '4.0.0' })).toBe('gone');
   expect(await f.find({ ...old, version: null })).toBeNull();
+});
+
+test('a page that is older than the site does not say that the files are gone', async () => {
+  const f = finder(undefined, true);
+  const noted = { id: 'x', version: '5.2.0', recipe: 'd'.repeat(12) };
+  expect(await f.find(noted)).toBe('later');
+  expect(await f.find({ ...noted, recipe: null })).toBe('later');
+  expect(await f.find({ ...noted, recipe: 'a'.repeat(12) })).toBe(named('a'));
+  const text = diskText(printer('x', '5.2.0', 'later'));
+  expect(text).toContain('Reload the page.');
+  expect(text).not.toContain('delete');
 });
 
 test('a printer whose note is damaged is known by its disk, and counts as an own image only when no pack fits', async () => {

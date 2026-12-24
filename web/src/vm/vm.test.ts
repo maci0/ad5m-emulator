@@ -4,7 +4,8 @@ import { AD5M_CMD_RECORD_SIZE, AD5M_CMD_RING_LEN, Ad5mTwinStateLayout as State }
 import { CommandRing, commandInput, consoleInputs } from '../twin/command-ring';
 import { BridgeFeature, BridgeWord as W, TimeRatio, VmBridge } from './bridge';
 import { serveDisk } from './disk-ring';
-import { missingFeature, threadError } from './machine';
+import type { DiskWorkerMessage } from './disk-worker';
+import { ask, missingFeature, threadError } from './machine';
 
 const BRIDGE = 1024;
 const POLL = 2048;
@@ -55,6 +56,19 @@ test('console input stops at a full ring and wakes QEMU', () => {
   expect(b.writeConsole(new Uint8Array(20))).toBe(16);
   expect(b.writeConsole(new Uint8Array(1))).toBe(0);
   expect(new Uint32Array(memory, POLL, 1)[0]).toBe(2);
+});
+
+test('the outcome of an earlier save does not count for the next one', () => {
+  const { w, b } = bridge();
+  const [RUNNING, DONE] = [1, 2];
+  b.save();
+  // QEMU first waits for the disk, for as long as a part of it is on its way.
+  expect(b.saveProgress).toBe('running');
+  w[W.save] = RUNNING;
+  w[W.save] = DONE;
+  expect(b.saveProgress).toBe('done');
+  b.save();
+  expect(b.saveProgress).toBe('running');
 });
 
 test('a picture is handed over once it is wanted', () => {
@@ -223,4 +237,25 @@ test('the end of a thread is told without the address of the script', () => {
   expect(threadError(said)).toBe('one of its threads failed (RangeError: WebAssembly.Table.grow(): failed to grow table by 512)');
   expect(threadError('worker sent an error! undefined:undefined: undefined')).toBe('one of its threads failed');
   expect(threadError('qemu-system-arm: warning')).toBeNull();
+});
+
+test('a download in trouble is not taken for a disk that does not answer', async () => {
+  const worker = Object.assign(new EventTarget(), { postMessage() {} });
+  const say = (data: DiskWorkerMessage) => { worker.dispatchEvent(new MessageEvent('message', { data })); };
+  const boot = () => ask(worker as unknown as Worker, { type: 'boot' }, 'boot', 20);
+  const trouble = { text: 'no data came for 15 seconds. Trying again.', state: 'again' } as const;
+
+  const answered = boot();
+  say({ type: 'trouble', trouble });
+  await Bun.sleep(60);
+  say({ type: 'trouble', trouble: { ...trouble, state: 'stopped' } });
+  await Bun.sleep(60);
+  say({ type: 'trouble', trouble: null });
+  say({ type: 'boot', files: null, error: 'none' });
+  expect((await answered).error).toBe('none');
+
+  const silent = boot();
+  say({ type: 'trouble', trouble });
+  say({ type: 'trouble', trouble: null });
+  await expect(silent).rejects.toThrow('The disk did not answer');
 });

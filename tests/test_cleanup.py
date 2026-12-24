@@ -7,6 +7,7 @@ Usage: tests/test_cleanup.py IMAGE [--qemu PATH] [CASE...]
            and every other process below it. Some also remove their
            temporary directory, see ENDS_WITH
   kill-X   the same with SIGKILL
+  stuck    a child that does not act on SIGTERM ends too
   setup-X  an error after the machine started, before the test can close it
 
 No disk overlay may stay in TMPDIR either. IMAGE comes from
@@ -37,7 +38,8 @@ from unittest import mock
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 sys.path[:0] = [str(TESTS / d) for d in
-                ("usb", "display", "soc", "mcu", "plant")]
+                ("", "usb", "display", "soc", "mcu", "plant")]
+import child
 from boot import P1_OFFSET
 
 MCUS = Path(os.environ.get(
@@ -197,6 +199,34 @@ def ends(script, want, sig, env, tmp):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+def stuck(tmp):
+    """As QEMU in a long clock_step: SIGTERM does not end it."""
+    deaf = ("import signal, time; signal.signal(signal.SIGTERM, "
+            "signal.SIG_IGN); print(flush=True); time.sleep(60)")
+    runner = (
+        "import child, subprocess, sys\n"
+        "child.GRACE = 1.0\n"
+        f"p = child.start([sys.executable, '-c', {deaf!r}],"
+        " stdout=subprocess.PIPE)\n"
+        "p.stdout.readline()\n"
+        "print(p.pid, flush=True)\n"
+        "p.wait()")
+    test = subprocess.Popen(
+        [sys.executable, "-c", runner],
+        env={**os.environ, "PYTHONPATH": str(TESTS)},
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    pids = []
+    try:
+        pids = [int(test.stdout.readline()), *below(test.pid)]
+        test.kill()
+        gone(pids, tmp)
+    finally:
+        test.kill()
+        test.wait(10)
+        for pid in filter(alive, pids):
+            os.kill(pid, signal.SIGKILL)
+
+
 def late(*_, **__):
     """The error, once the machine had time to open its disk."""
     time.sleep(1)
@@ -286,6 +316,9 @@ def setup(call, tmp):
         else:
             raise AssertionError("the setup did not fail")
         finally:
+            for watch in child.guards.values():  # They end with what they watch.
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    watch.wait(5)
             left = [p for p in below(os.getpid()) if alive(p)]
             names = [arguments(p)[:1] for p in left]
             for pid in left:
@@ -310,7 +343,7 @@ def main():
                "AD5M_KERNEL": str(inputs / "uImage"), "AD5M_DISK": str(a.image),
                "AD5M_IAP": str(IAP), "MCU_IMAGES": str(MCUS)}
         os.environ.update(env)
-        cases = {}
+        cases = {"stuck": ((), stuck)}
         for name, (script, needs, want) in scripts(a, inputs).items():
             for kind, sig in (("term", signal.SIGTERM), ("kill", signal.SIGKILL)):
                 cases[f"{kind}-{name}"] = needs, functools.partial(

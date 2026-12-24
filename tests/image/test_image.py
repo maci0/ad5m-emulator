@@ -12,9 +12,12 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "image"))
@@ -235,7 +238,14 @@ class TestComponentList(unittest.TestCase):
                     component_list.main([*args, str(tmp / "a")])
                 (tmp / "in/thing-1.tar").write_bytes(data)
                 self.assertEqual(component_list.main([*args, str(tmp / "b")]), 0)
-            self.assertEqual((tmp / "b/thing-1.tar").read_bytes(), data)
+                (tmp / "in/thing-1.tar").unlink()
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    unittest.mock.patch("urllib.request.urlopen", return_value=io.BytesIO(data)),
+                ):
+                    self.assertEqual(component_list.main([*args, str(tmp / "c"), "--download", str(tmp / "new")]), 0)
+            for collected in "bc":
+                self.assertEqual((tmp / collected / "thing-1.tar").read_bytes(), data)
 
     def test_every_listed_component_has_a_rule(self) -> None:
         listed = json.loads((component_list.ROOT / "tools/rootfs/components.json").read_text())["components"]
@@ -313,6 +323,31 @@ class TestLicenceData(unittest.TestCase):
                 builder.archive({"url": "https://example.org/a.tar", "sha256": "0" * 64})
             with self.assertRaisesRegex(ValueError, "not found"):
                 builder.archive({"url": "https://example.org/b.tar", "sha256": "0" * 64})
+
+    def test_missing_archive_is_downloaded_and_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = {"url": "https://example.org/v1.tar", "file": "a-1.tar", "sha256": hashlib.sha256(b"right").hexdigest()}
+            builder = licence_data.Builder([Path(tmp, "none")], Path(tmp, "new"))
+
+            def load(answer: bytes, asked: dict[str, str]) -> Path:
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    unittest.mock.patch("urllib.request.urlopen", return_value=io.BytesIO(answer)) as opened,
+                ):
+                    path = builder.archive(asked)
+                self.assertEqual(opened.call_args.args, (source["url"],))
+                return path
+
+            with self.assertRaisesRegex(ValueError, "v1.tar: SHA-256"):
+                load(b"wrong", source)
+            self.assertEqual(list(Path(tmp, "new").iterdir()), [])
+            self.assertEqual(load(b"right", source), Path(tmp, "new/a-1.tar"))
+            self.assertEqual(Path(tmp, "new/a-1.tar").read_bytes(), b"right")
+            # Made by a build script from another file: the address has not this one.
+            with self.assertRaisesRegex(ValueError, "not found"):
+                builder.archive({**source, "file": "cut.tar", "from": "a-1.tar"})
+            with self.assertRaisesRegex(ValueError, "not https"):
+                builder.archive({"url": "http://example.org/c.tar", "sha256": "0" * 64})
 
 
 class TestBuildAndRecipe(unittest.TestCase):
@@ -713,6 +748,70 @@ class TestRealInputs(unittest.TestCase):
                 hashes = list(pool.map(build_disk.sha256_file, disks))
         print(f"double build: {hashes[0]} {hashes[1]}", file=sys.stderr)
         self.assertEqual(hashes[0], hashes[1])
+
+
+class RootfsDownload(unittest.TestCase):
+    """tools/rootfs/build.sh against a server that ends each answer early."""
+
+    BODY = bytes(range(256)) * 256
+
+    def fetch(self, body: bytes, piece: int, ranges: bool = True, part: bytes = b"", missing: bool = False, busy: int = -1) -> tuple[int, bytes | None, list[str | None]]:
+        asked: list[str | None] = []
+
+        class Server(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                want = self.headers.get("Range")
+                asked.append(want)
+                start = int(want[6:-1]) if want and ranges else 0
+                rest = body[start:]
+                if len(asked) == busy:
+                    self.send_error(503)
+                    return
+                self.send_response(404 if missing else 200 if start == 0 else 206 if rest else 416)
+                if start and rest:
+                    self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+                self.send_header("Content-Length", str(len(rest)))
+                self.end_headers()
+                self.wfile.write(rest[:piece])
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        script = (ROOT / "tools/rootfs/build.sh").read_text()
+        function = script[script.index("download() {") : script.index("\n}\n", script.index("download() {")) + 3]
+        with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Server) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            out = Path(tmp) / "file"
+            if part:
+                Path(f"{out}.part").write_bytes(part)
+            url = f"http://127.0.0.1:{server.server_port}/file"
+            cmd = ["bash", "-euc", f'{function}\ndownload "$@"', "-", url, str(out), hashlib.sha256(self.BODY).hexdigest()]
+            env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")} | {"RETRY_S": "0"}
+            code = subprocess.run(cmd, env=env, capture_output=True, timeout=60, check=False).returncode
+            server.shutdown()
+            return code, out.read_bytes() if out.exists() else None, asked
+
+    def test_goes_on_where_it_ended(self) -> None:
+        third = len(self.BODY) // 3 + 1
+        self.assertEqual(self.fetch(self.BODY, third), (0, self.BODY, [None, f"bytes={third}-", f"bytes={2 * third}-"]))
+
+    def test_a_busy_server_costs_nothing_of_the_part(self) -> None:
+        half = len(self.BODY) // 2
+        self.assertEqual(self.fetch(self.BODY, half, busy=2), (0, self.BODY, [None, f"bytes={half}-", f"bytes={half}-"]))
+
+    def test_takes_the_part_of_an_earlier_run(self) -> None:
+        self.assertEqual(self.fetch(self.BODY, 1 << 20, part=self.BODY[:1000]), (0, self.BODY, ["bytes=1000-"]))
+        self.assertEqual(self.fetch(self.BODY, 1 << 20, part=self.BODY)[:2], (0, self.BODY))
+
+    def test_starts_again_where_going_on_is_no_use(self) -> None:
+        code, got, asked = self.fetch(self.BODY, 1 << 20, ranges=False, part=self.BODY[:1000])
+        self.assertEqual((code, got, len(asked)), (0, self.BODY, 2))
+        code, got, asked = self.fetch(self.BODY, 1 << 20, part=b"another file")
+        self.assertEqual((code, got, asked[1]), (0, self.BODY, None))
+
+    def test_gives_up(self) -> None:
+        self.assertEqual(self.fetch(b"wrong" * 100, 1 << 20), (1, None, [None] * 5))
+        self.assertEqual(self.fetch(b"no such file", 1 << 20, missing=True), (1, None, [None] * 5))
 
 
 if __name__ == "__main__":

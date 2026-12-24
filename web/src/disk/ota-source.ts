@@ -64,6 +64,8 @@ export interface OtaReaderOptions {
   limits?: Pick<FetchBytesOptions, "retryAfterMs" | "silentMs" | "behindOthersMs"> | undefined;
   /** A read failed and is tried again, or null: it goes on. */
   onTrouble?: ((text: string | null) => void) | undefined;
+  /** So many bytes of a chunk have come. It can get less: after wrong bytes the chunk is loaded again. */
+  onProgress?: ((index: number, bytes: number) => void) | undefined;
   /** Ends all reads for good. They reject with the signal's reason. */
   signal?: AbortSignal;
 }
@@ -72,7 +74,7 @@ export interface OtaReaderOptions {
 export class OtaUnavailableError extends Error {
   constructor(readonly refused: OtaRefusal[]) {
     const why = refused.map((r) => `${r.source.label}: ${r.reason}`).join("; ");
-    super(`No source for the firmware package. ${why || "The recipe lists none; pick a local file."}`);
+    super(`The firmware package could not be downloaded. ${why || "The recipe lists none; pick a local file."}`);
     this.name = "OtaUnavailableError";
   }
 }
@@ -145,6 +147,7 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
     return new Uint8Array(await fetchBytes(source.url, {
       what: "The firmware package", range: chunkRange(index), sha256: ota.chunks[index],
       ...options.limits, onTrouble: options.onTrouble, signal: stop, fetch: doFetch,
+      onProgress: (bytes) => options.onProgress?.(index, bytes),
     }));
   }
 
@@ -167,7 +170,7 @@ export function createOtaReader(ota: RecipeOta, options: OtaReaderOptions = {}):
         } catch (err) {
           stop?.throwIfAborted();
           // Browsers report a CORS refusal only as a failed fetch.
-          const text = err instanceof DownloadError && err.kind === "broken" ? "not readable from this page (blocked by CORS or offline)" : message(err);
+          const text = err instanceof DownloadError && err.kind === "broken" ? "the server could not be reached, or it lets no other page read the file" : message(err);
           refuse(source, text);
           continue;
         }

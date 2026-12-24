@@ -1,6 +1,7 @@
 // Test page of the firmware source picker. ?case= names a server behaviour in
 // vite.config.ts, "none" a page without a firmware pack, "nomachine" one without
-// a machine, ?one offers a single version, ?room=dark the page's dark colours.
+// a machine, ?one offers a single version, ?room=dark the page's dark colours,
+// ?leaving asks before a machine that runs is stopped.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import '../../../web/src/styles/tokens.css';
@@ -43,4 +44,5 @@ const sources = mountSourcePicker(document.getElementById('place')!, {
   allowLocalOnly: query.has('local'),
   onDisk: (disk) => hooks.disks.push(disk),
   onRelease: () => { hooks.released++; },
+  ...(query.has('leaving') && { leaving: () => 'This switches the printer off.' }),
 });

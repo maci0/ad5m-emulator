@@ -46,6 +46,10 @@ export interface PrinterRules extends StickRules {
   printing: boolean;
   /** It heats or is not cold yet, as in a print that is paused or about to begin. */
   warm?: boolean;
+  /** Its motors turn: a print homes for about 20 s before it heats. */
+  moves?: boolean;
+  /** The display was touched in the last seconds: a print is copied before anything moves. */
+  touched?: boolean;
   /** Whose display it shows, as far as that is known. The official firmware copies a file before it prints. */
   shows: Shown;
   /** The home screen of the official firmware has been on the display since the printer started. */
@@ -71,6 +75,8 @@ const OUT_MS = 1000;
 /** Of ours at most: the clock of a paused printer stands still. */
 const OUT_LIMIT_MS = 10_000;
 const POLL_MS = 100;
+/** A stick that takes longer to go in is said to be on its way. */
+const SLOW_MS = 500;
 
 /** Duty of a heater that counts as heating. */
 const HEATING = 0.05;
@@ -80,6 +86,8 @@ const HEATING = 0.05;
  */
 export const isWarm = ({ duty, temp }: Pick<TwinSnapshot, 'duty' | 'temp'>): boolean =>
   Math.max(duty.bed, duty.hotend) > HEATING || temp.bed > temp.ambient + 8 || temp.hotend > temp.ambient + 20;
+/** On the printer's clock. The official firmware copies a small file for 3 s before the motors turn. The clock of another machine may be behind. */
+export const touchedLately = (now: bigint, touch: bigint | null): boolean => touch !== null && now >= touch && now - touch < 10_000_000_000n;
 /** After Klipper is up, on the printer's clock, any firmware shows its menu. Forge-X's cannot be told from its picture. */
 const MENU_NS = 30_000_000_000n;
 
@@ -98,6 +106,8 @@ export class StickControl {
   onPrint: (() => void) | null = null;
   /** Said about files that were brought to be printed, until it is closed or the next ones come. */
   said = '';
+  /** Files were brought, none of them to print: only the note tells of them. */
+  private others = false;
   /** Names of the files whose way to the print is shown: until a print begins or the stick is out. */
   private way: readonly string[] | null = null;
   /** Those of them that move the print head before they home it. */
@@ -128,6 +138,8 @@ export class StickControl {
   private deaf: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private busy = 0;
+  /** The machine is given the stick, which takes a while: seconds on a busy disk, or until a save is done. */
+  private writing = false;
   private back: ReturnType<typeof setTimeout> | null = null;
   private notice = '';
   /** What the printer has changed on the stick. */
@@ -161,19 +173,27 @@ export class StickControl {
     this.tools = [beside.toggle, files(), this.restart, beside.text, beside.question, print()];
     this.choice = document.createElement('fieldset');
     this.choice.className = 'stick';
-    const legend = document.createElement('legend');
-    legend.textContent = 'USB stick';
+    // No legend: WebKit draws the line above the fieldset through it.
+    const title = document.createElement('h3');
+    title.textContent = 'USB stick';
+    this.choice.setAttribute('aria-label', title.textContent);
     const note = document.createElement('p');
     note.append(
       'Your own stick for the printer\'s USB port, with files to print or an update package. The printer looks for updates only while it starts. Another firmware: ',
       Object.assign(document.createElement('a'), { href: FORGE_X, target: '_blank', rel: 'noreferrer', textContent: 'releases of Forge-X' }), '.',
     );
-    this.choice.append(legend, note, print(), before.toggle, files(), before.text, before.question);
+    this.choice.append(title, note, print(), before.toggle, files(), before.text, before.question);
     this.opened = open();
     void this.opened.then((s) => {
       this.store = s;
       void this.turn(() => this.recover(), undefined);
       this.settle(0);
+      const look = () => {
+        if (document.visibilityState !== 'visible') return;
+        void s.look().then((changed) => { if (changed) void this.turn(() => this.recover(), undefined); })
+          .catch((e: unknown) => console.warn('The stored USB stick cannot be opened:', e));
+      };
+      if (s.elsewhere) for (const [on, event] of [[document, 'visibilitychange'], [window, 'focus']] as const) on.addEventListener(event, look);
     });
     this.use(null);
   }
@@ -193,12 +213,23 @@ export class StickControl {
     return this.foreign !== null || this.store?.plugged === true;
   }
 
+  /** A package is on it, and it is in the port or will be. */
+  get packaged(): boolean {
+    return this.foreign === null && this.store?.plugged === true && describe(this.store, this.rules()).update;
+  }
+
   /** What to know about the stick now. */
   get text(): string {
-    const parts = [this.said, this.notice, this.news];
+    const parts = [this.said, this.writing && this.plugged ? 'The stick is on its way into the port, which can take some seconds.' : '', this.notice, this.news];
     if (this.foreign !== null) parts.push(this.foreign);
     else if (this.store) parts.push(describe(this.store, { ...this.rules(), out: !this.store.plugged }).text);
     return parts.filter((t) => t !== '').join(' ');
+  }
+
+  /** What to say over the picture about files that were just brought. */
+  get note(): string {
+    const { store } = this;
+    return this.others && store ? [this.said, describe(store, { ...this.rules(), out: !store.plugged }).text].filter((t) => t !== '').join(' ') : this.said;
   }
 
   /** Whether what the printer writes to the stick comes back to it; null without a machine. */
@@ -323,6 +354,7 @@ export class StickControl {
   /** Files on the stick and the stick into the port. */
   async bring(files: readonly StickFile[]): Promise<void> {
     this.said = '';
+    this.others = false;
     const store = await this.opened;
     const taken = new Set(store.entries.map((e) => e.path.toUpperCase()));
     const said: string[] = [];
@@ -351,8 +383,9 @@ export class StickControl {
     this.said = said.join(' ');
     this.draw();
     if (good.length === 0 || !await this.add(good, '')) return;
+    this.others = prints.length === 0;
     await this.plug();
-    if (prints.length === 0 || !this.plugged) return;
+    if (this.others || !this.plugged) return;
     this.way = prints;
     this.unhomed = unhomed;
     this.onPrint?.();
@@ -361,6 +394,7 @@ export class StickControl {
   /** The visitor has read what was said. */
   hush(): void {
     this.said = '';
+    this.others = false;
     this.draw();
   }
 
@@ -382,6 +416,7 @@ export class StickControl {
     if (!way) return null;
     const only = way.length === 1 ? way[0]! : null;
     if (!this.plugged || (this.shown && s.motorStepHz.some((hz) => hz !== 0) && Math.max(s.duty.bed, s.duty.hotend) > HEATING)) this.way = null;
+    else if (this.writing) return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the way to the printer.`;
     else if (this.klipper === null || !(this.rules().home || s.vtimeNs - this.klipper >= MENU_NS)) {
       return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.shown || this.port ? 'The printer is starting.' : this.rules().comes ? 'The real firmware is on its way.' : 'Start the real firmware to print.'}`;
     }
@@ -453,17 +488,24 @@ export class StickControl {
 
   private async startAgain(): Promise<void> {
     const printer = this.shown;
-    if ((this.rules().printing || this.rules().warm) && !await this.ask(`${this.doing()}. A restart ends it.`, 'Restart it', 'Let it print', true)) return;
+    if ((this.mayPrint() || this.rules().touched) && !await this.ask(`${this.doing()}. A restart ends it.`, 'Restart it', 'Let it print', true)) return;
     if (this.shown === printer) printer?.send({ op: 'reset' });
   }
 
+  private mayPrint(): boolean {
+    const { printing, warm, moves } = this.rules();
+    return printing || warm === true || moves === true;
+  }
+
   private printsFrom(): boolean {
-    const { printing, warm, shows } = this.rules();
-    return (printing || warm === true) && shows !== 'official';
+    return this.mayPrint() && this.rules().shows !== 'official';
   }
 
   private doing(): string {
-    return this.rules().printing ? 'The printer is printing' : 'The printer is still warm, so a print may be paused or about to begin';
+    const { printing, warm, moves } = this.rules();
+    if (printing) return 'The printer is printing';
+    if (warm) return 'The printer is warm or heating, so a print may be paused or about to begin';
+    return moves ? 'The printer is moving, so a print may be about to begin' : 'The display was touched a moment ago, so a print may be about to begin';
   }
 
   private pullForeign(): Promise<unknown> {
@@ -506,7 +548,16 @@ export class StickControl {
         await this.recover();
         const mark = crypto.randomUUID();
         store.lend(mark);
-        await port.plugUsb(store.usb(), mark);
+        const slow = setTimeout(() => {
+          this.writing = true;
+          this.draw();
+        }, SLOW_MS);
+        try {
+          await port.plugUsb(store.usb(), mark);
+        } finally {
+          clearTimeout(slow);
+          this.writing = false;
+        }
         this.holder = this.port === port ? port : null;
         if (this.notice !== '' && !this.notice.startsWith('The stick was')) return;
         this.notice = '';

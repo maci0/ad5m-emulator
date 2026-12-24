@@ -42,7 +42,7 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0113 | A page flush skips MMU modes without entries |
 | 0114 | Shared memory for console, pause, clocks, USB stick and camera |
 | 0115 | `ad5m-chunk`, a block device served by a JavaScript worker |
-| 0117 | A DACR write keeps the TLB; the A7 cores keep 4K pages beside the controllers |
+| 0117 | A DACR write keeps the TLB; the A7 cores keep 4K pages beside the controllers, which also needs `minimum_page_bits` of the board (`ad5m.c`) |
 | 0118 | An exception return of a controller and a halt in its idle loop leave the block without `longjmp` |
 | 0119 | Two blocks that jump to each other, or one that jumps to itself, are one function with a loop |
 | 0120 | `catchup=on` can be repeated; the SHA-256 of the machine; restart, see below |
@@ -63,8 +63,8 @@ says so before it offers a download.
 | Browser | Version | Result |
 |---|---|---|
 | Chromium, headless | 159 | All tests |
-| Firefox, Playwright's build, headless | 162.0.1 | All three requirements met. Smoke 16/16. Printer with stick, camera, touch, save, reload and resume passes. A stick written through the page and a link opened in a second browser (same state digest) pass |
-| WebKit, Playwright's build for Linux, headless | 27.2 | All three requirements met. Smoke 16/16. The page starts the printer from power on; `printer.ts` was not tried |
+| Firefox, Playwright's build, headless | 162.0.1 | All three requirements met. Smoke 16/16. Printer with stick, camera, touch, save, reload and resume passes. A stick written through the page and a link opened in a second browser (same state digest) pass. On the page with firmware 5.2.0: start, stick in and out, save, close, continue, stick again, save |
+| WebKit, Playwright's build for Linux, headless | 27.2 | All three requirements met. Smoke 16/16. On the page with firmware 5.2.0 the same steps as in Firefox pass; `printer.ts` was not tried |
 
 Playwright's WebKit is not Safari: another system, other limits for memory and
 storage. Safari was not tested, nor was a phone or a tablet.
@@ -122,7 +122,15 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
   `web/src/vm/state-store.ts` keeps it in OPFS, compressed, and `resumeFrom`
   starts from it. It belongs to one build and one state of one disk, and the page
   starts that build again if the site still has it. It is refused while a stick
-  is plugged.
+  is plugged. Saves, digests and changes of the port come one after another; a
+  stick that is moved during a save waits for `resume()`. So does a restart by
+  the printer itself, and a save waits for the end of a restart that runs.
+- What the page tells of a saved state (version, moment, recipe, own image) is in
+  the note beside it, so a full `localStorage` does not hide a state. A copy
+  there is for older pages, whose own states are offered from it. A
+  note that cannot be read counts as unknown, not as none: the page says so, and
+  no moment of a disk is released for it. A change of the state reaches the other
+  tabs through a `BroadcastChannel`.
 - `storedMachine()` in `web/src/vm/stored-machine.ts` puts all of this together
   for a disk that lasts.
 - `dispose()` settles when the disk is no longer read.
@@ -188,7 +196,7 @@ counts its uses. The changes do not depend on the QEMU build.
 - Saving a machine pins the state of the disk. Slots of a pinned state are not
   written again. "Continue" drops everything after the pin; a normal start uses
   the newest state and leaves the pin alone. A saved machine whose pin is gone
-  is refused.
+  is refused, and none is saved after the browser deleted the disk.
 - A Web Lock lets one tab use a disk. Without room the worker does not answer,
   the machine stands still, and the page offers to try again.
 - After a reset the page reads kernel and controller firmware from the changed

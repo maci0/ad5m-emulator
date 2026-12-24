@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC } from './layout.ts';
 import { type MachineOptions, startMachine, waitForSpace } from './machine.ts';
 import { announce, pickPorts } from './net.ts';
 import { until } from './roundtrip.ts';
+import { checkStick, makeStick, NoRoomError, writeImage } from './stick.ts';
 
 const SCRATCH = resolve(import.meta.dir, '../../.scratch');
 
@@ -16,7 +17,7 @@ let dir = '';
 const at = (name: string) => join(dir, name);
 /** A QEMU that makes its files as `script` says; it writes its arguments, one per line. */
 const fake = (script: string) => writeFileSync(at('qemu-system-arm'), `#!/bin/sh
-cd '${dir}'; printf '%s\\n' "$@" > args; : > qmp; : > console
+cd '${dir}'; printf '%s\\n' "$@" > args; : > qmp; : > console; twin=\${2#*twin=}; twin=\${twin%%,*}
 ${script}; exec sleep 20
 `, { mode: 0o755 });
 const start = (more: Partial<MachineOptions> = {}) => startMachine({ image: at('image'), dir, qemu: at('qemu-system-arm'), boot: 'flash', iap: '', icount: 'off', ...more });
@@ -32,12 +33,12 @@ beforeEach(() => {
   writeFileSync(at('header'), magic);
   // qemu-img: a file that names what it was asked for.
   writeFileSync(at('qemu-img'), '#!/bin/sh\nfor a; do case $a in *.qcow2 | *.part) echo "$@" > "$a"; esac; done\n', { mode: 0o755 });
-  fake('cat header > twin.bin');
+  fake('cat header > "$twin"');
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 test('waits for the header of the twin region, not only for its file', async () => {
-  fake('head -c 4096 /dev/zero > twin.bin; sleep 0.5; : > written; cat header > twin.bin');
+  fake('head -c 4096 /dev/zero > "$twin"; sleep 0.5; : > written; cat header > "$twin"');
   const machine = await start();
   try {
     expect(existsSync(at('written'))).toBe(true);
@@ -51,7 +52,7 @@ test('a clone in a long directory: the sockets get a path that Linux takes, and 
   mkdirSync(deep);
   writeFileSync(at('qemu-system-arm'), `#!/bin/sh
 for a; do case $a in unix:*) p=\${a#unix:};; socket,*) p=\${a#*path=};; *) continue;; esac; : > "\${p%%,*}"; done
-cat '${at('header')}' > '${deep}/twin.bin'; exec sleep 20
+twin=\${2#*twin=}; cat '${at('header')}' > "\${twin%%,*}"; exec sleep 20
 `, { mode: 0o755 });
   const machine = await start({ dir: deep });
   try {
@@ -65,19 +66,44 @@ cat '${at('header')}' > '${deep}/twin.bin'; exec sleep 20
   await until('the short directory is gone', () => !existsSync(dirname(machine.qmp)));
 }, 60_000);
 
+test.skipIf(!existsSync('/dev/shm'))('the twin region is in shared memory, and goes with the machine or with a start that fails', async () => {
+  const ours = () => readdirSync('/dev/shm').filter((n) => n.startsWith(`ad5m-twin-${process.pid}-`));
+  const machine = await start();
+  try {
+    expect(machine.twin).toStartWith('/dev/shm/ad5m-twin-');
+    expect(readFileSync(at('args'), 'utf8')).not.toContain('logfile=');
+    expect(readFileSync(join(dirname(machine.twin), 'qemu'), 'utf8')).toBe(String(machine.qemu.pid));
+  } finally {
+    await machine.stop();
+  }
+  expect(ours()).toEqual([]);
+  fake('exit 3');
+  await expect(start()).rejects.toThrow('QEMU exited with 3');
+  await expect(start({ image: at('none') })).rejects.toThrow('not found');
+  expect(ours()).toEqual([]);
+}, 60_000);
+
 test('a busy computer gets more than 10 s to start QEMU', async () => {
-  fake('sleep 10.5; cat header > twin.bin');
+  fake('sleep 10.5; cat header > "$twin"');
   const m = await start();
   await m.stop();
 });
+
+test('a QEMU that a signal ends while it starts is told at once', async () => {
+  fake('kill -SEGV $$');
+  await expect(start()).rejects.toThrow('QEMU exited with SIGSEGV');
+}, 60_000);
 
 test('makes the kept disk once, whole or not at all, and gives it to QEMU again', async () => {
   const keep = at('kept.img');
   await (await start({ keep })).stop();
   expect(readFileSync(keep, 'utf8')).toBe(`convert -O raw ${keep}.qcow2.part ${keep}.part\n`);
-  writeFileSync(keep, 'written by the printer');
+  writeFileSync(keep, 'cut off');
+  await expect(start({ keep })).rejects.toThrow(`${keep} is cut off`);
+  const written = 'written by the printer'.padEnd(200 * 1024);
+  writeFileSync(keep, written);
   await (await start({ keep })).stop();
-  expect(readFileSync(keep, 'utf8')).toBe('written by the printer');
+  expect(readFileSync(keep, 'utf8')).toBe(written);
   expect(readFileSync(at('args'), 'utf8')).toContain(`file=${keep},if=sd,format=raw,index=0,discard=unmap`);
   expect(existsSync(at('disk.qcow2'))).toBe(false);
   expect(readdirSync(dir).filter((f) => f.endsWith('.part'))).toEqual([]);
@@ -85,7 +111,7 @@ test('makes the kept disk once, whole or not at all, and gives it to QEMU again'
   await (await start()).stop();
   expect(readFileSync(at('args'), 'utf8')).toContain(`file=${at('disk.qcow2')},if=sd,format=qcow2`);
 
-  writeFileSync(keep, 'QFI\xfb and more', 'latin1');
+  writeFileSync(keep, 'QFI\xfb and more'.padEnd(200 * 1024), 'latin1');
   await expect(start({ keep })).rejects.toThrow('is a qcow2 file');
   rmSync(keep);
   writeFileSync(at('qemu-img'), '#!/bin/sh\n[ $1 = create ] || exit 1\n', { mode: 0o755 });
@@ -120,6 +146,47 @@ test('the stick has the files, or is a copy of an image of the user', async () =
   await expect(start({ usb: [at('mine.img'), at('two.gx')] })).rejects.toThrow('nothing beside it');
   await expect(start({ usb: [at('none')] })).rejects.toThrow('not found');
 }, 60_000);
+
+test('a stick that cannot be made is told by the name of the file or folder', async () => {
+  const prints = at('prints');
+  mkdirSync(join(prints, 'old'), { recursive: true });
+  expect(() => checkStick([prints])).toThrow(`--usb: no files in ${prints}`);
+  for (let n = 10; n < 30; n++) writeFileSync(join(prints, 'old', `${n}.gcode`), 'G28\n');
+  symlinkSync(prints, join(prints, 'old/self'));
+  symlinkSync('nowhere', join(prints, 'gone.gcode'));
+  symlinkSync(join(prints, 'old/10.gcode'), join(prints, 'link.gcode'));
+  expect(checkStick([prints])).toBe(21 * 4);
+  const said = await makeStick([prints], at('stick.img'));
+  expect(said).toBe(`link.gcode, ${[10, 11, 12, 13, 14, 15, 16, 17, 18].map((n) => `old/${n}.gcode`).join(', ')} and 11 more files`);
+
+  expect(Bun.spawnSync(['mkfifo', at('pipe')]).exitCode).toBe(0);
+  expect(() => checkStick([at('pipe')])).toThrow(`--usb: ${at('pipe')} is neither a file nor a folder`);
+  // A file with a hole takes no room.
+  writeFileSync(join(prints, 'film.avi'), '');
+  truncateSync(join(prints, 'film.avi'), 5e9);
+  expect(() => checkStick([prints])).toThrow('up to 2 GB together, and these have 5.0 GB');
+  rmSync(join(prints, 'film.avi'));
+  // Every way through folders that link to each other is another file: here 10! of them.
+  const net = at('net');
+  const names = Array.from({ length: 10 }, (_, n) => `d${n}`);
+  for (const name of names) mkdirSync(join(net, name), { recursive: true });
+  for (const name of names) for (const other of names) if (other !== name) symlinkSync(join(net, other), join(net, name, other));
+  expect(() => checkStick([net])).toThrow(`--usb: more than 10,000 files and folders in ${net}`);
+  if (process.getuid?.() === 0) return;
+  chmodSync(join(prints, 'old/12.gcode'), 0);
+  expect(() => checkStick([prints])).toThrow(`--usb: ${join(prints, 'old/12.gcode')} cannot be read: EACCES`);
+});
+
+test('a stick that would take the room of the printer is not written, and one that fails leaves nothing', async () => {
+  const out = at('page.img');
+  const parts = (n: number) => new ReadableStream<Uint8Array>({ pull: (c) => (n-- > 0 ? c.enqueue(new Uint8Array(1 << 20)) : c.error(new Error('gone'))) });
+  await expect(writeImage(new Blob(['x']).stream(), out, 512, 1e18)).rejects.toBeInstanceOf(NoRoomError);
+  expect(statSync(out).size).toBe(0);
+  await expect(writeImage(parts(3), out)).rejects.toThrow('gone');
+  expect(statSync(out).size).toBe(0);
+  await writeImage(new Blob(['x']).stream(), out, 512, 1);
+  expect(statSync(out).size).toBe(512);
+});
 
 test('the network has no way out, and its ports are those of 127.0.0.1', async () => {
   const net = await pickPorts();

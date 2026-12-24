@@ -6,6 +6,28 @@
     <title>AD5M digital twin</title>
     <meta name="description" content="A 3D model of the FlashForge Adventurer 5M Pro and an emulator of its computer that runs in the browser. Independent project, not affiliated with FlashForge." />
     <link rel="icon" href="data:," />
+    <script>
+      // A file of the page did not arrive, for example because the site has changed since the browser kept this one. Nothing else can say so.
+      addEventListener('error', (e) => {
+        const layout = e.target instanceof HTMLLinkElement && e.target.rel === 'stylesheet';
+        if (!layout && !(e.target instanceof HTMLScriptElement)) return;
+        const say = () => {
+          const text = 'The page did not load completely. Reload it.';
+          if (!layout) {
+            document.getElementById('wait-text').textContent = text;
+            document.getElementById('wait-bar').hidden = true;
+          } else if (!document.getElementById('unstyled')) {
+            // The page runs on without its layout, so this brings its own.
+            const p = Object.assign(document.createElement('p'), { id: 'unstyled', role: 'alert', textContent: text });
+            p.style.cssText = 'position:fixed;z-index:99;top:0;left:0;right:0;margin:0;padding:12px;background:#fff;color:#000;border-bottom:2px solid #000;font:16px sans-serif;text-align:center';
+            document.body.prepend(p);
+          }
+        };
+        if (document.readyState === 'loading') addEventListener('DOMContentLoaded', say);
+        else say();
+      }, true);
+    </script>
+    <noscript><style>#wait-text, #wait-bar { display: none; }</style></noscript>
     <link rel="stylesheet" href="/src/styles/tokens.css" />
     <link rel="stylesheet" href="/src/styles/base.css" />
   </head>
@@ -22,6 +44,7 @@
         <div class="wait" id="wait">
           <p id="wait-text">Loading the printer model</p>
           <progress id="wait-bar" max="1" value="0" aria-labelledby="wait-text"></progress>
+          <noscript><p>This page needs JavaScript.</p></noscript>
         </div>
         <div class="legend" id="legend" hidden></div>
         <p class="hint" id="hint" hidden></p>

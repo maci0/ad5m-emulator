@@ -346,6 +346,17 @@ describe('packs', () => {
     expect(third.earlier?.some((r) => 'earlier' in r)).toBe(false);
   });
 
+  test('stage stops if the new list lacks the release that is live', () => {
+    const { old } = releaseNext();
+    const pages = commit('public', { 'web/src/disk/published-packs.json': JSON.stringify(list) });
+    publish(pages);
+    const third = (previous?: PublishedPacks) => stagePacks('packs-3', at('packs-3'), at('src'), [['5.2.0', at('a')]], { ...build, commit: pages, previous });
+    expect(() => third()).toThrow('the public main branch has release packs-2, add its list with --previous');
+    expect(() => third(old)).toThrow('the public main branch has release packs-2, the list of --previous (packs-1) lacks it');
+    expect(readdirSync(at('packs-3'))).toEqual([]);
+    expect(third(list).earlier?.map((r) => r.release)).toEqual(['packs-2', 'packs-1']);
+  });
+
   test('a missing or changed file of an earlier release stops it and leaves nothing', async () => {
     releaseNext();
     for (const name of ['qemu-system-arm.wasm', 'busybox.tar.bz2']) {

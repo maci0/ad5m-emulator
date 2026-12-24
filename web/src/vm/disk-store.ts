@@ -165,16 +165,18 @@ export class DiskDeleted extends Error {
   constructor() { super('this browser has deleted what the page had stored, and the disk of the printer with it. The next start makes a new one'); }
 }
 
-/** For a failed write or pin: what is really wrong if it is not the lack of room that the browser's answer looks like. */
-export async function whyFailed(id: string, e: unknown): Promise<unknown> {
-  if (!(e instanceof StorageFull)) return e;
+/** Rejects with DiskDeleted then. The files that are open go on taking writes until the page closes. */
+export async function checkDisk(id: string): Promise<void> {
   try {
     await (await (await root(false)).getDirectoryHandle(id)).getFileHandle(INDEX);
-    return e;
-  } catch (gone) {
-    return gone instanceof DOMException && gone.name === 'NotFoundError' ? new DiskDeleted() : e;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'NotFoundError') throw new DiskDeleted();
   }
 }
+
+/** For a failed write or pin: what is really wrong if it is not the lack of room that the browser's answer looks like. */
+export const whyFailed = (id: string, e: unknown): Promise<unknown> =>
+  e instanceof StorageFull ? checkDisk(id).then(() => e, (gone: unknown) => gone) : Promise.resolve(e);
 
 /** Back to the factory state. No machine may run on it: hold its lock. */
 export async function resetDisk(id: string): Promise<void> {
@@ -195,10 +197,21 @@ export class DiskInUse extends Error {
   constructor() { super('This printer already runs in another tab of this browser. Close it there first, or go on in that tab.'); }
 }
 
+/** Whether another tab has it now: to say so before a download. The start itself asks with lockDisk. */
+export async function diskInUse(id: string): Promise<boolean> {
+  try {
+    return (await navigator.locks.query()).held?.some((l) => l.name === lockName(id)) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+const lockName = (id: string) => `ad5m-disk-${id}`;
+
 /** Keep the disk for this page. Settles with the way to give it back, rejects with DiskInUse. */
 export function lockDisk(id: string): Promise<() => void> {
   return new Promise((resolve, reject) => {
-    void navigator.locks.request(`ad5m-disk-${id}`, { ifAvailable: true }, (lock) => {
+    void navigator.locks.request(lockName(id), { ifAvailable: true }, (lock) => {
       if (!lock) {
         reject(new DiskInUse());
         return undefined;

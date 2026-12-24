@@ -79,8 +79,9 @@ function serverName(url: URL): string {
   return /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/.test(url.hostname) ? 'this computer' : url.hostname;
 }
 
-const failed = (status: number, what = ''): Failure =>
-  new Failure('status', `the server answered HTTP ${status}${what}`, status,
+/** `ours`: tools/bridge/live.ts, which answers 502 for a file of an earlier release that it could not download. */
+const failed = (status: number, ours: boolean, what = ''): Failure =>
+  new Failure('status', ours && status === 502 ? 'it is not here yet and could not be downloaded from the internet' : `the server answered HTTP ${status}${what}`, status,
     status === 404 || status === 410 ? TRIES_IF_MISSING : status >= 500 || status === 408 || status === 429 ? Infinity : 1);
 
 async function pause(ms: number, signal?: AbortSignal): Promise<void> {
@@ -170,7 +171,7 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
       if (whole) restart();
       else if (res.status !== (ranged ? 206 : 200)) {
         void res.body?.cancel().catch(() => {}); // a 200 would send the whole file
-        throw failed(res.status, ranged && res.status === 200 ? ' to a range request' : '');
+        throw failed(res.status, serverName(address) === 'this computer', ranged && res.status === 200 ? ' to a range request' : '');
       }
       reader = res.body?.getReader() ?? null;
       while (reader) {

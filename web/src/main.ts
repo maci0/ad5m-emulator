@@ -29,7 +29,7 @@ import { link } from './ui/link';
 import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from './ui/map/blocks';
 import { BrowserMachine, machineMaker } from './ui/machine';
 import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
-import { isWarm, type PrinterRules, StickControl } from './ui/stick';
+import { isWarm, type PrinterRules, StickControl, touchedLately } from './ui/stick';
 import { StickFiles } from './ui/stick-files';
 import { readLeftStick } from './vm/machine';
 import { TouchInput } from './ui/touch';
@@ -163,7 +163,9 @@ async function run(): Promise<void> {
   };
   applyQuality();
   rig.go(SHOTS[0]!, true);
-  await stage.load((f) => (bar.value = f));
+  await stage.load((f) => (bar.value = f)).catch((cause: unknown) => {
+    throw new Error('The printer model did not load. Check the connection and reload the page.', { cause });
+  });
   stage.bedSpace.add(growth.group);
   stage.onProbe = (map, gain) => growth.setEnvironment(map, gain);
   stage.renewProbe();
@@ -238,12 +240,15 @@ async function run(): Promise<void> {
     go(s);
   }, s === rig.current));
   const screenButton = shotButtons[SHOTS.findIndex((s) => s.id === 'screen')]!;
+  /** The printer's clock at the last touch. */
+  let touchedNs: bigint | null = null;
   const touch = new TouchInput(
     stage,
     canvas,
     () => twin.state().interactive,
     (p) => {
       twin.send({ op: 'touch', ...p });
+      touchedNs = line.latest?.vtimeNs ?? null;
       screen.touch = p;
       screenDue = 0;
       view.dataset['touch'] = `${p.x},${p.y},${p.down ? 'down' : 'up'}`;
@@ -286,6 +291,8 @@ async function run(): Promise<void> {
     startedOnce: machine?.progress()?.done === true || (machine?.disk?.startedOnce ?? null),
     printing: shown === 'live' && line.latest !== null && line.latest.temp.hotend > 150 && line.latest.motorStepHz.some((hz) => hz !== 0),
     warm: shown === 'live' && line.latest !== null && isWarm(line.latest),
+    moves: shown === 'live' && line.latest !== null && line.latest.motorStepHz.some((hz) => hz !== 0),
+    touched: shown === 'live' && line.latest !== null && touchedLately(line.latest.vtimeNs, touchedNs),
     ...display(),
   }), undefined, readLeftStick);
   /** The page has seen the home screen of the official firmware since this start of the printer. */
@@ -301,9 +308,10 @@ async function run(): Promise<void> {
   stick.onQuestion = () => {
     if (extra.hidden && !stick.ready) dock.reveal(files.id);
   };
-  /** To the display, with nothing over it on a narrow page. */
+  /** To the display, with nothing over it. */
   const toDisplay = () => {
     if (meet(extra, view)) showExtra(false);
+    if (meet(el('start'), view)) source.shut();
     if (matchMedia('(max-width: 600px)').matches && !el('dock').hidden) dock.show(false);
     if (rig.current?.id !== 'screen') go(SHOTS.find((s) => s.id === 'screen')!);
   };
@@ -498,6 +506,7 @@ async function run(): Promise<void> {
   if (machine) {
     machine.onRun = (port) => stick.started(port);
     machine.onEnd = () => stick.ended();
+    machine.packaged = () => stick.packaged;
   }
   const source = new SourceBar(twin, el('source'), el('transport'), el('start'), recorded, machine, stick.choice,
     typeof MACHINE === 'string' ? { dir: MACHINE, filament: { get: () => fill, set: chooseFilament } } : null);
@@ -657,7 +666,7 @@ async function run(): Promise<void> {
         const way = stick.wayNow(s);
         alerts.update(s, shown === 'simulated', [
           ...(shared ? [shared] : []),
-          ...(stick.said === '' || stick.ready || !extra.hidden || dock.shows(files.id) ? [] : [{ text: stick.said, close: () => { stick.hush(); } }]),
+          ...(stick.note === '' || stick.ready || !extra.hidden || dock.shows(files.id) ? [] : [{ text: stick.note, close: () => { stick.hush(); } }]),
           ...(way === null ? [] : [{ text: way }]),
           ...(look === null ? [] : [{ text: `Showing layer ${look + 1}. The printer goes on at layer ${top + 1}.` }]),
         ]);

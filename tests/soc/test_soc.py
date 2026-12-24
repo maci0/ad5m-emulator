@@ -13,6 +13,7 @@ AD5M_QEMU selects the binary (default: build/native/qemu-system-arm).
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -40,13 +41,20 @@ SID = 0x03006000
 DMAC = 0x03002000
 HWLOCK = 0x03005000
 SMHC0 = 0x04020000
+TPADC = 0x02009C00
+IOMMU = 0x02010000
 EHCI1 = 0x04200010  # operational registers
+OHCI1 = 0x04200400
 RTC = 0x07090000
 UART3 = 0x02500C00
 STAGE_UBOOT = 3  # AD5M_STAGE_UBOOT
 
+# A busy disk holds up a mapped twin file and saved machines for many seconds.
+if "TMPDIR" not in os.environ and os.access("/dev/shm", os.W_OK):
+    tempfile.tempdir = "/dev/shm"
 
-def qmp(path: str, command: str, **args: object) -> dict:
+
+def qmp(path: str, command: str, /, **args: object) -> dict:
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(20)
         sock.connect(path)
@@ -140,6 +148,27 @@ class Registers(unittest.TestCase):
             q.cmd(f"writeb {reg + 1:#x} 0x55")
             self.assertEqual(q.r(reg), 0x11225544)
 
+    def test_cores_have_4k_pages(self) -> None:
+        """With 1K pages a DACR write of the kernel empties the TLB. A saved
+        machine names the page size unless it is 1K."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path, state = f"{tmp}/qmp", Path(tmp, "state")
+            self.start("-qmp", f"unix:{path},server=on,wait=off")
+            qmp(path, "migrate", uri=f"file:{state}")
+
+            def saved() -> bool:
+                status = qmp(path, "query-migrate").get("status")
+                self.assertNotEqual(status, "failed")
+                return status == "completed"
+
+            until(saved)
+            with state.open("rb") as file:
+                head = file.read(4096)
+        name = b"configuration/target-page-bits"
+        self.assertTrue(name in head, "pages of 1K")
+        at = head.index(name) + len(name) + 4  # version
+        self.assertEqual(int.from_bytes(head[at:at + 4]), 12)
+
     def test_ehci_list_outside_memory(self) -> None:
         """A list the controller cannot read halts it, not the emulator."""
         nowhere = 0xF0000000
@@ -157,6 +186,113 @@ class Registers(unittest.TestCase):
                     q.step(5_000_000)
                 self.assertTrue(q.r(EHCI1 + 4) & (1 << 4), "no system error")
                 self.assertFalse(q.r(EHCI1) & 1, "still running")
+
+    def start_with_stick(self) -> Qtest:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        stick = Path(tmp.name, "stick")
+        stick.write_bytes(bytes(1 << 20))
+        return self.start("-global", f"ad5m-usb-stick.image={stick}",
+                          "-global", "ad5m-usb-stick.plugged=on")
+
+    def test_ehci_pid_of_a_data_endpoint(self) -> None:
+        """A setup or reserved pid on endpoint 1 does not end the emulator."""
+        for pid in (2, 3):
+            with self.subTest(pid=pid):
+                q = self.start_with_stick()
+                qh, td = DRAM + 0x1000, DRAM + 0x2000
+                words = [1, 1, 0x80 | 3 << 10 | pid << 8 | 8 << 16, DRAM]
+                q.write(td, b"".join(w.to_bytes(4, "little") for w in words))
+                words = [qh | 2, 512 << 16 | 1 << 15 | 2 << 12 | 1 << 8,
+                         1 << 30, 0, td, 1, 0]
+                q.write(qh, b"".join(w.to_bytes(4, "little") for w in words))
+                q.w(EHCI1 + 0x40, 1)
+                q.w(EHCI1 + 0x44, 1 << 12 | 1 << 8)
+                q.w(EHCI1 + 0x44, 1 << 12)
+                self.assertTrue(q.r(EHCI1 + 0x44) & 1 << 2)
+                q.w(EHCI1 + 0x18, qh)
+                q.w(EHCI1, 1 | 1 << 5)
+                for _ in range(4):
+                    q.step(5_000_000)
+                self.assertEqual(q.r(td + 8) >> 16, 8)  # nothing moved
+
+    def ehci1_transfer(self, q: Qtest, endpoint: int,
+                       *parts: tuple[int, bytes | int]) -> bytes:
+        """One transfer of (pid, data to send or size to read); what came in."""
+        qh, td, buf = DRAM + 0x1000, DRAM + 0x2000, DRAM + 0x4000
+        for i, (pid, data) in enumerate(parts):
+            size = data if isinstance(data, int) else len(data)
+            if isinstance(data, bytes) and data:
+                q.write(buf + 0x1000 * i, data)
+            last = i == len(parts) - 1
+            words = [1 if last else td + 0x40 * (i + 1), 1,
+                     0x80 | 3 << 10 | pid << 8 | size << 16 | i % 2 << 31,
+                     buf + 0x1000 * i, 0, 0, 0, 0]
+            q.write(td + 0x40 * i, b"".join(w.to_bytes(4, "little") for w in words))
+        words = [qh | 2, 64 << 16 | 1 << 15 | (not endpoint) << 14 | 2 << 12 |
+                 endpoint << 8, 1 << 30, 0, td, 1, 0]
+        q.write(qh, b"".join(w.to_bytes(4, "little") for w in words))
+        q.w(EHCI1 + 0x18, qh)
+        q.w(EHCI1, 1 | 1 << 5)
+        last_td = td + 0x40 * (len(parts) - 1)
+        for _ in range(20):
+            q.step(1_000_000)
+            if not q.r(last_td + 8) & 0x80:
+                break
+        q.w(EHCI1, 0)
+        q.step(1_000_000)
+        self.assertEqual(q.r(last_td + 8) & 0xC0, 0)
+        i, size = next(((i, d) for i, (_, d) in enumerate(parts)
+                        if isinstance(d, int) and d), (0, 0))
+        return b"".join(q.r(buf + 0x1000 * i + k).to_bytes(4, "little")
+                        for k in range(0, size, 4))[:size]
+
+    def test_stick_class_reset_drops_the_command(self) -> None:
+        """Linux sends it after a transport error, then the next command."""
+        q = self.start_with_stick()
+        q.w(EHCI1 + 0x40, 1)
+        q.w(EHCI1 + 0x44, 1 << 12 | 1 << 8)
+        q.w(EHCI1 + 0x44, 1 << 12)
+
+        def control(request: str) -> None:
+            self.ehci1_transfer(q, 0, (2, bytes.fromhex(request)), (1, b""))
+
+        def command(tag: int, length: int) -> None:  # TEST UNIT READY
+            self.ehci1_transfer(q, 2, (0, struct.pack(
+                "<IIIBBB16x", 0x43425355, tag, length, 0x80, 0, 6)))
+
+        control("0009010000000000")  # SET_CONFIGURATION 1
+        command(1, 512)  # announces data that this command does not have
+        control("21ff000000000000")
+        command(2, 0)
+        status = self.ehci1_transfer(q, 1, (1, 13))
+        self.assertEqual(struct.unpack("<III", status[:12]), (0x53425355, 2, 0))
+
+    def test_ohci_isochronous_endpoint_without_direction(self) -> None:
+        q = self.start_with_stick()
+        hcca, ed, td = DRAM + 0x1000, DRAM + 0x2000, DRAM + 0x3000
+        q.write(hcca, ed.to_bytes(4, "little") * 32)
+        words = [64 << 16 | 1 << 15 | 1 << 7, 0, td, 0]
+        q.write(ed, b"".join(w.to_bytes(4, "little") for w in words))
+        offsets = b"".join((0xE000 + 8 * i).to_bytes(2, "little")
+                           for i in range(8))
+        words = [7 << 24, DRAM + 0x4000, 0, DRAM + 0x4FFF]
+        q.write(td, b"".join(w.to_bytes(4, "little") for w in words) + offsets)
+        q.w(OHCI1 + 0x18, hcca)
+        q.w(OHCI1 + 0x50, 1 << 16)  # power
+        q.w(OHCI1 + 0x54, 1 << 4)   # reset, which enables the port
+        self.assertTrue(q.r(OHCI1 + 0x54) & 1 << 1)
+        q.w(OHCI1 + 0x04, 2 << 6 | 1 << 3 | 1 << 2)
+        for _ in range(4):
+            q.step(1_000_000)
+        self.assertGreater(q.r(OHCI1 + 0x3C) & 0xFFFF, 1)
+        self.assertEqual(q.r(ed + 8), td)  # still in the list
+
+    def test_iommu_counters_are_cleared_at_once(self) -> None:
+        """The driver waits for it when its counters are switched on."""
+        q = self.start()
+        q.w(IOMMU + 0x210, 1)
+        self.assertEqual(q.r(IOMMU + 0x210), 0)
 
     def test_ccu_pll_lock_follows_enable(self) -> None:
         q = self.start()
@@ -347,6 +483,31 @@ class Registers(unittest.TestCase):
             self.assertGreater(Twin(f"{tmp}/b").vtime(), 20_000_000)
             self.assertEqual(stage(f"{tmp}/b"), STAGE_UBOOT)
 
+    def test_finger_down_at_a_save_can_be_lifted(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            q = self.start("-M", f"twin={tmp}/a", "-serial", "null",
+                           "-qmp", f"unix:{tmp}/qmp,server=on,wait=off")
+            q.w(TPADC + 0x04, 1 << 5)  # MODE_EN
+            Twin(f"{tmp}/a").command("TOUCH", 100, 200, 1)
+            for _ in range(8):
+                q.step(20_000_000)
+            self.assertEqual(q.r(TPADC + 0x14) & 3, 1)  # down, not up
+            qmp(f"{tmp}/qmp", "migrate", uri=f"file:{tmp}/state")
+            until(lambda: qmp(f"{tmp}/qmp", "query-migrate")["status"]
+                  == "completed")
+            r = self.start("-M", f"twin={tmp}/b", "-serial", "null",
+                           "-qmp", f"unix:{tmp}/qmp2,server=on,wait=off",
+                           "-incoming", f"file:{tmp}/state")
+            until(lambda: qmp(f"{tmp}/qmp2", "query-migrate").get("status")
+                  == "completed")
+            for _ in range(20):  # qtest's clock starts at 0 again
+                r.step(20_000_000)
+            self.assertEqual(r.r(TPADC + 0x14) & 3, 1)
+            Twin(f"{tmp}/b").command("TOUCH", 100, 200, 0)
+            for _ in range(8):
+                r.step(20_000_000)
+            self.assertEqual(r.r(TPADC + 0x14) & 3, 3)
+
     def test_unread_uart_loses_bytes_at_line_rate(self) -> None:
         for paced, kept in (("on", False), ("off", True)):
             with self.subTest(line_rate=paced), \
@@ -437,7 +598,7 @@ class Boot(unittest.TestCase):
     def test_start_script_shows_the_console(self) -> None:
         script = ROOT / "scripts/run-native.sh"
         with child.start(
-                [script, "--headless", "--kernel", KERNEL,
+                [script, "--kernel", KERNEL,
                  "--icount", "shift=1,sleep=off"],
                 env=os.environ | {"QEMU": QEMU}, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
@@ -460,7 +621,7 @@ class Boot(unittest.TestCase):
             log.touch()
             proc = child.start(
                 [ROOT / "scripts/run-native.sh", "--kernel", KERNEL,
-                 "--disk", DISK, "--headless", "--log", log,
+                 "--disk", DISK, "--log", log,
                  "--icount", "shift=1,sleep=on,align=on"],
                 stdin=subprocess.DEVNULL, env={**os.environ, "QEMU": QEMU},
             )

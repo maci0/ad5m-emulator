@@ -323,14 +323,15 @@ static void flash_lock(void) {
     FLASH_CTRL |= FLASH_CTRL_LOCK;
 }
 
+/* The emulator never shows a busy flash: the line is polled then too. */
 RAM_CODE static int flash_wait_ready(void) {
     uint32_t polls = 0x00040000UL;
-    while ((FLASH_STS & FLASH_STS_BUSY) != 0UL) {
+    do {
         rx_poll();
         if (polls-- == 0UL) {
             return 0;
         }
-    }
+    } while ((FLASH_STS & FLASH_STS_BUSY) != 0UL);
     return (FLASH_STS & FLASH_STS_ERR_MASK) == 0UL;
 }
 

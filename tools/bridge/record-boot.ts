@@ -78,7 +78,7 @@ mkdirSync(out, { recursive: true });
 const at = (name: string) => join(out, name);
 rmSync(at('trace'), { recursive: true, force: true });
 const machine = await startMachine({
-  image, dir: out, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount,
+  image, dir: out, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, consoleLog: true,
   boot: v.area ? { area: v.area } : v['flash-boot'] ? 'flash' : {},
 });
 const { qemu } = machine;
@@ -88,7 +88,7 @@ async function run(live: LiveClient): Promise<void> {
   const now = () => live.latest?.vtimeNs ?? 0n;
   const wait = async (what: string, ok: () => boolean) => {
     while (!ok()) {
-      if (qemu.exitCode !== null) throw new Error(`QEMU exited with ${qemu.exitCode}: ${machine.errors()}`);
+      if (qemu.exitCode !== null || qemu.signalCode !== null) throw new Error(`QEMU exited with ${qemu.exitCode ?? qemu.signalCode}: ${machine.errors()}`);
       if (Date.now() > deadline) throw new Error(`Timed out: ${what}`);
       await Bun.sleep(20);
     }
@@ -114,7 +114,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => qemu.kil
 let ok = false;
 try {
   ok = report(await roundTrip({
-    twin: at('twin.bin'), trace: at('trace'), bridgeArgs: ['--console', machine.console], timeoutS: timeoutS + 60,
+    twin: machine.twin, trace: at('trace'), bridgeArgs: ['--console', machine.console], timeoutS: timeoutS + 60,
     recorderArgs: split < 0 ? [] : process.argv.slice(split + 1), run,
   }));
 } finally {

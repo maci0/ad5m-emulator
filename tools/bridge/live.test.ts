@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync, writeSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { AD5M_DEP_RING_LEN, DEP_RECORD_SIZE, HEADER_SIZE, parseHeader, STATE_OFF } from './layout.ts';
 import { CLOSE_ENDED, decodeFrame, FrameType } from './protocol.ts';
 import { hasTwinHeader } from './machine.ts';
 import { until } from './roundtrip.ts';
+import { placeTwin, type TwinPlace } from './twin-place.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const LIVE = join(import.meta.dir, 'live.ts');
@@ -17,6 +18,7 @@ const SCRATCH = join(ROOT, '.scratch');
 let dir = '';
 let site = '';
 let twin = '';
+let place: TwinPlace | undefined;
 let writer: Bun.Subprocess;
 
 beforeAll(async () => {
@@ -26,7 +28,8 @@ beforeAll(async () => {
   mkdirSync(site);
   writeFileSync(join(site, 'index.html'), '<title>page</title>');
   writeFileSync(join(dir, 'secret'), 'outside');
-  twin = join(dir, 'twin.bin');
+  place = placeTwin(dir);
+  twin = place.twin;
   const fake = join(dir, 'fake-twin');
   const cc = Bun.spawnSync(['cc', '-O1', `-I${ROOT}/qemu/overlay/include/hw/ad5m`, '-o', fake, join(import.meta.dir, 'fake-twin.c'), '-lm'], { timeout: 60_000 });
   if (!cc.success) throw new Error(cc.stderr.toString());
@@ -37,6 +40,7 @@ beforeAll(async () => {
 afterAll(async () => {
   writer.kill();
   await writer.exited;
+  place?.remove();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -71,6 +75,7 @@ test('serves the page on the loopback address, and nothing outside it', async ()
     expect((await fetch(`${live.page}%2e%2e/secret`)).status).toBe(404);
     // A foreign name that resolves to 127.0.0.1 must not read the page.
     expect((await fetch(live.page, { headers: { Host: `evil.example:${live.pagePort}` } })).status).toBe(403);
+    expect(page.headers.get('cross-origin-resource-policy')).toBe('same-origin');
     const listening = Bun.spawnSync(['ss', '-Hltn'], { timeout: 60_000 }).stdout.toString();
     for (const port of [live.pagePort, live.port]) expect(listening.split('\n').filter((l) => l.includes(`:${port} `)).every((l) => l.includes(`127.0.0.1:${port} `))).toBe(true);
 
@@ -130,12 +135,14 @@ test('live.ts and run-native.sh start QEMU with the same clock, and --icount rep
   const common = ['--mcus', bin, '--kernel', at('uImage'), '--iap', at('iap')];
   const commands = [
     ['bun', LIVE, at('image'), ...common, '--qemu', at('qemu-system-arm'), '--site', site],
-    [join(ROOT, 'scripts/run-native.sh'), ...common, '--headless'],
+    [join(ROOT, 'scripts/run-native.sh'), ...common],
   ];
   const clock = (cmd: string[]) => {
     rmSync(seen, { force: true });
     Bun.spawnSync(cmd, { timeout: 60_000, env: { ...process.env, SEEN: seen, QEMU: at('qemu-system-arm') } });
     const args = readFileSync(seen, 'utf8').split('\n');
+    // Without it QEMU starts a VNC server, and fails for want of a keymap.
+    expect(args[args.indexOf('-display') + 1]).toBe('none');
     return ['-icount', '-global'].map((name) => args.flatMap((a, i) => (a === name && !args[i + 1]!.startsWith('ad5m-usb-stick.') ? [args[i + 1]] : [])));
   };
   for (const cmd of commands) {
@@ -188,8 +195,12 @@ test('the bridge takes the image of a stick from its page only, while the port i
     const taken = await send(token, origin);
     expect([taken.status, taken.headers.get('access-control-allow-origin')]).toEqual([204, origin]);
     expect(readFileSync(image, 'utf8')).toBe('x'.repeat(100_000));
+    // Not the old file emptied, which btrfs writes to the disk when it is closed.
+    const old = openSync(image, 'r');
     // The end of the stick is left out.
     expect((await send(`${token}&size=8004304896`, origin)).status).toBe(204);
+    expect(fstatSync(old).size).toBe(100_000);
+    closeSync(old);
     expect(statSync(image).size).toBe(8_004_304_896);
     expect(statSync(image).blocks * 512).toBeLessThan(1e6);
     // What the printer has written there, once it is out.
@@ -256,7 +267,7 @@ test('QEMU ends with a live.ts that is killed, and nobody else writes to its kep
   const pid = readFileSync(at('pid'), 'utf8').trim();
   const second = start();
   const text = await new Response(second.stderr).text();
-  expect([await second.exited, text]).toEqual([1, expect.stringContaining(`Another QEMU still uses ${at('kept')}`)]);
+  expect([await second.exited, text]).toEqual([1, expect.stringContaining(`Another QEMU still uses ${at('kept')}. End it first: fuser "${at('kept')}" names its process.`)]);
   first.kill('SIGKILL');
   await until('the end of QEMU', () => !existsSync(`/proc/${pid}`) || readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z '));
 }, 60_000);
@@ -296,4 +307,34 @@ for (const signal of ['SIGINT', 'SIGHUP'] as const) test(`${signal === 'SIGINT' 
   expect(await proc.exited).toBe(0);
   expect(await new Response(proc.stderr).text()).toBe('');
   expect(readdirSync(SCRATCH).filter((n) => n.startsWith('live-') && !before.includes(n))).toEqual([]);
+}, 60_000);
+
+test('started with nohup, the machine goes on when the terminal is closed', async () => {
+  const bin = join(dir, 'nohup');
+  mkdirSync(bin);
+  const at = (name: string) => join(bin, name);
+  // Like QEMU it ends at SIGHUP, whatever was set before. It never gets ready.
+  writeFileSync(at('qemu-system-arm'), `#!/bin/sh\ntrap 'exit 0' HUP\necho $$ > ${at('pid')}\nwhile :; do sleep 0.1; done\n`, { mode: 0o755 });
+  writeFileSync(at('qemu-img'), '#!/bin/sh\n', { mode: 0o755 });
+  for (const f of ['image', 'uImage', 'sunxi.dtb', 'Mainboard-1.bin', 'Eboard-1.hex', 'iap']) writeFileSync(at(f), '');
+  const attached = Bun.spawn(['nohup', 'bun', LIVE, '--attach', twin, '--site', site], { timeout: 60_000, stdout: 'pipe', stderr: 'pipe', detached: true });
+  let text = '';
+  for await (const part of attached.stdout) if (/Ctrl-C/.test(text += new TextDecoder().decode(part))) break;
+  const page = /http:\/\/[^#]+/.exec(text)![0];
+  const bridge = /native=(\d+)/.exec(text)![1];
+  process.kill(-attached.pid, 'SIGHUP');
+  await Bun.sleep(500);
+  expect([(await fetch(page)).status, (await fetch(`http://127.0.0.1:${bridge}/`)).status]).toEqual([200, 401]);
+  attached.kill('SIGINT');
+  expect(await attached.exited).toBe(0);
+
+  const whole = Bun.spawn(['nohup', 'bun', LIVE, at('image'), '--mcus', bin, '--kernel', at('uImage'), '--iap', at('iap'), '--qemu', at('qemu-system-arm'), '--site', site], { timeout: 60_000, stdout: 'ignore', stderr: 'ignore', detached: true });
+  await until('QEMU', () => existsSync(at('pid')) && readFileSync(at('pid'), 'utf8').endsWith('\n'));
+  const qemu = Number(readFileSync(at('pid'), 'utf8'));
+  process.kill(-whole.pid, 'SIGHUP');
+  await Bun.sleep(500);
+  expect(readFileSync(`/proc/${qemu}/stat`, 'utf8')).not.toContain(') Z ');
+  whole.kill('SIGTERM');
+  process.kill(qemu, 'SIGTERM');
+  expect(await whole.exited).toBe(0);
 }, 60_000);

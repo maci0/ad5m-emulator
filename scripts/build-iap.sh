@@ -20,7 +20,9 @@ if [[ ! -x $bin/arm-none-eabi-gcc ]]; then
     mkdir -p "$cache"
     tmp=$(mktemp -d "$cache/tmp.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
-    curl -fsSL --max-time 600 -o "$tmp/tc.tar.bz2" "$url"
+    echo "Downloading the compiler for the controller boards, 157 MB" >&2
+    curl -fL --progress-bar --connect-timeout 30 --speed-limit 1000 --speed-time 60 \
+        -o "$tmp/tc.tar.bz2" "$url"
     echo "$sha256  $tmp/tc.tar.bz2" | sha256sum -c --quiet -
     tar -xf "$tmp/tc.tar.bz2" -C "$tmp"
     mv "$tmp/$name" "$cache/"

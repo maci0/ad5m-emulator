@@ -16,6 +16,8 @@ export interface StickContent {
 }
 
 const PACKAGE = /^Adventurer5MPro-.*\.tgz$/;
+/** The printer installs a file of this name from the stick. */
+export const isPackage = (name: string): boolean => PACKAGE.test(name);
 const SCRIPT = 'flashforge_init.sh';
 const PRINT = /.\.(gx|gcode|3mf)$/i;
 /** Parts of an unpacked update package. */
@@ -39,6 +41,7 @@ export interface StickRules {
 /** `paths` as on the stick, newest file first where the order matters. */
 export function stickContent(paths: readonly string[], rules: StickRules): StickContent {
   const root = paths.filter((p) => !p.includes('/'));
+  const when = rules.out ? 'when it starts with the stick in' : 'when it starts';
   const pack = root.find((n) => PACKAGE.test(n));
   if (pack) {
     if (/forge-?x/i.test(pack) && !rules.forgeX) return no(`${pack}: this version of the base system cannot install Forge-X yet.`);
@@ -49,9 +52,9 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
     // Its boot guard starts the stock software once after a start that was cut short.
     const after = /forge-?x/i.test(pack) ? ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.' : '';
     const later = /forge-?x/i.test(pack) && !rules.forgeXReads ? ' Its display cannot read a USB stick yet: for prints from the stick stay with the official firmware.' : '';
-    return { atStart: true, update: true, text: `The printer installs ${pack} when it starts.${more}${first}${after}${later}` };
+    return { atStart: true, update: true, text: `The printer installs ${pack} ${when}.${more}${first}${after}${later}` };
   }
-  if (root.includes(SCRIPT)) return { atStart: true, update: false, text: `The printer runs ${SCRIPT} when it starts.` };
+  if (root.includes(SCRIPT)) return { atStart: true, update: false, text: `The printer runs ${SCRIPT} ${when}.` };
   const wrong = root.map(whyNot).find((t) => t !== null);
   if (wrong) return no(wrong);
   if (root.some((n) => PART.test(n))) {

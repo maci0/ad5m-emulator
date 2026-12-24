@@ -72,6 +72,10 @@ stock chain and with the [publishable one](bootchain-own.md).
   watchdog driver. A printer should reset after 0.5 s, the shortest interval;
   the model resets at once. The arm timer keeps counting over a reset, so the
   times U-Boot prints after a reboot continue from the first start.
+  It also puts both controllers back to their state at power on, the eboard into
+  its bootloader. We know of no line on the board that lets Linux do that, and
+  have not tried it on a printer: there the controllers may keep running over a
+  `reboot`, until Klipper resets them.
 - `ce-legacy`, `spc`, `secure-bus`, `smc`, `r-cpucfg` and `r-spc` are latching
   register stubs. No access is blocked by them.
 - `bus-hole` (`0x01000000` to `0x09ffffff`, lowest priority, full boot only)

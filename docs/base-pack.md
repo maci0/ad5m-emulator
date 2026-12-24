@@ -41,10 +41,13 @@ to choose, output directories have to be new. The commands are for bash.
 
 4. Collect the source archives in `SRC`:
 
+       bun install --frozen-lockfile --cwd web   # has the licence text of Vite
        SOURCES="--sources $WORK/src-dl --sources $WORK/br-out/legal-info/sources --sources $D/upstream"
-       python3 tools/image/component_list.py --summary sum-5.2.0.json --components tools/rootfs/components.json $SOURCES --sources $D/bootchain --collect SRC > list.md
-       uv run tools/image/licence_data.py --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --collect SRC --check
+       python3 tools/image/component_list.py --summary sum-5.2.0.json --components tools/rootfs/components.json $SOURCES --sources $D/bootchain --download $D/upstream --collect SRC > list.md
+       uv run tools/image/licence_data.py --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --download $D/upstream --collect SRC --check
 
+   `--download` loads the archives that no build script leaves on the computer:
+   those of Buildroot, dtc, glib, zlib 1.3.2, Emscripten and meshoptimizer.
    If `--check` finds a difference, run it without `--check` and commit the result.
    The licence page describes the published base, so a component that is new in the
    base comes onto it with the release and not before: iproute2 and sqlite with the
@@ -65,7 +68,8 @@ to choose, output directories have to be new. The commands are for bash.
 
    From the third release on, add `--previous web/src/disk/published-packs.json`
    with the list that is live. Its release goes into `earlier`, see "Earlier
-   releases". The second release does without: `machine-1` made no links.
+   releases". The second release did without: `machine-1` made no links. `stage`
+   stops if the new list lacks the release that the public `main` lists.
 7. Make the executable in a clean clone of the public commit, with the list from
    step 6. `stage` does not compare `web/` and `tools/local.ts` with the public
    commit, so a build from another tree could lack source. Needs Bun 1.5.0:

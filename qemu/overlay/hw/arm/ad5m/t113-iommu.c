@@ -40,6 +40,7 @@ REG32(VA_DATA, 0x194)
 REG32(VA_CONFIG, 0x198)
     FIELD(VA_CONFIG, START, 0, 1)
     FIELD(VA_CONFIG, WRITE, 8, 1)
+REG32(PMU_CLR, 0x210)
 
 /* master[] for SUN8IW20 in sunxi-iommu.c: VE, CSI, DE, G2D, DI */
 #define IOMMU_NUM_MASTERS 5
@@ -226,6 +227,9 @@ static void t113_iommu_write(void *opaque, hwaddr offset, uint64_t value,
     case A_PC_IVLD_ENABLE:
         /* The driver polls these for 0; invalidation is immediate. */
         t113_iommu_invalidate(s);
+        return;
+    case A_PMU_CLR:
+        /* Polled for 0 by sunxi_iommu_enable_store(). Nothing is counted. */
         return;
     case A_INT_CLR:
         s->regs[R_INT_STA] &= ~value;
