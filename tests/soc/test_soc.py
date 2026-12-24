@@ -308,11 +308,14 @@ class Registers(unittest.TestCase):
                               td, ed + 0x100 if i + 1 < len(lists) else 0))
         q.w(OHCI1 + 0x28, self.bulk)
         q.w(OHCI1 + 0x08, 1 << 2)
-        for _ in range(20):
+        # The stick reads its image in the host's time.
+        late = time.monotonic() + 10
+        while time.monotonic() < late:
             q.step(1_000_000)
             if all(q.r(self.bulk + 0x100 * i + 8) & ~0xF == self.bulk +
                    0x1000 * (i + 1) + 0x20 * len(tds) for i, tds in enumerate(lists)):
                 break
+            time.sleep(0.001)
         for i, tds in enumerate(lists):
             for k in range(len(tds)):
                 self.assertEqual(

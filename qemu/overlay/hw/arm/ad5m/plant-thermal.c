@@ -128,7 +128,7 @@ void plant_thermal_tick(PlantThermal *t)
                                 looseness(t, t->bed_loose,
                                           AD5M_FAULT_THERM_BED_LOOSE),
                                 P_BED_SENSOR_TAU);
-    t->power_w += (hot + bed + P_ELECTRONICS_W +
+    t->power_w += (hot + bed + (t->off ? 0 : P_ELECTRONICS_W) +
                    t->motor_w - t->power_w) * DT / P_DUTY_TAU;
     t->next_tick += THERMAL_TICK_NS;
 }

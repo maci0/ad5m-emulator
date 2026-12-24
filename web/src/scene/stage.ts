@@ -38,6 +38,8 @@ export interface MachineState {
   bedSensorLoose: boolean;
   usbStick: boolean;
   power: boolean;
+  /** The power button is held down. */
+  powerButton: boolean;
   doorClosed: boolean;
   lidClosed: boolean;
 }
@@ -47,6 +49,9 @@ const TAU = Math.PI * 2;
 const ROOM_C = 21.5;
 /** Upper ends of the thermal view's range, °C. */
 const HEAT_ENDS = [60, 80, 120, 180, 240, 300, 400, 600] as const;
+/** The power button in the axes of the header, mm, as in model/build_printer.py. How far it goes in is a guess. */
+const BUTTON = { x: 151.5, z: 1.95, radius: 9.4, travel: 1 } as const;
+const IN_FRONT: ReadonlySet<string> = new Set(['header']);
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -134,8 +139,11 @@ export class Stage {
     pos: [0, 0, 60], steps: [0, 0, 0, 0], filamentMm: 0,
     temp: { hotend: 24, bed: 24, chamber: 24, ambient: 24 },
     fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, pcb: 0 },
-    led: 1, backlight: 1, servoDeg: 90, stalled: 0, stepHz: [0, 0, 0, 0], filament: true, hotendSensorLoose: false, bedSensorLoose: false, usbStick: false, power: true, doorClosed: true, lidClosed: true,
+    led: 1, backlight: 1, servoDeg: 90, stalled: 0, stepHz: [0, 0, 0, 0], filament: true, hotendSensorLoose: false, bedSensorLoose: false, usbStick: false, power: true, powerButton: false, doorClosed: true, lidClosed: true,
   };
+
+  private button!: { x: number; y: number; parts: [THREE.Object3D, THREE.Object3D] };
+  private buttonAt: number[] = [];
 
   constructor(readonly canvas: HTMLCanvasElement) {
     patchLightChunks();
@@ -285,7 +293,11 @@ void main(){
     const T = DIMS.shell.tilt;
     const head = (z: number) => (z - DIMS.shell.stripZ) / Math.cos(T);
     add('header', headerText(), -104, head(412), 2.72);
-    add('header', powerMark(), 151.5, head(415), 1.95);
+    const { x, z } = BUTTON;
+    const y = head(415);
+    this.button = { x, y, parts: [this.part('power_button'), powerMark()] };
+    add('header', this.button.parts[1], x, y, z);
+    this.buttonAt = this.button.parts.map((o) => o.position.z);
     // Printed on the outside of the pane, so drawn after it.
     const front = doorText();
     front.renderOrder = 11;
@@ -503,6 +515,16 @@ void main(){
     return { u, v, inside: u >= 0 && u < 1 && v >= 0 && v < 1 };
   }
 
+  /** Whether a point of the view is on the power button, with nothing in front of it. */
+  onButton(ndcX: number, ndcY: number): boolean {
+    const header = this.part('header');
+    const from = header.worldToLocal(this.camera.position.clone());
+    const dir = header.worldToLocal(new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera)).sub(from);
+    if (dir.z >= 0) return false;
+    const p = from.addScaledVector(dir, (BUTTON.z - from.z) / dir.z);
+    return Math.hypot(p.x - this.button.x, p.y - this.button.y) <= BUTTON.radius && this.pick(ndcX, ndcY, IN_FRONT) !== null;
+  }
+
   /** The corners of the display and one point on it, 0 to 1 across the view from its top left. */
   displayCorners(u: number, v: number): { corners: { x: number; y: number }[]; point: { x: number; y: number } } {
     const { mesh, origin, across, down } = this.display;
@@ -617,6 +639,7 @@ void main(){
     this.hotendSensor.visible = s.hotendSensorLoose;
     this.bedSensor.visible = s.bedSensorLoose;
     this.stick.visible = s.usbStick;
+    this.button.parts.forEach((o, i) => { o.position.z = this.buttonAt[i]! - (s.powerButton ? BUTTON.travel : 0); });
     this.updateFeed();
     this.updateHeat();
     this.updateGlow();
@@ -908,7 +931,7 @@ void main(){
     const c = this.camera;
     const now = [
       clock, ...c.position.toArray(), ...c.quaternion.toArray(), c.fov, c.aspect, c.near, this.explode,
-      ...s.pos, ...s.steps, s.filamentMm, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), Number(s.usbStick), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
+      ...s.pos, ...s.steps, s.filamentMm, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.powerButton), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), Number(s.usbStick), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
       ...(this.thermal ? Object.values(s.temp) : []),
     ];
     const door = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle)

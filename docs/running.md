@@ -169,6 +169,22 @@ is still there at the next start.
   of the factory disk each time. If the kept disk holds other images, the start
   prints a warning.
 
+### Display and power button
+
+- The tab "Display" under "Instruments" shows what the printer's display shows
+  and takes the same touches, wherever the 3D view looks.
+- The power button works on the 3D printer, beside the display, as "Power" in
+  the bar and in that tab. It is down for as long as you hold it, a click for
+  0.3 s.
+- The official firmware 5.2.0 then asks "Do you want to turn off the printer ?".
+  After "Yes" it cuts its own supply: display, light, fans and motors are off,
+  and the bed and the nozzle cool down. The button starts it again, and so does
+  "Restart the printer".
+- Without a running printer the button opens the start panel.
+- `machine-3` and earlier releases of the emulator end when the printer cuts
+  its supply. The page then offers to start it again.
+- How long the real button has to be held to start the printer is not known.
+
 ### USB stick
 
     bun tools/local.ts --usb Adventurer5M.gcode --usb more/
@@ -205,6 +221,29 @@ The way disappears when the print starts or the stick comes out.
   `G28` gets a note that Forge-X stops it, in the place of the way.
 - Emoji, and scripts that the display of 5.2.0 does not draw, for example Hebrew,
   Arabic, Thai and Devanagari, are taken out of the name.
+
+#### Ready-made sticks
+
+Under "Put on the stick", in the tab "USB stick" of the instruments and in the
+start panel, one press each brings an install package:
+
+- "Official 5.2.0" and "Official 5.1.9": FlashForge's update packages, 69 MB each,
+  from the public [archive](https://github.com/maci0/ff5adm-fw-archive). An update
+  to the other version, or the same one once more.
+- "Forge-X 1.4.2": GitHub does not let a web page load the file. Press "Download
+  it", then "Choose the downloaded file". On the page of
+  `bun tools/local.ts --browser` one press is enough: the program on your computer
+  downloads it.
+
+Every package is checked by its SHA-256. It goes on the stick and the stick into
+the port, and the page offers the restart at which the printer installs it.
+Forge-X needs one start of the official software first: until then the page keeps
+the stick out, and puts it in and asks once that start is done.
+
+At "Upgrade completed!" of an official update, untick "Plugged in" and press
+"Restart the printer", both in the tab "USB stick". The printer writes the
+firmware of its controllers and restarts once more by itself. For the end of a
+Forge-X install see [Forge-X](#forge-x).
 
 #### The stick of the page
 
@@ -270,15 +309,14 @@ Tried with Forge-X 1.4.2 on the published disks of 5.2.0 and 5.1.9, in the
 browser and in the native QEMU. Take the package for the Adventurer 5M Pro from
 the [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases).
 
-- In the browser: start the machine and wait until the header says "Save or
-  stop". Drop the package on the page, or add it in the tab "USB stick" of
-  "Instruments" and tick "Plugged in". Open "Controls" and press "Restart the
-  printer". It installs what it finds on the stick while it starts.
+- On the page: "Forge-X 1.4.2" among the [ready-made sticks](#ready-made-sticks).
+  Another version: drop its package on the page once the printer has started,
+  then press "Restart the printer" in the tab "USB stick".
 - Native: `bun tools/local.ts` once until the printer is ready, Ctrl-C, then
   `bun tools/local.ts --usb PACKAGE --net`.
 
 At the end the screen shows "INSTALLATION COMPLETE" and asks for the stick to be
-removed. Open "Controls", press "USB stick in", which takes the stick out, then
+removed. Untick "Plugged in" in the tab "USB stick", which takes the stick out, then press
 REBOOT on the printer's display. With the stick still in, the printer installs
 again. The first start of Forge-X then goes on to its welcome screen.
 

@@ -735,6 +735,25 @@ test('a G-code file can be chosen from the card', async ({ page }) => {
   await expect(page.locator('#start')).toContainText('On the stick: cube.gcode.');
 });
 
+test('a ready-made stick: what does not come is said, and a wrong file is refused', async ({ page }) => {
+  await page.route('https://raw.githubusercontent.com/**', (route) => route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' }));
+  await open(page);
+  await real(page).click();
+  const ready = page.locator('#start').getByRole('group', { name: 'Ready-made sticks' });
+  await ready.getByRole('button', { name: 'Official 5.2.0' }).click();
+  await expect(ready).toContainText('HTTP 404', { timeout: 20_000 });
+  await expect(ready.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await ready.getByRole('button', { name: /^Forge-X/ }).click();
+  await expect(ready.getByRole('link', { name: 'Download it, 76 MB' })).toHaveAttribute('href', /^https:\/\/github\.com\/DrA1ex\/ff5m\/releases\/download\/.*Adventurer5MPro-ForgeX-[\d.]+\.tgz$/);
+  const chooser = page.waitForEvent('filechooser');
+  await ready.getByRole('button', { name: 'Choose the downloaded file' }).click();
+  await (await chooser).setFiles({ name: 'Adventurer5MPro-ForgeX-1.4.2.tgz', mimeType: 'application/gzip', buffer: Buffer.from('short') });
+  await expect(ready).toContainText('it has 5 bytes, the package has 76,115,456');
+  await ready.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ready.getByRole('link')).toBeHidden();
+  await expect(page.locator('#start')).toContainText('The stick is empty.');
+});
+
 test('a G-code file waits on the stick and leads to the start of the real firmware', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Controls', exact: true }).click();

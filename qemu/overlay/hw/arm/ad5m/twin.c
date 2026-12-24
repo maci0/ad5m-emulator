@@ -145,22 +145,26 @@ Ad5mTwinState *ad5m_twin_state(void)
     return &work;
 }
 
-static void twin_publish(void)
+static void twin_store(void)
 {
     /* One block from boot_stage to fb_seq; the ring heads follow it. */
     const size_t first = offsetof(Ad5mTwinState, boot_stage);
     const size_t end = offsetof(Ad5mTwinState, dep_head);
     Ad5mTwinState *s = shared_state();
 
-    work.vtime_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    work.insns_total = icount_enabled() ? icount_get_raw() : 0;
-    notifier_list_notify(&refresh_notifiers, &work);
-
     qatomic_set(&s->seq, ++work.seq);
     smp_wmb();
     memcpy((uint8_t *)s + first, (uint8_t *)&work + first, end - first);
     s->dep_dropped = work.dep_dropped;
     qatomic_store_release(&s->seq, ++work.seq);
+}
+
+static void twin_publish(void)
+{
+    work.vtime_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    work.insns_total = icount_enabled() ? icount_get_raw() : 0;
+    notifier_list_notify(&refresh_notifiers, &work);
+    twin_store();
 }
 
 /* Rings */
@@ -582,6 +586,8 @@ static uint8_t *twin_map_file(const char *path, Error **errp)
 static void twin_reset(void *opaque)
 {
     ad5m_twin_set_stage(AD5M_STAGE_OFF);
+    /* The page looks while the machine is paused after the reset. */
+    twin_store();
 }
 
 static void ad5m_twin_realize(DeviceState *dev, Error **errp)
@@ -626,7 +632,7 @@ static void ad5m_twin_realize(DeviceState *dev, Error **errp)
     h->off_cmd_ring = OFF_CMD;
     h->off_fb = OFF_FB;
     ((Ad5mTwinState *)(twin_base + OFF_STATE))->features =
-        AD5M_FEATURE_RESTART;
+        AD5M_FEATURE_RESTART | AD5M_FEATURE_POWER;
     qatomic_store_release(&h->magic, AD5M_TWIN_MAGIC);
 
     qemu_register_reset(twin_reset, t);

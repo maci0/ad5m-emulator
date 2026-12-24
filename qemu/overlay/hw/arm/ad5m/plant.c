@@ -296,6 +296,7 @@ typedef struct PlantCore {
     bool chamber_en;
     bool crept;                 /* heat creep has jammed the heatbreak */
     bool ends[3];
+    bool off;                   /* switched itself off through PC14 */
     uint32_t inputs;            /* switches set by commands */
     uint32_t faults;
 } PlantCore;
@@ -318,12 +319,16 @@ struct Ad5mPlant {
     Ad5mPeer *loadcell, *air;
     PlantMotionOps ops;
     Notifier refresh, command;
+    bool held;                  /* what the cores have been told of c.off */
+    uint32_t parked;            /* cores that start powered off anyway */
 };
 
 static int64_t plant_now(void)
 {
     return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 }
+
+static void plant_supply(Ad5mPlant *s, bool on);
 
 static void plant_drive(Ad5mPlant *s, int input, bool level)
 {
@@ -409,6 +414,7 @@ static void plant_exchange(PlantCore *c, int64_t t)
     h->fan_chamber = MAX(n->speed[FAN_CHAMBER], n->speed[FAN_EXTERNAL]);
     h->filament = m->filament;
     h->motor_w = watts;
+    h->off = c->off;
     h->door_open = !(c->inputs & AD5M_IN_DOOR_CLOSED);
     h->lid_open = !(c->inputs & AD5M_IN_LID_CLOSED);
     h->faults = c->faults;
@@ -430,7 +436,8 @@ static void plant_advance(Ad5mPlant *s, int64_t now)
                            c->last_extrude, c->faults);
         if (c->power_low_since && t - c->power_low_since > POWER_CUT_NS) {
             c->power_low_since = 0;
-            qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
+            plant_supply(s, false);
+            qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
         }
     }
     if (c->motion.next_tick <= now) {
@@ -566,7 +573,7 @@ static void plant_pin(Ad5mPlant *s, int board, int n, bool level)
         plant_servo_pin(&c->sensors, level, now);
         break;
     case PIN_POWER:
-        c->power_low_since = level ? 0 : MAX(now, 1);
+        c->power_low_since = level || c->off ? 0 : MAX(now, 1);
         break;
     case PIN_ADXL_CS:
         adxl345_cs(&c->adxl, level);
@@ -748,6 +755,7 @@ static void plant_refresh(Notifier *n, void *data)
     memcpy(t->accel_g, c->adxl.g, sizeof(t->accel_g));
 
     t->inputs = (t->inputs & AD5M_IN_USB_STICK) | c->inputs |
+                (c->off ? AD5M_IN_SWITCHED_OFF : 0) |
                 (c->in[IN_END_X] ? 0 : AD5M_IN_ENDSTOP_X) |
                 (c->in[IN_END_Y] ? 0 : AD5M_IN_ENDSTOP_Y) |
                 (c->in[IN_END_Z] ? AD5M_IN_ENDSTOP_Z : 0) |
@@ -782,6 +790,41 @@ static void plant_power_cut(Ad5mPlant *s)
     plant_drive(s, IN_ADXL_MISO, true);
 }
 
+/* The reset of a printer that is off leaves its cores halted. */
+static void plant_hold_cores(Ad5mPlant *s)
+{
+    CPUState *cs;
+
+    if (s->held == s->c.off) {
+        return;
+    }
+    s->held = s->c.off;
+    CPU_FOREACH(cs) {
+        if (s->held) {
+            s->parked = deposit32(s->parked, cs->cpu_index, 1,
+                                  cs->start_powered_off);
+            cs->start_powered_off = true;
+        } else {
+            cs->start_powered_off = extract32(s->parked, cs->cpu_index, 1);
+        }
+    }
+}
+
+/*
+ * Supply of the electronics; the caller requests the reset that goes with it.
+ * Time and the plant go on without it: the parts cool down.
+ */
+static void plant_supply(Ad5mPlant *s, bool on)
+{
+    uint32_t *inputs = &ad5m_twin_state()->inputs;
+
+    s->c.off = !on;
+    *inputs = on ? *inputs & ~AD5M_IN_SWITCHED_OFF
+                 : *inputs | AD5M_IN_SWITCHED_OFF;
+    plant_hold_cores(s);
+    plant_power_cut(s);
+}
+
 static void plant_command(Notifier *n, void *data)
 {
     const uint32_t switches = AD5M_IN_FILAMENT | AD5M_IN_DOOR_CLOSED |
@@ -800,6 +843,11 @@ static void plant_command(Notifier *n, void *data)
         plant_motion_block(&c->motion, c->faults & AD5M_FAULT_AXIS_BLOCKED);
         break;
     case AD5M_CMD_INPUT:
+        if (c->off && cmd->arg1 &&
+            (cmd->arg0 & ~c->inputs & AD5M_IN_POWER_BTN)) {
+            plant_supply(s, true);
+            qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_UI);
+        }
         /* Switches take the value; a sensor can only be held active. */
         if (cmd->arg1) {
             c->inputs |= cmd->arg0 & switches;
@@ -819,7 +867,7 @@ static void plant_command(Notifier *n, void *data)
         plant_motion_update_load(&c->motion);
         break;
     case AD5M_CMD_RESET:
-        plant_power_cut(s);
+        plant_supply(s, true);
         break;
     default:
         break;
@@ -918,6 +966,7 @@ static int plant_post_load(void *opaque, int version_id)
     Ad5mPlant *s = opaque;
 
     ad5m_twin_state()->faults = s->c.faults;
+    plant_hold_cores(s);
     return 0;
 }
 
@@ -928,8 +977,8 @@ static int plant_post_load(void *opaque, int version_id)
  */
 static const VMStateDescription vmstate_plant = {
     .name = TYPE_AD5M_PLANT,
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .post_load = plant_post_load,
     .fields = (const VMStateField[]) {
         /* Host-endian block: loads only into the same build. */

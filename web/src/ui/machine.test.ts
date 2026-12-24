@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
-import { Ad5mBootStage } from '../twin/layout.gen';
+import { Ad5mBootStage, Ad5mInput } from '../twin/layout.gen';
 import { longText, startingText } from './boot';
 import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, unfit } from './machine';
 
@@ -68,10 +68,10 @@ function fake() {
     },
     print: (n: number, value: number) => print(new Uint8Array(n).fill(value)),
     show: (px: Uint8ClampedArray | null) => void (picture = px),
-    run: (bootStage: number, seconds = 1.5) => {
+    run: (bootStage: number, seconds = 1.5, inputs = 0) => {
       status = { phase: 'running' };
       for (const fn of heard) fn(status);
-      snapshot = { bootStage, vtimeNs: BigInt(seconds * 1e9), timeRatio: 0.25 } as TwinSnapshot;
+      snapshot = { bootStage, inputs, vtimeNs: BigInt(seconds * 1e9), timeRatio: 0.25 } as TwinSnapshot;
       started();
     },
     fail: (message: string) => {
@@ -147,6 +147,27 @@ test('the page shows the machine at its first picture and follows it until the p
   look();
   expect(reached(m)).toEqual([0, null, null, null, null]);
   expect(m.progress()!.done).toBe(false);
+});
+
+test('a printer that has switched itself off is not one that starts', async () => {
+  const f = fake();
+  const { m, look } = page(async () => f.made);
+  void m.start(DISK);
+  await settle();
+  f.show(home());
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
+  look();
+  look();
+  expect(m.progress()).toMatchObject({ done: true, off: false });
+  f.run(Ad5mBootStage.AD5M_STAGE_OFF, 60, Ad5mInput.AD5M_IN_SWITCHED_OFF);
+  look();
+  look();
+  expect(m.progress()).toMatchObject({ done: true, off: true, ended: null });
+  // Its power button.
+  f.run(Ad5mBootStage.AD5M_STAGE_BOOT0, 90);
+  look();
+  expect(m.progress()).toMatchObject({ done: false, off: false, restored: null });
+  expect(reached(m)).toEqual([null, null, null, null, null]);
 });
 
 test('a printer whose display is not known is ready after 15 s of its own clock', async () => {

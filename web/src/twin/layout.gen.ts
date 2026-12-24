@@ -18,6 +18,7 @@ export const AD5M_TWIN_PERIOD_NS = 5000000;
 
 export const Ad5mFeature = {
   AD5M_FEATURE_RESTART: 1,
+  AD5M_FEATURE_POWER: 2,
 } as const;
 export type Ad5mFeatureValue = (typeof Ad5mFeature)[keyof typeof Ad5mFeature];
 
@@ -43,6 +44,7 @@ export const Ad5mInput = {
   AD5M_IN_LID_CLOSED: 64,
   AD5M_IN_POWER_BTN: 128,
   AD5M_IN_USB_STICK: 256,
+  AD5M_IN_SWITCHED_OFF: 512,
 } as const;
 export type Ad5mInputValue = (typeof Ad5mInput)[keyof typeof Ad5mInput];
 

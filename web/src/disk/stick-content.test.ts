@@ -4,9 +4,11 @@ import { stickContent } from './stick-content';
 
 const at = (...paths: string[]) => stickContent(paths, { forgeX: false, startedOnce: null, forgeXReads: true, forgeXRuns: false });
 
+const END = ' At "Upgrade completed!" take the stick out here, then restart the printer. It writes the firmware of its controllers and restarts once more by itself.';
+
 describe('what a stick does', () => {
   test('packages and scripts run at the start', () => {
-    expect(at('Adventurer5MPro-5.1.9.tgz', 'a.gx')).toEqual({ atStart: true, update: true, text: 'The printer installs Adventurer5MPro-5.1.9.tgz when it starts.' });
+    expect(at('Adventurer5MPro-5.1.9.tgz', 'a.gx')).toEqual({ atStart: true, update: true, text: `The printer installs Adventurer5MPro-5.1.9.tgz when it starts.${END}` });
     expect(at('Adventurer5MPro-5.2.0.tgz', 'Adventurer5MPro-5.1.9.tgz').text).toContain('installs Adventurer5MPro-5.2.0.tgz when it starts. It is the newest');
     expect(at('flashforge_init.sh', 'live/run').atStart).toBe(true);
     // The package comes first, as in auto_run.sh.
@@ -14,7 +16,7 @@ describe('what a stick does', () => {
   });
   test('a stick that is out does nothing at the start', () => {
     const out = (name: string) => stickContent([name], { forgeX: true, startedOnce: true, forgeXReads: true, forgeXRuns: false, out: true }).text;
-    expect(out('Adventurer5MPro-5.2.0.tgz')).toBe('The printer installs Adventurer5MPro-5.2.0.tgz when it starts with the stick in.');
+    expect(out('Adventurer5MPro-5.2.0.tgz')).toBe(`The printer installs Adventurer5MPro-5.2.0.tgz when it starts with the stick in.${END}`);
     expect(out('flashforge_init.sh')).toBe('The printer runs flashforge_init.sh when it starts with the stick in.');
   });
   test('Forge-X needs a base system that can take it', () => {

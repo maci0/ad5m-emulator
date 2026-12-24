@@ -23,16 +23,19 @@ import { Alerts, Telling, alertsOf } from './ui/alerts';
 import { Callouts, PartNote } from './ui/callouts';
 import { button, FILAMENTS, inkOn, select, showLegend, VIEW_OPTIONS } from './ui/controls';
 import { Demo, DemoScreen, layerOf } from './ui/demo';
+import { DisplayView } from './ui/display';
 import { Dock } from './ui/dock';
 import { icon, pictured } from './ui/icon';
 import { link } from './ui/link';
 import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from './ui/map/blocks';
 import { BrowserMachine, machineMaker } from './ui/machine';
+import { PowerButton } from './ui/power';
 import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
 import { isWarm, type PrinterRules, StickControl, touchedLately } from './ui/stick';
 import { StickFiles } from './ui/stick-files';
+import { Installers } from './ui/installers';
 import { readLeftStick } from './vm/machine';
-import { TouchInput } from './ui/touch';
+import { TouchInput, type TouchPoint } from './ui/touch';
 
 function el<T extends HTMLElement>(id: string): T {
   const e = document.getElementById(id);
@@ -242,19 +245,30 @@ async function run(): Promise<void> {
   const screenButton = shotButtons[SHOTS.findIndex((s) => s.id === 'screen')]!;
   /** The printer's clock at the last touch. */
   let touchedNs: bigint | null = null;
-  const touch = new TouchInput(
-    stage,
-    canvas,
-    () => twin.state().interactive,
-    (p) => {
-      twin.send({ op: 'touch', ...p });
-      touchedNs = line.latest?.vtimeNs ?? null;
-      screen.touch = p;
-      screenDue = 0;
-      view.dataset['touch'] = `${p.x},${p.y},${p.down ? 'down' : 'up'}`;
-    },
-    () => screenButton.focus(),
-  );
+  const takesTouch = () => twin.state().interactive && S.power;
+  const touched = (p: TouchPoint) => {
+    twin.send({ op: 'touch', ...p });
+    touchedNs = line.latest?.vtimeNs ?? null;
+    screen.touch = p;
+    screenDue = 0;
+    view.dataset['touch'] = `${p.x},${p.y},${p.down ? 'down' : 'up'}`;
+  };
+  const touch = new TouchInput(stage, canvas, takesTouch, touched, () => screenButton.focus());
+  let powerHeld = false;
+  const power = new PowerButton((down) => {
+    powerHeld = down;
+    const s = twin.state();
+    if (s.source === 'live' && !s.ended) setInput(Ad5mInput.AD5M_IN_POWER_BTN, down);
+    else if (down) source.powerOn();
+  });
+  power.onPicture(stage, canvas);
+  const powerSwitch = () => {
+    const b = power.wire(button('Power', () => {}));
+    b.classList.add('power');
+    b.title = 'The power button of the printer. It is down for as long as you hold it.';
+    return b;
+  };
+  const panelScreen = new DisplayView(takesTouch, touched, () => el('tab-display').focus(), powerSwitch());
   // From the keyboard, the way to the display leads on to its keys.
   screenButton.addEventListener('click', (e) => {
     if (e.detail !== 0) return;
@@ -271,7 +285,7 @@ async function run(): Promise<void> {
     const s = twin.state();
     // Only the machine on this page tells when it wants a picture.
     const reads = s.source === 'live' && !s.ended && line.now - pictureAsked < READS;
-    const words = eye ? cameraHint(reads) : touchHint(s, matchMedia('(pointer: coarse)').matches);
+    const words = eye ? cameraHint(reads) : touchHint(s, matchMedia('(pointer: coarse)').matches, !S.power);
     if (hint.textContent !== words) hint.textContent = words;
   };
   rig.onFree = mark;
@@ -301,9 +315,11 @@ async function run(): Promise<void> {
     const live = shown === 'live';
     const forgeX = live ? machine?.disk?.forgeX : undefined;
     const shows = !live ? null : typeof forgeX === 'string' ? 'forge-x' : (forgeX === null && !machine?.own) || stockHome ? 'official' : null;
-    return { shows, home: live && stockHome, comes: source.comes, off: !source.comes && (!live || twin.state().ended), forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
+    return { shows, home: live && stockHome, comes: source.comes, off: !S.power || (!source.comes && (!live || twin.state().ended)), forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
   }
-  const files = new StickFiles(stick);
+  const installers = new Installers(stick);
+  const files = new StickFiles(stick, installers.view());
+  stick.choice.querySelector('.why')?.before(installers.view());
   stick.onFiles = () => dock.reveal(files.id);
   stick.onQuestion = () => {
     if (extra.hidden && !stick.ready) dock.reveal(files.id);
@@ -408,7 +424,7 @@ async function run(): Promise<void> {
   const speed = select('Speed', [['1', '1×'], ['4', '4×'], ['16', '16×']], '1', (v) => twin.setSpeed(Number(v)));
   // It says itself what it is.
   speed.firstElementChild!.className = 'sr';
-  tools.append(speed, pictured(room, 'lit', 'unlit'), pictured(loud, 'loud', 'mute'), more);
+  tools.append(pictured(powerSwitch(), 'power'), speed, pictured(room, 'lit', 'unlit'), pictured(loud, 'loud', 'mute'), more);
   const switches = document.createElement('div');
   switches.className = 'switches';
   switches.append(door, lid, thermal);
@@ -440,7 +456,7 @@ async function run(): Promise<void> {
   tools.hidden = false;
 
   const callouts = new Callouts(view, (n) => stage.part(n));
-  const dock = new Dock(el('dock'), el<HTMLButtonElement>('dock-toggle'), twin, files);
+  const dock = new Dock(el('dock'), el<HTMLButtonElement>('dock-toggle'), twin, [panelScreen, files]);
 
   // One selection for the memory map and the 3D view.
   // Escape in a panel is the panel's. After a click into the picture, on a view or on "Instruments" it shuts what was laid over it, then the instruments.
@@ -583,7 +599,7 @@ async function run(): Promise<void> {
   read.hidden = false;
 
   // Recordings carry chapters, not all of them a boot stage. Of a printer that is ready the last stage tells nothing.
-  const stageOf = (n: number) => source.chapter() ?? (shown === 'live' && (machine?.progress()?.done ?? stockHome) ? 'Running' : STAGES[n] ?? String(n));
+  const stageOf = (n: number) => !S.power ? 'Switched off' : source.chapter() ?? (shown === 'live' && (machine?.progress()?.done ?? stockHome) ? 'Running' : STAGES[n] ?? String(n));
 
   const S = stage.state;
   let last = performance.now();
@@ -597,6 +613,10 @@ async function run(): Promise<void> {
   /** Machine time of the picture: now, or the end of the layer looked back at. */
   let showing = 0;
   const nozzle: [number, number, number] = [0, 0, 0];
+  const newPicture = (px: Uint8ClampedArray) => {
+    stage.uploadScreen(px);
+    panelScreen.draw(px);
+  };
   let heard = NaN;
   let quiet = 0;
   /** Bring the scene's state up to the machine's, `dt` seconds after the last call. */
@@ -619,6 +639,8 @@ async function run(): Promise<void> {
     S.hotendSensorLoose = (s.faults & Ad5mFault.AD5M_FAULT_THERM_HOTEND_LOOSE) !== 0;
     S.bedSensorLoose = (s.faults & Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE) !== 0;
     S.filament = (s.inputs & Ad5mInput.AD5M_IN_FILAMENT) !== 0;
+    S.power = (s.inputs & Ad5mInput.AD5M_IN_SWITCHED_OFF) === 0;
+    S.powerButton = powerHeld || (s.inputs & Ad5mInput.AD5M_IN_POWER_BTN) !== 0;
     S.usbStick = (s.inputs & Ad5mInput.AD5M_IN_USB_STICK) !== 0;
     growth.setLoose((s.faults & Ad5mFault.AD5M_FAULT_BED_DETACH) !== 0);
     const past = look === null ? undefined : growth.layers[look];
@@ -644,11 +666,11 @@ async function run(): Promise<void> {
       if (shown === 'simulated') {
         if (now >= screenDue) {
           screenDue = now + 500;
-          stage.uploadScreen(screen.draw(s, fill));
+          newPicture(screen.draw(s, fill));
         }
       } else if (s.fbSeq !== fbSeq) {
         const px = twin.framebuffer();
-        if (px) stage.uploadScreen(px);
+        if (px) newPicture(px);
         fbSeq = s.fbSeq;
       }
       if (line.now !== heard) quiet = now + 300;
@@ -669,7 +691,8 @@ async function run(): Promise<void> {
         alerts.update(s, shown === 'simulated', [
           ...(shared ? [shared] : []),
           ...(stick.note === '' || stick.ready || !extra.hidden || dock.shows(files.id) ? [] : [{ text: stick.note, close: () => { stick.hush(); } }]),
-          ...(way === null ? [] : [{ text: way }]),
+          ...(S.power ? [] : [{ text: 'The printer has switched itself off. Its power button starts it again.' }]),
+          ...(way === null || !S.power ? [] : [{ text: way }]),
           ...(look === null ? [] : [{ text: `Showing layer ${look + 1}. The printer goes on at layer ${top + 1}.` }]),
         ]);
         view.dataset['x'] = S.pos[0].toFixed(2);
@@ -684,6 +707,7 @@ async function run(): Promise<void> {
         const text = [layers ?? stageOf(s.bootStage), `${s.temp.hotend.toFixed(0)} °C`, `${s.temp.bed.toFixed(0)} °C`, `${fmtFixed(s.pos[2], 2)} mm`];
         if (stage.thermal && stage.post.range.join() !== heat) updateLegend();
         if (eye) sayHint();
+        panelScreen.tell(S.power ? S.backlight : 0, touchHint(twin.state(), matchMedia('(pointer: coarse)').matches, !S.power));
         source.move();
         rows.forEach((r, i) => (r.textContent = text[i]!));
         door.setAttribute('aria-pressed', String(!S.doorClosed));

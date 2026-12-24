@@ -29,7 +29,10 @@ describe('Timeline.reset', () => {
     state.vtimeNs = 1_000_000_000n;
     line.tick(0.016);
     add(1);
+    expect(line.latest).not.toBeNull();
     line.reset();
+    // A printer that takes the place of a print is not hot.
+    expect(line.latest).toBeNull();
     add(2);
     state.vtimeNs = 5_000_000_000n;
     line.tick(0.016);

@@ -30,6 +30,7 @@ export class StickFiles implements Panel {
   readonly title = 'USB stick';
   private readonly root = section('USB stick', null);
   private readonly toggle: HTMLButtonElement;
+  private readonly restart: HTMLButtonElement;
   private readonly status = make('p', 'inst-small');
   private readonly question = make('div', 'question');
   private readonly way = make('nav', 'files-way');
@@ -50,7 +51,8 @@ export class StickFiles implements Panel {
   /** Of the present image, once it is read. */
   private image: { of: Blob; shelf: Shelf | null; why: string } | null = null;
 
-  constructor(private readonly stick: StickControl) {
+  /** `ready`: the ready-made sticks. */
+  constructor(private readonly stick: StickControl, ready: HTMLElement) {
     this.toggle = button('Plugged in', () => void stick.toggle(), false);
     this.status.setAttribute('role', 'status');
     this.question.hidden = this.form.hidden = true;
@@ -78,6 +80,7 @@ export class StickFiles implements Panel {
       empty: button('Empty the stick', () => void this.empty()),
       back: button('Take the image away', () => void stick.change((s) => s.setImage(null))),
     };
+    this.restart = button('Restart the printer', () => void stick.startAgain());
     this.actions.append(...Object.values(this.buttons));
     this.field.type = 'text';
     this.field.maxLength = 255;
@@ -108,7 +111,7 @@ export class StickFiles implements Panel {
     };
     this.table = make('table', 'files', make('thead', '', make('tr', '', head(cellOf(this.all)), head('Name'), head('Size'), head('Date'))), this.rows);
     this.root.classList.add('usb-files');
-    this.root.append(this.toggle, this.status, this.question, this.way, this.table, this.none, this.form, this.actions, this.room);
+    this.root.append(make('div', 'files-port', this.toggle, this.restart), ready, this.status, this.question, this.way, this.table, this.none, this.form, this.actions, this.room);
     this.root.addEventListener('dragover', (e) => {
       if (e.dataTransfer?.types.includes('Files')) this.root.toggleAttribute('data-drop', true);
     });
@@ -153,6 +156,7 @@ export class StickFiles implements Panel {
     const { stick } = this;
     const { store } = stick;
     this.toggle.setAttribute('aria-pressed', String(stick.plugged));
+    this.restart.hidden = !stick.canRestart;
     if (this.status.textContent !== stick.text) this.status.textContent = stick.text;
     showQuestion(this.question, stick.question);
     if (!store) return;

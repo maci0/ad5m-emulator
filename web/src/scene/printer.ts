@@ -57,7 +57,7 @@ function toMillimetres(mesh: THREE.Mesh, matrix: THREE.Matrix4): THREE.BufferGeo
 const aoTag = (o: THREE.Object3D): string | null => (o.userData['ao'] as string | undefined) ?? null;
 
 /** Parts that stay where they are, but that the memory map can point to. */
-export const MARKED: ReadonlySet<string> = new Set(['screen_glass', 'usb', 'camera', 'led_bar']);
+export const MARKED: ReadonlySet<string> = new Set(['screen_glass', 'usb', 'camera', 'led_bar', 'power_button']);
 
 export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Texture>>, onProgress: (f: number) => void): Promise<PrinterModel> {
   const loader = new GLTFLoader();

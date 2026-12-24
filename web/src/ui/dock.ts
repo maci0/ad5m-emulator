@@ -38,8 +38,8 @@ export class Dock {
   /** Why faults and switches cannot be set now, or null. Read when a group opens. */
   locked: string | null = null;
 
-  constructor(private readonly host: HTMLElement, private readonly toggle: HTMLButtonElement, private readonly twin: TwinBackend, stick: Panel) {
-    this.groups = [TABS[0]!, { id: stick.id, label: stick.title, panels: [stick], page: true }, ...TABS.slice(1)];
+  constructor(private readonly host: HTMLElement, private readonly toggle: HTMLButtonElement, private readonly twin: TwinBackend, pages: readonly Panel[]) {
+    this.groups = [TABS[0]!, ...pages.map((p) => ({ id: p.id, label: p.title, panels: [p], page: true })), ...TABS.slice(1)];
     const head = document.createElement('div');
     head.className = 'dock-head';
     const h = document.createElement('h2');

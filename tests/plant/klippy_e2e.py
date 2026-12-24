@@ -530,10 +530,38 @@ def sensors(r: Rig) -> None:
     r.twin.command("INPUT", ENUMS["AD5M_IN_POWER_BTN"], 0)
     r.gcode("SET_PIN PIN=clear_power_off VALUE=1")
     r.wait("button cleared", lambda: button() == "RELEASED", 3)
+    r.gcode("SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=45")
+    r.wait("warm bed", lambda: r.twin.state()["temp_bed"] > 35, 60)
     r.gcode("SET_PIN PIN=power_off VALUE=0")
-    status = r.qemu.wait(20)
-    print(f"  power_off ended the emulator with status {status}")
-    assert status == 0
+    switched_off(r)
+
+
+def switched_off(r: Rig) -> None:
+    """PC14 has cut the supply: dark, but the heat in the bed still moves. The
+    button starts the boards again."""
+    from twin import ENUMS
+    off, button = ENUMS["AD5M_IN_SWITCHED_OFF"], ENUMS["AD5M_IN_POWER_BTN"]
+
+    def is_off() -> bool:
+        return bool(r.twin.state()["inputs"] & off)
+
+    assert r.twin.state()["features"] & ENUMS["AD5M_FEATURE_POWER"]
+    r.wait("switched off", is_off, 3)
+    r.sleep(3)
+    a = r.twin.state()
+    r.sleep(3)
+    b = r.twin.state()
+    print(f"  off: {b['power_w']:.2f} W, bed {a['temp_bed']:.2f} to "
+          f"{b['temp_bed']:.2f} C in "
+          f"{(b['vtime_ns'] - a['vtime_ns']) / 1e9:.1f} s")
+    dark = {k: b[k] for k in ("power_w", "led_chamber", "motor_enabled",
+                              "fan_part", "fan_chamber", "duty_bed")}
+    assert max(dark.values()) < 0.01, dark
+    assert b["temp_bed"] > 30 and b["temp_bed"] != a["temp_bed"]
+    r.twin.command("INPUT", button, 1)
+    r.wait("on by the button", lambda: not is_off(), 3)
+    r.wait("electronics that draw power",
+           lambda: r.twin.state()["power_w"] > 5, 10)
 
 
 def probe(r: Rig) -> None:

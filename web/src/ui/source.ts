@@ -54,7 +54,8 @@ export const detail = (source: OpeningSource, machine: boolean): string => (sour
 export const inactive = (s: OpeningState): string | null => (s.ended ? 'The printer has stopped' : INACTIVE[s.source]);
 
 /** What a touch on the display does. `finger`: the visitor has no mouse. */
-export const touchHint = (s: OpeningState, finger = false): string => {
+export const touchHint = (s: OpeningState, finger = false, off = false): string => {
+  if (off) return 'The printer is switched off. Its power button starts it.';
   if (s.ended) return 'The printer has stopped. It does not react to touch.';
   return finger && s.source === 'live' ? 'Touch the display.' : TOUCH[s.source];
 };
@@ -83,11 +84,12 @@ export interface Told {
 const stuck = (t: Trouble | null | undefined | false): boolean => !!t && t.state !== 'again';
 
 /** `rate`: speed and clock of the machine that is shown. `load`: the state of the firmware picker. */
-export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> & Partial<Pick<Progress, 'trouble'>>) | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
+export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> & Partial<Pick<Progress, 'trouble' | 'off'>>) | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
   const [x, at] = rate ? [`${rate.x.toFixed(2)}×`, `, ${clock(seconds(rate.atNs))}`] : ['', ''];
   const share = p && p.steps.filter((q) => q.at !== null).length / p.steps.length;
   const live = s.source === 'live';
   if (live && s.ended) return { brief: ['stopped', '', ''], act: 'Start again', share: null };
+  if (live && p?.off) return { brief: ['switched off', '', ''], act: 'Save or stop', share: null };
   // The panel can be shut, and nothing goes on without the visitor.
   if (stuck(p?.ended === null ? !p.done && p.trouble : load && 'trouble' in load ? load.trouble : null)) return { brief: ['waiting', ' for a file', ''], act: 'Progress', share };
   if (live) {
@@ -529,6 +531,14 @@ export class SourceBar {
   /** Opens the start panel, if no machine runs. */
   begin(): void {
     if (this.view.state().source !== 'live' && this.open.ariaExpanded !== 'true') this.show(true);
+  }
+
+  /** The power button was pressed while no printer runs. */
+  powerOn(): void {
+    if (this.view.kind === 'native') return;
+    const again = this.view.state().ended ? this.again() : null;
+    if (again) again.go();
+    else if (this.open.ariaExpanded !== 'true') this.show(true);
   }
 
   /** What the picture says about the run of a link. */

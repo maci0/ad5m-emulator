@@ -114,6 +114,28 @@ test('a new machine after a reset can ask for pictures too', async () => {
   expect(started[1]!.words[W.cameraLive]).toBe(1);
 });
 
+test('a printer that switches itself off stays the same machine, and looks for new boot files when it starts again', async () => {
+  let asked = 0;
+  const { started, machine } = await start({ fastBoot: true, again: async () => { asked++; return null; } });
+  await rounds();
+  const inputs = new Uint32Array(machine.memory, REGION + STATE + State.inputs, 1);
+  const reset = async () => {
+    machine.running = false;
+    machine.words[W.ctl] = 0;
+    machine.words[W.resets]!++;
+    await until(() => machine.words[W.ctl] !== 0);
+    machine.running = true;
+    await rounds();
+  };
+  inputs[0] = Ad5mInput.AD5M_IN_SWITCHED_OFF;
+  await reset();
+  expect(asked).toBe(0);
+  inputs[0] = 0;
+  await reset();
+  expect(asked).toBe(1);
+  expect(started).toHaveLength(1);
+});
+
 test('the run can be repeated until the camera gets its first picture', async () => {
   let fails = true;
   const { backend, machine } = await start({ chamberPicture: async () => { if (fails) throw new Error('no picture'); return JPEG; } });

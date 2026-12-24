@@ -14,7 +14,7 @@ import type { Input } from '../twin/command-ring';
 import { isHome } from '../twin/chapters';
 import type { SharedMachine } from '../twin/share-link';
 import { type Obstacle, type StateDigest, WasmBackend } from '../twin/wasm-backend';
-import { Ad5mBootStage as Stage } from '../twin/layout.gen';
+import { Ad5mBootStage as Stage, Ad5mInput } from '../twin/layout.gen';
 import type { DiskRead } from '../vm/disk-ring';
 import { openDisk } from '../vm/disk-source';
 import { loadEmulator } from '../vm/emulator';
@@ -166,6 +166,8 @@ interface Attempt {
   same: boolean | null;
   /** Whether its run could be repeated when that was last looked at. */
   repeats: boolean;
+  /** It has switched itself off and can be switched on. */
+  off: boolean;
   /** When and why it stopped by itself after it was shown. */
   ended: { at: number; why: string } | null;
 }
@@ -188,6 +190,8 @@ export interface Progress {
   done: boolean;
   /** Whether it goes on from the saved state; null if that was not asked for. */
   restored: boolean | null;
+  /** The printer has switched itself off. Its power button starts it again. */
+  off: boolean;
   /** Why the shown machine stopped by itself, or null. Nothing here changes after that. */
   ended: string | null;
 }
@@ -237,6 +241,7 @@ export class BrowserMachine {
       installs: a.installs,
       shown: a.shown,
       done: finished(a),
+      off: a.off,
       restored: a.wanted && a.made ? a.made.restored : null,
       ended: a.ended?.why ?? null,
     };
@@ -291,7 +296,7 @@ export class BrowserMachine {
   /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. `emulator` as in Maker.make(). */
   async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null, emulator: string | null = null): Promise<void> {
     await this.stop();
-    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, installs: false, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, ended: null };
+    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, installs: false, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, off: false, ended: null };
     this.attempt = mine;
     this.failure = null;
     this.own = disk.kind === 'blob';
@@ -425,8 +430,14 @@ export class BrowserMachine {
     }
     const s = st.phase === 'loading' ? null : machine.snapshot();
     const stage = s?.bootStage ?? 0;
+    const off = s !== null && (s.inputs & Ad5mInput.AD5M_IN_SWITCHED_OFF) !== 0;
+    if (off) {
+      if (!mine.off) this.onChange?.();
+      mine.off = true;
+      return;
+    }
     // The printer restarted: its start is followed from the beginning.
-    if (mine.seen.length > 0 && stage < STEPS[Math.min(mine.seen.length, STEPS.length) - 1]![0]) Object.assign(mine, { seen: [], installs: false, since: this.now(), wanted: false, boards: s!.vtimeNs });
+    if (mine.off || (mine.seen.length > 0 && stage < STEPS[Math.min(mine.seen.length, STEPS.length) - 1]![0])) Object.assign(mine, { off: false, seen: [], installs: false, since: this.now(), wanted: false, boards: s!.vtimeNs });
     if (finished(mine)) {
       const { repeats } = mine;
       mine.repeats = typeof mine.made?.run.history() !== 'string';

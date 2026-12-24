@@ -212,6 +212,68 @@ test('the console is the same terminal after a look at another tab', async ({ pa
   await expect(page.getByRole('textbox', { name: 'Terminal input' })).not.toBeFocused();
 });
 
+test('the display in the instruments takes touches while the view is elsewhere', async ({ page, machine }) => {
+  await openLive(page, machine);
+  await page.getByRole('button', { name: 'Exploded', exact: true }).click();
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  await page.getByRole('tab', { name: 'Display' }).click();
+  const pad = page.locator('.panel-screen');
+  // The picture of the stand-in is not black.
+  await expect.poll(() => pad.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 800, 480).data.some((v, i) => i % 4 !== 3 && v > 0))).toBe(true);
+  const box = (await pad.boundingBox())!;
+  let sent = machine.commands();
+  await page.mouse.move(box.x + box.width / 4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('#view')).toHaveAttribute('data-touch', /^(399|400|401),(239|240|241),down$/);
+  await page.mouse.up();
+  await expect.poll(() => machine.commands()).toBe(sent += 3);
+  expect(machine.lastCommand()).toBe(1); // AD5M_CMD_TOUCH
+  await pad.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => machine.commands()).toBe(sent + 2);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tab', { name: 'Display' })).toBeFocused();
+});
+
+test('the power button is down for as long as it is held: on the printer, in the bar and with a key', async ({ page, machine }) => {
+  // The view of the display leaves the button out of a narrow picture.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openLive(page, machine);
+  let sent = machine.commands();
+  const step = async () => {
+    await expect.poll(() => machine.commands()).toBe(++sent);
+    expect(machine.lastCommand()).toBe(3); // AD5M_CMD_INPUT
+  };
+  const held = async (down: () => Promise<void>, up: () => Promise<void>) => {
+    await down();
+    await step();
+    await page.waitForTimeout(400);
+    expect(machine.commands()).toBe(sent);
+    await up();
+    await step();
+  };
+  await page.getByRole('button', { name: 'Display', exact: true }).click();
+  const canvas = page.locator('#stage');
+  const box = (await canvas.boundingBox())!;
+  const find = async () => {
+    for (let y = 0.1; y < 0.5; y += 0.05) {
+      for (let x = 0.7; x < 1; x += 0.02) {
+        await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
+        if (await canvas.getAttribute('title') === 'Power button') return true;
+      }
+    }
+    return false;
+  };
+  await expect.poll(find, { timeout: 60_000 }).toBe(true);
+  await held(() => page.mouse.down(), () => page.mouse.up());
+  const power = page.locator('#tools').getByRole('button', { name: 'Power', exact: true });
+  await power.hover();
+  await held(() => page.mouse.down(), () => page.mouse.up());
+  await power.focus();
+  await held(() => page.keyboard.down('Space'), () => page.keyboard.up('Space'));
+});
+
 test('single accesses are listed where they are asked for, and no longer than that', async ({ page, machine }) => {
   await openLive(page, machine);
   await page.getByRole('button', { name: 'Instruments', exact: true }).click();

@@ -241,7 +241,7 @@ class Quiet implements UsbPort {
     this.calls.push('out');
   }
   usbUsed() { return this.used; }
-  send() {}
+  send(c: { op: string }) { this.calls.push(c.op); }
 }
 
 describe('the port of the machine in the browser', () => {
@@ -369,6 +369,60 @@ describe('the port of the machine in the browser', () => {
   });
 });
 
+describe('a ready-made stick', () => {
+  const runs = { vtimeNs: 0n, bootStage: Ad5mBootStage.AD5M_STAGE_KLIPPER, duty: { bed: 0, hotend: 0 }, motorStepHz: [0, 0, 0, 0] } as unknown as TwinSnapshot;
+  const FORGE_X = 'Adventurer5MPro-ForgeX-1.4.2.tgz';
+
+  test('an update goes in and offers the restart', async () => {
+    for (const answer of [true, false]) {
+      const port = new Quiet();
+      const p = await page(port);
+      const done = p.control.install(file('Adventurer5MPro-5.2.0.tgz'));
+      await settled();
+      expect(p.control.question?.text).toBe('The printer installs the package when it starts. Restart it now?');
+      p.control.question!.answer(answer);
+      await done;
+      expect(port.calls).toEqual(answer ? ['in', 'reset'] : ['in']);
+    }
+  });
+
+  test('an update waits in the port of a printer that is off', async () => {
+    const port = new Quiet();
+    const p = await page(port, { off: true });
+    await p.control.install(file('Adventurer5MPro-5.2.0.tgz'));
+    expect([port.calls, p.control.question]).toEqual([['in'], null]);
+  });
+
+  test('Forge-X goes in only after the official software has started', async () => {
+    const now: Partial<PrinterRules> = { startedOnce: false, home: false };
+    const store = new StickStore(null, '');
+    const control = new StickControl(() => ({ forgeX: true, startedOnce: null, printing: false, shows: null, home: false, comes: false, forgeXReads: true, forgeXRuns: false, ...now }), async () => store);
+    await control.install(file(FORGE_X));
+    const port = new Quiet();
+    control.started(port);
+    control.use(port);
+    await settled();
+    control.wayNow(runs);
+    await settled();
+    expect([port.calls, store.entries.map((e) => e.path)]).toEqual([[], [FORGE_X]]);
+    for (const text of [control.text, control.note]) {
+      expect(text).toContain('goes into the port once the official software has started');
+      expect(text).not.toContain('Before that');
+    }
+    now.startedOnce = true;
+    control.wayNow(runs);
+    await settled();
+    expect(control.question?.yes).toBe('Restart it');
+    control.question!.answer(true);
+    await settled();
+    expect(port.calls).toEqual(['in', 'reset']);
+    expect(control.note).toStartWith('On the stick: Adventurer5MPro-ForgeX-1.4.2.tgz.');
+    // The restart into the install is a new start.
+    now.startedOnce = false;
+    expect(control.text).not.toContain('Before that');
+  });
+});
+
 describe('a G-code file', () => {
   const idle = { vtimeNs: 0n, bootStage: Ad5mBootStage.AD5M_STAGE_KLIPPER, duty: { bed: 0, hotend: 0 }, motorStepHz: [0, 0, 0, 0] } as unknown as TwinSnapshot;
   const heats = { ...idle, duty: { ...idle.duty, bed: 0.5 } };
@@ -420,7 +474,7 @@ describe('a G-code file', () => {
   test('is not told to start a firmware that is on its way', async () => {
     const now = { off: true };
     const p = await page(null, now);
-    Object.defineProperty(p.control, 'rules', { value: () => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: false, comes: !now.off, forgeXReads: true, forgeXRuns: false, ...now }) });
+    Object.defineProperty(p.control, 'told', { value: () => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: false, comes: !now.off, forgeXReads: true, forgeXRuns: false, ...now }) });
     await p.control.bring([file('a.gcode')]);
     await settled();
     p.control.wayNow(idle);

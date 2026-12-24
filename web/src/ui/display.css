@@ -1,0 +1,48 @@
+/* The display of the printer, a tab of the instruments. Colours and sizes come from tokens.css. */
+.panel-screen {
+  position: relative;
+  aspect-ratio: 5 / 3;
+  background: #000;
+  border-radius: var(--radius);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.panel-screen canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.panel-screen:focus-visible {
+  outline-offset: 2px;
+}
+.panel-screen i {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #14201f;
+  pointer-events: none;
+  visibility: hidden;
+}
+.panel-screen:focus-visible i {
+  visibility: visible;
+}
+.panel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.power {
+  flex: none;
+  touch-action: none;
+  user-select: none;
+}
+.power:active {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}

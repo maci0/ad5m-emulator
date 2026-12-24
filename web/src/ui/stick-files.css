@@ -1,11 +1,4 @@
 /* The files on the stick, a tab of the instruments. Colours and sizes come from tokens.css. */
-.usb-files > button[aria-pressed] {
-  align-self: start;
-  gap: 7px;
-  margin-left: -8px;
-  padding: 0 8px;
-  border-color: transparent;
-}
 .usb-files[data-drop] {
   outline: 2px dashed var(--accent);
   outline-offset: 5px;
@@ -110,4 +103,45 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--bg);
+}
+.files-port {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.files-port > button[aria-pressed] {
+  margin-left: -8px;
+}
+/* Ready-made sticks, here and in the start panel. */
+.installers {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.stick > .installers {
+  flex: 1 0 100%;
+}
+.installers-row:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.installers-name,
+.installers-text {
+  margin: 0;
+  font-size: var(--small);
+  color: var(--muted);
+}
+.installers progress:not([hidden]) {
+  width: 100%;
+  height: 4px;
+}
+.installers button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.installers a {
+  color: inherit;
 }

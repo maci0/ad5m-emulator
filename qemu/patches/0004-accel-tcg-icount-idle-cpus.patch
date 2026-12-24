@@ -3,8 +3,9 @@ Subject: accel/tcg: schedule CPUs that halt in an idle loop under icount
 Idle CPUs take no share of the budget. A CPU that wakes up from its idle loop
 runs before the others for a bounded number of insns, so their slices do not
 delay its interrupt handlers. If all CPUs are idle, one of them charges the
-time to the next deadline. Exit requests made before the budget was computed
-no longer cost a CPU its slice. "icount-total" counts the insns of each CPU.
+time to the next deadline; a reset takes that role from it. Exit requests made
+before the budget was computed no longer cost a CPU its slice. "icount-total"
+counts the insns of each CPU.
 
 --- a/include/hw/core/cpu.h
 +++ b/include/hw/core/cpu.h
@@ -28,6 +29,16 @@ no longer cost a CPU its slice. "icount-total" counts the insns of each CPU.
      uint64_t random_seed;
      sigjmp_buf jmp_env;
  
+--- a/hw/core/cpu-common.c
++++ b/hw/core/cpu-common.c
+@@ -115,6 +115,7 @@
+     cpu->mem_io_pc = 0;
+     cpu->icount_extra = 0;
+     qatomic_set(&cpu->neg.icount_decr.u32, 0);
++    cpu->icount_idle_loop = false;
+     cpu->neg.can_do_io = true;
+     cpu->exception_index = -1;
+     cpu->crash_occurred = false;
 --- a/accel/tcg/icount-common.c
 +++ b/accel/tcg/icount-common.c
 @@ -85,6 +85,10 @@

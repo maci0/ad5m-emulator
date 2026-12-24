@@ -18,6 +18,7 @@ export interface StickContent {
 const PACKAGE = /^Adventurer5MPro-.*\.tgz$/;
 /** The printer installs a file of this name from the stick. */
 export const isPackage = (name: string): boolean => PACKAGE.test(name);
+export const isForgeX = (name: string): boolean => /forge-?x/i.test(name);
 const SCRIPT = 'flashforge_init.sh';
 const PRINT = /.\.(gx|gcode|3mf)$/i;
 /** Parts of an unpacked update package. */
@@ -44,14 +45,15 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
   const when = rules.out ? 'when it starts with the stick in' : 'when it starts';
   const pack = root.find((n) => PACKAGE.test(n));
   if (pack) {
-    if (/forge-?x/i.test(pack) && !rules.forgeX) return no(`${pack}: this version of the base system cannot install Forge-X yet.`);
+    if (isForgeX(pack) && !rules.forgeX) return no(`${pack}: this version of the base system cannot install Forge-X yet.`);
     const more = root.filter((n) => PACKAGE.test(n)).length > 1 ? ' It is the newest package on the stick; the others are not used.' : '';
     // Forge-X changes the printer.cfg that the stock software writes at its first start.
-    const first = /forge-?x/i.test(pack) && rules.startedOnce !== true
+    const first = isForgeX(pack) && rules.startedOnce !== true
       ? ` Before that, the printer must have started once without the stick${rules.startedOnce === null ? '' : ': pull it, restart, and wait for the home screen'}.` : '';
-    // Its boot guard starts the stock software once after a start that was cut short.
-    const after = /forge-?x/i.test(pack) ? ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.' : '';
-    const later = /forge-?x/i.test(pack) && !rules.forgeXReads ? ' Its display cannot read a USB stick yet: for prints from the stick stay with the official firmware.' : '';
+    // Forge-X's boot guard starts the stock software once after a start that was cut short.
+    const after = isForgeX(pack) ? ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.'
+      : ' At "Upgrade completed!" take the stick out here, then restart the printer. It writes the firmware of its controllers and restarts once more by itself.';
+    const later = isForgeX(pack) && !rules.forgeXReads ? ' Its display cannot read a USB stick yet: for prints from the stick stay with the official firmware.' : '';
     return { atStart: true, update: true, text: `The printer installs ${pack} ${when}.${more}${first}${after}${later}` };
   }
   if (root.includes(SCRIPT)) return { atStart: true, update: false, text: `The printer runs ${SCRIPT} ${when}.` };

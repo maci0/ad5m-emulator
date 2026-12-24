@@ -92,6 +92,10 @@ export class Timeline {
   reset(): void {
     this.pending = [];
     this.track.clear();
+    this.prev = null;
+    // Of another run: its hot nozzle is not that of the printer that shows now.
+    this.latest = null;
+    this.started = false;
     this.lastEnd = 0;
     this.onReset?.();
   }

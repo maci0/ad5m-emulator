@@ -269,7 +269,13 @@ test('QEMU ends with a live.ts that is killed, and nobody else writes to its kep
   const text = await new Response(second.stderr).text();
   expect([await second.exited, text]).toEqual([1, expect.stringContaining(`Another QEMU still uses ${at('kept')}. End it first: fuser "${at('kept')}" names its process.`)]);
   first.kill('SIGKILL');
-  await until('the end of QEMU', () => !existsSync(`/proc/${pid}`) || readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z '));
+  await until('the end of QEMU', () => {
+    try {
+      return readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z ');
+    } catch {
+      return true; // ended, perhaps while it was read
+    }
+  });
 }, 60_000);
 
 test('Ctrl-C during the preparation ends without an error text', async () => {

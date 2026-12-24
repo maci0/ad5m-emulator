@@ -256,6 +256,7 @@ typedef struct PlantThermal {
     double last_filament;
     double motor_w;
     bool door_open, lid_open;
+    bool off;                   /* nothing supplies the electronics */
     uint32_t faults;
     /*
      * A thermistor that came off but is still wired: it reads air plus this

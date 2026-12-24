@@ -8,7 +8,7 @@
 
 import { FatError, type FatRead, readFat32 } from '../disk/fat32';
 import { examine, isPrint, movesUnhomed, readable, type Shown, wayText } from '../disk/gcode-file';
-import { stickContent, type StickContent, type StickRules } from '../disk/stick-content';
+import { isForgeX, stickContent, type StickContent, type StickRules } from '../disk/stick-content';
 import { type Changed, StickStore } from '../disk/stick-store';
 import { STICK_BYTES, type StickFile, stickName, type UsbImage } from '../disk/usb-stick';
 import type { TwinCommand, TwinSnapshot } from '../twin/backend';
@@ -66,6 +66,7 @@ export type ReadLeft = (image: UsbImage, mark: string, used: (read: FatRead) => 
 
 const FORGE_X = 'https://github.com/DrA1ex/ff5m/releases';
 const NAMES = 3;
+const LATER = 'The stick goes into the port once the official software has started, which Forge-X needs.';
 const BEFORE = 'The stick in the port was there before the page opened: from --usb, or from another page.';
 const MEANWHILE = 'The stick in the port was put in from another page or the instruments.';
 /** The printer counts as busy with the stick for this long. */
@@ -112,6 +113,10 @@ export class StickControl {
   private way: readonly string[] | null = null;
   /** Those of them that move the print head before they home it. */
   private unhomed: readonly string[] = [];
+  /** Forge-X is on the stick, which goes in once the stock software has started: it changes files that this writes. */
+  private later = false;
+  /** The stock software of the disk in the port has started. */
+  private ran = false;
   /** What was said last about a printer that is off. */
   private off: boolean | undefined;
   private readonly prints = document.createElement('input');
@@ -147,7 +152,7 @@ export class StickControl {
   /** No stick of others was told about since the page has this port. */
   private first = true;
 
-  constructor(private readonly rules: () => PrinterRules, open: () => Promise<StickStore> = StickStore.open, private readonly left: ReadLeft = async () => false) {
+  constructor(private readonly told: () => PrinterRules, open: () => Promise<StickStore> = StickStore.open, private readonly left: ReadLeft = async () => false) {
     const place = (): Place => {
       const text = document.createElement('span');
       text.className = 'why';
@@ -198,9 +203,20 @@ export class StickControl {
     this.use(null);
   }
 
+  /** What the page tells of a printer that starts again is only this start. */
+  private rules(): PrinterRules {
+    const now = this.told();
+    if (this.port !== null && (now.startedOnce === true || now.home)) this.ran = true;
+    return this.ran ? { ...now, startedOnce: true } : now;
+  }
+
   /** The page shows a machine with a port. */
   get usable(): boolean {
     return this.shown !== null;
+  }
+
+  get canRestart(): boolean {
+    return this.shown?.canRestart === true;
   }
 
   /** The panel in which the machine is chosen shows the stick. */
@@ -220,16 +236,24 @@ export class StickControl {
 
   /** What to know about the stick now. */
   get text(): string {
-    const parts = [this.said, this.writing && this.plugged ? 'The stick is on its way into the port, which can take some seconds.' : '', this.notice, this.news];
+    const parts = [this.said, this.waits, this.writing && this.plugged ? 'The stick is on its way into the port, which can take some seconds.' : '', this.notice, this.news];
     if (this.foreign !== null) parts.push(this.foreign);
-    else if (this.store) parts.push(describe(this.store, { ...this.rules(), out: !this.store.plugged }).text);
+    else if (this.store) parts.push(this.content(this.store));
     return parts.filter((t) => t !== '').join(' ');
+  }
+
+  private get waits(): string {
+    return this.later && !this.plugged ? LATER : '';
+  }
+
+  private content(store: StickStore): string {
+    return describe(store, { ...this.rules(), out: !store.plugged, ...(this.later && { startedOnce: true }) }).text;
   }
 
   /** What to say over the picture about files that were just brought. */
   get note(): string {
     const { store } = this;
-    return this.others && store ? [this.said, describe(store, { ...this.rules(), out: !store.plugged }).text].filter((t) => t !== '').join(' ') : this.said;
+    return this.others && store ? [this.said, this.waits, this.content(store)].filter((t) => t !== '').join(' ') : this.said;
   }
 
   /** Whether what the printer writes to the stick comes back to it; null without a machine. */
@@ -264,6 +288,7 @@ export class StickControl {
     this.deaf?.();
     this.deaf = this.there = this.foreign = null;
     this.port = port;
+    this.ran = false;
     this.holder = null;
     this.first = true;
     this.deaf = port?.onUsb?.((plugged) => {
@@ -330,6 +355,7 @@ export class StickControl {
   async plug(): Promise<void> {
     const store = await this.opened;
     this.notice = this.news = '';
+    this.later = false;
     if (this.foreign !== null) {
       if (!await this.ask('Another stick is in the port, which this page did not put in. Take it out and put yours in?', 'Put mine in', 'Leave it')) return;
       await this.pullForeign();
@@ -351,8 +377,32 @@ export class StickControl {
     this.prints.click();
   }
 
-  /** Files on the stick and the stick into the port. */
-  async bring(files: readonly StickFile[]): Promise<void> {
+  /** A package on the stick, the stick into the port, and a restart, at which the printer installs it. */
+  async install(pack: StickFile): Promise<void> {
+    this.later = false;
+    if (isForgeX(pack.name) && !this.stockRan()) {
+      // The stick must not be in at the first start.
+      if (this.foreign === null && this.store?.plugged) await this.toggle(true);
+      if (this.store?.plugged || !await this.add([pack], '')) return;
+      this.later = this.others = true;
+      return this.draw();
+    }
+    if (await this.bring([pack])) await this.offerRestart();
+  }
+
+  private stockRan(): boolean {
+    return this.port !== null && this.rules().startedOnce === true;
+  }
+
+  private async offerRestart(): Promise<void> {
+    await this.queue;
+    const { shown } = this;
+    if (!this.packaged || !shown?.canRestart || this.holder !== shown || this.rules().off) return;
+    if (await this.ask('The printer installs the package when it starts. Restart it now?', 'Restart it', 'Later') && this.holder === shown) await this.startAgain();
+  }
+
+  /** Files on the stick and the stick into the port. Whether both was done. */
+  async bring(files: readonly StickFile[]): Promise<boolean> {
     this.said = '';
     this.others = false;
     const store = await this.opened;
@@ -382,13 +432,15 @@ export class StickControl {
     }
     this.said = said.join(' ');
     this.draw();
-    if (good.length === 0 || !await this.add(good, '')) return;
+    if (good.length === 0 || !await this.add(good, '')) return false;
     this.others = prints.length === 0;
     await this.plug();
-    if (this.others || !this.plugged) return;
+    const own = this.store?.plugged === true;
+    if (this.others || !this.plugged) return own;
     this.way = prints;
     this.unhomed = unhomed;
     this.onPrint?.();
+    return own;
   }
 
   /** The visitor has read what was said. */
@@ -413,6 +465,10 @@ export class StickControl {
     }
     if (!this.shown || s.bootStage < Ad5mBootStage.AD5M_STAGE_KLIPPER) this.klipper = null;
     else this.klipper ??= s.vtimeNs;
+    if (this.later && this.klipper !== null && !this.plugged && this.stockRan()) {
+      this.later = false;
+      void this.plug().then(() => this.offerRestart());
+    }
     if (!way) return null;
     const only = way.length === 1 ? way[0]! : null;
     if (!this.plugged || (this.shown && s.motorStepHz.some((hz) => hz !== 0) && Math.max(s.duty.bed, s.duty.hotend) > HEATING)) this.way = null;
@@ -486,7 +542,7 @@ export class StickControl {
     });
   }
 
-  private async startAgain(): Promise<void> {
+  async startAgain(): Promise<void> {
     const printer = this.shown;
     if ((this.mayPrint() || this.rules().touched) && !await this.ask(`${this.doing()}. A restart ends it.`, 'Restart it', 'Let it print', true)) return;
     if (this.shown === printer) printer?.send({ op: 'reset' });

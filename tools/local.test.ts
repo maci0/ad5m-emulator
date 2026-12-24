@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { knownPacks, type PinnedFile, type PublishedPacks } from '../web/src/disk/published.ts';
 import { servePage } from './bridge/live.ts';
+import { INSTALLERS } from '../web/src/disk/installers.ts';
 import { alone, BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
 
 const VERSION = '5.2.0';
@@ -279,10 +280,12 @@ test('the page gets its files from this computer only, isolated and by ranges', 
     expect((await at(paths.find((p) => p.endsWith('.wasm'))!)).headers.get('content-type')).toContain('application/wasm');
     expect((await at('ota/other')).status).toBe(404);
     const script = await (await at('local.js')).text();
-    const told = JSON.parse(script.slice(script.indexOf('{'), script.lastIndexOf('}') + 1)) as { list: unknown; machine: string };
+    const told = JSON.parse(script.slice(script.indexOf('{'), script.lastIndexOf('}') + 1)) as { list: unknown; machine: string; installers: Record<string, string> };
     const served = { size: text.length, sha256: createHash('sha256').update(text).digest('hex') };
     expect(told.list).toEqual({ ...source.list, packs: source.list.packs.map((p) => ({ ...p, served })), earlier: [] });
     expect(paths).toContain(`${told.machine}qemu-system-arm.wasm`);
+    expect(Object.keys(told.installers)).toEqual(INSTALLERS.map((i) => i.name).filter((name) => !name.includes('5.1.9')));
+    for (const path of Object.values(told.installers)) expect(paths).toContain(path);
   } finally {
     await page.stop(true);
   }

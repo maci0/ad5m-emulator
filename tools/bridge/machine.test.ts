@@ -256,7 +256,13 @@ test.skipIf(!Bun.which('setpriv'))('a machine that waits for disk space ends too
   expect(Number(pid)).toBeGreaterThan(1);
   starter.kill('SIGKILL');
   await starter.exited;
-  const runs = () => existsSync(`/proc/${pid}/stat`) && !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  const runs = () => {
+    try {
+      return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+    } catch {
+      return false; // ended, perhaps while it was read
+    }
+  };
   try {
     await until('QEMU has ended', () => !runs());
   } finally {

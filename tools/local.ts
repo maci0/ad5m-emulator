@@ -37,9 +37,10 @@ import { createHash } from 'node:crypto';
 import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { FORGE_X } from '../web/src/disk/installers.ts';
 import { createOtaReader, OtaUnavailableError, type RecipeOta } from '../web/src/disk/ota-source.ts';
 import { packDir, recipeName, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../web/src/disk/published.ts';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
@@ -207,6 +208,16 @@ export async function fetchOta(ota: RecipeOta, part: string): Promise<void> {
   } finally {
     await file.close();
   }
+}
+
+const FORGE_X_PATH = `ota/${FORGE_X.name}`;
+
+/** For a stick of the page, which cannot load it from GitHub itself. */
+function getForgeX(dir: string): Promise<string> {
+  return keep(join(dir, FORGE_X.name), FORGE_X, async (part) => {
+    console.log(`Downloading ${FORGE_X.label}, ${mb(FORGE_X.size)}, from GitHub`);
+    await Bun.write(part, await download(FORGE_X.link, FORGE_X, DOWNLOAD_MS));
+  });
 }
 
 export interface Source {
@@ -486,6 +497,7 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
     [`${packDir(pack)}recipe.json`, own.text],
     [`${packDir(pack)}base.pack`, Bun.file(basePack)],
     [own.otaPath, Bun.file(ota)],
+    [FORGE_X_PATH, once(async () => Bun.file(await getForgeX(dirname(ota))))],
     ...Object.entries(machine).map(([name, path]): [string, Blob] => [dir + name, Bun.file(path)]),
   ]);
   const earlier = new Map<string | null, PublishedRelease>();
@@ -507,7 +519,8 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
     const parts = once(() => alone(from.dir, () => getMachine(source, ['js', 'wasm', 'bootloader'], from.dir)));
     for (const name of Object.values(QEMU_FILES)) files.set(machineDir(qemu) + name, async () => Bun.file((await parts())[name]!));
   }
-  const release = JSON.stringify({ list: { ...list, packs: [own.entry], earlier: [...earlier.values()] }, machine: dir });
+  const release = JSON.stringify({ list: { ...list, packs: [own.entry], earlier: [...earlier.values()] }, machine: dir,
+    installers: { [`Adventurer5MPro-${pack.version}.tgz`]: own.otaPath, [FORGE_X.name]: FORGE_X_PATH } });
   files.set('local.js', new Blob([`${LOCAL_JS}${release};\n`], { type: 'text/javascript' }));
   return files;
 }

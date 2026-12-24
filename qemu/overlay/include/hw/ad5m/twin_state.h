@@ -136,6 +136,11 @@ typedef enum Ad5mFeature {
      * firmware update.
      */
     AD5M_FEATURE_RESTART = 1 << 0,
+    /*
+     * A printer that switches itself off stays, with AD5M_IN_SWITCHED_OFF, and
+     * AD5M_IN_POWER_BTN switches it on again. Before, the emulator ended.
+     */
+    AD5M_FEATURE_POWER = 1 << 1,
 } Ad5mFeature;
 
 typedef enum Ad5mBootStage {
@@ -159,6 +164,7 @@ typedef enum Ad5mInput {
     AD5M_IN_LID_CLOSED = 1 << 6,
     AD5M_IN_POWER_BTN = 1 << 7,
     AD5M_IN_USB_STICK = 1 << 8,
+    AD5M_IN_SWITCHED_OFF = 1 << 9, /* state only: PC14 has cut the supply */
 } Ad5mInput;
 
 typedef enum Ad5mFault {
@@ -252,7 +258,7 @@ typedef enum Ad5mCmdOp {
     AD5M_CMD_AMBIENT = 4,      /* farg0 = Celsius */
     AD5M_CMD_BED_TILT = 5,     /* farg0 = mm across X, farg1 = across Y */
     AD5M_CMD_MMIO_TRACE = 6,   /* arg0 = core mask, 0 = off */
-    AD5M_CMD_RESET = 7,        /* mains switch off and on */
+    AD5M_CMD_RESET = 7,        /* mains switch off and on, starts the printer */
 } Ad5mCmdOp;
 
 /* Implemented in hw/arm/ad5m/twin.c. Safe to call from the BQL only. */

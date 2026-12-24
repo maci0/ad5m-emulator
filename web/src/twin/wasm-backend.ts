@@ -58,6 +58,8 @@ export interface StateDigest {
 /** What differs from one power on to the next. */
 export type NextStart = Pick<VmOptions, 'args' | 'files' | 'store'>;
 
+const isOff = (s: TwinSnapshot): boolean => (s.inputs & Ad5mInput.AD5M_IN_SWITCHED_OFF) !== 0;
+
 export interface WasmBackendOptions extends Omit<VmOptions, 'onProgress' | 'onExit' | 'signal' | 'prepare'> {
   /** Go through these inputs without waiting, then pause. See replayed(). */
   replay?: Replay;
@@ -217,7 +219,7 @@ export class WasmBackend implements TwinBackend {
     const s = r.readSnapshot();
     if (s) {
       this.latest = { ...s, timeRatio: this.timeRatio };
-      if (this.booting && this.fastStart.over(s.bootStage, s.vtimeNs)) this.setTurbo(false);
+      if (this.booting && (isOff(s) || this.fastStart.over(s.bootStage, s.vtimeNs))) this.setTurbo(false);
     }
     const dep = r.drainDeposition();
     this.dropped.deposition += dep.dropped;
@@ -368,7 +370,9 @@ export class WasmBackend implements TwinBackend {
     this.restarting = true;
     try {
       await this.saving;
-      const next = await this.options.again?.(vm, Number(vm.bridge.vtimeNs / 1_000_000n)) ?? null;
+      const s = this.reader?.readSnapshot();
+      // One that has switched itself off starts later, with another reset.
+      const next = s && isOff(s) ? null : await this.options.again?.(vm, Number(vm.bridge.vtimeNs / 1_000_000n)) ?? null;
       if (this.vm !== vm) return;
       if (next) await this.renew(vm, next);
       else vm.bridge.resume();

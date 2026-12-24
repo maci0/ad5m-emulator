@@ -101,8 +101,6 @@ static void n32g455_start_core(void *opaque)
         s->armv7m.cpu->power_state = PSCI_OFF;
         s->armv7m.cpu->env.halt_reason = HALT_PSCI;
         CPU(s->armv7m.cpu)->halted = 1;
-        /* Left over if the reset hit the idle loop: it would resume the core. */
-        CPU(s->armv7m.cpu)->icount_idle_loop = false;
     }
 }
 
