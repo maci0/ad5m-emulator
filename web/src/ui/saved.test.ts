@@ -2,6 +2,7 @@
 import { expect, test } from 'bun:test';
 import { knownPacks, machineDirs } from '../disk/published';
 import { type About, noteText, readNote, StateFull, stateKey, StorageRefused } from '../vm/state-store';
+import { StickIn } from '../vm/machine';
 import { emulatorOf, notSaved, pageStore, readSaved, replacesText } from './saved';
 
 const store = (text: string | null) => ({ getItem: () => text, setItem: () => {}, removeItem: () => {} });
@@ -55,6 +56,9 @@ test('a window that stores nothing is named in plain words, other reasons stay',
 
 test('a full browser says what became of the machine that was saved before', () => {
   expect(notSaved(new StateFull(true))).toBe('The printer was not saved, but it goes on running. This browser has no room for it. The state that you saved before is still there. Make room, for example by deleting files on this computer, and try again.');
+  // Forge-X loses its print without the stick.
+  expect(notSaved(new StickIn(), true)).toContain('wait for the end of the print');
+  expect(notSaved(new StickIn())).toBe('The printer was not saved: Take the USB stick out before you save the printer.');
   expect(notSaved(new StateFull(false))).not.toContain('before');
 });
 

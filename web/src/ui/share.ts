@@ -5,6 +5,7 @@
 
 import { offeredRecipe, packDirOf, PUBLIC_PAGE } from '../disk/published';
 import type { FirmwareRef, Picker } from '../disk/source-state';
+import { isComing } from '../fetch-bytes';
 import { isLoopback } from '../twin/native-page';
 import { BadLink, decodeLink, encodeLink, isShared, MAX_LINK, type SharedMachine, tooMuch } from '../twin/share-link';
 import type { Obstacle } from '../twin/wasm-backend';
@@ -41,9 +42,11 @@ export async function machineName(dir: string, machine: Pick<BrowserMachine, 'bu
 }
 
 /** Whether this site has the file. The answer for a missing one can be a page. */
-async function has(url: string): Promise<boolean> {
+export async function has(url: string): Promise<boolean> {
   const res = await fetch(url, { method: 'HEAD' });
   if (res.status === 404) return false;
+  // The start of the printer waits for it.
+  if (isComing(res, url)) return true;
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return !res.headers.get('content-type')?.startsWith('text/html');
 }

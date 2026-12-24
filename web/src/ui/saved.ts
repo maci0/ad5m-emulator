@@ -6,6 +6,7 @@ import { machineDirs, offeredRecipe } from '../disk/published';
 import type { Picker } from '../disk/source-state';
 import { DiskInUse, diskInUse, storedDisks, writtenAfter } from '../vm/disk-store';
 import { type About, dropState, keptState, onStateChange, readAbout, StateFull, stateKey, type StateNote, StorageRefused } from '../vm/state-store';
+import { StickIn } from '../vm/machine';
 import { button, clock, sentence } from './controls';
 import { dateText, firmwareName, megabytes, UPDATED } from './disks';
 import type { BrowserMachine } from './machine';
@@ -41,8 +42,12 @@ export function pageStore(): Store {
   }
 }
 
-/** What the visitor reads when a save failed. The machine has gone on by then. */
-export function notSaved(err: unknown): string {
+/**
+ * What the visitor reads when a save failed. The machine has gone on by then. `forgeX`: it may be on the disk. It prints
+ * from the stick, and a print that lost it cannot go on; the official firmware copies the file first.
+ */
+export function notSaved(err: unknown, forgeX = false): string {
+  if (err instanceof StickIn && forgeX) return 'The printer was not saved: a USB stick is in. If Forge-X prints from it now, wait for the end of the print, which is lost without the stick. Else take the stick out, then save.';
   if (err instanceof StorageRefused || err instanceof StateFull) return `The printer was not saved, but it goes on running. ${err.message}`;
   return sentence(`The printer was not saved: ${err instanceof Error ? err.message : String(err)}`);
 }
@@ -323,7 +328,7 @@ export class SavedView {
       const { bytes, about } = await this.machine.save({ version: p?.phase === 'ready' ? p.version : null, build: await this.machine.build(), recipe: this.machine.disk?.recipe ?? null });
       this.said.textContent = `Saved at ${clock(about.own)} of its own clock. It takes ${megabytes(bytes)} in this browser. Your next visit can continue from here.`;
     } catch (err) {
-      this.said.textContent = notSaved(err);
+      this.said.textContent = notSaved(err, this.machine.disk?.forgeX !== null);
     } finally {
       this.busy = false;
       this.update();

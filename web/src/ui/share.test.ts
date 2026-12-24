@@ -7,7 +7,7 @@ import { commandInput } from '../twin/command-ring';
 import type { SharedMachine } from '../twin/share-link';
 import type { Obstacle } from '../twin/wasm-backend';
 import type { Progress, Repeat, Run } from './machine';
-import { findRun, machineName, noLink, pageOf, runText } from './share';
+import { findRun, has, machineName, noLink, pageOf, runText } from './share';
 
 const touch: Input = { ...commandInput({ op: 'touch', x: 1, y: 2, down: true }), at: 5_000_000n };
 const machine = (history: readonly Input[] | Obstacle, own = false, repeat: Repeat | null = null, time = 60) =>
@@ -61,6 +61,23 @@ describe('share', () => {
     const without = (gone: string) => findRun(shared, '000000000000', '/', async (url) => !url.startsWith(gone));
     expect(await without('machine-')).toHaveProperty('refused', expect.stringContaining('emulator'));
     expect(await without('firmware/')).toHaveProperty('refused', expect.stringContaining('disk'));
+  });
+
+  test('a file that the program on this computer still downloads is there', async () => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: (q) => ({
+      '/coming': new Response(null, { status: 503, headers: { 'Retry-After': '1' } }),
+      '/busy': new Response(null, { status: 503 }),
+      '/gone': new Response(null, { status: 404 }),
+    })[new URL(q.url).pathname] ?? new Response('x') });
+    try {
+      const at = (path: string) => has(new URL(path, server.url).href);
+      expect(await at('here')).toBe(true);
+      expect(await at('coming')).toBe(true);
+      expect(await at('gone')).toBe(false);
+      await expect(at('busy')).rejects.toThrow('HTTP 503');
+    } finally {
+      await server.stop(true);
+    }
   });
 
   test('leads others to the public page, not to their own computer', async () => {

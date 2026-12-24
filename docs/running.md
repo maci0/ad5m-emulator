@@ -372,8 +372,9 @@ goes to the top of the stick, and the stick into the port.
 - A single `.img` file can stand in place of the files as a whole stick. The tab
   lists what is in it if its file system is FAT32.
 - After it was in the port, there is no link to the state of the printer, and the
-  printer cannot be saved while it is in. A stick that is in when a link is
-  opened goes into the port once the run of the link is over.
+  printer cannot be saved while it is in. Do not take it out for that while
+  Forge-X prints from it: the print stops and cannot be resumed. A stick that is
+  in when a link is opened goes into the port once the run of the link is over.
 
 ### Network
 
@@ -414,7 +415,9 @@ the [releases of Forge-X](https://github.com/DrA1ex/ff5m/releases).
 
 - On the page: "Forge-X 1.4.2" among the [ready-made sticks](#ready-made-sticks).
   Another version: drop its package on the page once the printer has started,
-  then press "Restart the printer" in the tab "USB stick".
+  then press "Restart the printer" in the tab "USB stick". Forge-X 1.4.1 refuses
+  5.2.0 and says so on the display; on 5.1.9 it runs, and 1.4.2 updates it from
+  the stick.
 - Native: `bun tools/local.ts` once until the printer is ready, Ctrl-C, then
   `bun tools/local.ts --usb PACKAGE --net`.
 

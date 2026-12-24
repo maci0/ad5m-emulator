@@ -79,6 +79,10 @@ function serverName(url: URL): string {
   return /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/.test(url.hostname) ? 'this computer' : url.hostname;
 }
 
+/** The program of tools/bridge/live.ts has the file, but still downloads it, however long that takes. */
+export const isComing = (res: Pick<Response, 'status' | 'headers'>, url: string): boolean =>
+  res.status === 503 && res.headers.has('Retry-After') && serverName(new URL(url, here())) === 'this computer';
+
 /** `ours`: tools/bridge/live.ts, which answers 502 for a file that it could not download. */
 const failed = (status: number, ours: boolean, what = ''): Failure =>
   new Failure('status', ours && status === 502 ? 'it is not here yet, and the terminal says why it could not be downloaded' : `the server answered HTTP ${status}${what}`, status,
@@ -170,8 +174,7 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
       }
       // Chromium answers so for a whole file of which it has every part, once they are out of date. Only a known size tells that it is whole.
       const fromParts = !ranged && want !== undefined && res.status === 206;
-      // `ours` too: it still downloads the file, however long that takes.
-      if (res.status === 503 && res.headers.has('Retry-After') && serverName(address) === 'this computer') {
+      if (isComing(res, url)) {
         void res.body?.cancel().catch(() => {});
         throw new Failure('coming', 'it is still being downloaded', 503);
       }

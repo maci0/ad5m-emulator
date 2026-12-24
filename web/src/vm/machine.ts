@@ -219,6 +219,13 @@ export function ask<T extends DiskWorkerMessage['type']>(
   });
 }
 
+/** A stick is in the port, which a saved machine cannot hold. */
+export class StickIn extends Error {
+  constructor() {
+    super('Take the USB stick out before you save the printer');
+  }
+}
+
 export class Vm {
   readonly bridge: VmBridge;
   private readonly module: QemuModule;
@@ -362,7 +369,7 @@ export class Vm {
    */
   async saveState(limitMs = 60_000): Promise<SavedState> {
     const { bridge, module } = this;
-    if (bridge.usbOpen) throw new Error('Take the USB stick out before you save the printer');
+    if (bridge.usbOpen) throw new StickIn();
     bridge.save();
     if (!await until(() => bridge.saveProgress !== 'running', limitMs, 150)) throw new Error('It took too long');
     if (bridge.saveProgress !== 'done') throw new Error('QEMU could not write its state');
