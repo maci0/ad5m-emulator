@@ -11,6 +11,15 @@ import { plain } from './plain';
 const B = DIMS.belt;
 const R = B.r;
 
+/**
+ * Meshes made here have no place in a baked atlas: `aoUv` is 0 throughout,
+ * which is a dark spot of it. Their surfaces come without baked shade.
+ */
+function unplaced(g: THREE.BufferGeometry, mat: THREE.Material): void {
+  if ((mat as Partial<Surface>).baked) throw new Error(`Surface "${mat.name}" has baked shade, the mesh no place in it`);
+  g.setAttribute('aoUv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+}
+
 interface PathPoint {
   x: number;
   y: number;
@@ -162,7 +171,7 @@ export class Belt {
     g.setAttribute('position', this.pos);
     g.setAttribute('normal', this.nor);
     g.setAttribute('belt', this.belt);
-    g.setAttribute('aoUv', new THREE.BufferAttribute(new Float32Array(n * 16), 2));
+    unplaced(g, mat);
     const idx: number[] = [];
     for (let i = 0; i < n - 1; i++)
       for (let f = 0; f < 4; f++) {
@@ -222,8 +231,7 @@ export class CableChain {
   readonly links: THREE.InstancedMesh;
   readonly group = new THREE.Group();
   readonly lines = new HeadLines();
-  private readonly hose: LiveTube;
-  private readonly cable: LiveTube;
+  private readonly tubes: readonly LiveTube[];
   private readonly tmp = new THREE.Matrix4();
   private at = [NaN, NaN];
 
@@ -232,9 +240,8 @@ export class CableChain {
     this.links.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.links.castShadow = this.links.receiveShadow = true;
     this.links.frustumCulled = false;
-    this.hose = new LiveTube(150, 10, 2, hoseMat);
-    this.cable = new LiveTube(120, 9, 2.6, cableMat);
-    this.group.add(this.links, this.hose.mesh, this.cable.mesh);
+    this.tubes = [new LiveTube(150, 10, 2, hoseMat), new LiveTube(120, 9, 2.6, cableMat)];
+    this.group.add(this.links, ...this.tubes.map((t) => t.mesh));
   }
 
   /** Shape for a head position in Klipper coordinates. */
@@ -252,8 +259,8 @@ export class CableChain {
       this.links.setMatrixAt(i, this.tmp);
     }
     this.links.instanceMatrix.needsUpdate = true;
-    this.hose.follow(L.tubeLine);
-    this.cable.follow(L.cableLine);
+    this.tubes[0]!.follow(L.tubeLine);
+    this.tubes[1]!.follow(L.cableLine);
   }
 }
 
@@ -275,12 +282,12 @@ export class LiveTube {
     this.nor = new THREE.BufferAttribute(new Float32Array(v * 3), 3).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('position', this.pos);
     g.setAttribute('normal', this.nor);
-    g.setAttribute('aoUv', new THREE.BufferAttribute(new Float32Array(v * 2), 2));
+    unplaced(g, mat);
     const idx: number[] = [];
     for (let i = 0; i < rings - 1; i++)
       for (let k = 0; k < sides; k++) {
         const a = i * (sides + 1) + k;
-        idx.push(a, a + 1, a + sides + 1, a + 1, a + sides + 2, a + sides + 1);
+        idx.push(a, a + sides + 1, a + 1, a + 1, a + sides + 1, a + sides + 2);
       }
     g.setIndex(idx);
     this.mesh = new THREE.Mesh(g, mat);
@@ -347,7 +354,7 @@ export class RibbonCable {
     this.nor = new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('position', this.pos);
     g.setAttribute('normal', this.nor);
-    g.setAttribute('aoUv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    unplaced(g, mat);
     const idx: number[] = [];
     for (let i = 0; i < RibbonCable.ROWS - 1; i++)
       for (let k = 0; k < cols - 1; k++) {
@@ -358,6 +365,8 @@ export class RibbonCable {
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = this.mesh.receiveShadow = true;
+    // One sheet without a back of its own.
+    mat.side = THREE.DoubleSide;
   }
 
   update(bedY: number): void {
@@ -381,7 +390,7 @@ export class RibbonCable {
         [y, z] = [this.wallY - down - r * Math.sin(a), this.wallZ + r * (1 - Math.cos(a))];
       }
       // Outward normal of the front side turns with the cable.
-      const ny = -Math.sin(a);
+      const ny = Math.sin(a);
       const nz = Math.cos(a);
       for (let k = 0; k < cols; k++) {
         const w = ((k % 4) / 4) * Math.PI * 2;

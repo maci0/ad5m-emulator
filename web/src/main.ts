@@ -9,6 +9,7 @@ import { keepFiles } from './disk/private-window';
 import { BEAD_VIEWS, PrintGrowth } from './scene/beads';
 import { cameraHint, PICTURE } from './scene/chamber';
 import { DEMO } from './scene/demo-gcode';
+import { fanDuty } from './scene/fans';
 import { apartFrom, boxOf, follow, type Frame, frameOf, frameOfPart, hasLeft, type Inset, LOW, nameRoom, taken, throughDoor } from './scene/framing';
 import { LEVELS, Pacer, QualityControl, startLevel } from './scene/quality';
 import { apartShot, CameraRig, SHOTS, type Shot } from './scene/rig';
@@ -655,7 +656,6 @@ async function run(): Promise<void> {
     S.steps = [line.steps[0]!, line.steps[1]!, line.steps[2]!, line.steps[3]!];
     S.filamentMm = line.pose[3]!;
     S.temp = s.temp;
-    S.fan = s.fan;
     S.led = s.ledChamber;
     S.backlight = s.lcdBacklight;
     S.servoDeg = s.servoDeg;
@@ -667,6 +667,7 @@ async function run(): Promise<void> {
     S.bedSensorLoose = (s.faults & Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE) !== 0;
     S.filament = (s.inputs & Ad5mInput.AD5M_IN_FILAMENT) !== 0;
     S.power = (s.inputs & Ad5mInput.AD5M_IN_SWITCHED_OFF) === 0;
+    S.fan = fanDuty(s, S.power);
     S.powerButton = powerHeld || (s.inputs & Ad5mInput.AD5M_IN_POWER_BTN) !== 0;
     S.usbStick = (s.inputs & Ad5mInput.AD5M_IN_USB_STICK) !== 0;
     growth.setLoose((s.faults & Ad5mFault.AD5M_FAULT_BED_DETACH) !== 0);

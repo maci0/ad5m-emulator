@@ -466,23 +466,26 @@ for sx_ in (-1, 1):
     add_lip(PREAR, (sx_ * RP - 6, 0, SKIRT_Z + 6), (sx_ * RP + 6, 300, COVER_Z - 6))
 kill(lip)
 
-# Rear panel. Positions from a photograph of the rear; x is the world axis.
+# Rear panel, from the maker's shop photograph of the rear, its video about the
+# main board and a review photograph; x is the world axis. The upper round
+# grille lies before the fan of the power supply.
 cut = []
 hoods = []
-for cx_, n_ in ((-75, 15), (-19.6, 15), (36, 15), (92, 7)):
-    for row in range(n_):
-        z = 98.5 + row * 12.3
+for cx_ in (36,):
+    for row in range(10):
+        z = 162 + row * 12.3
         cut.append(box("c", (cx_, R, z), (43.5, 12, 4.2), "liner", 2, 2))
         # Pressed louvre: a sheet that leans out over the slot, open below.
         sheet = [(R - 0.2, z + 3.4), (R + 3.4, z - 0.8), (R + 3.4, z - 2.4), (R + 2.5, z - 2.4), (R + 2.5, z - 1.2), (R - 0.2, z + 1.9)]
         hoods.append(prism("hood", sheet, 43.6, "shell", "YZ", cx_ - 21.8))
         side = [(R - 0.2, z + 3.4), (R + 3.4, z - 0.8), (R + 3.4, z - 2.4), (R - 0.2, z - 2.4)]
         hoods += [prism("hood", side, 1, "shell", "YZ", cx_ + e) for e in (-21.8, 20.8)]
-for ring in range(5):
-    k = max(1, ring * 7)
-    for i in range(k):
-        a = 2 * math.pi * i / k
-        cut.append(cyl("c", (125 + ring * 5 * math.cos(a), R, 63 + ring * 5 * math.sin(a)), 1.7, 12, "liner", "Y", 8))
+for gx, gz, rings in ((125, 63, 5), (-73, 226, 6)):
+    for ring in range(rings):
+        k = max(1, ring * 7)
+        for i in range(k):
+            a = 2 * math.pi * i / k
+            cut.append(cyl("c", (gx + ring * 5 * math.cos(a), R, gz + ring * 5 * math.sin(a)), 1.7, 12, "liner", "Y", 8))
 for sx, sz in ((119, 355), (-124, 336)):
     cut.append(prism("c", rrect(43, 16, 7.8, 5, sx, sz), 14, "liner", "XZ", R - 7))
 for i in range(7):
@@ -495,15 +498,12 @@ rear = [PREAR] + hoods
 for sx, sz in ((119, 355), (-124, 336)):
     for k in (-10, 10):
         rear.append(screw_head((sx + k, R - 5, sz), 3.1, "Y", "alu"))
-for sx, sz in ((0, 401), (-151, 316), (151, 316)):
+for sx, sz in ((0, 401), (-151, 316), (151, 316), (-151, 190), (151, 190), (-151, 44), (151, 44)):
     rear.append(screw_head((sx, R, sz), 2.7, "Y"))
-for sx in (151, 105):
-    rear.append(prism("tag", [(sx - 4, 279), (sx + 4, 279), (sx + 4, 275), (sx, 270.5), (sx - 4, 275)], 0.3, "yellow", "XZ", R + 0.02))
-rear.append(box("lbl", (-116.5, R + 0.05, 61), (95, 0.3, 50), "label", 0.1, 1))
-rear.append(box("lbl", (-42, R + 0.05, 51), (53, 0.3, 30), "label", 0.1, 1))
+rear.append(box("lbl", (-102, R + 0.05, 62), (74, 0.3, 53), "label", 0.1, 1))
 merge(rear, "panel_rear")
 for sx_, pn in ((-1, PLEFT), (1, PRIGHT)):
-    merge([pn] + [screw_head((sx_ * 166, R, sz), 2.7, "Y") for sz in (316, 188, 61, 43)], pn.name)
+    merge([pn] + [screw_head((sx_ * 166, R, sz), 2.7, "Y") for sz in (316, 190, 63)], pn.name)
 
 # Ethernet, caution label, switch and mains inlet in the skirt.
 inl = [prism("inlet", rrect(116, 23, 5, 5, -10, 21.5), 2, "black", "XZ", R - 1.4, 0.4, 2, 40, parent=SKIRT),
@@ -745,7 +745,7 @@ lathe("blower_ring", [(40.5, 0), (43.6, 0), (44, 1), (42.4, 1.8), (40.5, 1)], "l
 CR = node("chamber_rotor", CF, (11, 0, 0))
 
 
-def rotor(parent, r, hub, h, blades, axis, mat="black", squirrel=True):
+def rotor(parent, r, hub, h, blades, axis, mat="black", squirrel=True, chord=None):
     parts = [lathe("rotor", [(0, h * 0.5), (hub - 1.1, h * 0.5), (hub, h * 0.5 - 0.9), (hub, -h * 0.5), (0, -h * 0.5)],
                    mat, 32)]
     for i in range(blades):
@@ -755,7 +755,7 @@ def rotor(parent, r, hub, h, blades, axis, mat="black", squirrel=True):
             b.matrix_world = Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((r * 0.88, 0, 0)) \
                 @ Matrix.Rotation(0.75, 4, "Z")
         else:
-            b = box("b", (0, 0, 0), ((r - hub) * 1.04, h * 0.9, 0.8), mat, 0)
+            b = box("b", (0, 0, 0), ((r - hub) * 1.04, chord or h * 0.9, 0.8), mat, 0)
             b.matrix_world = Matrix.Rotation(a, 4, "Z") @ Matrix.Translation(((r + hub) / 2, 0, 0)) \
                 @ Matrix.Rotation(0.65, 4, "X")
         parts.append(b)
@@ -775,7 +775,8 @@ for i, (gx, gz) in enumerate(((131, 102), (131, 256))):
     merge([fb, box("s", (0, 7, 0), (48, 1.6, 4), "black", 0.4, 1, E),
            box("s", (0, 7, 0), (4, 1.6, 48), "black", 0.4, 1, E)])
     fr_ = node(("external_rotor", "internal_rotor")[i], E)
-    rotor(fr_, 22.6, 10.5, 11, 7, "Y", squirrel=False)
+    # Five wide blades around a large hub: photograph with the filter taken out.
+    rotor(fr_, 22.6, 12.9, 11, 5, "Y", squirrel=False, chord=14)
 
 # ---------------------------------------------------------------- Z drive
 
@@ -823,7 +824,7 @@ def nema17(name, parent, loc, length=40, up=True, plug=-1):
     return g
 
 
-def pulley(parent, name, z, r, w=7.4, mat="brass", teeth=20, bore=2.5):
+def pulley(parent, name, z, r, w=7.4, mat="brass", teeth=20, bore=2.5, floor=None):
     """GT2 pulley; its tooth count matches the 40 mm rotation distance."""
     n = teeth * 4
     pts = []
@@ -835,7 +836,9 @@ def pulley(parent, name, z, r, w=7.4, mat="brass", teeth=20, bore=2.5):
     for zz in (z - w / 2 - 0.9, z + w / 2 + 0.9):
         parts.append(cyl("f", (0, 0, zz), r + 1.3, 1.6, mat, "Z", 32, 0.3, parent=parent))
     parts.append(cyl("h", (0, 0, z - w / 2 - 4.6), r + 0.4, 6, mat, "Z", 32, 0.4, parent=parent))
-    parts.append(cyl("s", (0, 0, z - w / 2 - 6), bore, 24 + w, "rod", "Z", 16, 0.4, parent=parent))
+    lo, hi = z - w - 18, z + 6
+    lo = lo if floor is None else floor
+    parts.append(cyl("s", (0, 0, (lo + hi) / 2), bore, hi - lo, "rod", "Z", 16, 0.4, parent=parent))
     parts.append(cyl("g", (r + 0.3, 0, z - w / 2 - 4.6), 1.3, 1.4, "chip", "X", 12, parent=parent))
     return merge(parts, name)
 
@@ -844,7 +847,7 @@ zm = nema17("motor_z", ZG, (*D["zMotor"], 51), 40, True)
 bpy.data.objects["motor_z_body"].rotation_euler = (math.pi, 0, 0)
 bpy.data.objects["motor_z_body"].location = (0, 0, 0)
 ZP = node("zmotor_pulley", ZG, (*D["zMotor"], 0))
-pulley(ZP, "zmp", 22, 9.55, teeth=30)
+pulley(ZP, "zmp", 22, 9.55, teeth=30, floor=15)
 merge([box("tensioner", (10, 62, 24), (24, 26, 14), "alu", 1.2, 2, ZG),
        cyl("t", (10, 52, 24), 8, 9, "alu", "Z", 28, 0.6, parent=ZG)], "tensioner")
 
@@ -1359,8 +1362,11 @@ for k in range(2):
     for q in range(4):
         vc.append(box("c", (-28 + k * 52, 24, -38 - q * 7), (34, 8, 2.6), "psu", 1.2, 2))
 boolean(pc, vc)
+# Room for the fan behind the grille; without it the holes end in the solid.
+boolean(pc, [cyl("c", (6, 14.6, 58), 28, 14.8, "black", "Y", 40)])
 soften(pc, 0.35, 1, 45)
 pc.parent = PSU
+cyl("psu_back", (6, 8, 58), 27.6, 1, "black", "Y", 40, parent=PSU)
 PF = node("psu_rotor", PSU, (6, 17, 58))
 rotor(PF, 26, 11, 8, 9, "Y", squirrel=False)
 ps = [box("psu_term", (0, 14, -101), (108, 18, 12), "black", 1, 2, PSU),

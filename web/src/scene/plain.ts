@@ -133,7 +133,7 @@ const FRAG = /* glsl */ `
 #include <uv_pars_fragment>
 #include <map_pars_fragment>
 #include <emissivemap_pars_fragment>
-uniform vec3 diffuse, emissive; uniform float roughness, metalness, opacity, uBoxed, uThermal, uTempC, uTempGrad, uOutside, uBare; uniform vec2 uSM; uniform sampler2D tAO, tSky;
+uniform vec3 diffuse, emissive; uniform float roughness, metalness, opacity, uBoxed, uThermal, uTempC, uTempGrad, uOutside, uBare, uApart; uniform vec2 uSM; uniform sampler2D tAO, tSky;
 varying vec3 vN; varying vec3 vWP; varying vec2 vAO;
 ${LIGHT}
 void main() {
@@ -152,8 +152,10 @@ void main() {
 	#include <map_fragment>
 	#include <emissivemap_fragment>
 	float bare = 0.6 * uBare * smoothstep( 0.2, 0.6, - N.z ) * smoothstep( 130., 140., - vWP.z );
-	float a = max( texture2D( tAO, vAO ).r, bare ), ao = a;
-	if ( uOutside > 0.5 ) ao *= mix( 0.12, 1., max( texture2D( tSky, vAO ).r, bare ) );
+	float a = max( texture2D( tAO, vAO ).r, bare );
+	a = mix( a, 0.5 + 0.5 * a, uApart );
+	float ao = a;
+	if ( uOutside > 0.5 ) ao *= mix( 0.12, 1., max( max( texture2D( tSky, vAO ).r, bare ), 0.6 * uApart ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.42, 0.40, 0.37 ), uSM.y * ( 0.012 + 0.055 * smoothstep( 0.5, 1., N.y ) ) );
 	#ifdef GLASS
 	vec3 s = lit( N, V, vWP, vec3( 0. ), roughness, 0., 0., 1., 1. );
@@ -176,7 +178,7 @@ export function whitePixel(): THREE.DataTexture {
 /** Replace a standard material's program; its own colours, maps and switches stay in use. */
 export function usePlain(sh: THREE.WebGLProgramParametersWithUniforms): void {
   Object.assign(sh.uniforms, uniforms);
-  const none: Record<string, unknown> = { uBoxed: 0, uThermal: 0, uTempC: 0, uTempGrad: 0, uOutside: 0, uBare: 0, uSM: new THREE.Vector2(), tAO: whitePixel(), tSky: whitePixel() };
+  const none: Record<string, unknown> = { uBoxed: 0, uThermal: 0, uTempC: 0, uTempGrad: 0, uOutside: 0, uBare: 0, uApart: 0, uSM: new THREE.Vector2(), tAO: whitePixel(), tSky: whitePixel() };
   for (const [k, value] of Object.entries(none)) sh.uniforms[k] ??= { value };
   sh.vertexShader = VERT;
   sh.fragmentShader = FRAG;

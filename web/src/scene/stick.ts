@@ -12,7 +12,7 @@ export function usbStick(tex: SurfaceTextures): THREE.Group {
   const { stripZ, tilt } = DIMS.shell;
   const group = new THREE.Group();
   const part = (w: number, h: number, d: number, r: number, z: number, surface: string) => {
-    const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, r), makeSurface(surface, tex, null));
+    const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, r), makeSurface(surface, tex, null, { inside: false }));
     m.geometry.setAttribute('aoUv', m.geometry.getAttribute('uv'));
     m.position.set(0, 0, z);
     m.castShadow = m.receiveShadow = true;

@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { APART, travel } from './explode';
 import { linkedParts } from '../ui/map/blocks';
 import { SURFACE_NAMES } from './materials';
-import { MARKED } from './printer';
+import { MARKED, OUTSIDE } from './printer';
 
 interface Gltf {
   materials: { name: string }[];
@@ -30,6 +30,13 @@ test('every part of the exploded view exists', () => {
 test('every part the memory map points to can be marked', () => {
   const parts = new Set(gltf.nodes.filter((n) => n.extras?.n === 1 || MARKED.has(n.name ?? '')).map((n) => n.name));
   expect(linkedParts().filter((n) => !parts.has(n))).toEqual([]);
+});
+
+test('parts that stand in the room exist and take no light of the chamber', () => {
+  const parts = new Set(gltf.nodes.filter((n) => n.extras?.n === 1 || MARKED.has(n.name ?? '')).map((n) => n.name));
+  expect([...OUTSIDE].filter((n) => !parts.has(n) && n !== 'printer')).toEqual([]);
+  // Behind the rear panel: the spool on its holder and the white inlet tube, which belongs to the whole.
+  for (const n of ['spool_holder', 'spool', 'printer']) expect(OUTSIDE.has(n)).toBe(true);
 });
 
 test('parts move one way, the enclosure ahead of the inside', () => {

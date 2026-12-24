@@ -4,17 +4,18 @@
 
 import * as THREE from 'three';
 import groundUrl from './model/ao-ground.png?url';
+import { type FanDuty, Fans } from './fans';
 import { APART, apartBy, LIFT, travel } from './explode';
-import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, serviceLabel, supplyLabel } from './decals';
+import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, supplyLabel } from './decals';
 import { ChamberCamera, PICTURE, PLAIN_LOOK } from './chamber';
-import { DIMS, FAN_RPM, GLOW_FROM, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
+import { DIMS, GLOW_FROM, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
 import { makeEnvironment, type RoomLight } from './env';
 import { PartMarks } from './marks';
 import { makeSurface, PANE_FILTER, type PaneFilter, patchLightChunks, PROBE, shared, type Surface, type SurfaceTextures } from './materials';
 import { Belt, beltMaterial, CableChain, coreXyPath, LiveTube, makeZBelt, RibbonCable } from './motion';
 import { Post, type PostSettings } from './post';
 import { loadMap, loadPrinter, type PrinterModel } from './printer';
-import { followPlain, plain, setPlainLight } from './plain';
+import { plain, setPlainLight } from './plain';
 import { looseSensor } from './sensor';
 import { usbStick } from './stick';
 import { makeDetailTextures } from './textures';
@@ -24,7 +25,7 @@ export interface MachineState {
   steps: readonly [number, number, number, number];
   filamentMm: number;
   temp: { hotend: number; bed: number; chamber: number; ambient: number };
-  fan: { part: number; heatbreak: number; chamber: number; internal: number; external: number; pcb: number };
+  fan: FanDuty;
   led: number;
   backlight: number;
   servoDeg: number;
@@ -115,8 +116,8 @@ export class Stage {
   private bedSensor!: THREE.Group;
   private stick!: THREE.Group;
   private chamber: ChamberCamera | null = null;
-  private readonly fanAngle: Record<string, number> = {};
-  private readonly blur: Record<string, THREE.Mesh> = {};
+  private fans!: Fans;
+  private supply: THREE.Object3D[] = [];
   private probe: THREE.WebGLRenderTarget | null = null;
   private probeKey = '';
   private keepProbe = false;
@@ -138,7 +139,7 @@ export class Stage {
   readonly state: MachineState = {
     pos: [0, 0, 60], steps: [0, 0, 0, 0], filamentMm: 0,
     temp: { hotend: 24, bed: 24, chamber: 24, ambient: 24 },
-    fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, pcb: 0 },
+    fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, supply: 0 },
     led: 1, backlight: 1, servoDeg: 90, stalled: 0, stepHz: [0, 0, 0, 0], filament: true, hotendSensorLoose: false, bedSensorLoose: false, usbStick: false, power: true, powerButton: false, doorClosed: true, lidClosed: true,
   };
 
@@ -313,8 +314,7 @@ void main(){
     add('th_front', warning, 0, 50.6, 30.5);
     mark.scale.setScalar(0.82);
     add('hotend', mark, 0, 22.4, 9.95, 0.08);
-    add('panel_rear', ratingPlate(), -116.5, 61, -(DIMS.shell.rear + 0.24), 0, Math.PI);
-    add('panel_rear', serviceLabel(), -42, 51, -(DIMS.shell.rear + 0.24), 0, Math.PI);
+    add('panel_rear', ratingPlate(), -102, 62, -(DIMS.shell.rear + 0.24), 0, Math.PI);
     add('psu', supplyLabel(), 0, -72, -24.6, 0, Math.PI);
     for (const name of ['door', 'lid'] as const) {
       this.part(name).traverse((o) => {
@@ -382,8 +382,8 @@ void main(){
     ptfeMat.emissive.set(0x50585e);
     this.chain = new CableChain(M.linkGeometry, M.linkMaterial, ptfeMat, makeSurface('wire', M.textures, null));
     this.printer.add(this.chain.group);
-    const fil = M.surfaces.get('filament|body') ?? makeSurface('filament', M.textures, null);
-    this.feed = new LiveTube(48, 7, 0.875, fil);
+    // A tube has no place in the baked shade of the spool.
+    this.feed = new LiveTube(48, 7, 0.875, makeSurface('filament', M.textures, null, { inside: false }));
     this.printer.add(this.feed.mesh);
     this.part('bed').add(this.bedSpace);
     this.part('hotend').add(this.hotendSensor = looseSensor([[6, -6, 34], [10, -9.5, 32], [12.8, -11, 25], [12.4, -11, 17]], M.textures));
@@ -393,22 +393,8 @@ void main(){
     this.ribbon = new RibbonCable(makeSurface('wire', M.textures, null, { color: 0x222225, rough: 0.3 }), 60, 196, -125.5, -118);
     this.printer.add(this.ribbon.mesh);
 
-    // Motion blur discs replace fan blades above a few hundred rpm.
-    const disc = (part: string, r: number, rIn: number, axis: 'x' | 'z', color: number, off: number) => {
-      const g = new THREE.RingGeometry(rIn, r, 40, 1);
-      const m = new THREE.Mesh(g, followPlain(new THREE.MeshStandardMaterial({ color, roughness: 0.5, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true })));
-      if (axis === 'x') m.rotation.y = Math.PI / 2;
-      m.position[axis] = off;
-      m.renderOrder = 3;
-      this.part(part).add(m);
-      this.blur[part] = m;
-    };
-    disc('part_fan_rotor', 24, 14, 'z', 0x1b1b1d, 6);
-    disc('chamber_rotor', 28, 16, 'x', 0x1b1b1d, 5);
-    disc('hb_rotor', 11.6, 5.6, 'x', 0x1b1b1d, -3);
-    disc('external_rotor', 22.6, 10.5, 'z', 0x1b1b1d, 5);
-    disc('internal_rotor', 22.6, 10.5, 'z', 0x1b1b1d, 5);
-    disc('psu_rotor', 26, 11, 'z', 0x1b1b1d, -4);
+    this.supply = this.part('psu').children.filter((o) => o instanceof THREE.Mesh);
+    this.fans = new Fans((n) => this.part(n));
   }
 
   private findMesh(name: string): THREE.Mesh {
@@ -453,7 +439,6 @@ void main(){
       if (o.name === 'decal' || (o instanceof THREE.Mesh && (o.material as Surface).spec?.glass)) o.visible = !on;
     });
     this.lidEdge.visible = on;
-    for (const b of Object.values(this.blur)) b.visible = !on;
     this.marks.show(!on);
   }
 
@@ -607,22 +592,9 @@ void main(){
     this.part('spool').rotation.z = -s.filamentMm / DIMS.spool.wind;
     this.part('servo_horn').rotation.y = ((s.servoDeg - 90) * Math.PI) / 180;
 
-    const spin = (part: string, duty: number, rpm: number, axis: 'x' | 'z') => {
-      const w = (duty * rpm * TAU) / 60;
-      this.fanAngle[part] = ((this.fanAngle[part] ?? 0) + (running ? w * dt : 0)) % TAU;
-      this.part(part).rotation[axis] = this.fanAngle[part]!;
-      const d = this.blur[part];
-      if (d) {
-        const f = THREE.MathUtils.smoothstep(duty * rpm, 250, 1500);
-        ((d.material as THREE.MeshStandardMaterial).opacity = f * 0.72);
-      }
-    };
-    spin('part_fan_rotor', s.fan.part, FAN_RPM.part, 'z');
-    spin('chamber_rotor', s.fan.chamber, FAN_RPM.chamber, 'x');
-    spin('hb_rotor', s.fan.heatbreak, FAN_RPM.heatbreak, 'x');
-    spin('external_rotor', s.fan.external, FAN_RPM.external, 'z');
-    spin('internal_rotor', s.fan.internal, FAN_RPM.internal, 'z');
-    spin('psu_rotor', s.power ? 0.4 : 0, FAN_RPM.supply, 'z');
+    // Seen edge-on behind the closed panel, the case shines through as a line when drawn by software. The grille shows the fan alone.
+    for (const m of this.supply) m.visible = this.bay || this.explode > 0.02;
+    this.fans.update(s.fan, running ? dt : 0, this.thermal);
 
     const ease = 1 - Math.exp(-dt * 5);
     this.doorAngle += ((s.doorClosed ? 0 : -1.95) - this.doorAngle) * ease;
@@ -664,19 +636,24 @@ void main(){
 
   private wasExploded = false;
 
-  private readonly feedPts = Array.from({ length: 6 }, () => new THREE.Vector3());
+  private readonly feedPts = Array.from({ length: 8 }, () => new THREE.Vector3());
   private updateFeed(): void {
     const sp = DIMS.spool;
     const F = this.feedPts;
     const wob = ((this.state.filamentMm / (TAU * sp.wind)) % 1) * TAU;
     const oy = Math.sin(wob * 0.06) * 18;
-    F[0]!.set(sp.x + sp.wind, sp.z - 12, -(sp.y + oy));
-    F[1]!.set(sp.x + sp.wind, sp.z + 34, -(sp.y + oy * 0.8));
-    F[2]!.set(sp.x + sp.wind - 14, sp.z + 76, -(sp.y - 5 + oy * 0.4));
+    // Along the winding and down into it, so that no cut end shows.
+    for (const [i, turn, deep] of [[0, 0.5, 1.6], [1, 0.25, 0.4]] as const) {
+      const r = sp.wind - deep;
+      F[i]!.set(sp.x + r * Math.cos(turn), sp.z - 12 - r * Math.sin(turn), -(sp.y + oy));
+    }
+    F[2]!.set(sp.x + sp.wind, sp.z - 12, -(sp.y + oy));
+    F[3]!.set(sp.x + sp.wind, sp.z + 34, -(sp.y + oy * 0.8));
+    F[4]!.set(sp.x + sp.wind - 14, sp.z + 76, -(sp.y - 5 + oy * 0.4));
     // Into the white inlet tube at the rear edge of the cover.
-    F[3]!.set(177, 369, -222);
-    F[4]!.set(162.5, 388, -219.8);
-    F[5]!.set(158, 407, -215.6);
+    F[5]!.set(177, 369, -222);
+    F[6]!.set(162.5, 388, -219.8);
+    F[7]!.set(158, 407, -215.6);
     this.feed.mesh.visible = this.explode < 0.02 && !this.bay && this.state.filament;
     this.feed.update(F);
   }
@@ -738,10 +715,19 @@ void main(){
         v = t.ambient + (this.state.power ? (name === 'sink' || name === 'chip' || name === 'chiptop' ? 26 : 12) : 0);
       } else if (s.spec.inside) v = t.chamber;
       if (name === 'motor' && ao === 'body') v = t.chamber + 14;
+      if (name === 'filament') [v, g] = [t.ambient, 0];
       s.temp.value = v;
       s.grad.value = g;
       top = Math.max(top, v + Math.max(0, g));
     }
+    // Meshes made here have surfaces of their own.
+    const as = (v: number, ...of: THREE.Object3D[]) => {
+      for (const o of of) o.traverse((m) => {
+        if (m instanceof THREE.Mesh && (m.material as Partial<Surface>).temp) (m.material as Surface).temp.value = v;
+      });
+    };
+    as(t.chamber, this.chain.group, this.beltA.mesh, this.beltB.mesh, this.ribbon.mesh);
+    as(t.ambient, this.feed.mesh, this.stick);
     // From just below the room to just above the hottest part, in steps that do not follow every degree.
     this.post.range = [Math.floor(t.ambient / 5) * 5 - 5, HEAT_ENDS.find((end) => end >= top) ?? HEAT_ENDS.at(-1)!];
   }
@@ -766,7 +752,8 @@ void main(){
     this.lcd.emissiveIntensity = s.power ? s.backlight * (this.room === 'studio' ? 1.05 : 0.7) : 0;
     shared.uLed.value = L;
     // Dark parts on a light table: the camera opens up when they lie apart.
-    this.post.exposure = ROOM[this.room].exposure * (1 + 0.32 * travel(0, this.explode));
+    shared.uApart.value = travel(0, this.explode);
+    this.post.exposure = ROOM[this.room].exposure * (1 + 0.32 * shared.uApart.value);
     this.floor.material.uniforms['uSpill']!.value = L * (this.room === 'dark' ? 7 : 0.05) * (1 + 0.8 * Math.min(1, -this.doorAngle));
     const sk = `${this.doorAngle.toFixed(2)}|${this.lidAngle.toFixed(2)}|${this.explode.toFixed(3)}`;
     if (sk !== this.lastShadowKey) {

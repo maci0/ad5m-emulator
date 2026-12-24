@@ -1,8 +1,9 @@
-// Thermal panel: nozzle, bed and chamber temperatures with heater duty.
+// Thermal panel: nozzle, bed and chamber temperatures with heater duty, fans.
 // Readable for colour-blind users: uses line dash patterns and text labels.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import type { TwinBackend } from '../twin/backend';
+import type { TwinBackend, TwinSnapshot } from '../twin/backend';
+import { Ad5mFault } from '../twin/layout.gen';
 import { facts, machineTime, make, section } from './dom';
 import type { Panel } from './panel';
 import { isHostVisible } from './visibility';
@@ -32,6 +33,22 @@ function line(stroke: string, dash: string): SVGPolylineElement {
 /** The smallest scale that holds the value with some room above it. */
 export const scaleFor = (top: number): readonly [number, number] => SCALES.find(([end]) => top <= end * 0.95) ?? SCALES.at(-1)!;
 
+/** `pcb` is an output for a fan on the main board; no photo of the Pro shows one there. */
+const FAN_NAMES = [['part', 'part'], ['heatbreak', 'heat sink'], ['chamber', 'chamber'], ['internal', 'internal'], ['external', 'external'], ['pcb', 'board output']] as const;
+
+/** The fans that are switched on, fans of the same speed together. */
+export function fanLine({ fan, faults }: Pick<TwinSnapshot, 'fan' | 'faults'>): string {
+  const held = (faults & Ad5mFault.AD5M_FAULT_FAN_HEATBREAK_DEAD) !== 0;
+  const at = new Map<number, string[]>();
+  for (const [key, name] of FAN_NAMES) {
+    const percent = key === 'heatbreak' && held ? 0 : Math.round(fan[key] * 100);
+    if (percent > 0) at.set(percent, [...(at.get(percent) ?? []), name]);
+  }
+  if (at.size === 0) return 'Stopped';
+  const text = [...at].sort(([a], [b]) => b - a).map(([percent, names]) => `${names.join(', ')} ${percent} %`).join('; ');
+  return text[0]!.toUpperCase() + text.slice(1);
+}
+
 export const thermalPanel: Panel = {
   id: 'thermal',
   title: 'Thermal',
@@ -58,7 +75,9 @@ export const thermalPanel: Panel = {
     const lines = kinds.map(([, stroke, dash]) => line(stroke, dash));
     svg.append(grid, ...lines);
     const chart = make('div', 'inst-chart', svg, make('div', 'inst-axis', ...[`${SPAN} s ago`, `${SPAN / 2} s`, 'now'].map((t) => make('div', '', t))));
-    root.append(numbers, chart);
+    const { root: air, values: [fans] } = facts(['Fans']);
+    air.classList.add('inst-fans');
+    root.append(numbers, air, chart);
     host.append(root);
 
     /** Machine time and the three temperatures. */
@@ -103,6 +122,8 @@ export const thermalPanel: Panel = {
       if (at < last || at - last > GAP) history.length = 0;
       if (history.length === 0 || at - last >= GRAIN) history.push([at, ...now]);
       while (history[0]![0] < at - SPAN - GRAIN) history.shift();
+      const running = fanLine(snap);
+      if (fans!.textContent !== running) fans!.textContent = running;
       values[3]!.textContent = `${snap.powerW.toFixed(0)} W`;
       draw();
     };

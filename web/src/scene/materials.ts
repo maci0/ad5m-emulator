@@ -17,6 +17,8 @@ export const shared = {
   uProbe: { value: 0 },
   /** 1 while the rear panel and the spool are off. */
   uBare: { value: 0 },
+  /** 0 whole, 1 taken apart. */
+  uApart: { value: 0 },
 };
 
 /** Centre of the chamber cube map and the walls it is projected on, mm. */
@@ -176,7 +178,7 @@ varying vec3 vOP; varying vec3 vON; varying float vUpN; varying vec3 vWP;
 uniform float uBoxed; uniform float uProbe; uniform float uThermal; uniform float uTempC; uniform float uTempGrad; uniform float uDust;
 uniform mat3 normalMatrix;
 #ifdef HAS_AO
-uniform sampler2D tAO; uniform sampler2D tSky; uniform float uOutside; uniform float uBare; varying vec2 vAO;
+uniform sampler2D tAO; uniform sampler2D tSky; uniform float uOutside; uniform float uBare; uniform float uApart; varying vec2 vAO;
 #endif
 #ifdef HAS_DETAIL
 uniform sampler2D tDetail; uniform vec4 uDS; uniform float uThread;
@@ -241,8 +243,10 @@ const FRAG_AO = /* glsl */ `
 	// Baked with rear panel and spool; without them the faces to the rear see the room.
 	float bare = 0.6 * uBare * smoothstep( 0.2, 0.6, - vON.z ) * smoothstep( 130.0, 140.0, - vWP.z );
 	aoS = max( aoS, bare );
+	// Baked with the printer whole: a face behind a panel comes into the room when the panel goes.
+	aoS = mix( aoS, 0.5 + 0.5 * aoS, uApart );
 	float ao = aoS;
-	ao *= mix( 1.0, mix( 0.12, 1.0, max( texture2D( tSky, vAO ).r, bare ) ), uOutside );
+	ao *= mix( 1.0, mix( 0.12, 1.0, max( max( texture2D( tSky, vAO ).r, bare ), 0.6 * uApart ) ), uOutside );
 	float dnv = saturate( dot( geometryNormal, geometryViewDir ) );
 	reflectedLight.indirectDiffuse *= ao;
 	reflectedLight.indirectSpecular *= computeSpecularOcclusion( dnv, ao, material.roughness );
@@ -310,6 +314,8 @@ export type Surface = THREE.MeshStandardMaterial & {
   temp: { value: number };
   grad: { value: number };
   spec: SurfaceSpec;
+  /** Has baked shade, so its meshes need a place in that atlas (`aoUv`). */
+  baked: boolean;
 };
 
 /** Build one surface. `ao` selects the baked occlusion atlas. */
@@ -334,6 +340,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
     m.depthWrite = false;
   }
   const aoTex = ao ? tex.ao.get(ao) : undefined;
+  m.baked = aoTex !== undefined;
   // One program serves all opaque surfaces: unused features are set to zero
   // instead of compiled out, because linking costs more than the lookups.
   const flags = ['HAS_AO', 'HAS_DETAIL', 'HAS_SMUDGE', s.glass ? 'GLASS' : ''].filter(Boolean);
@@ -350,6 +357,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
     sh.uniforms['tSky'] = { value: tex.sky };
     // Only the enclosure atlas has a sky map.
     sh.uniforms['uOutside'] = { value: s.inside || ao !== 'body' ? 0 : 1 };
+    sh.uniforms['uApart'] = shared.uApart;
     sh.uniforms['uBare'] = ao === 'body' ? shared.uBare : { value: 0 };
     sh.uniforms['tDetail'] = { value: tex.detail[s.kind ?? 'polish'] ?? null };
     sh.uniforms['uDS'] = { value: new THREE.Vector4(1 / (s.tile ?? 14), s.kind ? (s.bump ?? 0.3) * 1.6 : 0, s.roughVar ?? 0, 0) };

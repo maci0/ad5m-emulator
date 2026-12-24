@@ -182,7 +182,7 @@ export function hotendText(): THREE.Mesh {
 }
 
 export function ratingPlate(): THREE.Mesh {
-  return decal(95, 50, 10, (c, w, h) => {
+  return decal(74, 53, 10, (c, w, h) => {
     c.fillStyle = '#c9c8c2';
     c.fillRect(0, 0, w, h);
     c.strokeStyle = '#17181a';
@@ -198,21 +198,6 @@ export function ratingPlate(): THREE.Mesh {
       const bw = 1 + ((i * 7919) % 5);
       c.fillRect(30 + i * 8, h * 0.86, bw, h * 0.08);
     }
-  }, 0.4);
-}
-
-/** Second label of the rear panel: disconnect before service. */
-export function serviceLabel(): THREE.Mesh {
-  return decal(53, 30, 12, (c, w, h) => {
-    c.fillStyle = '#c9c8c2';
-    c.fillRect(0, 0, w, h);
-    c.fillStyle = '#e3b507';
-    c.fillRect(0, 0, w, h * 0.28);
-    c.fillStyle = '#17181a';
-    c.font = `700 ${h * 0.17}px B612, sans-serif`;
-    c.fillText('Warning', 24, h * 0.2);
-    c.font = `400 ${h * 0.1}px B612, sans-serif`;
-    ['Unplug the printer before you', 'open the cover. Do not block', 'the air outlets.'].forEach((r, i) => c.fillText(r, 24, h * (0.46 + i * 0.17)));
   }, 0.4);
 }
 

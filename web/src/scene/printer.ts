@@ -73,6 +73,9 @@ export async function loadMap(url: string): Promise<THREE.Texture> {
   }
 }
 
+/** Parts that stand in the room although they share surfaces with the chamber: the light of the chamber does not reach them. `printer` holds the inlet tube of the filament. */
+export const OUTSIDE: ReadonlySet<string> = new Set(['cover_top', 'spool_holder', 'spool', 'printer', 'header', 'power_button', 'usb', 'panel_rear', 'base_skirt']);
+
 export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Texture>>, onProgress: (f: number) => void): Promise<PrinterModel> {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
@@ -144,9 +147,8 @@ export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Textu
       const m = base.clone().multiply(node.matrix);
       if (node instanceof THREE.Mesh) {
         const name = (node.material as THREE.Material).name;
-        // The rim of the lid opening is lit by the room, not by the chamber.
         // The baked map holds only shade for the filters: they lie behind a grille.
-        const s = surfaceFor(name, name === 'filter' ? null : tag, src.name === 'cover_top');
+        const s = surfaceFor(name, name === 'filter' ? null : tag, OUTSIDE.has(src.name));
         const g = toMillimetres(node, m);
         if (name === 'chiptop' || name === 'lcd') own(g, s, node.name);
         else buckets.set(s, [...(buckets.get(s) ?? []), g]);
