@@ -315,6 +315,8 @@ test('a tab gets the stored stick once the tab that had it is closed', async ({ 
   await add(three, 'c.gcode');
   for (const page of [two, three]) expect(await look(page)).toMatchObject({ changed: false, why: expect.stringContaining('is in use in another tab') });
   await one.close();
+  // The browser frees the lock of a closed tab a moment later.
+  await two.evaluate(() => navigator.locks.request('ad5m-stick', () => {}));
   // Its own files would be lost.
   expect(await look(three)).toEqual({ changed: true, why: expect.stringMatching(/is free again.*Reload the page/), files: ['c.gcode'], plugged: true });
   // A stick that cannot be read is not taken, or the next change would write over it.

@@ -81,7 +81,7 @@ function serverName(url: URL): string {
 
 /** `ours`: tools/bridge/live.ts, which answers 502 for a file of an earlier release that it could not download. */
 const failed = (status: number, ours: boolean, what = ''): Failure =>
-  new Failure('status', ours && status === 502 ? 'it is not here yet and could not be downloaded from the internet' : `the server answered HTTP ${status}${what}`, status,
+  new Failure('status', ours && status === 502 ? 'it is not here yet, and the terminal says why it could not be downloaded' : `the server answered HTTP ${status}${what}`, status,
     status === 404 || status === 410 ? TRIES_IF_MISSING : status >= 500 || status === 408 || status === 429 ? Infinity : 1);
 
 async function pause(ms: number, signal?: AbortSignal): Promise<void> {

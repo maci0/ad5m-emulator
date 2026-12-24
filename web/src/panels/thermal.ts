@@ -14,7 +14,7 @@ const GRAIN = 0.2;
 const GAP = 20;
 const STEP_MS = 200;
 /** Upper ends of the scale, °C, and the lines drawn in it. */
-const SCALES = [[60, 20], [120, 40], [240, 80], [330, 100]] as const;
+const SCALES = [[60, 20], [120, 40], [240, 80], [330, 100], [600, 200]] as const;
 const [W, H] = [240, 100];
 
 const NS = 'http://www.w3.org/2000/svg';

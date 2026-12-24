@@ -10,7 +10,7 @@ import { FatError, type FatRead, readFat32 } from '../disk/fat32';
 import { examine, isPrint, movesUnhomed, readable, type Shown, wayText } from '../disk/gcode-file';
 import { isForgeX, stickContent, type StickContent, type StickRules } from '../disk/stick-content';
 import { type Changed, StickStore } from '../disk/stick-store';
-import { STICK_BYTES, type StickFile, stickName, type UsbImage } from '../disk/usb-stick';
+import { nameKey, STICK_BYTES, type StickFile, stickName, type UsbImage } from '../disk/usb-stick';
 import type { TwinCommand, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage } from '../twin/layout.gen';
 import { button } from './controls';
@@ -59,7 +59,15 @@ export interface PrinterRules extends StickRules {
 }
 
 /** `danger`: a yes deletes something or can end a print. */
-export interface Question { text: string; yes: string; no: string; danger: boolean; answer(yes: boolean): void }
+export interface Question {
+  text: string;
+  yes: string;
+  no: string;
+  danger: boolean;
+  /** Whether to restart the printer: of no use once that has happened. */
+  restart: boolean;
+  answer(yes: boolean): void;
+}
 
 /** Reads a stick that a machine in this browser had when it ended. False if there is none. */
 export type ReadLeft = (image: UsbImage, mark: string, used: (read: FatRead) => Promise<void>) => Promise<boolean>;
@@ -136,6 +144,8 @@ export class StickControl {
   private holder: UsbPort | null = null;
   /** The printer's clock at the first sight of its Klipper since the start. */
   private klipper: bigint | null = null;
+  /** The boot stage at the last look: it only falls when the printer restarts. */
+  private stage = 0;
   /** Whether any stick is in the port; null where the port does not tell or not yet. */
   private there: boolean | null = null;
   /** Said at first sight of a stick that is not from here. */
@@ -285,6 +295,7 @@ export class StickControl {
 
   private take(port: UsbPort | null): void {
     if (port === this.port) return this.settle(0);
+    this.restarted();
     this.deaf?.();
     this.deaf = this.there = this.foreign = null;
     this.port = port;
@@ -398,7 +409,7 @@ export class StickControl {
     await this.queue;
     const { shown } = this;
     if (!this.packaged || !shown?.canRestart || this.holder !== shown || this.rules().off) return;
-    if (await this.ask('The printer installs the package when it starts. Restart it now?', 'Restart it', 'Later') && this.holder === shown) await this.startAgain();
+    if (await this.ask('The printer installs the package when it starts. Restart it now?', 'Restart it', 'Later', false, true) && this.holder === shown) await this.startAgain();
   }
 
   /** Files on the stick and the stick into the port. Whether both was done. */
@@ -406,7 +417,7 @@ export class StickControl {
     this.said = '';
     this.others = false;
     const store = await this.opened;
-    const taken = new Set(store.entries.map((e) => e.path.toUpperCase()));
+    const taken = new Set(store.entries.map((e) => nameKey(e.path)));
     const said: string[] = [];
     const good: StickFile[] = [];
     const prints: string[] = [];
@@ -422,7 +433,7 @@ export class StickControl {
       else {
         const shown = readable(f.name, taken);
         const name = stickName(shown);
-        taken.add(name.toUpperCase());
+        taken.add(nameKey(name));
         if (name !== f.name) said.push(`${shown === f.name ? 'A USB stick cannot take' : 'The display cannot show'} the name ${f.name}. On the stick it is ${name}.`);
         if (warning !== null) said.push(warning);
         good.push({ ...f, name });
@@ -459,6 +470,8 @@ export class StickControl {
   wayNow(s: Pick<TwinSnapshot, 'duty' | 'motorStepHz' | 'bootStage' | 'vtimeNs'>): string | null {
     const { way } = this;
     const { off } = this.rules();
+    if (s.bootStage < this.stage) this.restarted();
+    this.stage = s.bootStage;
     if (off !== this.off) {
       this.off = off;
       this.draw();
@@ -530,11 +543,11 @@ export class StickControl {
   }
 
   /** One question at a time; a newer one takes the place of an older one. */
-  ask(text: string, yes: string, no: string, danger = false): Promise<boolean> {
+  ask(text: string, yes: string, no: string, danger = false, restart = false): Promise<boolean> {
     this.question?.answer(false);
     return new Promise((resolve) => {
       this.question = {
-        text, yes, no, danger,
+        text, yes, no, danger, restart,
         answer: (ok) => {
           this.question = null;
           this.draw();
@@ -546,15 +559,23 @@ export class StickControl {
     });
   }
 
+  /** Another restart would cut short what this one began, for example an install. */
+  private restarted(): void {
+    if (this.question?.restart) this.question.answer(false);
+  }
+
   async startAgain(): Promise<void> {
     const printer = this.shown;
-    if ((this.mayPrint() || this.rules().touched) && !await this.ask(`${this.doing()}. A restart ends it.`, 'Restart it', 'Let it print', true)) return;
-    if (this.shown === printer) printer?.send({ op: 'reset' });
+    if ((this.mayPrint() || (this.rules().touched && !this.rules().off)) && !await this.ask(`${this.doing()}. A restart ends it.`, 'Restart it', 'Let it print', true, true)) return;
+    if (this.shown !== printer) return;
+    this.restarted();
+    printer?.send({ op: 'reset' });
   }
 
   private mayPrint(): boolean {
-    const { printing, warm, moves } = this.rules();
-    return printing || warm === true || moves === true;
+    const { printing, warm, moves, off } = this.rules();
+    // Switched off, it only cools down.
+    return !off && (printing || warm === true || moves === true);
   }
 
   private printsFrom(): boolean {

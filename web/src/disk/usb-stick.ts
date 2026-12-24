@@ -51,9 +51,21 @@ export interface StickOptions {
   folders?: readonly string[];
 }
 
+/** FAT's limit of a folder's list. Linux and fsck.fat do not go beyond it. */
+export const MAX_FOLDER = 2 * 1024 * 1024;
+
+/**
+ * Two names that give the same are one name on the stick. Letter by letter, as FAT compares: "ß" is not "SS", and the
+ * Turkish "ı" is not "I".
+ */
+export const nameKey = (name: string): string => Array.from(name, (c) => {
+  const upper = c.toUpperCase();
+  return upper.length === c.length && upper.toLowerCase() === c.toLowerCase() ? upper : c;
+}).join("");
+
 /** One name on the stick: no path, no characters that FAT forbids. */
 export function stickName(name: string): string {
-  const clean = name.replace(/[\u0000-\u001f\u007f"*:<>?|/\\\p{Surrogate}]/gu, "_").trim().replace(/[. ]+$/, "");
+  const clean = name.replace(/[\u0000-\u001f\u007f"*:<>?|/\\\p{Surrogate}]/gu, "_").trim().replace(/[.\s]+$/, "");
   if (!clean) throw new StickError(`${name ? `"${name}"` : "An empty name"} cannot be used on a USB stick`);
   const { stem, ext } = split(clean);
   return fit(stem, ext);
@@ -77,13 +89,13 @@ function fit(stem: string, tail: string): string {
 function freeName(name: string, taken: ReadonlySet<string>): string {
   const { stem, ext } = split(name);
   let unique = name;
-  for (let n = 2; taken.has(unique.toUpperCase()); n++) unique = fit(stem, ` (${n})${ext}`);
+  for (let n = 2; taken.has(nameKey(unique)); n++) unique = fit(stem, ` (${n})${ext}`);
   return unique;
 }
 
 interface Folder {
   parent: Folder | null;
-  /** Upper-case names of all entries. */
+  /** Names of all entries, by nameKey(). */
   taken: Set<string>;
   folders: Map<string, Folder>;
   entries: ({ name: string; folder: Folder } | { name: string; file: StickFile })[];
@@ -100,12 +112,12 @@ function dig(root: Folder, parts: readonly string[]): { at: Folder; path: string
   let at = root;
   const path: string[] = [];
   for (const part of parts) {
-    let folder = at.folders.get(part.toUpperCase());
+    let folder = at.folders.get(nameKey(part));
     if (!folder) {
       const name = freeName(part, at.taken);
       folder = newFolder(at);
-      at.taken.add(name.toUpperCase());
-      at.folders.set(part.toUpperCase(), folder);
+      at.taken.add(nameKey(name));
+      at.folders.set(nameKey(part), folder);
       at.entries.push({ name, folder });
     }
     path.push(at.entries.find((e) => "folder" in e && e.folder === folder)?.name ?? part);
@@ -122,7 +134,7 @@ function plant(root: Folder, files: readonly StickFile[]): string[] {
     if (last === undefined) throw new StickError(`"${file.name}" cannot be used on a USB stick`);
     const { at, path } = dig(root, parts);
     const name = freeName(last, at.taken);
-    at.taken.add(name.toUpperCase());
+    at.taken.add(nameKey(name));
     at.entries.push({ name, file });
     return [...path, name].join("/");
   });
@@ -293,7 +305,7 @@ function partitionTable(g: Geometry, serial: number): Uint8Array {
 
 /**
  * Build the stick. Throws StickError for a name that cannot be kept, a file of
- * 4 GiB or more, and for no files at all on a stick without a size.
+ * 4 GiB or more, for more files in a folder than FAT32 takes, and for no files at all on a stick without a size.
  */
 export function buildUsbStick(files: readonly StickFile[], now = new Date(), { bytes, folders: empty = [] }: StickOptions = {}): StickImage {
   if (files.length === 0 && bytes === undefined) throw new StickError("No files for the USB stick");
@@ -306,6 +318,7 @@ export function buildUsbStick(files: readonly StickFile[], now = new Date(), { b
 
   // The length of a list does not depend on where the files start.
   const folders = allFolders(root);
+  if (folders.some((f) => listBytes(f) > MAX_FOLDER)) throw new StickError("Too many files for one folder of a USB stick. Put them into several folders");
   const sizes = [...folders.map(listBytes), ...files.map((f) => f.data.size)];
   const chainLength = (bytes: number, clusterBytes: number) => Math.ceil(bytes / clusterBytes);
   const needed = (clusterBytes: number) => sizes.reduce((n, bytes) => n + chainLength(bytes, clusterBytes), 0);

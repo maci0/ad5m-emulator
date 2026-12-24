@@ -38,8 +38,8 @@ interface Machine {
   commands(): number;
   /** Ad5mCmdOp of the newest command. */
   lastCommand(): number;
-  /** Put a stick into the port as `live.ts --usb` does. */
-  plug(): void;
+  /** Set an input of the machine by its number in Ad5mInput. 8, on: a stick goes into the port as with `live.ts --usb`. */
+  input(bit: number, on: boolean): void;
   /** The image that the bridge writes. */
   stick: string;
   stickIn(): boolean;
@@ -108,12 +108,12 @@ const test = base.extend<{ features: number; machine: Machine }, { fake: string 
         stick: join(dir, 'stick.img'),
         // Ad5mTwinState.inputs, AD5M_IN_USB_STICK
         stickIn: () => (u32(twin, u32(twin, 12) + 216) & (1 << 8)) !== 0,
-        plug: () => {
+        input: (bit, on) => {
           // As the command ring takes it: the one writer of `inputs` is the machine.
           const at = u32(twin, 12) + 244;
           const head = u32(twin, at);
           const record = Buffer.alloc(32);
-          for (const [i, v] of [3, 1 << 8, 1].entries()) record.writeUInt32LE(v, i * 4);
+          for (const [i, v] of [3, 1 << bit, Number(on)].entries()) record.writeUInt32LE(v, i * 4);
           const next = Buffer.alloc(4);
           next.writeUInt32LE(head + 1);
           const fd = openSync(twin, 'r+');
@@ -274,6 +274,24 @@ test('the power button is down for as long as it is held: on the printer, in the
   await held(() => page.keyboard.down('Space'), () => page.keyboard.up('Space'));
 });
 
+test('the page follows a printer that switches itself off and is started again', async ({ page, machine }) => {
+  await openLive(page, machine);
+  await page.getByRole('button', { name: 'Display', exact: true }).click();
+  const hint = page.locator('#hint');
+  await expect(hint).toHaveText(/^Click the display/);
+  machine.input(9, true); // AD5M_IN_SWITCHED_OFF
+  await expect(page.locator('.alerts')).toContainText('The printer has switched itself off. Its power button starts it again.', { timeout: 20_000 });
+  // Said once in the picture.
+  await expect(hint).toBeHidden();
+  await expect(page.locator('#source')).toContainText('switched off');
+  await expect(page.locator('#source')).not.toContainText('runs');
+  machine.input(9, false);
+  await expect(hint).toHaveText(/^Click the display/, { timeout: 20_000 });
+  await expect(hint).toBeVisible();
+  await expect(page.locator('.alerts')).not.toContainText('switched');
+  await expect(page.locator('#source')).toContainText(/times the real speed/, { timeout: 20_000 });
+});
+
 test('single accesses are listed where they are asked for, and no longer than that', async ({ page, machine }) => {
   await openLive(page, machine);
   await page.getByRole('button', { name: 'Instruments', exact: true }).click();
@@ -336,7 +354,7 @@ test('the button for a G-code file stands once, in a bar that keeps its rows', a
 });
 
 test('shows and takes out a stick that the page did not put in', async ({ page, machine }) => {
-  machine.plug();
+  machine.input(8, true);
   await openLive(page, machine);
   const [stick, text] = [page.locator('.usb button[aria-pressed]'), page.locator('.usb .why')];
   await page.locator('button.more').click();
@@ -349,7 +367,7 @@ test('shows and takes out a stick that the page did not put in', async ({ page, 
   expect(machine.lastCommand()).toBe(3);
 
   // Put in by another page while this one is open.
-  machine.plug();
+  machine.input(8, true);
   await expect(stick).toHaveAttribute('aria-pressed', 'true');
   await expect(text).toContainText('from another page or the instruments');
 

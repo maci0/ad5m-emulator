@@ -143,7 +143,7 @@ export function checkPair(version: string, recipe: Uint8Array, pack: Uint8Array)
 }
 
 /** The file at url. Throws if size or SHA-256 differ from the pin, or when no byte comes for `silentMs`. */
-export async function download(url: string, want: PinnedFile, timeoutMs = TIMEOUT_MS, silentMs = SILENT_MS): Promise<Uint8Array> {
+export async function download(url: string, want: PinnedFile, timeoutMs = TIMEOUT_MS, silentMs = SILENT_MS, onPart: (part: Uint8Array) => void = () => {}): Promise<Uint8Array> {
   const stop = new AbortController();
   const silent = () => stop.abort(new Error(`nothing came for ${silentMs / 1000} s`));
   let timer = setTimeout(silent, silentMs);
@@ -156,6 +156,7 @@ export async function download(url: string, want: PinnedFile, timeoutMs = TIMEOU
         clearTimeout(timer);
         timer = setTimeout(silent, silentMs);
         parts.push(part);
+        onPart(part);
       }
     }
   } catch (e) {

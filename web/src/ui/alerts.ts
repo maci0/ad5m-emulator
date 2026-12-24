@@ -7,7 +7,7 @@ import { Ad5mFault, Ad5mInput } from '../twin/layout.gen';
 import { button } from './controls';
 import { drawn } from './icon';
 
-/** The simulated run has no material flow, so it cannot stop for a lack of it. */
+/** The simulated run follows its path whatever happens: it has no material flow, no blocked axis and no board that answers. */
 const PRINTS_ON = ' The simulated run prints on regardless.';
 
 const FAULTS: readonly (readonly [bit: number, text: (s: TwinSnapshot, simulated: boolean) => string])[] = [
@@ -21,9 +21,9 @@ const FAULTS: readonly (readonly [bit: number, text: (s: TwinSnapshot, simulated
   [Ad5mFault.AD5M_FAULT_THERM_BED_LOOSE, (s) => `Bed sensor hangs in the air: the board reads the air, the bed is at ${s.temp.bed.toFixed(0)} °C.`],
   [Ad5mFault.AD5M_FAULT_NOZZLE_CLOG, (_, simulated) => `Nozzle clogged.${simulated ? PRINTS_ON : ''}`],
   [Ad5mFault.AD5M_FAULT_BED_DETACH, () => 'Print loose on the plate. How it slides and where strands fall is drawn, not computed.'],
-  [Ad5mFault.AD5M_FAULT_AXIS_BLOCKED, (s) => (s.motorStalled & 3 ? 'Axis blocked: the motors lose steps.' : 'Axis blocked.')],
+  [Ad5mFault.AD5M_FAULT_AXIS_BLOCKED, (s, simulated) => (simulated ? `Axis blocked.${PRINTS_ON}` : s.motorStalled & 3 ? 'Axis blocked: the motors lose steps.' : 'Axis blocked.')],
   [Ad5mFault.AD5M_FAULT_FAN_HEATBREAK_DEAD, () => 'Heat sink fan stopped.'],
-  [Ad5mFault.AD5M_FAULT_EBOARD_UART_CUT, () => 'Cable to the toolhead board cut.'],
+  [Ad5mFault.AD5M_FAULT_EBOARD_UART_CUT, (_, simulated) => `Cable to the toolhead board cut.${simulated ? PRINTS_ON : ''}`],
 ];
 
 /** A number and its unit stay on one line. */

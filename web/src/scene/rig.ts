@@ -30,6 +30,8 @@ export interface Shot {
   follows?: boolean;
   /** Neither notes nor the open controls may lie over it, as far as there is room. */
   read?: boolean;
+  /** What a picture that is wider than high shows beside it on the right, mm. */
+  beside?: number;
   /** The outline of the machine gives target and distance; the values above serve until the picture is known. */
   whole?: boolean;
   /** Through the camera in the chamber, which has a place of its own: the values above are not used, and nothing turns it. */
@@ -48,7 +50,8 @@ export const SHOTS: readonly Shot[] = [
   { id: 'printer', label: 'Printer', target: [0, 212, 0], az: -24, el: 9, w: 560, h: 600, whole: true },
   { id: 'print', label: 'Print', target: [0, 281, KY], az: -20, el: 12, w: 150, h: 112, through: 'door', follows: true },
   { id: 'camera', label: 'Camera', target: [0, 0, 0], az: 0, el: 0, w: 0, h: 0, eye: true },
-  { id: 'screen', label: 'Display', target: [79, 402, 196], az: 0, el: 12, w: 118, h: 80, read: true },
+  // Beside it are the power button and the USB port, up to 161 mm (BUTTON in stage.ts).
+  { id: 'screen', label: 'Display', target: [79, 402, 196], az: 0, el: 12, w: 118, h: 80, read: true, beside: 26 },
   { id: 'gantry', label: 'Gantry', target: [0, 360, 0], az: -14, el: 58, w: 400, h: 330, through: 'lid' },
   { id: 'boards', label: 'Electronics', target: [-2, 196, -170], az: 187, el: 7, w: 420, h: 345, bay: true },
   { id: 'exploded', label: 'Exploded', target: [20, 520, 0], az: -32, el: 16, w: 1720, h: 1330, whole: true, explode: 1 },
@@ -155,7 +158,8 @@ export class CameraRig {
       if (!p) return { target, distance: distanceFor(s.w, s.h, this.camera.fov, this.camera.aspect), az, el };
       // What must fit goes into the middle of what the controls leave.
       const { right, up } = across(az, el);
-      const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, y]) => target.clone().addScaledVector(right, (x! * s.w) / 2).addScaledVector(up, (y! * s.h) / 2));
+      const more = p.w > p.h ? s.beside ?? 0 : 0;
+      const corners = [[-s.w / 2, -1], [s.w / 2 + more, -1], [-s.w / 2, 1], [s.w / 2 + more, 1]].map(([x, y]) => target.clone().addScaledVector(right, x!).addScaledVector(up, (y! * s.h) / 2));
       // The hint and the project note stand below the display. A high picture has that room anyway.
       const foot = s.read && p.h >= LOW ? Math.max(0, FOOT - p.h * EDGE) : 0;
       const inset = { top: 0, right: s.read && p.w > p.h ? p.beside : p.taken.right, bottom: Math.max(p.taken.bottom, foot), left: p.taken.right > 0 ? VIEWS : 0 };

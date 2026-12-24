@@ -26,6 +26,7 @@ class Machine {
   readonly bridge: VmBridge;
   /** What was begun, in order. */
   readonly steps: string[] = [];
+  ended = false;
   /** Ends the save that runs. */
   saved = () => {};
   constructor() {
@@ -78,8 +79,8 @@ async function start(options: Partial<WasmBackendOptions>) {
     m.running = true;
     started.push(m);
     return {
-      bridge: m.bridge, twinAddress: () => REGION, dispose: async () => {}, saveState: () => m.save(), setUsbImage: () => m.steps.push('stick'),
-      clearUsbImage: async () => {},
+      bridge: m.bridge, twinAddress: () => REGION, dispose: async () => { m.ended = true; }, saveState: () => m.save(), setUsbImage: () => m.steps.push('stick'),
+      clearUsbImage: async () => { m.steps.push('clear'); }, readUsb: async () => JPEG,
     } as unknown as Vm;
   }));
   const backend = new WasmBackend({ moduleUrl: 'none', args: [], ...options });
@@ -279,4 +280,39 @@ test('a printer that restarts while it is saved is not kept as it was, and goes 
   await expect(save).rejects.toThrow('Save it again');
   backend.resume();
   await until(() => asked === 1 && machine.words[W.ctl] !== 0);
+});
+
+test('a restart with other boot files leaves the old machine until what the printer wrote to its stick is read', async () => {
+  const { backend, started, machine } = await start({ again: async () => ({ args: ['new'] }) });
+  const port = (plugged: boolean) => {
+    new Uint32Array(machine.memory, REGION + STATE + State.inputs, 1)[0] = plugged ? Ad5mInput.AD5M_IN_USB_STICK : 0;
+    machine.words[W.usbAddr] = plugged ? 1 : 0;
+  };
+  spies.push(spyOn(backend, 'keepsUsb', 'get').mockReturnValue(true));
+  const locks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_: string, __: unknown, fn: (lock: unknown) => unknown) => await fn({}) } });
+  spies.push({ mockRestore: () => { if (locks) Object.defineProperty(navigator, 'locks', locks); else Reflect.deleteProperty(navigator, 'locks'); } });
+  await until(() => backend.status().phase === 'running');
+  port(true);
+  await backend.plugUsb(new Blob());
+  const reading = Promise.withResolvers<void>();
+  let begun = false;
+  const out = backend.unplugUsb(async (read) => {
+    begun = true;
+    await reading.promise;
+    expect(await read(0, 512)).toBe(JPEG);
+  });
+  port(false);
+  await until(() => begun);
+  machine.running = false;
+  machine.words[W.resets] = 1;
+  await rounds();
+  expect([machine.steps, machine.ended, started.length]).toEqual([['stick'], false, 1]);
+  reading.resolve();
+  await out;
+  await until(() => started.length === 2);
+  expect([machine.steps, machine.ended]).toEqual([['stick', 'clear'], true]);
+  await rounds();
+  // It is out, and stays out.
+  expect(started[1]?.steps).toEqual([]);
 });

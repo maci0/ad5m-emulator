@@ -111,7 +111,9 @@ describe('scan-artifact', () => {
     rmSync(join(dir, 'site', 'a.br'));
     expect(await scan('b.zst', Buffer.concat([zstdCompressSync(noise(99, 'a')), zstdCompressSync(lateBlock)]))).toHaveLength(1);
     rmSync(join(dir, 'site', 'b.zst'));
-    expect(await scan('c.bin', gzipSync(Buffer.concat([lateBlock, noise(9000, 'z')])).subarray(0, 8000))).toHaveLength(1);
+    expect(await scan('c.bin', gzipSync(Buffer.concat([lateBlock, noise(9000, 'z')])).subarray(0, 8000))).toEqual([
+      expect.stringMatching(/^fail block-4k c.bin#gzip@0 1 blocks/), 'fail unchecked c.bin cut off or damaged',
+    ]);
     rmSync(join(dir, 'site', 'c.bin'));
     const nested = await scan('d.bin', gzipSync(zstdCompressSync(lateBlock)));
     expect(nested.some((f) => f.includes('d.bin#gzip@0#zstd@0'))).toBe(true);
@@ -450,6 +452,13 @@ describe('file formats', () => {
     expect((await scan('a.png', png(width, height, fromBitmap, 3), hashes)).join()).toContain(':bitmap ');
   });
 
+  test('PNG: rows below the picture fail', async () => {
+    const more = png(width, height, pixels, 4);
+    more.writeUInt32BE(height - 30, 20);
+    more.writeUInt32BE(crc32(more.subarray(12, 29)), 29);
+    expect(await types('a.png', more)).toEqual(['fail unchecked a.png png@0: PNG holds more than its picture']);
+  });
+
   test('zip: deflated and stored entries, and encrypted ones fail', async () => {
     const two = Buffer.concat([zip('a.txt', Buffer.from('clean')), zip('c.txt', lateBlock)]);
     expect((await types('a.zip', two)).join()).toContain('a.zip#zip@');
@@ -529,6 +538,47 @@ describe('file formats', () => {
     for (const extra of [Buffer.from([0]), Buffer.from([1]), Buffer.from([0xff, 0xff]), Buffer.alloc(800, line.subarray(14, 18))]) {
       expect((await types('a.c', Buffer.concat([code, extra]))).join()).toContain('unknown file type');
     }
+  });
+
+  test('a damaged part behind a good one fails', async () => {
+    const at = (data: Buffer, offset: number, value: number) => {
+      const copy = Buffer.from(data);
+      copy[offset] = value;
+      return copy;
+    };
+    const [text, inside] = [Buffer.from('our own text\n'.repeat(99)), vendor.subarray(0, BLOCK_SIZE * 3)];
+    const [first, second] = [gzipSync(text), gzipSync(inside)];
+    expect(await types('ok.gz', Buffer.concat([first, first]))).toEqual([]);
+    for (const offset of [0, 3, 12]) expect(await types('a.gz', at(Buffer.concat([first, second]), first.length + offset, 0xff))).toEqual([`fail unchecked a.gz not a compressed stream from byte ${first.length} on`]);
+    const frame = Buffer.from(zstdCompressSync(text));
+    expect(await types('a.zst', at(Buffer.concat([frame, zstdCompressSync(inside)]), frame.length, 0))).toEqual([`fail unchecked a.zst not a compressed stream from byte ${frame.length} on`]);
+
+    /** Two deflated entries and the list of both. */
+    const entries = [text, inside].map((data, i) => {
+      const packed = deflateRawSync(data);
+      const local = Buffer.alloc(30);
+      [[0, 0x04034b50], [14, crc32(data)], [18, packed.length], [22, data.length]].forEach(([o, v]) => local.writeUInt32LE(v!, o));
+      [[4, 20], [8, 8], [26, 1]].forEach(([o, v]) => local.writeUInt16LE(v!, o));
+      return Buffer.concat([local, Buffer.from(String(i)), packed]);
+    });
+    const start = entries[0]!.length;
+    const names = [0, start].map((offset, i) => {
+      const row = Buffer.alloc(47, String(i));
+      row.fill(0, 4, 46);
+      row.writeUInt32LE(0x02014b50);
+      row.writeUInt16LE(1, 28);
+      row.writeUInt32LE(offset, 42);
+      return row;
+    });
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50);
+    end.writeUInt16LE(2, 10);
+    end.writeUInt32LE(start + entries[1]!.length, 16);
+    const zip = Buffer.concat([...entries, ...names, end]);
+    expect(await types('ok.zip', zip)).toEqual(['fail block-4k ok.zip#zip@' + `${start}:1 3 blocks, first at offset 0`]);
+    // The signature, the version, the length of the name, the name.
+    for (const offset of [0, 4, 27, 30]) expect(await types('a.zip', at(zip, start + offset, offset === 30 ? 1 : 0xff))).toEqual(['fail unchecked a.zip zip entry 1 is damaged']);
+    expect(await types('a.zip', at(zip, zip.length - 22, 0))).toContain('fail unchecked a.zip zip has no list of entries');
   });
 
   test('a zip entry behind a gzip member with a wrong checksum is decoded', async () => {

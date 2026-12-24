@@ -6,13 +6,21 @@ import type { Stage } from '../scene/stage';
 
 /** The controller looks at the button some time after it was pressed, so a short click holds it this long. */
 export const HOLD_MS = 300;
+/** Also on the printer's clock, which can be much slower or stand still while a part of the disk loads. */
+export const OWN_MS = 50;
+/** Of ours at most. */
+const LIMIT_MS = 10_000;
+const LOOK_MS = 50;
 
 export class PowerButton {
   private readonly held = new Set<object>();
   private since = 0;
+  private ownSince = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private readonly set: (down: boolean) => void, private readonly now: () => number = () => performance.now()) {}
+  constructor(private readonly set: (down: boolean) => void, private readonly now: () => number = () => performance.now(),
+    /** The printer's clock in ms. */
+    private readonly own: () => number = () => Infinity) {}
 
   down(by: object): void {
     if (this.held.has(by)) return;
@@ -25,15 +33,23 @@ export class PowerButton {
       return;
     }
     this.since = this.now();
+    this.ownSince = this.own();
     this.set(true);
   }
 
   up(by: object): void {
     if (!this.held.delete(by) || this.held.size > 0) return;
-    this.timer = setTimeout(() => {
+    const look = () => {
+      const passed = this.own() - this.ownSince;
+      // It starts again with another machine.
+      if (passed >= 0 && passed < OWN_MS && this.now() - this.since < LIMIT_MS) {
+        this.timer = setTimeout(look, LOOK_MS);
+        return;
+      }
       this.timer = null;
       this.set(false);
-    }, Math.max(0, HOLD_MS - (this.now() - this.since)));
+    };
+    this.timer = setTimeout(look, Math.max(0, HOLD_MS - (this.now() - this.since)));
   }
 
   /** Makes `b` a button that is down while it is held with a mouse, a finger or a key. */

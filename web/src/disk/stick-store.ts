@@ -7,7 +7,7 @@
 
 import { LENT } from '../vm/disk-store';
 import { FatError, type FatVolume } from './fat32';
-import { buildUsbStick, dosTime, STICK_BYTES, StickError, type StickFile, type StickImage, stickName, type UsbImage } from './usb-stick';
+import { buildUsbStick, dosTime, nameKey, STICK_BYTES, StickError, type StickFile, type StickImage, stickName, type UsbImage } from './usb-stick';
 
 export interface StickEntry {
   /** With slashes, as on the stick. */
@@ -50,7 +50,7 @@ const ELSEWHERE = `Your stored stick is in use in another tab. ${OWN}`;
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const base = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const join = (folder: string, name: string) => (folder === '' ? name : `${folder}/${name}`);
-const key = (path: string) => path.toUpperCase();
+const key = nameKey;
 const within = (path: string, folder: string) => folder === '' || key(path).startsWith(`${key(folder)}/`);
 /** Names as they will be on the stick. */
 const clean = (path: string) => path.split('/').filter((p) => p !== '' && p !== '.' && p !== '..').map(stickName).join('/');

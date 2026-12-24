@@ -195,6 +195,23 @@ test('the bridge takes the image of a stick from its page only, while the port i
     const taken = await send(token, origin);
     expect([taken.status, taken.headers.get('access-control-allow-origin')]).toEqual([204, origin]);
     expect(readFileSync(image, 'utf8')).toBe('x'.repeat(100_000));
+    // Two pages at once: the second one is told what is so.
+    const [begun, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const slow = fetch(`http://127.0.0.1:${port}/stick?token=${token}`, { method: 'PUT', headers: { Origin: origin }, body: new ReadableStream({
+      async start(to) {
+        to.enqueue(new Uint8Array(100_000).fill(120));
+        begun.resolve();
+        await go.promise;
+        to.close();
+      },
+    }) });
+    await begun.promise;
+    // The first one empties the file when it has arrived.
+    let second = await send(`${token}&size=512`, origin);
+    while (second.status === 204) second = await send(`${token}&size=512`, origin);
+    expect([second.status, await second.text()]).toEqual([409, 'Another page is writing its stick now']);
+    go.resolve();
+    expect((await slow).status).toBe(204);
     // Not the old file emptied, which btrfs writes to the disk when it is closed.
     const old = openSync(image, 'r');
     // The end of the stick is left out.

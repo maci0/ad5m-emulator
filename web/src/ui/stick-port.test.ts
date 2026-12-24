@@ -126,6 +126,39 @@ test('a restart also asks while a print is paused or heats up', async () => {
   expect([at(25, 25), at(26, 27), at(26, 35), at(190, 25), at(25, 25, 0.4)]).toEqual([false, false, true, true, true]);
 });
 
+test('the offer of a restart goes with a restart that comes in another way, or it would cut the install short', async () => {
+  const at = (bootStage: number) => ({ duty: { bed: 0, hotend: 0 }, motorStepHz: [0, 0, 0, 0], bootStage, vtimeNs: 1n }) as unknown as TwinSnapshot;
+  for (const way of ['the button beside it', 'the display or the power button', 'the end of the printer'] as const) {
+    const port = new Port(false);
+    const { control } = await page(port, { warm: false });
+    control.wayNow(at(Ad5mBootStage.AD5M_STAGE_KLIPPER));
+    const done = control.install(file('Adventurer5MPro-1.tgz'));
+    for (let i = 0; i < 100 && !control.question; i++) await Bun.sleep(5);
+    expect(control.question?.yes).toBe('Restart it');
+    control.wayNow(at(Ad5mBootStage.AD5M_STAGE_KLIPPER));
+    expect(control.question).not.toBeNull();
+    if (way === 'the button beside it') (control.tools[2] as unknown as Element).click();
+    else if (way === 'the end of the printer') { control.use(null); control.ended(); }
+    else control.wayNow(at(Ad5mBootStage.AD5M_STAGE_BOOT0));
+    await settled();
+    expect([way, control.question]).toEqual([way, null]);
+    await done;
+    expect(port.calls.filter((c) => c === 'reset')).toHaveLength(way === 'the button beside it' ? 1 : 0);
+  }
+});
+
+test('a printer that is switched off prints nothing: neither a restart nor taking the stick out asks', async () => {
+  const port = new Port(false);
+  const { control, toggle } = await page(port, { off: true, warm: true, touched: true, shows: 'forge-x' });
+  toggle.click();
+  await settled();
+  (control.tools[2] as unknown as Element).click();
+  await control.toggle(true);
+  await settled();
+  expect(control.question).toBeNull();
+  expect(port.calls).toEqual(['in', 'reset', 'out']);
+});
+
 test('a restart also asks in the seconds before a print heats', async () => {
   const asks = async (rules: Partial<PrinterRules>) => {
     const { control } = await page(new Port(null), rules);

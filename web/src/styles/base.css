@@ -1310,7 +1310,6 @@ button.way:active {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 8px;
   padding: 0 6px 0 4px;
   border-bottom: 1px solid var(--line);
 }
@@ -1321,6 +1320,7 @@ button.way:active {
   color: var(--muted);
 }
 .dock-head .square {
+  margin-left: auto;
   border-color: transparent;
 }
 @media (hover: hover) {
@@ -1329,11 +1329,13 @@ button.way:active {
   }
 }
 .tabs {
-  /* Closer in a narrow dock, so that the last name is whole. The first one stays in line with the panels. */
-  --pad: clamp(4px, calc(10cqi - 3.1 * var(--body)), 8px);
-  margin-left: calc(var(--edge) - 4px - var(--pad));
+  /* All names in one row: what is free goes between them. The first one stays in line with the panels. */
+  --pad: 3px;
+  margin: 0 8px 0 calc(var(--edge) - 4px - var(--pad));
   display: flex;
   flex: 1 1 0;
+  justify-content: space-between;
+  max-width: calc(24em + 112px);
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -1341,11 +1343,20 @@ button.way:active {
 .tab {
   position: relative;
   flex: none;
+  gap: 0;
   min-height: max(var(--tap), 26px);
   padding: 0 var(--pad);
   border: 0;
   background: none;
   color: var(--muted);
+  /* The space before the long part of a name. */
+  white-space: pre;
+}
+/* The room up to the next name belongs to it too. */
+.tab:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px 0 0;
 }
 @media (hover: hover) {
   .tab:hover {
@@ -1364,6 +1375,27 @@ button.way:active {
 }
 .tab:focus-visible {
   outline-offset: -3px;
+}
+/* em is the size of the letters in the dock. */
+@container (max-width: 31em) {
+  .tabs {
+    --pad: 2px;
+    margin-right: 0;
+    font-size: var(--small);
+  }
+}
+@container (max-width: 29em) {
+  .tabs {
+    --pad: 1.5px;
+  }
+  /* "Memory" has to do. */
+  .tab-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .panels {
   flex: 1;
@@ -1878,16 +1910,6 @@ button.way:active {
   }
   .shots button {
     padding: 0 1px;
-    font-size: var(--small);
-  }
-  /* All six names in one row. */
-  .dock-head {
-    column-gap: 0;
-  }
-  .tabs {
-    --pad: 3px;
-  }
-  .tab {
     font-size: var(--small);
   }
   #dock-toggle {

@@ -127,6 +127,25 @@ describe("damage", () => {
     expect(broken.read(again, () => {})).rejects.toThrow(FatError);
   });
 
+  test("a folder or a file of 2 MiB is not taken for whole when it is not", async () => {
+    const MIB2 = 2 * 1024 * 1024;
+    /** The root is the content of a file, all deleted entries, which start at cluster 3. */
+    const rootOf = async (length: number) => {
+      const s = buildUsbStick([{ name: "a", data: new Blob([new Uint8Array(length).fill(0xe5)]) }]);
+      const image = new Uint8Array(await s.blob.arrayBuffer());
+      new DataView(image.buffer).setUint32(part + 44, 3, true);
+      return readFat32(over(new Blob([image]), s.size), s.size);
+    };
+    expect((await rootOf(MIB2)).damaged).toEqual([]);
+    expect((await rootOf(MIB2 + 512)).damaged).toEqual(["the top of the stick"]);
+
+    const s = buildUsbStick([file("a.gx", MIB2)]);
+    const image = new Uint8Array(await s.blob.arrayBuffer());
+    new DataView(image.buffer).setUint32(part + reserved + 100 * 4, 0x0fffffff, true);
+    const v = await readFat32(over(new Blob([image]), s.size), s.size);
+    await expect(v.read(v.entries[0]!, () => {})).rejects.toThrow("shorter than its entry");
+  });
+
   test("random bytes in the file system end soon, with an answer or a FatError", async () => {
     const good = new Uint8Array(await stick.blob.slice(0, 3e6).arrayBuffer());
     let seed = 12345;

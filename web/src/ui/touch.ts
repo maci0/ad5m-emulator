@@ -26,6 +26,7 @@ export class Pen {
   at = { x: W / 2, y: H / 2 };
   private key = false;
   private last = '';
+  private down = false;
 
   constructor(
     /** Whether a touch reaches a machine now. */
@@ -53,8 +54,9 @@ export class Pen {
     this.emit(true);
   }
 
+  /** Sends nothing if there was no touch. */
   lift(): void {
-    this.emit(false);
+    if (this.down) this.emit(false);
   }
 
   private keydown(e: KeyboardEvent): void {
@@ -84,6 +86,7 @@ export class Pen {
     const now = `${this.at.x},${this.at.y},${down}`;
     if (now === this.last) return;
     this.last = now;
+    this.down = down;
     this.send({ ...this.at, down });
   }
 }

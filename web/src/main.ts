@@ -193,6 +193,8 @@ async function run(): Promise<void> {
   line.onReset = () => {
     growth.clear();
     pictureAsked = -Infinity;
+    // By the clock of another run.
+    touchedNs = null;
     look = null;
     stage.stale = true;
   };
@@ -260,7 +262,7 @@ async function run(): Promise<void> {
     const s = twin.state();
     if (s.source === 'live' && !s.ended) setInput(Ad5mInput.AD5M_IN_POWER_BTN, down);
     else if (down) source.powerOn();
-  });
+  }, undefined, () => (twin.state().source === 'live' && !twin.state().ended && line.latest ? Number(line.latest.vtimeNs / 1_000_000n) : Infinity));
   power.onPicture(stage, canvas);
   const powerSwitch = () => {
     const b = power.wire(button('Power', () => {}));
@@ -280,12 +282,13 @@ async function run(): Promise<void> {
     sayHint();
   };
   const sayHint = () => {
-    hint.hidden = !eye && rig.current?.id !== 'screen';
+    // Of a printer that is switched off the note at the top tells it.
+    hint.hidden = !eye && (rig.current?.id !== 'screen' || !S.power);
     if (hint.hidden) return;
     const s = twin.state();
     // Only the machine on this page tells when it wants a picture.
     const reads = s.source === 'live' && !s.ended && line.now - pictureAsked < READS;
-    const words = eye ? cameraHint(reads) : touchHint(s, matchMedia('(pointer: coarse)').matches, !S.power);
+    const words = eye ? cameraHint(reads) : touchHint(s, matchMedia('(pointer: coarse)').matches);
     if (hint.textContent !== words) hint.textContent = words;
   };
   rig.onFree = mark;
@@ -706,7 +709,7 @@ async function run(): Promise<void> {
         rows[0]!.toggleAttribute('data-short', layers !== null && shown !== 'simulated');
         const text = [layers ?? stageOf(s.bootStage), `${s.temp.hotend.toFixed(0)} °C`, `${s.temp.bed.toFixed(0)} °C`, `${fmtFixed(s.pos[2], 2)} mm`];
         if (stage.thermal && stage.post.range.join() !== heat) updateLegend();
-        if (eye) sayHint();
+        sayHint();
         panelScreen.tell(S.power ? S.backlight : 0, touchHint(twin.state(), matchMedia('(pointer: coarse)').matches, !S.power));
         source.move();
         rows.forEach((r, i) => (r.textContent = text[i]!));

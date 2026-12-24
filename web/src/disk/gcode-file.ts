@@ -3,7 +3,7 @@
 // the end of the file, others at its start.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import type { StickFile } from './usb-stick';
+import { nameKey, type StickFile } from './usb-stick';
 
 /** What the official firmware lists. Forge-X takes no .gx and no .3mf. */
 const PRINT = /.\.(gcode|gx|g|3mf)$/i;
@@ -83,7 +83,7 @@ async function hasPlate(data: Blob): Promise<boolean> {
 const UNREADABLE =
   /(?:[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Common}\p{Script=Inherited}]|[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f])+/gu;
 
-/** A name that can be found on the display, for one that cannot be read there. `taken`: in capitals. */
+/** A name that can be found on the display, for one that cannot be read there. `taken`: by nameKey(). */
 export function readable(name: string, taken: ReadonlySet<string>): string {
   const clean = name.replaceAll(UNREADABLE, '');
   if (clean === name) return name;
@@ -91,7 +91,7 @@ export function readable(name: string, taken: ReadonlySet<string>): string {
   const stem = clean.slice(0, dot).trim();
   const base = /[\p{L}\p{N}]/u.test(stem) ? stem : 'print';
   let next = base + clean.slice(dot);
-  for (let n = 2; taken.has(next.toUpperCase()); n++) next = `${base} ${n}${clean.slice(dot)}`;
+  for (let n = 2; taken.has(nameKey(next)); n++) next = `${base} ${n}${clean.slice(dot)}`;
   return next;
 }
 

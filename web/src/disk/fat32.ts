@@ -4,6 +4,8 @@
 // Layout: Microsoft FAT32 File System Specification 1.03.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { MAX_FOLDER, nameKey } from "./usb-stick";
+
 export type FatRead = (offset: number, length: number) => Promise<Uint8Array>;
 export interface FatEntry {
   /** Path with slashes. Untrusted text. */
@@ -29,8 +31,6 @@ const SECTOR = 512;
 const ENTRY = 32;
 const MAX_ENTRIES = 20_000;
 const MAX_DEPTH = 32;
-/** The specification's limit of a folder. */
-const MAX_FOLDER = 2 * 1024 * 1024;
 /** At once in memory while a file is read. */
 const PIECE = 1024 * 1024;
 const FAT_PAGE = 64 * 1024;
@@ -120,9 +120,9 @@ export async function readFat32(read: FatRead, size: number): Promise<FatVolume>
   };
   const valid = (cluster: number) => cluster >= 2 && cluster < v.clusters + 2;
 
-  /** Runs of clusters that lie one after another, for `bytes`, or to the end of the chain. */
-  async function* runs(first: number, bytes: number): AsyncGenerator<{ at: number; length: number }> {
-    let left = bytes;
+  /** Runs of clusters that lie one after another: for the `bytes` of a file, or all of a folder. */
+  async function* runs(first: number, bytes: number | null): AsyncGenerator<{ at: number; length: number }> {
+    let left = bytes ?? MAX_FOLDER;
     let cluster = first;
     // A chain longer than the volume is a loop.
     for (let count = 0; left > 0;) {
@@ -140,11 +140,12 @@ export async function readFat32(read: FatRead, size: number): Promise<FatVolume>
       yield { at: v.data + (start - 2) * v.clusterBytes, length: Math.min(length, left) };
       left -= length;
       if (following >= 0x0ffffff8) {
-        if (left > 0 && bytes !== MAX_FOLDER) throw new FatError("a file is shorter than its entry says");
+        if (left > 0 && bytes !== null) throw new FatError("a file is shorter than its entry says");
         return;
       }
       cluster = following;
     }
+    if (bytes === null) throw new FatError("a folder is longer than FAT32 allows");
   }
 
   const entries: FatEntry[] = [];
@@ -159,7 +160,7 @@ export async function readFat32(read: FatRead, size: number): Promise<FatVolume>
     const names = new Set<string>();
     let done = false;
     try {
-      for await (const { at, length } of runs(folder.cluster, MAX_FOLDER)) {
+      for await (const { at, length } of runs(folder.cluster, null)) {
         const list = await read(at, length);
         for (let e = 0; e + ENTRY <= list.length && !done; e += ENTRY) {
           const first = list[e] ?? 0;
@@ -182,8 +183,8 @@ export async function readFat32(read: FatRead, size: number): Promise<FatVolume>
           const name = whole !== null && usable(whole) ? whole : shortName(list, e);
           if (name === "." || name === "..") continue;
           const path = `${folder.path}${name}`;
-          if (!usable(name) || names.has(name.toUpperCase())) { damaged.push(path); continue; }
-          names.add(name.toUpperCase());
+          if (!usable(name) || names.has(nameKey(name))) { damaged.push(path); continue; }
+          names.add(nameKey(name));
           if (entries.length >= MAX_ENTRIES) throw new FatError(`more than ${MAX_ENTRIES} files`);
           const cluster = ((u16(list, e + 20) << 16) | u16(list, e + 26)) >>> 0;
           const isFolder = (attr & ATTR.folder) !== 0;

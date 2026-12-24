@@ -488,8 +488,9 @@ async function takeStick(req: Request, query: URLSearchParams, origin: string | 
   if (req.method !== 'PUT' || !req.body) return say(405, 'PUT the image');
   const size = Number(query.get('size') ?? 0);
   if (!Number.isSafeInteger(size) || size < 0 || size > MAX_STICK_BYTES || size % 512 !== 0) return say(400, 'The stick cannot have this size');
+  if (stickBusy) return say(409, 'Another page is writing its stick now');
   const state = reader.readState();
-  if (stickBusy || !state || (state.dv.getUint32(STATE_OFF.inputs, true) & Ad5mInput.AD5M_IN_USB_STICK) !== 0) return say(409, 'A stick is in the port');
+  if (!state || (state.dv.getUint32(STATE_OFF.inputs, true) & Ad5mInput.AD5M_IN_USB_STICK) !== 0) return say(409, 'A stick is in the port');
   stickBusy = true;
   stickId = null;
   try {

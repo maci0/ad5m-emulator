@@ -149,6 +149,18 @@ test('the page shows the machine at its first picture and follows it until the p
   expect(m.progress()!.done).toBe(false);
 });
 
+test('a printer that was saved switched off is shown, so that its power button can be pressed', async () => {
+  const f = fake();
+  f.made.restored = true;
+  const { m, attached, look } = page(async () => f.made);
+  void m.start(DISK, true);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_OFF, 90, Ad5mInput.AD5M_IN_SWITCHED_OFF);
+  look();
+  expect(m.progress()).toMatchObject({ off: true, shown: true });
+  expect(attached).toEqual([f.machine]);
+});
+
 test('a printer that has switched itself off is not one that starts', async () => {
   const f = fake();
   const { m, look } = page(async () => f.made);

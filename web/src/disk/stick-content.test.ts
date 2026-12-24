@@ -14,6 +14,14 @@ describe('what a stick does', () => {
     // The package comes first, as in auto_run.sh.
     expect(at('flashforge_init.sh', 'Adventurer5MPro-x.tgz').text).toContain('Adventurer5MPro-x.tgz');
   });
+  test('a package with a space in its name is not installed', () => {
+    const name = 'Adventurer5MPro-5.1.9 (1).tgz';
+    expect(at(name)).toEqual({ atStart: false, update: false, text: `The printer cannot install ${name}: there is a space in its name. Rename it on the stick, for example to Adventurer5MPro-5.1.9.tgz.` });
+    expect(at('Adventurer5MPro-my own.tgz').text).toContain('to Adventurer5MPro-my-own.tgz.');
+    // auto_run.sh takes only the newest, then the script.
+    expect(at(name, 'Adventurer5MPro-5.1.9.tgz').atStart).toBe(false);
+    expect(at(name, 'flashforge_init.sh').text).toBe('The printer runs flashforge_init.sh when it starts.');
+  });
   test('a stick that is out does nothing at the start', () => {
     const out = (name: string) => stickContent([name], { forgeX: true, startedOnce: true, forgeXReads: true, forgeXRuns: false, out: true }).text;
     expect(out('Adventurer5MPro-5.2.0.tgz')).toBe(`The printer installs Adventurer5MPro-5.2.0.tgz when it starts with the stick in.${END}`);

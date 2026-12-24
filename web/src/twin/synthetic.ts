@@ -482,7 +482,9 @@ export class SyntheticBackend implements TwinBackend {
     }
 
     // Thermal model with fault responses
-    const hotendOpen = (this.faults & Ad5mFault.AD5M_FAULT_THERM_HOTEND_OPEN) !== 0;
+    // Out of range either way, the board switches the heater off.
+    const hotendBroken = (this.faults & (Ad5mFault.AD5M_FAULT_THERM_HOTEND_OPEN | Ad5mFault.AD5M_FAULT_THERM_HOTEND_SHORT)) !== 0;
+    const bedBroken = (this.faults & Ad5mFault.AD5M_FAULT_THERM_BED_OPEN) !== 0;
     const hotendDead = (this.faults & Ad5mFault.AD5M_FAULT_HEATER_HOTEND_DEAD) !== 0;
     const hotendStuck = (this.faults & Ad5mFault.AD5M_FAULT_HEATER_HOTEND_STUCK_ON) !== 0;
     const bedDead = (this.faults & Ad5mFault.AD5M_FAULT_HEATER_BED_DEAD) !== 0;
@@ -494,7 +496,7 @@ export class SyntheticBackend implements TwinBackend {
     if (hotendStuck) {
       this.dutyHotend = 1;
       this.tempHotend += (320 - this.tempHotend) * dt * 0.08;
-    } else if (hotendDead || hotendOpen) {
+    } else if (hotendDead || hotendBroken) {
       this.dutyHotend = 0;
       this.tempHotend += (this.tempAmbient - this.tempHotend) * dt * 0.05;
     } else {
@@ -503,7 +505,7 @@ export class SyntheticBackend implements TwinBackend {
       this.tempHotend += (this.dutyHotend * 280 + (1 - this.dutyHotend) * this.tempAmbient - this.tempHotend) * dt * 0.06;
     }
 
-    if (bedDead) {
+    if (bedDead || bedBroken) {
       this.dutyBed = 0;
       this.tempBed += (this.tempAmbient - this.tempBed) * dt * 0.02;
     } else {

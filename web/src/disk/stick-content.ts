@@ -44,7 +44,10 @@ export function stickContent(paths: readonly string[], rules: StickRules): Stick
   const root = paths.filter((p) => !p.includes('/'));
   const when = rules.out ? 'when it starts with the stick in' : 'when it starts';
   const pack = root.find((n) => PACKAGE.test(n));
-  if (pack) {
+  // The script has the name without quotes, so it takes one with a space for several, and goes on.
+  const spaced = pack?.includes(' ') && !root.includes(SCRIPT);
+  if (pack && spaced) return no(`The printer cannot install ${pack}: there is a space in its name. Rename it on the stick, for example to ${withoutSpace(pack)}.`);
+  if (pack && !pack.includes(' ')) {
     if (isForgeX(pack) && !rules.forgeX) return no(`${pack}: this version of the base system cannot install Forge-X yet.`);
     const more = root.filter((n) => PACKAGE.test(n)).length > 1 ? ' It is the newest package on the stick; the others are not used.' : '';
     // Forge-X changes the printer.cfg that the stock software writes at its first start.
@@ -74,6 +77,8 @@ function printText({ out, off }: StickRules): string {
 }
 
 const no = (text: string): StickContent => ({ atStart: false, update: false, text });
+/** "x (1).tgz" is the second download of x.tgz. */
+const withoutSpace = (name: string): string => name.replace(/ \(\d+\)(?=\.tgz$)/, '').replaceAll(' ', '-');
 const base = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
 /** For a file that looks like an update but is not taken as one. */

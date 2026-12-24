@@ -124,6 +124,16 @@ describe("names", () => {
     const { names } = buildUsbStick([file(long, 1), file(long, 1), file(long, 1)]);
     expect(new Set(names).size).toBe(3);
   });
+  test("that FAT tells apart are not one", () => {
+    const names = ["Straße.gx", "Strasse.gx", "kapı.gx", "kapi.gx"];
+    expect(buildUsbStick(names.map((n) => file(n, 1))).names).toEqual(names);
+    expect(buildUsbStick([file("Größe.gx", 1), file("GRÖßE.GX", 1)]).names).toEqual(["Größe.gx", "GRÖßE (2).GX"]);
+  });
+  test("stay as they are the second time", () => {
+    const name = stickName("a.\ufeff .");
+    expect(name).toBe("a");
+    expect(stickName(name)).toBe(name);
+  });
   test("never leave the stick", () => {
     expect(buildUsbStick([file("/../a/./../b.txt", 1)]).names).toEqual(["a/b.txt"]);
   });
@@ -134,6 +144,10 @@ describe("names", () => {
 });
 
 test("no files and files FAT32 cannot hold are refused", () => {
+  // 20 entries for each file, 65,536 for a folder, two of them for "." and "..".
+  const many = (n: number) => Array.from({ length: n }, (_, i) => file(`in/${"n".repeat(240)}${i + 1000}`, 0));
+  expect(buildUsbStick(many(3276)).names.length).toBe(3276);
+  expect(() => buildUsbStick(many(3277))).toThrow("Too many files for one folder");
   expect(() => buildUsbStick([])).toThrow(StickError);
   const huge = { size: 2 ** 32 } as Blob;
   expect(() => buildUsbStick([{ name: "a.gx", data: huge }])).toThrow("4 GB");

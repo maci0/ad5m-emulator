@@ -184,6 +184,8 @@ export class Ext4 {
     const out = new Uint8Array(size);
     // Every node leads to a block of the file, so a damaged tree that repeats itself has more of them.
     let left = Math.ceil(size / this.block) + 6;
+    // Extents do not overlap, so together they are no larger than the file.
+    let bytes = size;
     const walk = async (node: Uint8Array, depth: number): Promise<void> => {
       const v = viewOf(node);
       if (v.getUint16(0, true) !== 0xf30a || v.getUint16(6, true) !== depth || left-- <= 0) throw new Error('Damaged extent in the root partition');
@@ -200,7 +202,10 @@ export class Ext4 {
         // Over 32768: allocated but never written, reads as zeros.
         if (len > 32768 || to >= size) continue;
         const from = v.getUint32(at + 8, true) + v.getUint16(at + 6, true) * 2 ** 32;
-        out.set(await this.read(this.base + from * this.block, Math.min(len * this.block, size - to)), to);
+        const length = Math.min(len * this.block, size - to);
+        bytes -= length;
+        if (bytes < 0) throw new Error('Damaged extent in the root partition');
+        out.set(await this.read(this.base + from * this.block, length), to);
       }
     };
     const depth = viewOf(extents).getUint16(6, true);

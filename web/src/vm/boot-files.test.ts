@@ -146,4 +146,64 @@ test('an extent tree that leads back to itself ends', async () => {
     return new Uint8Array(d.subarray(o, o + l));
   }, 0);
   await expect(fs.list('/a')).rejects.toThrow('Damaged extent');
+
+  // One node with 340 extents over the same whole file.
+  const size = 32 * block;
+  d.writeUInt32LE(size, inode + 4);
+  node(inode + 40, 1, 1, 10);
+  node(10 * block, 340, 0, 0);
+  for (let i = 0; i < 340; i++) d.writeUInt16LE(32, 10 * block + 12 + i * 12 + 4);
+  let bytes = 0;
+  const twice = await Ext4.open(async (o, l) => {
+    bytes += l;
+    const out = new Uint8Array(l);
+    out.set(d.subarray(o, o + l));
+    return out;
+  }, 0);
+  await expect(twice.list('/a')).rejects.toThrow('Damaged extent');
+  expect(bytes).toBeLessThan(3 * size);
+});
+
+test.skipIf(missing.length > 0)('random damage ends soon, with an answer or a reason', async () => {
+  const good = await image('fuzz', 4096, { '1.0': { 'Mainboard-1.bin': main, 'Eboard-1.hex': eboard } }, '1.4.2');
+  let seed = 4711;
+  const random = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  const root = START.root;
+  const ext = new DataView(good.buffer, root);
+  const inodes = ext.getUint32(4096 + 8, true) * 4096;
+  // FAT and its root, superblock, group descriptor, inodes, and the blocks that they name. The partition table has
+  // checksums, which are compared before.
+  const places: [number, number][] = [[START.boot, 64], [START.boot + 512, 300], [root + 1024, 264], [root + 4096, 64], [root + inodes, 40 * 256]];
+  for (let n = 1; n < 40; n++) {
+    const node = inodes + n * 256 + 40;
+    if (ext.getUint16(node, true) === 0xf30a) places.push([root + ext.getUint32(node + 20, true) * 4096, 120]);
+  }
+  const odd: string[] = [];
+  let answers = 0;
+  for (let round = 0; round < 300; round++) {
+    const undo: [number, number][] = [];
+    for (let n = 1 + random(3); n > 0; n--) {
+      const [at, length] = places[random(places.length)]!;
+      const where = at + random(length);
+      undo.unshift([where, good[where]!]);
+      good[where] = [0, 1, 255, random(256)][random(4)]!;
+    }
+    let bytes = 0;
+    try {
+      await readBootFiles({ read: async (offset, length) => {
+        if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0) throw new Error(`read ${offset} ${length}`);
+        bytes += length + 512;
+        const out = new Uint8Array(length);
+        out.set(good.subarray(offset, offset + length));
+        return out;
+      } });
+      answers++;
+    } catch (e) {
+      if (!/partition/.test(String(e)) && !/^Error: (A boot file in the image|FAT12)/.test(String(e))) odd.push(String(e));
+    }
+    if (bytes > 400 * MIB) odd.push(`${bytes} bytes read`);
+    for (const [where, value] of undo) good[where] = value;
+  }
+  expect([...new Set(odd)]).toEqual([]);
+  expect(answers).toBeGreaterThan(20);
 });

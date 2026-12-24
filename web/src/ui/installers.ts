@@ -116,7 +116,11 @@ export class Installers {
     row.className = 'installers-row';
     const buttons = INSTALLERS.map((of) => button(of.label, () => void this.choose(of)));
     for (const [i, { size }] of INSTALLERS.entries()) buttons[i]!.title = `Update package, ${mega(size)} MB`;
-    row.append(name, ...buttons);
+    // Below the name together, not one by one.
+    const all = document.createElement('div');
+    all.className = 'installers-row';
+    all.append(...buttons);
+    row.append(name, all);
     const text = document.createElement('p');
     text.className = 'installers-text';
     text.setAttribute('role', 'status');

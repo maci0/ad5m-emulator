@@ -434,6 +434,8 @@ export class BrowserMachine {
     if (off) {
       if (!mine.off) this.onChange?.();
       mine.off = true;
+      // Saved like this it has no picture to wait for, and only its power button leads on.
+      this.show();
       return;
     }
     // The printer restarted: its start is followed from the beginning.

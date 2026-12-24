@@ -7,6 +7,7 @@ import { type KnownPack, machineBytes, offeredRecipe, publishedFirmware, recipeA
 import { type Again, mountSourcePicker, type SourcePicker } from '../disk/source-picker';
 import type { PickerState } from '../disk/source-state';
 import { isShared } from '../twin/share-link';
+import { Ad5mInput } from '../twin/layout.gen';
 import type { OpeningSource, OpeningState, OpeningView } from '../twin/opening';
 import type { Note } from './alerts';
 import type { Trouble } from '../fetch-bytes';
@@ -53,9 +54,11 @@ export const detail = (source: OpeningSource, machine: boolean): string => (sour
 /** Why door, lid and faults do nothing, or null when they work. */
 export const inactive = (s: OpeningState): string | null => (s.ended ? 'The printer has stopped' : INACTIVE[s.source]);
 
+const SWITCHED_OFF = 'The printer is switched off. Its power button starts it.';
+
 /** What a touch on the display does. `finger`: the visitor has no mouse. */
 export const touchHint = (s: OpeningState, finger = false, off = false): string => {
-  if (off) return 'The printer is switched off. Its power button starts it.';
+  if (off) return SWITCHED_OFF;
   if (s.ended) return 'The printer has stopped. It does not react to touch.';
   return finger && s.source === 'live' ? 'Touch the display.' : TOUCH[s.source];
 };
@@ -160,7 +163,7 @@ export class SourceBar {
   /** The visitor asked to watch the start of the machine, which shows now. */
   onWatch: (() => void) | null = null;
   /** Closes the start panel. A focus in it goes to its button, any other stays. */
-  readonly shut: () => void;
+  readonly shut: (inside?: boolean) => void;
   private readonly show: (on: boolean) => void;
   /** Fills the start panel. Returns why this browser cannot run a machine, or null. */
   private readonly fill: () => string | null;
@@ -294,6 +297,8 @@ export class SourceBar {
       if (now) sources.power(now);
     };
     if (machine && boot) machine.onChange = () => {
+      // "Watch it start" goes with the start and would take the focus along.
+      const inside = panel.contains(document.activeElement);
       this.move();
       boot.update();
       order();
@@ -307,7 +312,7 @@ export class SourceBar {
       // Its files would not outlast the reload that the next machine needs.
       if (stick) stick.hidden = why !== null;
       // The machine's first picture is now behind the panel.
-      if (machine.shown && !wasShown && !panel.hidden) this.shut();
+      if (machine.shown && !wasShown && !panel.hidden) this.shut(inside);
       wasShown = machine.shown;
     };
     // Under its button, as far as the picture reaches.
@@ -321,8 +326,7 @@ export class SourceBar {
     for (const e of [panel.parentElement!, label]) moved.observe(e);
     // The close button then stands on a bar with the name of the panel.
     panel.addEventListener('scroll', () => panel.toggleAttribute('data-scrolled', panel.scrollTop > 0), { passive: true });
-    this.shut = () => {
-      const inside = panel.contains(document.activeElement);
+    this.shut = (inside = panel.contains(document.activeElement)) => {
       panel.hidden = true;
       this.open.setAttribute('aria-expanded', 'false');
       if (inside) this.open.focus();
@@ -538,7 +542,8 @@ export class SourceBar {
     if (this.view.kind === 'native') return;
     const again = this.view.state().ended ? this.again() : null;
     if (again) again.go();
-    else if (this.open.ariaExpanded !== 'true') this.show(true);
+    // The browser gives the focus to the pressed button after this event, and the panel would lose it.
+    else if (this.open.ariaExpanded !== 'true') setTimeout(() => this.show(true));
   }
 
   /** What the picture says about the run of a link. */
@@ -706,14 +711,20 @@ export class SourceBar {
   private words(s: OpeningState): void {
     this.call();
     const live = s.source === 'live' && !s.ended;
-    if (live && this.view.kind === 'native' && this.rate) this.brief.replaceChildren(` ${this.rate.x.toFixed(2)}×`, this.unit, `, ${clock(seconds(this.rate.atNs))}`);
+    if (live && this.view.kind === 'native' && this.off()) this.brief.textContent = ' switched off';
+    else if (live && this.view.kind === 'native' && this.rate) this.brief.replaceChildren(` ${this.rate.x.toFixed(2)}×`, this.unit, `, ${clock(seconds(this.rate.atNs))}`);
     else this.brief.textContent = { loading: ', loading', recording: ', not live', simulated: ', no firmware', live: '' }[s.source];
     this.detail.textContent = this.describe(s);
+  }
+
+  private off(): boolean {
+    return ((this.view.snapshot()?.inputs ?? 0) & Ad5mInput.AD5M_IN_SWITCHED_OFF) !== 0;
   }
 
   private describe(s: OpeningState): string {
     if (s.ended) return '';
     if (s.source !== 'live') return detail(s.source, this.machine !== null);
+    if (this.off()) return SWITCHED_OFF;
     const rate = this.rate ? ` at ${speedText(this.rate.x)}. Its clock: ${clock(seconds(this.rate.atNs))}` : '';
     return `${this.view.kind === 'native' ? NATIVE : this.machine?.own ? OWN_IMAGE : IN_BROWSER}${rate}.`;
   }

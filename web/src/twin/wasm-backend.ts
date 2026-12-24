@@ -104,6 +104,8 @@ export class WasmBackend implements TwinBackend {
   private goOn = (): void => {};
   /** The printer has reset itself, and the page looks whether its disk has other boot files now. */
   private restarting = false;
+  /** While a stick is on its way out and the page reads from the machine what the printer wrote to it. */
+  private pulling: Promise<void> = Promise.resolve();
   private obstacle: Obstacle | null;
   private vm: Vm | null = null;
   private reader: TwinReader | null = null;
@@ -373,6 +375,8 @@ export class WasmBackend implements TwinBackend {
       const s = this.reader?.readSnapshot();
       // One that has switched itself off starts later, with another reset.
       const next = s && isOff(s) ? null : await this.options.again?.(vm, Number(vm.bridge.vtimeNs / 1_000_000n)) ?? null;
+      // What the printer wrote to a stick can only be read from this machine.
+      if (next) await this.pulling;
       if (this.vm !== vm) return;
       if (next) await this.renew(vm, next);
       else vm.bridge.resume();
@@ -496,7 +500,11 @@ export class WasmBackend implements TwinBackend {
 
   /** Settles when nothing reads the image any more. `used` gets a reader of the stick as the printer left it, if that is kept. */
   unplugUsb(used?: (read: FatRead) => Promise<void>): Promise<void> {
-    return this.inTurn(() => this.pullOut(used));
+    return this.inTurn(() => {
+      const out = this.pullOut(used);
+      this.pulling = out.catch(() => {});
+      return out;
+    });
   }
 
   private async pullOut(used?: (read: FatRead) => Promise<void>): Promise<void> {

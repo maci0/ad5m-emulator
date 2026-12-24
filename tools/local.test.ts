@@ -10,7 +10,7 @@ import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { knownPacks, type PinnedFile, type PublishedPacks } from '../web/src/disk/published.ts';
 import { servePage } from './bridge/live.ts';
 import { INSTALLERS } from '../web/src/disk/installers.ts';
-import { alone, BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
+import { alone, BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, forgeX, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
 
 const VERSION = '5.2.0';
 /** As in the archive: the end of the address names the version. */
@@ -220,6 +220,8 @@ test('--help explains every option and goes to stdout; a missing port number is 
   for (const option of first!.match(/--[a-z]+/g)!) expect(rest.some((line) => line.startsWith(`  ${option} `))).toBe(true);
   expect(text).toContain(out);
   expect(await errorOf(program(out, '--port='))).toEqual([2, expect.stringMatching(/^--port: the number is missing\nUsage: /)]);
+  const empty = await Promise.all(['ota', 'release', 'printer', 'usb'].map((o) => errorOf(program(out, `--${o}=`))));
+  expect(empty).toEqual(['ota', 'release', 'printer', 'usb'].map((o) => [2, expect.stringMatching(new RegExp(`^--${o}: the value is missing\nUsage: `))]));
   expect(await errorOf(program(out, '--port', '1e3'))).toEqual([2, expect.stringMatching(/^--port: 1e3 is no port\n/)]);
   expect(await errorOf(program(out, '--bogus'))).toEqual([2, expect.stringMatching(/^Unknown option '--bogus'\.?\nUsage: /)]);
 });
@@ -290,6 +292,110 @@ test('the page gets its files from this computer only, isolated and by ranges', 
     await page.stop(true);
   }
 });
+
+describe('Forge-X for a stick of the page', () => {
+  const data = bytes(300_000, 11);
+  /** Sends the first half, waits for `go`, then the rest or an end that is too early. */
+  const github = (go: Promise<void>, whole = true) => {
+    let asked = 0;
+    const s = Bun.serve({
+      hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+      fetch() {
+        asked++;
+        return new Response(new ReadableStream({
+          async start(to) {
+            to.enqueue(data.slice(0, 150_000));
+            await go;
+            if (whole) to.enqueue(data.slice(150_000));
+            to.close();
+          },
+        }));
+      },
+    });
+    return { url: s.url.href, asked: () => asked, stop: () => s.stop(true) };
+  };
+  const serve = (file: ReturnType<typeof forgeX>) => {
+    const site = join(dir, 'site');
+    mkdirSync(site, { recursive: true });
+    writeFileSync(join(site, 'index.html'), 'page');
+    return servePage(site, 0, new Map([['f', file]]));
+  };
+  const quiet = () => [spyOn(console, 'log').mockImplementation(() => {}), spyOn(console, 'error').mockImplementation(() => {})] as const;
+
+  test('two pages get the bytes as they come, from one download, and the file is kept', async () => {
+    const go = Promise.withResolvers<void>();
+    const from = github(go.promise);
+    const said = quiet();
+    const page = serve(forgeX(out, pin(data), from.url));
+    try {
+      const both = await Promise.all([0, 1].map(async () => {
+        const reader = (await fetch(`http://127.0.0.1:${page.port}/f`)).body!.getReader();
+        return { reader, first: (await reader.read()).value! };
+      }));
+      // Something is there while the other half has not been sent.
+      for (const { first } of both) expect(first.length).toBeGreaterThan(0);
+      go.resolve();
+      for (const { reader, first } of both) {
+        const parts = [first];
+        for (let r = await reader.read(); !r.done; r = await reader.read()) parts.push(r.value);
+        expect(sha(Buffer.concat(parts))).toBe(sha(data));
+      }
+      expect(from.asked()).toBe(1);
+      expect(readdirSync(out)).toEqual(['Adventurer5MPro-ForgeX-1.4.2.tgz']);
+      expect(sha(await (await fetch(`http://127.0.0.1:${page.port}/f`)).bytes())).toBe(sha(data));
+      expect(from.asked()).toBe(1);
+    } finally {
+      for (const one of said) one.mockRestore();
+      await page.stop(true);
+      await from.stop();
+    }
+  });
+
+  test('two programs at once keep one file, from one download', async () => {
+    const from = github(Promise.resolve());
+    const code = `const { forgeX } = await import(${JSON.stringify(resolve(import.meta.dir, 'local.ts'))}); const f = await forgeX(${JSON.stringify(out)}, ${JSON.stringify(pin(data))}, ${JSON.stringify(from.url)})(); console.error((await new Response(f).bytes()).length);`;
+    try {
+      const both = [0, 1].map(() => Bun.spawn(['bun', '-e', code], { stdout: 'pipe', stderr: 'pipe', timeout: 60_000 }));
+      for (const p of both) expect(await errorOf(p)).toEqual([0, expect.stringMatching(new RegExp(`^${data.length}\n$`))]);
+      expect(from.asked()).toBe(1);
+      expect(readdirSync(out)).toEqual(['Adventurer5MPro-ForgeX-1.4.2.tgz']);
+    } finally {
+      await from.stop();
+    }
+  }, 60_000);
+
+  test('a download that is cut off is short for the page too, is told in one line, and the next one is new', async () => {
+    const [cut, good] = [github(Promise.resolve(), false), github(Promise.resolve())];
+    const said = quiet();
+    let url = cut.url;
+    const file = () => forgeX(out, pin(data), url);
+    const page = serve(() => file()());
+    try {
+      expect((await (await fetch(`http://127.0.0.1:${page.port}/f`)).bytes()).length).toBe(150_000);
+      // One line, without a trace.
+      expect(said[1].mock.calls.flat()).toEqual([`${cut.url}: 150000 bytes, expected 300000`]);
+      expect(readdirSync(out)).toEqual([]);
+      url = good.url;
+      expect(sha(await (await fetch(`http://127.0.0.1:${page.port}/f`)).bytes())).toBe(sha(data));
+    } finally {
+      for (const one of said) one.mockRestore();
+      await page.stop(true);
+      await Promise.all([cut.stop(), good.stop()]);
+    }
+  });
+});
+
+test('a file that has to be downloaded first may take longer than 10 s', async () => {
+  const site = join(dir, 'site');
+  mkdirSync(site);
+  writeFileSync(join(site, 'index.html'), 'page');
+  const page = servePage(site, 0, new Map([['f', () => Bun.sleep(14_000).then(() => new Blob(['late']))]]));
+  try {
+    expect(await (await fetch(`http://127.0.0.1:${page.port}/f`)).text()).toBe('late');
+  } finally {
+    await page.stop(true);
+  }
+}, 60_000);
 
 describe('the port of the browser way', () => {
   const told = (port: number) => needPort(port).then(() => '', (e: Error) => e.message);

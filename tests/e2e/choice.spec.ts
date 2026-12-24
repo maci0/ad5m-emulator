@@ -105,6 +105,8 @@ test('the real firmware starts from the choice, and the switch tells how far it 
 
 test('the card is whole and leaves the printer in view on every screen', async ({ page }) => {
   await open(page);
+  // The text is longer until the sizes of the download have been read.
+  await expect(card(page)).toContainText(/downloads up to \d+\sMB/, { timeout: 20_000 });
   for (const [width, height] of [[1920, 1080], [1366, 768], [1024, 600], [844, 390], [390, 844], [360, 640], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
     const at = `${width}x${height}`;
@@ -515,7 +517,7 @@ async function withRealState(page: Page): Promise<{ saved: number; now: number }
   const wasm = sha(EMULATOR_FILES['qemu-system-arm.wasm']);
   const name = (...parts: string[]) => sha([wasm, ...parts].join('\0')).slice(0, 24);
   await open(page);
-  await page.evaluate(async ([id, key, build, note, ...files]) => {
+  await page.evaluate(async ([id, key, note, ...files]) => {
     const root = await navigator.storage.getDirectory();
     const write = async (dir: string[], name: string, content: Blob) => {
       let d = root;
@@ -528,8 +530,8 @@ async function withRealState(page: Page): Promise<{ saved: number; now: number }
     await write(['ad5m-disks', id!], 'note.json', new Blob(['{"version":"5.1.9","recipe":null,"forgeX":null}']));
     await write(['ad5m-vm'], `${key}-1.part`, await new Response(new Blob(['state']).stream().pipeThrough(new CompressionStream('gzip'))).blob());
     await write(['ad5m-vm'], `${key}-1.ok`, new Blob([note!]));
-    localStorage.setItem('ad5m-emulator-saved', JSON.stringify({ version: '5.1.9', at: 1e12, own: 90, bytes: 1, build, recipe: null }));
-  }, [PRINTER.id, name(PRINTER.id, ...args), name(), JSON.stringify({ startTime: 1, disk: { id: PRINTER.id, moment }, history: [] }),
+    // What the panel tells of the state stands in the note alone: the open page may still look, and one that finds no state clears localStorage.
+  }, [PRINTER.id, name(PRINTER.id, ...args), JSON.stringify({ startTime: 1, disk: { id: PRINTER.id, moment }, history: [], about: { version: '5.1.9', at: 1e12, own: 90, build: name(), recipe: null } }),
     ...[data, index].map((f) => f.bytes().toString('base64'))]);
   return { saved: moment.at, now: index.getSize() };
 }
@@ -894,4 +896,23 @@ test('a page without its layout says so and goes on saying it', async ({ page })
   expect(await onTop()).toBe(true);
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
   expect(await onTop()).toBe(true);
+});
+
+test('"Power" without a printer opens the start panel, and Escape closes it', async ({ page }) => {
+  await open(page);
+  await card(page).getByRole('button', { name: /^Watch/ }).click();
+  const panel = page.locator('#start');
+  await page.locator('#dock-toggle').click();
+  await page.getByRole('tab', { name: 'Display' }).click();
+  for (const where of ['#tools', '#dock']) {
+    // A click counts as held for 0.3 s, and one within that time is no new press.
+    await expect(async () => {
+      await page.locator(where).getByRole('button', { name: 'Power', exact: true }).click({ timeout: 2000 });
+      await expect(panel).toBeVisible({ timeout: 400 });
+    }).toPass({ timeout: 20_000 });
+    await expect(panel.getByRole('button', { name: 'Close' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(page.locator('#dock')).toBeVisible();
+  }
 });

@@ -28,6 +28,19 @@ describe('SyntheticBackend', () => {
     expect(cooled.temp.hotend).toBeLessThan(heated.temp.hotend);
   });
 
+  test('a broken or shorted sensor switches its heater off, as the note at the picture says', () => {
+    const { AD5M_FAULT_THERM_HOTEND_OPEN: open, AD5M_FAULT_THERM_HOTEND_SHORT: short, AD5M_FAULT_THERM_BED_OPEN: bed } = Ad5mFault;
+    for (const [bit, part] of [[open, 'hotend'], [short, 'hotend'], [bed, 'bed']] as const) {
+      const sim = new SyntheticBackend({ seed: 7 });
+      for (let t = 0; t < 60; t += 0.05) sim.stepTick(0.05);
+      const before = sim.snapshot()!;
+      sim.send({ op: 'fault', bit, on: true });
+      for (let t = 0; t < 5; t += 0.05) sim.stepTick(0.05);
+      expect(sim.snapshot()!.duty[part]).toBe(0);
+      expect(sim.snapshot()!.temp[part]).toBeLessThan(before.temp[part]);
+    }
+  });
+
   test('a loose thermistor keeps its heater at full power until the shutdown', () => {
     const sim = new SyntheticBackend({ seed: 7 });
     const run = (s: number) => {

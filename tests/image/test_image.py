@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -184,6 +185,63 @@ class TestHostileArchives(unittest.TestCase):
     def test_file_replaces_a_device(self) -> None:
         self.extract([("dev/a", tarfile.CHRTYPE, b""), ("dev/a", tarfile.REGTYPE, b"x")])
         self.assertEqual((self.st.special, (self.st.root / "dev/a").read_bytes()), ({}, b"x"))
+
+    def test_random_packages(self) -> None:
+        """Whatever a package holds, it is built or refused, and the host is neither read nor changed."""
+        rnd = random.Random(5)
+        folders = ("opt", "opt/PROGRAM", "opt/config", "etc", "etc/wifi", "lib", "network", ".", "..")
+        names = ("a", "Update", "uImage", "rcS", "zip", "auto_run.sh", "firmwareExe", "nim.tar", "MAC", "key.pub", "Adventurer5M.json")
+        targets = (str(self.secret), str(self.host), "..", "../../../../../../host", "../../../../host/secret", "a", "opt", "uImage")
+        kinds = (tarfile.REGTYPE,) * 4 + (tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.CHRTYPE, tarfile.FIFOTYPE)
+
+        def content(depth: int = 0) -> bytes:
+            entries: list[tuple[str, bytes, bytes | str]] = []
+            for _ in range(rnd.randint(0, 5)):
+                name, kind = rnd.choice(names), rnd.choice(kinds)
+                if rnd.random() < 0.6:
+                    name = f"{rnd.choice(folders)}/{name}" if rnd.random() < 0.7 else rnd.choice(folders)
+                if kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+                    entries.append((name, kind, rnd.choice(targets)))
+                elif kind == tarfile.REGTYPE:
+                    data = content(1) if name.endswith(".tar") and depth == 0 else b"{}" if name.endswith(".json") else b"x"
+                    entries.append((name, kind, data))
+                else:
+                    entries.append((name, kind, b""))
+            data = bytearray(typed_tar(entries))
+            if rnd.random() < 0.1:
+                data[rnd.randrange(min(len(data), 1024))] = rnd.randrange(256)
+            return bytes(data)
+
+        base: list[tuple[str, bytes, bytes | str]] = [(name, tarfile.DIRTYPE, b"") for name in (*build_disk.REQUIRED_DIRS, "etc", "opt", "lib")]
+        built = 0
+        for number in range(60):
+            top = self.root / str(number)
+            for name in ("rootfs", "p1", "udisk"):
+                (top / name).mkdir(parents=True)
+            st, udisk = build_disk.Staging(top / "rootfs"), build_disk.Staging(top / "udisk")
+            parts: list[tuple[str, bytes, bytes | str]] = [
+                (f"{c}-1.tar.xz", tarfile.REGTYPE, content()) for c in ("control", "kernel", "software", "library") if rnd.random() < 0.5
+            ]
+            (top / "ota").write_bytes(typed_tar(parts))
+            try:
+                for entries in (typed_tar(base), content()):
+                    with tarfile.open(fileobj=io.BytesIO(entries)) as tf:
+                        build_disk._extract_tar(tf, st, skip_personal=True, keep_owner=True)
+                build_disk._apply_ota(top / "ota", st, top / "p1", udisk)
+                build_disk._apply_neutral_identity(st)
+                build_disk._ensure_mount_points(st)
+                st.write_tar(top / "out.tar")
+                built += 1
+            except (ValueError, KeyError, OSError, tarfile.TarError):
+                pass
+            with self.subTest(number):
+                self.assertEqual({p.name for p in top.iterdir()} - {"rootfs", "p1", "udisk", "ota", "out.tar"}, set())
+                self.assertEqual([p.name for p in self.host.iterdir()], ["secret"])
+                self.assertEqual(self.host.stat().st_mode & 0o777, 0o700)
+                self.assertEqual((self.secret.read_text(encoding="utf-8"), self.secret.stat().st_nlink), ('{"mine": 1}', 1))
+                copies = [p for p in top.rglob("*") if p.is_file() and not p.is_symlink() and b'"mine"' in p.read_bytes()]
+                self.assertEqual(copies, [])
+        self.assertGreater(built, 10)
 
 
 class TestGeometry(unittest.TestCase):

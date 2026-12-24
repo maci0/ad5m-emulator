@@ -175,12 +175,15 @@ is still there at the next start.
   and takes the same touches, wherever the 3D view looks.
 - The power button works on the 3D printer, beside the display, as "Power" in
   the bar and in that tab. It is down for as long as you hold it, a click for
-  0.3 s.
+  0.3 s, and for at least 50 ms on the clock of a slow printer.
+- The view "Display" shows the display. In a picture that is wider than high it
+  shows the power button and the USB port beside it too.
 - The official firmware 5.2.0 then asks "Do you want to turn off the printer ?".
   After "Yes" it cuts its own supply: display, light, fans and motors are off,
   and the bed and the nozzle cool down. The button starts it again, and so does
   "Restart the printer".
-- Without a running printer the button opens the start panel.
+- Without a running printer the button opens the start panel. A native machine that
+  has ended is started again in the terminal.
 - `machine-3` and earlier releases of the emulator end when the printer cuts
   its supply. The page then offers to start it again.
 - How long the real button has to be held to start the printer is not known.
@@ -379,7 +382,7 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
 
     scripts/build-local.sh
 
-writes `build/ad5m-emulator`, 55 MB: `bun tools/local.ts --browser` as one file
+writes `build/ad5m-emulator`, 58 MB: `bun tools/local.ts --browser` as one file
 for Linux on x86-64, with the built page and `published-packs.json` as they are
 at that moment. It is the browser way only, so it has no `--browser`, `--new`,
 `--printer`, `--fresh`, `--reset`, `--usb` or `--net`. It needs neither git nor Bun.

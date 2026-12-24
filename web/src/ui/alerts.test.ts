@@ -25,6 +25,13 @@ test('a simulated print does not stop for a clog or missing filament, and the pa
   for (const line of alertsOf(state(clog, 200, 0), true)) expect(line).toEndWith('The simulated run prints on regardless.');
 });
 
+test('a simulated head moves on with a blocked axis and a cut cable, and the page says so', () => {
+  for (const bit of [Ad5mFault.AD5M_FAULT_AXIS_BLOCKED, Ad5mFault.AD5M_FAULT_EBOARD_UART_CUT]) {
+    expect(alertsOf(state(bit), true)[0]).toEndWith('The simulated run prints on regardless.');
+    expect(alertsOf(state(bit), false)[0]).not.toContain('simulated');
+  }
+});
+
 test('a loose sensor gives the real temperature, which the firmware does not see', () => {
   expect(alertsOf(state(1 << 11, 410), false)[0]).toContain('the nozzle is at 410 °C');
   expect(alertsOf(state(1 << 12), false)[0]).toContain('the bed is at 60 °C');

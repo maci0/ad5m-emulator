@@ -172,6 +172,7 @@ export function decodePng(d: Buffer, pos: number): Part[] {
       }
     }
   }
+  if (at !== raw.length) throw new UndecodableError('PNG holds more than its picture');
   parts.push({ label: 'samples', data: Buffer.concat(samples) });
   parts.push({ label: 'bitmap', data: bitmap }, { label: 'framebuffer', data: frame });
   return parts;
@@ -261,6 +262,21 @@ export function decodeZipEntry(d: Buffer, pos: number): Part | null {
   const unknownSize = size === 0xffffffff || (flags & 8 && size === 0);
   if (method === 0 && !unknownSize) return { label: name, data: d.subarray(body, body + size), whole: true };
   throw new UndecodableError(`zip entry ${name} uses method ${method} or has no size`);
+}
+
+/** Throws unless every entry that the list at the end of a zip file names can be decoded. */
+export function checkZip(d: Buffer): void {
+  const end = d.lastIndexOf(Buffer.from('504b0506', 'hex'));
+  if (end < 0 || end + 22 > d.length) throw new UndecodableError('zip has no list of entries');
+  let p = d.readUInt32LE(end + 16);
+  for (let left = d.readUInt16LE(end + 10); left > 0; left--) {
+    if (p + 46 > end || d.readUInt32LE(p) !== 0x02014b50) throw new UndecodableError('zip has a damaged list of entries');
+    const at = d.readUInt32LE(p + 42);
+    const name = ascii(d, p + 46, p + 46 + d.readUInt16LE(p + 28));
+    if (!name.endsWith('/') && (!d.subarray(at, at + 4).equals(ZIP_MAGIC) || !decodeZipEntry(d, at))) throw new UndecodableError(`zip entry ${name} is damaged`);
+    p += 46 + d.readUInt16LE(p + 28) + d.readUInt16LE(p + 30) + d.readUInt16LE(p + 32);
+  }
+  if (p !== end) throw new UndecodableError('zip has a damaged list of entries');
 }
 
 /** Decodes the table data of a WOFF2 font. */

@@ -212,12 +212,68 @@ export async function fetchOta(ota: RecipeOta, part: string): Promise<void> {
 
 const FORGE_X_PATH = `ota/${FORGE_X.name}`;
 
-/** For a stick of the page, which cannot load it from GitHub itself. */
-function getForgeX(dir: string): Promise<string> {
-  return keep(join(dir, FORGE_X.name), FORGE_X, async (part) => {
-    console.log(`Downloading ${FORGE_X.label}, ${mb(FORGE_X.size)}, from GitHub`);
-    await Bun.write(part, await download(FORGE_X.link, FORGE_X, DOWNLOAD_MS));
-  });
+/**
+ * Forge-X in `dir` for a stick of the page, which cannot load it from GitHub itself. While it is downloaded, all who ask
+ * get what has come and then the rest as it comes: the page gives up a file that sends nothing.
+ */
+export function forgeX(dir: string, want: PinnedFile = FORGE_X, link: string = FORGE_X.link): () => Promise<Blob | ReadableStream<Uint8Array>> {
+  const path = join(dir, FORGE_X.name);
+  let now: Arriving | null = null;
+  return async () => {
+    if (!now && await matches(path, want)) return Bun.file(path);
+    if (!now) {
+      const mine = now = new Arriving((onPart) => alone(dir, () => keep(path, want, async (part) => {
+        needSpace(dir, want.size + SPARE_BYTES);
+        console.log(`Downloading ${FORGE_X.label}, ${mb(want.size)}, from GitHub`);
+        await Bun.write(part, await download(link, want, DOWNLOAD_MS, undefined, onPart));
+      })));
+      const over = () => void (now = null);
+      mine.end.then(over, (e: unknown) => {
+        over();
+        // A failure before the first byte is told by the server of the page.
+        if (mine.some) console.error(e instanceof Error ? e.message : String(e));
+      });
+    }
+    // Another program can have brought the file.
+    return await now.begun() ? now.stream() : Bun.file(path);
+  };
+}
+
+/** What `load` downloads, for any number of readers while it comes. */
+class Arriving {
+  private readonly parts: Uint8Array[] = [];
+  private more = Promise.withResolvers<void>();
+  readonly end: Promise<unknown>;
+
+  constructor(load: (onPart: (part: Uint8Array) => void) => Promise<unknown>) {
+    this.end = load((part) => {
+      this.parts.push(part);
+      this.more.resolve();
+      this.more = Promise.withResolvers();
+    });
+  }
+
+  get some(): boolean {
+    return this.parts.length > 0;
+  }
+
+  /** True with the first bytes, false if the end came without any. Rejects if `load` does before that. */
+  begun(): Promise<boolean> {
+    return this.some ? Promise.resolve(true) : Promise.race([this.more.promise.then(() => true), this.end.then(() => false)]);
+  }
+
+  /** From the first byte on. It ends after `load`, which has checked and kept the file; too early if that fails, which the page sees by the size. */
+  stream(): ReadableStream<Uint8Array> {
+    let next = 0;
+    return new ReadableStream({
+      pull: async (to) => {
+        while (next === this.parts.length) {
+          if (await Promise.race([this.more.promise.then(() => false), this.end.then(() => true, () => true)]) && next === this.parts.length) return to.close();
+        }
+        to.enqueue(this.parts[next++]!);
+      },
+    });
+  }
 }
 
 export interface Source {
@@ -463,7 +519,7 @@ export async function controllerWarning(loaded: Controllers, read: () => Promise
   return other.length === 0 ? null : `Warning: the kept disk holds other firmware for the ${other.join(' and the ')} than the factory disk. The boards start with the old one of the factory disk, which may not fit the software on the kept disk.`;
 }
 
-type SiteFile = Blob | (() => Promise<Blob>);
+type SiteFile = Blob | (() => Promise<Blob | ReadableStream<Uint8Array>>);
 
 /** Runs once for all who wait, and again after a failure. */
 function once<T>(make: () => Promise<T>): () => Promise<T> {
@@ -497,7 +553,7 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
     [`${packDir(pack)}recipe.json`, own.text],
     [`${packDir(pack)}base.pack`, Bun.file(basePack)],
     [own.otaPath, Bun.file(ota)],
-    [FORGE_X_PATH, once(async () => Bun.file(await getForgeX(dirname(ota))))],
+    [FORGE_X_PATH, forgeX(dirname(ota))],
     ...Object.entries(machine).map(([name, path]): [string, Blob] => [dir + name, Bun.file(path)]),
   ]);
   const earlier = new Map<string | null, PublishedRelease>();
@@ -583,7 +639,9 @@ async function main(argv: string[], place: Place): Promise<number> {
     return 0;
   }
   const port = v.port === undefined ? (inBrowser ? BROWSER_PORT : 0) : portOf(v.port);
-  const wrong = positionals.length > 1 ? `Only one firmware version at a time, not ${positionals.join(' and ')}` : !/^\d+\.\d+\.\d+$/.test(version) ? `Not a firmware version: ${version}` : port === null ? `--port: ${v.port === '' ? 'the number is missing' : `${v.port} is no port`}` : null;
+  // An empty variable in a script. As a path it would mean the current directory.
+  const empty = (['ota', 'release', 'printer', 'usb'] as const).find((name) => [v[name]].flat().includes(''));
+  const wrong = empty !== undefined ? `--${empty}: the value is missing` : positionals.length > 1 ? `Only one firmware version at a time, not ${positionals.join(' and ')}` : !/^\d+\.\d+\.\d+$/.test(version) ? `Not a firmware version: ${version}` : port === null ? `--port: ${v.port === '' ? 'the number is missing' : `${v.port} is no port`}` : null;
   if (wrong !== null || port === null) {
     console.error(`${wrong}\n${usage(place)}`);
     return 2;

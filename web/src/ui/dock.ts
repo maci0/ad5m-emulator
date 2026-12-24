@@ -8,6 +8,8 @@ import { drawn } from './icon';
 interface Tab {
   id: string;
   label: string;
+  /** The part of the label that a narrow dock leaves out. */
+  long?: string;
   panels: readonly Panel[];
   wide?: boolean;
   /** The panels share the height of the dock. */
@@ -20,7 +22,7 @@ const TABS: readonly Tab[] = [
   { id: 'machine', label: 'Printer', panels: [vitalsPanel, thermalPanel, motionPanel] },
   { id: 'buses', label: 'Traffic', panels: [uartKlipperPanel, mmioTracePanel], fill: true },
   { id: 'faults', label: 'Faults', panels: [faultsPanel] },
-  { id: 'memory', label: 'Memory map', panels: [memoryMapPanel], wide: true },
+  { id: 'memory', label: 'Memory', long: ' map', panels: [memoryMapPanel], wide: true },
   { id: 'console', label: 'Console', panels: [consolePanel], wide: true, fill: true },
 ];
 
@@ -60,6 +62,7 @@ export class Dock {
       b.className = 'tab';
       b.id = `tab-${t.id}`;
       b.textContent = t.label;
+      if (t.long) b.append(Object.assign(document.createElement('span'), { className: 'tab-long', textContent: t.long }));
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-controls', 'dock-panels');
       b.addEventListener('click', () => this.open(t));

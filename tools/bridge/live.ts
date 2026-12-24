@@ -87,27 +87,31 @@ const originsOf = (port: number): string[] => ['127.0.0.1', 'localhost'].map((ho
 /**
  * Serves the files of `site`, and only to a browser that asked for this host.
  * They are read once: the directory is not needed any more.
- * `more` are files from elsewhere by their path; they answer range requests.
+ * `more` are files from elsewhere by their path; they answer range requests,
+ * except those that still come and are passed on as a stream.
  */
-export function servePage(site: string, port: number, more: ReadonlyMap<string, Blob | (() => Promise<Blob>)> = new Map()) {
+export function servePage(site: string, port: number, more: ReadonlyMap<string, Blob | (() => Promise<Blob | ReadableStream<Uint8Array>>)> = new Map()) {
   if (!existsSync(join(site, 'index.html'))) throw new Error(`No built page in ${site}`);
   const files = new Map([...new Bun.Glob('**/*').scanSync(site)].map((name) => [name, new Blob([readFileSync(join(site, name))], { type: Bun.file(name).type })]));
   return Bun.serve({
     hostname: '127.0.0.1',
     port,
+    // A file can have to be downloaded first. Bun ends a request that is silent for 10 s.
+    idleTimeout: 0,
     async fetch(req, server) {
       const { pathname, origin } = new URL(req.url);
       if (!originsOf(server.port!).includes(origin)) return new Response('Forbidden host', { status: 403 });
       const name = pathname.slice(1) || 'index.html';
       const found = more.get(name);
       if (found) {
-        let extra: Blob;
+        let extra: Blob | ReadableStream<Uint8Array>;
         try {
           extra = typeof found === 'function' ? await found() : found;
         } catch (e) {
           console.error(e instanceof Error ? e.message : String(e));
           return new Response('Not available', { status: 502, headers: HEADERS });
         }
+        if (extra instanceof ReadableStream) return new Response(extra, { headers: HEADERS });
         const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get('range') ?? '');
         if (!range) return new Response(extra, { headers: HEADERS });
         const [from, end] = [Number(range[1]), Math.min(Number(range[2]) + 1, extra.size)];

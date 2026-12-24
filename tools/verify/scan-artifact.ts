@@ -28,7 +28,7 @@ import { basename, dirname, join } from 'node:path';
 import { brotliDecompressSync, constants, crc32, gunzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib';
 import { decodeDepositions, depositionRecords } from '../../web/src/twin/deposition-file.ts';
 import { DEPOSITION_FILE, parseManifest } from '../../web/src/twin/trace-records.ts';
-import { decodeBase64, decodeDumps, decodeFormats, decodeNumbers, decodeStrings, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
+import { checkZip, decodeBase64, decodeDumps, decodeFormats, decodeNumbers, decodeStrings, decodeTrace, fileType, MAX_OUTPUT, undecodable } from './formats.ts';
 import { BLOCK_SIZE, HashIndex, parseOpenList, type Severity } from './hash-list.ts';
 
 const MAX_DEPTH = 4;
@@ -360,6 +360,10 @@ export async function scanDirectory(
       await scanBuffer(inner, trace.rest, depth + 1, false);
       for (const part of trace.payloads) await scanBuffer(`${inner}:${part.label}`, part.data, depth + 1, false);
     }
+    // A first member that decodes says nothing about what follows.
+    if (whole && decoded && covered < data.length && ['gzip', 'zstd'].includes(fileType(path, data).name)) {
+      unchecked(covered ? `not a compressed stream from byte ${covered} on` : 'cut off or damaged');
+    }
     for (const label of undecodable(data)) unchecked(`${label} cannot be looked into`);
 
     // Pictures and archives in compressed bytes are fragments of the content
@@ -370,6 +374,13 @@ export async function scanDirectory(
         if (tooDeep()) return;
         if (/^(png@0|zip@0|woff2|glb):/.test(part.label)) decoded = true;
         await scanBuffer(`${path}#${part.label}`, part.data, depth + 1, archive && part.whole === true);
+      }
+    }
+    if (whole && decoded && !reported && fileType(path, data).name === 'zip') {
+      try {
+        checkZip(data);
+      } catch (err) {
+        unchecked((err as Error).message);
       }
     }
     // A header alone does not make a container.

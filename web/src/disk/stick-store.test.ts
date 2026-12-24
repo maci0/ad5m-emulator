@@ -48,6 +48,13 @@ async function onStick(s: StickStore): Promise<Record<string, string | null>> {
 }
 
 describe('the stick of a browser', () => {
+  test('a file replaces only one of the same name', async () => {
+    const s = await StickStore.from(new Place());
+    await s.add([file('Straße.gcode'), file('kapı.gcode')]);
+    await s.add([file('Strasse.gcode'), file('kapi.gcode'), file('STRAßE.gcode', 'new')]);
+    expect(await onStick(s)).toEqual({ 'Strasse.gcode': 'Strasse.gcode', 'STRAßE.gcode': 'new', 'kapi.gcode': 'kapi.gcode', 'kapı.gcode': 'kapı.gcode' });
+  });
+
   test('files come, change and go, and the next visit finds them', async () => {
     const place = new Place();
     const s = await StickStore.from(place);

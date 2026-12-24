@@ -379,7 +379,7 @@ test('the open controls of a phone leave the display of the printer free', async
   await page.getByRole('button', { name: 'Controls', exact: true }).click();
   await page.waitForTimeout(500);
   await page.locator('#view').evaluate((e) => e.removeAttribute('data-touch'));
-  await page.mouse.click(585, 296, { delay: 60 });
+  await page.mouse.click(535, 296, { delay: 60 });
   await expect(page.locator('#view')).toHaveAttribute('data-touch', /^7\d\d,4\d\d,up$/);
   const hint = (await page.locator('.hint').boundingBox())!;
   expect(hint.y + hint.height).toBeLessThan(90);
@@ -502,6 +502,47 @@ test('in the view "Display" neither alerts nor the open controls nor the hint li
   const [small, hint] = [await box('#view'), await box('.hint')];
   // The glass has an edge of a few px in this view.
   expect((await display(small.x + small.width * 0.6, small.y + small.height * 0.6)).bottom + 6).toBeLessThan(hint.y);
+});
+
+test('all names of the instruments stand whole in one row', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  // The row starts at its left end, as with the first tab open.
+  await page.getByRole('button', { name: 'Instruments' }).click();
+  for (const size of [{ width: 320, height: 568 }, { width: 360, height: 640 }, { width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 844, height: 390 }, { width: 1366, height: 768 }]) {
+    await page.setViewportSize(size);
+    const cut = await page.getByRole('tablist').evaluate((row) => [...row.children].filter((e) => e.getBoundingClientRect().right > row.getBoundingClientRect().right + 0.5).map((e) => e.textContent));
+    expect(cut, `${size.width}x${size.height}`).toEqual([]);
+    const [row, close] = await Promise.all([page.getByRole('tablist'), page.locator('#dock').getByRole('button', { name: 'Close' })].map((l) => l.boundingBox()));
+    expect(close!.x, `${size.width}x${size.height}`).toBeGreaterThanOrEqual(row!.x + row!.width);
+    expect(close!.y + close!.height / 2).toBeCloseTo(row!.y + row!.height / 2, 0);
+  }
+  // Also where only a part of the name is shown.
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(page.getByRole('tab', { name: 'Memory map', exact: true })).toBeVisible();
+});
+
+test('the view "Display" shows the power button whole', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Display', exact: true }).click();
+  const canvas = page.locator('#stage');
+  const box = (await canvas.boundingBox())!;
+  const isButton = async (x: number, y: number) => {
+    await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
+    return (await canvas.getAttribute('title')) === 'Power button';
+  };
+  let row = 0;
+  const find = async () => {
+    for (let y = 0.1; y < 0.6; y += 0.05) for (let x = 0.7; x < 1; x += 0.03) if (await isButton(x, y)) return (row = y);
+    return 0;
+  };
+  await expect.poll(find, { timeout: 40_000 }).toBeGreaterThan(0);
+  expect(await isButton(0.99, row)).toBe(false);
 });
 
 test('the picture takes in an open lid and goes back when it shuts', async ({ page }) => {
