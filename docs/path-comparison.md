@@ -23,6 +23,10 @@ opens with moves before that, as OrcaSlicer's purge lines do, compare a copy tha
 begins later: `G90`, `M83`, then a line with the X, Y, Z reached by then and the
 rest of the file.
 
+`SET_VELOCITY_LIMIT` outlasts a print. For a second print without a restart in
+between, put the last such line of the first in front of the copy, else the moves
+before the file's own line are compared with the limits of the config.
+
 A print with a mesh or a Z offset also needs `--mesh PROFILE` and
 `--z-offset=MM`, see below.
 
@@ -43,7 +47,11 @@ A print with a mesh or a Z offset also needs `--mesh PROFILE` and
 
 It shares no code with Klipper. While it was written, its speeds were compared
 with the plan Klipper reports (`klippy-print.py --plan`); this corrected three
-rules, and showed that the fade target is rounded to 0.01 mm. The comparison itself never reads that plan. Commands that it does not
+rules, and showed that the fade target is rounded to 0.01 mm. The eight example
+prints corrected two more: a row of braking moves never speeds up again, and
+where both sides of the look-ahead are equal the last bit decides. Since then all
+their 96,728 moves have the speeds of the printer's own `toolhead.py` within
+0.01 mm/s. The comparison itself never reads that plan. Commands that it does not
 model (arcs, `M220`, a changed shaper) end it with an error.
 
 ## What is compared, and the limits

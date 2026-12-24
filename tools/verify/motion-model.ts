@@ -92,9 +92,12 @@ export interface Move {
   line: number;
 }
 
-/** Squared speed for the corner between two moves; 0 if either moves no axis. */
+/**
+ * Squared speed for the corner between two moves; 0 if either moves no axis.
+ * Direction and length are computed in Klipper's order, see planSpeeds().
+ */
 function cornerSpeed2(a: Move, b: Move, extruderCorner: number): number {
-  const dir = (m: Move) => m.to.map((v, i) => (v - m.from[i]!) / m.length);
+  const dir = (m: Move) => m.to.map((v, i) => (v - m.from[i]!) * (1 / m.length));
   const still = (m: Move) => m.to.every((v, i) => v === m.from[i]);
   if (still(a) || still(b)) return 0;
   const [p, q] = [dir(a), dir(b)];
@@ -128,7 +131,7 @@ export function parseMotion(gcode: string, limits: MachineLimits): Move[] {
   let known = false;
   let feed = limits.maxVelocity;
   const add = (from: Vec, to: Vec, de: number, line: number) => {
-    const way = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+    const way = Math.sqrt((to[0] - from[0]) ** 2 + (to[1] - from[1]) ** 2 + (to[2] - from[2]) ** 2);
     const length = way > 1e-9 ? way : Math.abs(de);
     if (length < 1e-9) return;
     let v = Math.min(feed, maxVelocity);
@@ -226,6 +229,10 @@ export interface Timed {
  * The fastest speeds that keep the corner limits and the acceleration. On top,
  * a move that has to brake goes no faster than it could with the smoothing
  * acceleration ("smoothed look-ahead").
+ *
+ * At the turns of a filling at 45 degrees with ACCEL_TO_DECEL half of ACCEL the
+ * speed at the end of a move equals what it can gain over its length. The last
+ * bit then decides which limit holds, so there is no tolerance in that comparison.
  */
 export function planSpeeds(moves: readonly Move[]): Timed[] {
   const n = moves.length;
@@ -238,16 +245,19 @@ export function planSpeeds(moves: readonly Move[]): Timed[] {
   };
   const smooth = limit((m) => m.smooth2);
   const peak = moves.map((m, i) => Math.min(m.cruise2, (smooth[i]! + smooth[i + 1]! + m.smooth2) / 2));
-  // A move that gains or loses speed over its whole length has no top of its
-  // own; the next, or the last, move that has one limits it.
+  // A move that gains speed over its whole length has no top of its own; the
+  // next move that has one limits it.
   const cap = [...peak];
   for (let i = n - 2; i >= 0; i--) {
-    if (smooth[i]! + moves[i]!.smooth2 <= smooth[i + 1]! + 1e-9) cap[i] = Math.max(peak[i]!, cap[i + 1]!);
+    if (smooth[i]! + moves[i]!.smooth2 <= smooth[i + 1]!) cap[i] = Math.max(peak[i]!, cap[i + 1]!);
   }
-  for (let i = 1; i < n; i++) {
-    if (smooth[i + 1]! + moves[i]!.smooth2 <= smooth[i]! + 1e-9) cap[i] = Math.max(peak[i]!, cap[i - 1]!);
-  }
+  // One that loses speed over its whole length keeps below the last top, and
+  // from there to the end of such a row the speed never rises.
   const gain = (m: Move) => 2 * m.accel * m.length;
+  const starts = limit(gain);
+  for (let i = 1; i < n; i++) {
+    if (smooth[i + 1]! + moves[i]!.smooth2 <= smooth[i]! + 1e-9) cap[i] = Math.min(starts[i]!, cap[i - 1]!);
+  }
   const v2 = moves.map((m, i) => Math.min(m.corner2, cap[i]!, i ? cap[i - 1]! : 0));
   v2.push(0);
   for (let i = 0; i < n; i++) v2[i + 1] = Math.min(v2[i + 1]!, v2[i]! + gain(moves[i]!));

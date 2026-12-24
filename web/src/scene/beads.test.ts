@@ -121,14 +121,23 @@ describe('PrintGrowth', () => {
     const [f32, tEnd]: [number[], number[]] = [[radius, 0, 0.2, 0, 1, 200], [100]];
     for (let i = 1; i <= turns * parts; i++) {
       const a = (i / parts) * 2 * Math.PI;
-      // The first turn lies level on the plate. One step of the motor is 0.0025 mm, so not every bead rises.
-      f32.push(radius * Math.cos(a), radius * Math.sin(a), 0.2 + Math.round((high * Math.max(0, i / parts - 1)) / 0.0025) * 0.0025, 0.026, 0.05, 200);
+      // The first turn lies level on the plate and the last one on the spiral. One step of the motor is 0.0025 mm, so not every bead rises.
+      const up = Math.min(turns - 2, Math.max(0, i / parts - 1));
+      f32.push(radius * Math.cos(a), radius * Math.sin(a), 0.2 + Math.round((high * up) / 0.0025) * 0.0025, 0.026, 0.05, 200);
       tEnd.push(100 + i * 0.05);
     }
     g.add({ count: tEnd.length, f32: new Float32Array(f32), meta: Uint32Array.from(tEnd, (_, i) => Math.min(i, 1)), tEnd: new Float64Array(tEnd) });
-    // Heights below the nozzle are known to about 0.01 mm.
-    expect(Math.abs(g.layers.length - turns)).toBeLessThanOrEqual(1);
+    expect(g.layers).toHaveLength(turns);
     expect(g.layers.at(-1)!.tEnd).toBeCloseTo(tEnd.at(-1)!, 6);
+  });
+
+  test('the last plastic of a layer that comes while Z rises is no layer', () => {
+    const g = new PrintGrowth();
+    const t = lay(g, 0, [-9, -9, 9, -9, 0.2], [-9, -9, 9, -9, 0.5]);
+    // Seen in a recorded print: 0.05 mm up within the last record.
+    g.add({ count: 1, f32: new Float32Array([9.1, -9, 0.56, 0.01, 0.01, 200]), meta: new Uint32Array([1]), tEnd: new Float64Array([t + 0.01]) });
+    lay(g, t + 1, [-9, -9, 9, -9, 0.8]);
+    expect(heights(g)).toEqual([0.2, 0.5, 0.8]);
   });
 
   test('tells where the part lies and how long nothing was laid', () => {
@@ -159,6 +168,22 @@ describe('PrintGrowth', () => {
     lay(g, t, [58, 58, 90, 58, 0.2], [90, 58, 90, 90, 0.2]);
     const { x0, x1, y0, y1 } = g.lies()!;
     expect([x0, x1, y0, y1].map(Math.round)).toEqual([-60, 90, -107, 90]);
+  });
+
+  test('the plate is clear after homing, also of a flat print', () => {
+    const g = new PrintGrowth();
+    const layer = (t: number, z: number) => lay(g, t, [-9, -9, 9, -9, z], [9, -9, 9, 9, z], [9, 9, -9, 9, z]);
+    let t = layer(layer(0, 0.2), 0.4);
+    // A pause in the first layers lifts the head and goes on.
+    g.add({ count: 1, f32: new Float32Array([100, 100, 60, 0, 1, 200]), meta: new Uint32Array([0]), tEnd: new Float64Array([t + 300]) });
+    t = layer(t + 300, 0.4);
+    expect(g.records).toBe(9);
+    // The switch of Z is at 220 mm.
+    g.add({ count: 1, f32: new Float32Array([-37, 21, 219.9, 0, 1, 200]), meta: new Uint32Array([0]), tEnd: new Float64Array([t + 300]) });
+    layer(t + 300, 0.2);
+    // The first bead only tells where the new print begins.
+    expect(g.records).toBe(2);
+    expect(heights(g)).toEqual([0.2]);
   });
 
   test('a loose print is pushed only while the nozzle is over it', () => {

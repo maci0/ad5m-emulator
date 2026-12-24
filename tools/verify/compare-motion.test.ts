@@ -69,6 +69,23 @@ describe('motion model', () => {
     expect(time([11, 12, 13, 14, 15])).toBeCloseTo(time([15]), 6);
   });
 
+  test('a move that only brakes in the smoothed plan never speeds up', () => {
+    // A turn of a filling: 135 and 45 degrees at the ends of 0.65 mm. sqrt(1000 * 0.65 / 2 * tan(67.5 and 22.5 degrees))
+    expect(speeds('SET_VELOCITY_LIMIT ACCEL=1000 ACCEL_TO_DECEL=500\nG1 X20 Y20 F4800\nG1 X20.65\nG1 X0.65 Y0')[1]).toEqual([28.01, 28.01, 11.6]);
+  });
+
+  // From two of our example prints. The speeds are those of the look-ahead in the printer's own Klipper.
+  test('through a row of braking moves the speed never rises again', () => {
+    const row = 'G1 X16.32 Y-14.667 Z0\nSET_VELOCITY_LIMIT ACCEL=8000 ACCEL_TO_DECEL=4000\nG1 Y14.667 F24000\nG1 F9000\nG1 X16.292 Y14.807\nG1 X16.221 Y15.087\nG1 X16.04 Y15.463\nG1 X15.786 Y15.786\n' +
+      'G1 X15.536 Y15.991\nG1 X15.255 Y16.152\nG1 X14.947 Y16.264\nG1 X14.807 Y16.292\nG1 X14.667 Y16.32';
+    expect(speeds(row).slice(-6, -2)).toEqual([[113.86, 113.86, 108.81], [108.81, 108.81, 108.81], [108.81, 108.81, 99.06], [99.06, 99.06, 67.59]]);
+  });
+
+  test('where both sides of the look-ahead are equal, the last bit decides as in Klipper', () => {
+    const turns = 'SET_VELOCITY_LIMIT ACCEL=1000 ACCEL_TO_DECEL=500\nG1 X74.353 Y-58.693 F4800\nG1 X58.693 Y-74.353\nG1 Y-73.703\nG1 X73.703 Y-58.693\nG1 X73.053\nG1 X58.693 Y-73.053\nG1 Y-72.403\nG1 X72.403 Y-58.693';
+    expect([2, 4, 6].map((i) => speeds(turns)[i])).toEqual([[11.6, 33.31, 28.01], [11.6, 28.01, 28.01], [11.6, 28.01, 28.01]]);
+  });
+
   test('Z limits, and a stop where the G-code waits', () => {
     expect(speeds('G1 Z20 F6000')).toEqual([[0, 25, 0]]);
     expect(speeds('G1 X50 F6000\nM400\nG1 X100')[1]![0]).toBe(0);

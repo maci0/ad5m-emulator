@@ -297,10 +297,15 @@ export interface BeadStyle {
  */
 const SAME_LAYER = 0.05;
 
+/** A path that rises for less than this, mm, is the end of a layer whose last plastic comes while Z moves up. */
+const RAMP = 10;
+
 /** Plastic above this height, mm, belongs to the part and not to a purge line. */
 const OFF_PLATE = 0.7;
 /** Lower plastic is a purge line if it is narrower than this, mm, and else a part of one layer. */
 const LINE = 15;
+/** The start of a print homes Z to its switch at 220 mm. No print of ours or pause gets so high above the plate, mm. */
+const HOMED = 200;
 
 type Bounds = Omit<Extent, 'top'>;
 const nothing = (): Bounds => ({ x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
@@ -340,8 +345,10 @@ export class PrintGrowth {
   private lt = 0;
   private has = false;
   private lastExtruded = false;
-  /** The path that is laid has risen since it began. */
-  private climbs = false;
+  /** Z was at its switch after the last plastic. */
+  private homed = false;
+  /** Length of the path that is laid, mm, since it first rose; 0 while it is level. */
+  private climbed = 0;
   private lastDir: [number, number, number] = [0, 0, 0];
   private lastArea = 0;
   private lastGap = 0;
@@ -663,10 +670,11 @@ export class PrintGrowth {
 
   private record(x: number, y: number, z: number, e: number, dt: number, temp: number, flags: number, fan: number, t: number): void {
     if (!this.has) this.base = t;
-    // Plastic at first-layer height under a finished part: the plate was
-    // cleared and a new print has begun.
+    // Plastic at first-layer height under a finished part or after homing: the
+    // plate was cleared and a new print has begun.
     const top = this.layers[this.layers.length - 1];
-    if (top && top.z > 3 && z < 0.5 && (flags & FLAG_EXTRUDE) !== 0) {
+    if (z > HOMED) this.homed = true;
+    if (top && (top.z > 3 || this.homed) && z < 0.5 && (flags & FLAG_EXTRUDE) !== 0) {
       const { source, at } = this;
       this.clear();
       this.base = t;
@@ -711,6 +719,7 @@ export class PrintGrowth {
       this.field.add(qx - nx * w * 0.36, qy - ny * w * 0.36, z);
     }
     this.laid = t;
+    this.homed = false;
     const purged = this.beside(px, py, x, y);
     const v = dt > 0 ? len / dt : 0;
     const flow = dt > 0 ? (e * FILAMENT_AREA) / dt : 0;
@@ -720,10 +729,9 @@ export class PrintGrowth {
     // A purge line can be two beads high. The part then begins lower, and beside
     // it: a seam that begins below its layer does so inside the part.
     if (L && L.z < 1 && z < L.z - 0.02 && purged) this.layers.length = 0;
-    // A spiral vase rises while it is laid. There one turn is a layer.
-    this.climbs = joined && (this.climbs || z > pz);
-    const rise = this.climbs ? Math.max(SAME_LAYER, gap) : SAME_LAYER;
-    if (!L || purged && this.layers.length === 0 || z > L.z + rise) this.layers.push({ z, tEnd: t, first: this.records });
+    // A spiral vase rises while it is laid. There one turn is a layer: it lies on what the count has reached.
+    this.climbed = joined && (this.climbed > 0 || z > pz) ? this.climbed + len : 0;
+    if (!L || purged && this.layers.length === 0 || (z > L.z + SAME_LAYER && (this.climbed === 0 || (this.climbed > RAMP && floor >= L.z)))) this.layers.push({ z, tEnd: t, first: this.records });
     else if (z > L.z - SAME_LAYER) L.tEnd = t;
     const dx = (x - px) / len;
     const dy = (y - py) / len;

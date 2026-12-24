@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Sound } from './audio/sound';
 import { shownBy } from './disk/gcode-file';
+import { keepFiles } from './disk/private-window';
 import { BEAD_VIEWS, PrintGrowth } from './scene/beads';
 import { cameraHint, PICTURE } from './scene/chamber';
 import { DEMO } from './scene/demo-gcode';
@@ -305,6 +306,7 @@ async function run(): Promise<void> {
   const lid = button('Lid open', () => setInput(Ad5mInput.AD5M_IN_LID_CLOSED, !isClosed(Ad5mInput.AD5M_IN_LID_CLOSED)), false);
   const why = document.createElement('span');
   why.className = 'why';
+  keepFiles();
   const stick = new StickControl(() => ({
     forgeX: twin.usb?.addOns ?? (machine?.progress() ? machine.addOns : source.offersAddOns),
     startedOnce: machine?.progress()?.done === true || (machine?.disk?.startedOnce ?? null),
