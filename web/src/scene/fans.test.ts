@@ -2,8 +2,9 @@ import { expect, test } from 'bun:test';
 import * as THREE from 'three';
 import { Ad5mFault } from '../twin/layout.gen';
 import { FAN_RPM } from './dims';
-import { blades, blurOf, FANS, fanDuty, type FanName, Fans, turnOf } from './fans';
+import { blades, blurOf, FANS, fanDuty, Fans, turnOf } from './fans';
 import { loadPacked, pageMatrix } from './model/packed';
+import { type FanName, INERTIA, spin } from './rotor';
 
 const NAMES = Object.keys(FANS) as FanName[];
 const gap = (n: FanName) => (2 * Math.PI) / FANS[n].blades;
@@ -35,14 +36,29 @@ test('the duty reaches each rotor, and the fans stand with the clock', () => {
   const turned = (n: FanName) => p.get(FANS[n].part)!.rotation[FANS[n].axis];
   const state = { fan: { part: 1, heatbreak: 1, chamber: 1, internal: 0, external: 1, pcb: 1 }, faults: 0 };
   for (let i = 0; i < 10; i++) fans.update(fanDuty(state, true), 1 / 60, false);
-  for (const n of NAMES) expect(turned(n) > 0).toBe(n !== 'internal');
+  for (const n of NAMES) expect(turned(n) * FANS[n].turn > 0).toBe(n !== 'internal');
   const before = NAMES.map(turned);
   fans.update(fanDuty(state, true), 0, false);
   expect(NAMES.map(turned)).toEqual(before);
-  for (let i = 0; i < 600; i++) fans.update(fanDuty({ ...state, fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, pcb: 0 } }, false), 1 / 60, false);
+  for (let i = 0; i < 3000; i++) fans.update(fanDuty({ ...state, fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, pcb: 0 } }, false), 1 / 60, false);
   const still = NAMES.map(turned);
   fans.update(fanDuty({ ...state, fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, pcb: 0 } }, false), 1 / 60, false);
   expect(NAMES.map(turned)).toEqual(still);
+});
+
+test('rotors come up to speed and run down as measured, at any frame rate', () => {
+  const after = (speed: number, duty: number, s: number, fps: number) => {
+    for (let i = 0; i < s * fps; i++) speed = spin(speed, duty, INERTIA.part, 1 / fps);
+    return speed;
+  };
+  for (const fps of [50, 144]) {
+    // 94 % after a second, measured on the part fan.
+    expect(after(0, 1, 1, fps)).toBeCloseTo(0.94, 1);
+    // Switched off, it still turns after the 0.2 s in which its duty is gone, and stands in the end.
+    expect(after(1, 0, 0.2, fps)).toBeGreaterThan(0.8);
+    expect(after(1, 0, 2, fps)).toBeGreaterThan(0.1);
+    expect(after(1, 0, 20, fps)).toBe(0);
+  }
 });
 
 test('a heat sink fan that a fault holds does not turn', () => {
@@ -51,16 +67,18 @@ test('a heat sink fan that a fault holds does not turn', () => {
   expect(fanDuty({ fan, faults: Ad5mFault.AD5M_FAULT_FAN_HEATBREAK_DEAD }, true).heatbreak).toBe(0);
 });
 
-test('hub, blades and ring of each fan fit the model', async () => {
+test('hub, blades, ring and direction of each fan fit the model', async () => {
   const { root, part: find } = await loadPacked();
   root.updateMatrixWorld(true);
   for (const n of NAMES) {
-    const { part, axis, hub, ring, blades: count } = FANS[n];
+    const { part, axis, turn, hub, ring, blades: count } = FANS[n];
     const node = find(part);
     const inv = pageMatrix(node).multiply(node.matrixWorld.clone().invert());
     const angles: number[] = [];
     let far = 0;
     let inside = 0;
+    const air = new THREE.Vector3();
+    let outwards = 0;
     node.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       // The packed corners are whole numbers, which would clip.
@@ -70,6 +88,19 @@ test('hub, blades and ring of each fan fit the model', async () => {
       const [middle, outer] = blades(g, axis, hub * 1.01);
       inside += middle.index!.count;
       const p = outer.getAttribute('position');
+      const ahead = new THREE.Vector3(Number(axis === 'x'), 0, Number(axis === 'z'));
+      for (let i = 0; i < outer.index!.count; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(p, outer.index!.getX(i + k))) as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+        const face = b.clone().sub(a).cross(c.clone().sub(a));
+        const size = face.length();
+        if (size < 1e-9) continue;
+        const r = a.add(b).add(c);
+        r.addScaledVector(ahead, -r.dot(ahead)).normalize();
+        // A face pushes the air along its normal, as far as it moves that way.
+        const pushes = face.dot(ahead.clone().cross(r).multiplyScalar(turn)) / size;
+        air.addScaledVector(face, pushes);
+        outwards += pushes * face.dot(r);
+      }
       for (const i of outer.index!.array) {
         const a = axis === 'x' ? p.getZ(i) : p.getX(i);
         const r = Math.hypot(a, p.getY(i));
@@ -78,6 +109,11 @@ test('hub, blades and ring of each fan fit the model', async () => {
       }
     });
     expect(inside).toBeGreaterThan(0);
+    // The heat sink is to the right of its fan, the rear panel behind the others.
+    if (n === 'heatbreak') expect(air.x).toBeGreaterThan(100);
+    else if (n === 'external' || n === 'internal' || n === 'supply') expect(air.z).toBeLessThan(-100);
+    // Blades of a drum lean forwards: their front looks inwards.
+    else expect(outwards).toBeLessThan(-100);
     expect(Math.abs(far - ring[1])).toBeLessThan(ring[1] * 0.06);
     // Turned by one gap, the tips fall on tips again.
     const has = (a: number) => angles.some((b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.02);

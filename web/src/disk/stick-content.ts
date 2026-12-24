@@ -48,7 +48,15 @@ export interface StickRules {
   off?: boolean;
   /** The visitor has the stick out of the port. */
   out?: boolean;
+  /** Packages that were on the stick when this start of the printer looked for one: it installs one of them, or has. */
+  found?: readonly string[];
+  /** Forge-X was on the disk when this start began, and the start is not over. */
+  forgeXBegins?: boolean;
 }
+
+/** Where the stick comes out, in the words of the page: the text stands in the tab, in the start panel and over the picture. */
+const PULL = 'take the stick out: untick "Plugged in" in the tab "USB stick"';
+const OFFICIAL_END = `At "Upgrade completed!" ${PULL}. Then press "Restart the printer" there.`;
 
 /** StickRules.forgeXStarts. `forgeX`: as in shownBy(), from before this start. `installs`: this start has installed a package, perhaps Forge-X. Where Forge-X was, it stays with either package. */
 export const startsForgeX = (forgeX: string | null | undefined, installs: boolean): boolean | null =>
@@ -105,15 +113,37 @@ function officialContent(paths: readonly string[], rules: StickRules): StickCont
 }
 
 function install(pack: string, more: string, rules: StickRules): StickContent {
-  if (isForgeX(pack) && !rules.forgeX) return no(`${pack}: this version of the base system cannot install Forge-X yet.`);
-  // Forge-X changes the printer.cfg that the stock software writes at its first start.
-  const first = isForgeX(pack) && rules.startedOnce !== true
-    ? ` Before that, the printer must have started once without the stick${rules.startedOnce === null ? '' : `: ${rules.out ? '' : 'pull it, restart, and '}wait for the home screen`}.` : '';
-  // Forge-X's boot guard starts the stock software once after a start that was cut short.
-  const after = isForgeX(pack) ? ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.'
-    : ` At "Upgrade completed!" take the stick out here, then restart the printer. ${controllersText(rules)}`;
-  const later = isForgeX(pack) && !rules.forgeXReads ? ' Its display cannot read a USB stick yet: for prints from the stick stay with the official firmware.' : '';
-  return { atStart: true, update: true, text: `The printer installs ${pack} ${whenText(rules)}.${more}${first}${after}${later}` };
+  const text = isForgeX(pack) ? forgeXSteps(pack, more, rules) : officialSteps(pack, more, rules);
+  return text === null ? no(`${pack}: this version of the base system cannot install Forge-X yet.`) : { atStart: true, update: true, text };
+}
+
+/** Each text has the next step and no earlier one. */
+function forgeXSteps(pack: string, more: string, rules: StickRules): string | null {
+  if (!rules.forgeX) return null;
+  const { out, startedOnce, forgeXStarts } = rules;
+  const end = `At INSTALLATION COMPLETE ${PULL}. Then press REBOOT on the display.`;
+  // Its boot guard starts the official software once after a start that was cut short.
+  const patience = 'Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the official software appears instead, restart the printer once more.';
+  if (rules.found?.includes(pack)) {
+    return out ? `When the display says INSTALLATION COMPLETE, press REBOOT on it. Leave the stick out: with it in, the printer installs ${pack} again.`
+      : `The printer has found ${pack} and installs it, which takes some minutes. ${end}`;
+  }
+  if (out && forgeXStarts) return `${rules.forgeXBegins ? `Forge-X starts. ${patience}` : 'Forge-X is on the printer.'} Leave the stick out: with it in, the next start installs ${pack} again.`;
+  // It changes the printer.cfg that the official software writes at its first start.
+  const first = startedOnce === true || forgeXStarts ? ''
+    : ` Before that, the printer must have started once without the stick${startedOnce === null ? '' : `: ${out ? '' : 'pull it, restart, and '}wait for the home screen`}.`;
+  const later = rules.forgeXReads ? '' : ' Its display cannot read a USB stick yet: for prints from the stick stay with the official firmware.';
+  // Where nothing tells how far the printer is, as with the native machine, all steps stand at once.
+  return `The printer installs ${pack} ${whenText(rules)}.${more}${first} ${end}${forgeXStarts === null ? ` ${patience}` : ''}${later}`;
+}
+
+function officialSteps(pack: string, more: string, rules: StickRules): string {
+  const controllers = controllersText(rules);
+  if (rules.found?.includes(pack)) {
+    return rules.out ? `When the display says "Upgrade completed!", press "Restart the printer" in the tab "USB stick". ${controllers}`
+      : `The printer has found ${pack} and installs it, which takes some minutes. ${OFFICIAL_END} ${controllers}`;
+  }
+  return `The printer installs ${pack} ${whenText(rules)}.${more} ${OFFICIAL_END} ${controllers}`;
 }
 
 /** The official update leaves its controllers to the next start. Forge-X writes them right after it (update_stock_mcu() in install-image-runner.sh). */

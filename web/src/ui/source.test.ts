@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
+import type { OpeningState } from '../twin/opening';
 import type { Printer } from './printers';
-import { aboutStart, detail, leaveText, told } from './source';
+import { aboutStart, detail, leaveText, told, touchHint } from './source';
 
 test('a page that can start a machine does not say that this version cannot', () => {
   expect(detail('simulated', false)).toBe('The official printer firmware is not running in this version yet.');
@@ -30,8 +31,19 @@ test('the switch tells how far the real firmware is', () => {
   expect(words(told(live, starting, rate, null))).toEqual(['starting, 0.83×, 0:43', 'Progress', 0.4]);
   // A phone leaves the second part out: with it the label lay over "Instruments".
   expect(told(live, starting, rate, null).brief).toEqual(['starting', ', 0.83×', ', 0:43']);
+  expect(told(live, { ...starting, installs: true }, rate, null).brief[0]).toBe('installing');
   expect(words(told(live, { ...starting, done: true, steps: STEPS(5) }, rate, null))).toEqual(['0.83× speed, 1:23', 'Save or stop', null]);
   expect(words(told({ source: 'live', ended: true }, { ...starting, ended: 'it aborted' }, null, null))).toEqual(['stopped', 'Start again', null]);
+});
+
+test('a display that the printer has dimmed is not taken for a broken one', () => {
+  const live = { source: 'live', ended: false } as OpeningState;
+  expect(touchHint(live, false, false, true)).toBe('The printer has dimmed its display. Click it to light it up.');
+  expect(touchHint(live, true, false, true)).toContain('Touch it');
+  expect(touchHint(live, true)).toBe('Touch the display.');
+  expect(touchHint(live, false, true, true)).toContain('switched off');
+  expect(touchHint({ ...live, ended: true }, false, false, true)).toContain('has stopped');
+  expect(touchHint({ ...live, source: 'recording' }, false, false, true)).not.toContain('dimmed');
 });
 
 test('the question before the recording says what is lost', () => {

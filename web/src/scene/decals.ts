@@ -201,6 +201,20 @@ export function ratingPlate(): THREE.Mesh {
   }, 0.4);
 }
 
+/** Paper on the flange of the spool. It tells at a glance how far the spool has turned. */
+export function spoolLabel(): THREE.Mesh {
+  return decal(42, 26, 12, (c, w, h) => {
+    c.fillStyle = '#e4e2dc';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#26282b';
+    c.font = `700 ${h * 0.24}px B612, sans-serif`;
+    c.fillText('Filament', w * 0.07, h * 0.32);
+    c.font = `400 ${h * 0.17}px B612, sans-serif`;
+    c.fillText('1.75 mm', w * 0.07, h * 0.58);
+    c.fillText('1 kg net', w * 0.07, h * 0.82);
+  }, 0.85);
+}
+
 export function supplyLabel(): THREE.Mesh {
   return decal(84, 15, 12, (c, w, h) => {
     c.fillStyle = '#e6e5df';

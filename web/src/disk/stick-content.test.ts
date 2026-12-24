@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { describe, expect, test } from 'bun:test';
-import { startsForgeX, stickContent } from './stick-content';
+import { startsForgeX, stickContent, type StickRules } from './stick-content';
 
 const at = (...paths: string[]) => stickContent(paths, { forgeX: false, startedOnce: null, forgeXReads: true, forgeXRuns: false, forgeXStarts: false });
 
-const END = ' At "Upgrade completed!" take the stick out here, then restart the printer. It writes the firmware of its controllers and restarts once more by itself.';
+const END = ' At "Upgrade completed!" take the stick out: untick "Plugged in" in the tab "USB stick". Then press "Restart the printer" there. It writes the firmware of its controllers and restarts once more by itself.';
 
 describe('what a stick does', () => {
   test('packages and scripts run at the start', () => {
@@ -30,13 +30,32 @@ describe('what a stick does', () => {
   test('Forge-X needs a base system that can take it', () => {
     const name = 'Adventurer5MPro-ForgeX-1.4.2.tgz';
     expect(at(name)).toEqual({ atStart: false, update: false, text: `${name}: this version of the base system cannot install Forge-X yet.` });
-    const on = (startedOnce: boolean | null) => stickContent([name], { forgeX: true, startedOnce, forgeXReads: true, forgeXRuns: false, forgeXStarts: false }).text;
+    const on = (startedOnce: boolean | null, forgeXStarts: boolean | null = false) => stickContent([name], { forgeX: true, startedOnce, forgeXReads: true, forgeXRuns: false, forgeXStarts }).text;
     const installs = `The printer installs ${name} when it starts.`;
-    const after = ' At INSTALLATION COMPLETE take the stick out here, then press REBOOT on the display. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the stock software appears instead, restart the printer once more.';
+    const after = ' At INSTALLATION COMPLETE take the stick out: untick "Plugged in" in the tab "USB stick". Then press REBOOT on the display.';
     expect(on(true)).toBe(`${installs}${after}`);
     expect(on(null)).toBe(`${installs} Before that, the printer must have started once without the stick.${after}`);
+    // The native machine tells no steps, so all of them stand at once.
+    expect(on(true, null)).toStartWith(`${installs}${after} Let the first start of Forge-X finish`);
+    expect(on(null, true)).toBe(`${installs}${after}`);
     expect(on(false)).toContain('without the stick: pull it, restart, and wait for the home screen.');
     expect(stickContent([name], { forgeX: true, startedOnce: false, forgeXReads: true, forgeXRuns: false, forgeXStarts: false, out: true }).text).toContain('without the stick: wait for the home screen.');
+  });
+  test('the text has the next step of an install, and none that is over', () => {
+    const forgeX = 'Adventurer5MPro-ForgeX-1.4.2.tgz';
+    const official = 'Adventurer5MPro-5.2.0.tgz';
+    const rules = { forgeX: true, startedOnce: true, forgeXReads: true, forgeXRuns: false, forgeXStarts: null };
+    const on = (name: string, more: Partial<StickRules>) => stickContent([name, 'installer.log'], { ...rules, ...more }).text;
+    const found = [forgeX, official];
+    expect(on(forgeX, { found })).toBe(`The printer has found ${forgeX} and installs it, which takes some minutes. At INSTALLATION COMPLETE take the stick out: untick "Plugged in" in the tab "USB stick". Then press REBOOT on the display.`);
+    expect(on(forgeX, { found, out: true })).toBe(`When the display says INSTALLATION COMPLETE, press REBOOT on it. Leave the stick out: with it in, the printer installs ${forgeX} again.`);
+    expect(on(forgeX, { out: true, forgeXStarts: true, forgeXBegins: true })).toBe(`Forge-X starts. Let the first start of Forge-X finish, some minutes, before you restart the printer or close the page. If the official software appears instead, restart the printer once more. Leave the stick out: with it in, the next start installs ${forgeX} again.`);
+    expect(on(forgeX, { out: true, forgeXStarts: true })).toBe(`Forge-X is on the printer. Leave the stick out: with it in, the next start installs ${forgeX} again.`);
+    expect(on(official, { found, forgeXStarts: false })).toStartWith(`The printer has found ${official} and installs it, which takes some minutes. At "Upgrade completed!" take the stick out`);
+    expect(on(official, { found, out: true, forgeXStarts: false })).toBe('When the display says "Upgrade completed!", press "Restart the printer" in the tab "USB stick". It writes the firmware of its controllers and restarts once more by itself.');
+    // Put on the stick after the printer had looked: that comes at the next start.
+    expect(on(forgeX, { found: [official] })).toStartWith(`The printer installs ${forgeX} when it starts.`);
+    expect(on(forgeX, { found, forgeX: false })).toContain('cannot install Forge-X yet');
   });
   test.each([
     ['Adventurer5M-5.1.9.tgz', 'This is the Pro'],
@@ -111,7 +130,7 @@ describe('Forge-X looks at the stick by rules of its own', () => {
     expect(startsForgeX(null, false)).toBe(false);
   });
   test('it writes the controllers right after an official update, the official firmware at the next start', () => {
-    const end = (forgeXStarts: boolean | null) => stickContent(['Adventurer5MPro-5.1.9.tgz'], { ...rules, forgeXRuns: false, forgeXStarts }).text.split('restart the printer. ')[1];
+    const end = (forgeXStarts: boolean | null) => stickContent(['Adventurer5MPro-5.1.9.tgz'], { ...rules, forgeXRuns: false, forgeXStarts }).text.split('"Restart the printer" there. ')[1];
     expect(end(true)).toBe('Forge-X stays on it and has written the firmware of the controllers by then.');
     expect(end(false)).toBe('It writes the firmware of its controllers and restarts once more by itself.');
     expect(end(null)).toBe('It may write the firmware of its controllers and restart once more by itself.');

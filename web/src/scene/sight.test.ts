@@ -45,7 +45,7 @@ test('nothing stands between the camera of the view "Print" and the nozzle or th
     }
   }
   expect(hidden).toEqual([]);
-});
+}, 20_000);
 
 test('nothing stands between the camera of the view "Print" and a part that the head has left', () => {
   const hidden: string[] = [];

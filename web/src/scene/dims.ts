@@ -18,8 +18,13 @@ export const ROT_XY = 40;
 export const ROT_Z = 8;
 export const ROT_E = 4.7;
 
-/** Free-air speeds of fans this size, by judgement; the duty comes from the twin. */
-export const FAN_RPM = { part: 7000, heatbreak: 9000, chamber: 4200, internal: 5000, external: 5000, supply: 3000 } as const;
+/**
+ * Turns per minute at full duty, measured from sound on recordings of a real
+ * printer. The filter fans gave one tone of 1,169 Hz together, read as 7 blades
+ * at 10,020 rpm; a photo shows 5 blades, for which it would be 14,000 rpm. That
+ * the internal one is slower is assumed.
+ */
+export const FAN_RPM = { part: 7860, heatbreak: 12180, chamber: 2952, internal: 9480, external: 10020, supply: 2946 } as const;
 
 /** Hot end temperature in °C from which a glow is drawn, well before metal glows. */
 export const GLOW_FROM = 280;

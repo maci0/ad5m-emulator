@@ -80,6 +80,9 @@ export type ReadLeft = (image: UsbImage, mark: string, used: (read: FatRead) => 
 
 const FORGE_X = 'https://github.com/DrA1ex/ff5m/releases';
 const NAMES = 3;
+/** As in docs/running.md. */
+const FORGE_X_TIME = 'On a fast computer that takes about 5 minutes, and the first start of Forge-X after it 5 to 6.';
+const NO_ROOM = 'This browser has too little room for that now: the printer\'s disk grows to about 1 GB, and the install would stop before its end. A private window has less room than a normal one.';
 const LATER = 'The stick goes into the port once the official software has started, which Forge-X needs.';
 const REPEATS = 'The stick goes into the port once the run of the link is over.';
 const BEFORE = 'The stick in the port was there before the page opened: from --usb, or from another page.';
@@ -130,17 +133,23 @@ export class StickControl {
   private way: readonly string[] | null = null;
   /** Those of them that move the print head before they home it. */
   private unhomed: readonly string[] = [];
-  /** Forge-X is on the stick, which goes in once the stock software has started: it changes files that this writes. */
+  /** Forge-X is on the stick, which goes in once the official software has started: it changes files that this writes. */
   private later = false;
   /** The stock software of the disk in the port has started. */
   private ran = false;
-  /** What was said last about a printer that is off. */
-  private off: boolean | undefined;
+  /** What the printer did at the last look, as far as a text depends on it. */
+  private does = '';
+  /** Names on the stick when this start of the printer came to install a package from it. */
+  private found: readonly string[] = [];
+  /** Klipper has come since the start, and the note of the last package still stands. */
+  private ends = false;
   private readonly prints = document.createElement('input');
   /** Something has changed that a view of the stick shows. */
   onChange: (() => void) | null = null;
   /** There is a question, which the visitor may not see. */
   onQuestion: (() => void) | null = null;
+  /** Whether the browser has room for an install of Forge-X on the printer's disk. null: not known. */
+  roomForForgeX: () => Promise<boolean | null> = async () => null;
   question: Question | null = null;
   private readonly restart: HTMLButtonElement;
   private readonly places: readonly Place[];
@@ -203,7 +212,7 @@ export class StickControl {
     this.choice.setAttribute('aria-label', title.textContent);
     const note = document.createElement('p');
     note.append(
-      'Your own stick for the printer\'s USB port, with files to print or an update package. The printer looks for updates only while it starts. Another firmware: ',
+      'Your own stick for the printer\'s USB port, with files to print or an update package. The printer looks for updates only while it starts. More versions: ',
       Object.assign(document.createElement('a'), { href: FORGE_X, target: '_blank', rel: 'noreferrer', textContent: 'releases of Forge-X' }), '.',
     );
     this.choice.append(title, note, print(), before.toggle, files(), before.text, before.question);
@@ -226,7 +235,7 @@ export class StickControl {
   private rules(): PrinterRules {
     const now = this.told();
     if (this.port !== null && (now.startedOnce === true || now.home)) this.ran = true;
-    return this.ran ? { ...now, startedOnce: true } : now;
+    return { ...now, found: this.found, ...(this.ran && { startedOnce: true }) };
   }
 
   /** The page shows a machine with a port. */
@@ -414,18 +423,20 @@ export class StickControl {
       this.later = this.others = true;
       return this.draw();
     }
-    if (await this.bring([pack])) await this.offerRestart();
+    if (await this.bring([pack])) await this.offerRestart(isForgeX(pack.name));
   }
 
   private stockRan(): boolean {
     return this.port !== null && this.rules().startedOnce === true;
   }
 
-  private async offerRestart(): Promise<void> {
+  private async offerRestart(forgeX: boolean): Promise<void> {
     await this.queue;
+    const small = forgeX && await this.roomForForgeX() === false;
     const { shown } = this;
     if (!this.packaged || !shown?.canRestart || this.holder !== shown || this.rules().off) return;
-    if (await this.ask('The printer installs the package when it starts. Restart it now?', 'Restart it', 'Later', false, true) && this.holder === shown) await this.startAgain();
+    const more = small ? `${NO_ROOM} Restart it anyway?` : `${forgeX ? `${FORGE_X_TIME} ` : ''}Restart it now?`;
+    if (await this.ask(`The printer installs the package when it starts. ${more}`, 'Restart it', 'Later', false, true) && this.holder === shown) await this.startAgain();
   }
 
   /** Files on the stick and the stick into the port. Whether both was done. */
@@ -492,22 +503,30 @@ export class StickControl {
   /** The way to the print on the display, or how to get there; null once it is of no use. Call it often. */
   wayNow(s: Pick<TwinSnapshot, 'duty' | 'motorStepHz' | 'bootStage' | 'vtimeNs'>): string | null {
     const { way } = this;
-    const { off } = this.rules();
+    const { off, installs, forgeXStarts, forgeXBegins } = this.rules();
     if (s.bootStage < this.stage) this.restarted();
     this.stage = s.bootStage;
-    if (off !== this.off) {
-      this.off = off;
+    if (installs !== true) this.found = [];
+    else if (this.found.length === 0) this.found = this.store?.entries.map((e) => e.path) ?? [];
+    const does = [off, installs, forgeXStarts, forgeXBegins].join();
+    if (does !== this.does) {
+      this.does = does;
       this.draw();
     }
     if (!this.shown || s.bootStage < Ad5mBootStage.AD5M_STAGE_KLIPPER) this.klipper = null;
     else if (this.klipper === null) {
       this.klipper = s.vtimeNs;
+      this.ends = true;
+    }
+    if (this.klipper === null) this.ends = false;
+    else if (this.ends && !forgeXBegins) {
       // The install is done, and what to do at its end with it.
+      this.ends = false;
       if (!this.plugged && !this.later && this.others) this.hush();
     }
     if (this.later && this.klipper !== null && !this.plugged && this.stockRan()) {
       this.later = false;
-      void this.plug().then(() => this.offerRestart());
+      void this.plug().then(() => this.offerRestart(true));
     }
     if (!way) return null;
     const only = way.length === 1 ? way[0]! : null;

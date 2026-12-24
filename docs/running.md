@@ -358,8 +358,11 @@ not let a web page load the file itself.
 The browser keeps Forge-X once it was loaded or chosen, so the next time needs no
 download and no network. "Delete the kept package" frees the 76 MB; the stick
 and the printer keep what they have, and "Factory state" does not touch it.
-Nothing is kept if the browser has less than 1.5 GB left, which an install needs
-for the printer's disk, and a private window forgets it.
+Nothing is kept if the browser has less than 1.5 GB left, since the printer's disk
+grows to about 1 GB with Forge-X. A private window can be too small for the install:
+Chromium gives a page there 5 to 7 % of the computer's memory, about 1 GB of 16 GB.
+The page finds that out before it asks for the restart and says so; use a normal
+window then.
 
 Forge-X is not made by us. It is under GPL-3.0, but some programs in it are
 closed source under its `LICENSE-BINARIES.md`, and it has a few files of
@@ -477,7 +480,8 @@ browser and in the native QEMU.
 At the end the screen shows "INSTALLATION COMPLETE" and asks for the stick to be
 removed. Untick "Plugged in" in the tab "USB stick", which takes the stick out, then press
 REBOOT on the printer's display. With the stick still in, the printer installs
-again. The first start of Forge-X then goes on to its welcome screen.
+again. The first start of Forge-X then goes on to its welcome screen. In the
+browser the note over the picture names the next step, until that start is over.
 
 | Step | Native | In the browser |
 |---|---|---|
@@ -485,22 +489,23 @@ again. The first start of Forge-X then goes on to its welcome screen.
 | First start of Forge-X | less than 2 minutes | 5 to 6 minutes |
 | Later starts | not measured | 3 minutes |
 
-One computer, the install in the browser three times, the rest once. In the browser
-the disk then holds 990 MB.
+One computer, the install in the browser three times, the rest once. On a rented
+computer with four processors, other work on them and no graphics card the install
+took 7 minutes and the first start 10. In the browser the disk then holds 990 MB.
 
 Forge-X needs a base system with glibc 2.25: a disk whose `recipe.json` has
 `"add_ons": true`, or an image of your own printer. The disks of the first
 release, v0.1.0, do not have it; the page says so beside a Forge-X package.
 
-- Before Forge-X is installed on a new disk, start the stock software on it
+- Before Forge-X is installed on a new disk, start the official software on it
   once. The installation needs the `printer.cfg` that this start writes.
 - Let a start of Forge-X finish before you restart the printer, reload or close
   the page, or press Ctrl-C: wait until the printer's clock is a minute past the
-  welcome screen. After a start that was cut short, the next one runs the stock
+  welcome screen. After a start that was cut short, the next one runs the official
   software once; restart the printer again and Forge-X is back. A cut in the
   first seconds opens Forge-X's recovery menu instead: press REBOOT there, twice.
 - If the first start after the install was cut before Forge-X had patched
-  Klipper, the stock start shows "E0120: Restarted" and Klipper does not run.
+  Klipper, the official start shows "E0120: Restarted" and Klipper does not run.
   Forge-X 1.4.2 has then put its settings into `printer.cfg`, and the unpatched
   Klipper refuses them. Restart the printer: Forge-X starts and patches Klipper.
 - The network is off at first, unless Ethernet was on in the official software
@@ -529,9 +534,11 @@ release, v0.1.0, do not have it; the page says so beside a Forge-X package.
 - Forge-X needs its own start and end in a G-code file, `START_PRINT` and
   `END_PRINT`, see [its text on slicing](https://github.com/DrA1ex/ff5m/blob/main/docs/SLICING.md).
   A file sliced with OrcaSlicer's own profile for this printer does not home the
-  axes: the stock software does that before it prints, Forge-X heats up and then
+  axes: the official software does that before it prints, Forge-X heats up and then
   says "PRINT FAILED".
 - Forge-X leaves the camera off after an install.
+- It dims the display when nobody has touched it for about a minute. A touch
+  lights it up again; the tab "Display" says so.
 - To take Forge-X off again, put an empty file `REMOVE_MOD` on the top of the stick
   and restart the printer; `REMOVE_MOD_SOFT` keeps its settings. `SKIP_MOD` starts
   the official software instead, as long as the stick is in. See

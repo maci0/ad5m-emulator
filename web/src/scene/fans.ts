@@ -9,13 +9,15 @@ import { Ad5mFault } from '../twin/layout.gen';
 import type { TwinSnapshot } from '../twin/backend';
 import { FAN_RPM } from './dims';
 import { followPlain } from './plain';
+import { type FanName, INERTIA, spin } from './rotor';
 
-export type FanName = keyof typeof FAN_RPM;
 export type FanDuty = Readonly<Record<FanName, number>>;
 
 interface FanSpec {
   part: string;
   axis: 'x' | 'z';
+  /** Direction about the axis: air goes to the heat sink, out of the rear and up the duct of the chamber blower; blades of a drum lean forwards. */
+  turn: 1 | -1;
   /** As in build_printer.py: blades, radius of the hub, ring of the blades and where on the axis it is seen, mm. */
   blades: number;
   hub: number;
@@ -26,29 +28,26 @@ interface FanSpec {
 }
 
 export const FANS: Readonly<Record<FanName, FanSpec>> = {
-  part: { part: 'part_fan_rotor', axis: 'z', blades: 38, hub: 12.6, ring: [18.4, 24], at: 6, drum: 12.9 },
-  chamber: { part: 'chamber_rotor', axis: 'x', blades: 40, hub: 27, ring: [29.8, 39], at: 4, drum: 8.6 },
-  heatbreak: { part: 'hb_rotor', axis: 'x', blades: 7, hub: 5.6, ring: [5.6, 11.6], at: 0 },
-  external: { part: 'external_rotor', axis: 'z', blades: 5, hub: 12.9, ring: [12.9, 22.6], at: 0 },
-  internal: { part: 'internal_rotor', axis: 'z', blades: 5, hub: 12.9, ring: [12.9, 22.6], at: 0 },
-  supply: { part: 'psu_rotor', axis: 'z', blades: 9, hub: 11, ring: [11, 26], at: 0 },
+  part: { part: 'part_fan_rotor', axis: 'z', turn: -1, blades: 38, hub: 12.6, ring: [18.4, 24], at: 6, drum: 12.9 },
+  chamber: { part: 'chamber_rotor', axis: 'x', turn: 1, blades: 40, hub: 27, ring: [29.8, 39], at: 4, drum: 8.6 },
+  heatbreak: { part: 'hb_rotor', axis: 'x', turn: -1, blades: 7, hub: 5.6, ring: [5.6, 11.6], at: 0 },
+  external: { part: 'external_rotor', axis: 'z', turn: 1, blades: 5, hub: 12.9, ring: [12.9, 22.6], at: 0 },
+  internal: { part: 'internal_rotor', axis: 'z', turn: 1, blades: 5, hub: 12.9, ring: [12.9, 22.6], at: 0 },
+  supply: { part: 'psu_rotor', axis: 'z', turn: 1, blades: 9, hub: 11, ring: [11, 26], at: 0 },
 };
 
-/** Speed of the fan in the power supply while the printer has power, of its full speed; a guess, no signal tells it. */
-const SUPPLY = 0.4;
-
-/** How fast each fan turns, 0 to 1. The duty of the board says nothing about a fan that a fault holds. */
+/** How fast each fan is to turn, 0 to 1. That of the supply was heard at its full speed with the heaters off. The duty of the board says nothing about a fan that a fault holds. */
 export function fanDuty(s: Pick<TwinSnapshot, 'fan' | 'faults'>, power: boolean): FanDuty {
   const { part, chamber, internal, external } = s.fan;
   const heatbreak = (s.faults & Ad5mFault.AD5M_FAULT_FAN_HEATBREAK_DEAD) !== 0 ? 0 : s.fan.heatbreak;
-  return { part, chamber, heatbreak, internal, external, supply: power ? SUPPLY : 0 };
+  return { part, chamber, heatbreak, internal, external, supply: Number(power) };
 }
 
 /** Most the picture shows: blades that pass a point in a second, and share of the gap between two in one picture. */
 const PASS = 6;
 const STEP = 0.25;
-/** Seconds to speed up and slow down, as P_FAN_TAU in plant.h. */
-const TAU_S = 0.7;
+/** Longest step in which a speed is followed, seconds. */
+const SPIN_S = 0.02;
 
 /** Turn between two pictures `dt` seconds apart, radians. */
 export function turnOf(rpm: number, blades: number, dt: number): number {
@@ -97,10 +96,10 @@ class Fan {
   private readonly blades: THREE.Mesh[] = [];
   private readonly blur = new THREE.Group();
   private readonly haze: THREE.MeshStandardMaterial;
-  private rpm = 0;
+  private speed = 0;
   private angle = 0;
 
-  constructor(private readonly spec: FanSpec, private readonly full: number, private readonly rotor: THREE.Object3D, map: THREE.Texture) {
+  constructor(private readonly spec: FanSpec, private readonly name: FanName, private readonly rotor: THREE.Object3D, map: THREE.Texture) {
     for (const o of [...rotor.children]) {
       if (!(o instanceof THREE.Mesh)) continue;
       const [hub, outer] = blades(o.geometry as THREE.BufferGeometry, spec.axis, spec.hub * 1.01);
@@ -129,10 +128,14 @@ class Fan {
   }
 
   update(duty: number, dt: number): void {
-    this.rpm += (duty * this.full - this.rpm) * (1 - Math.exp(-dt / TAU_S));
-    if (duty === 0 && this.rpm < 5) this.rpm = 0;
+    const n = Math.ceil(Math.min(dt, 5) / SPIN_S);
+    for (let i = 0; i < n; i++) this.speed = spin(this.speed, duty, INERTIA[this.name], Math.min(dt, 5) / n);
     this.angle = (this.angle + turnOf(this.rpm, this.spec.blades, dt)) % (2 * Math.PI);
-    this.rotor.rotation[this.spec.axis] = this.angle;
+    this.rotor.rotation[this.spec.axis] = this.spec.turn * this.angle;
+  }
+
+  private get rpm(): number {
+    return this.speed * FAN_RPM[this.name];
   }
 
   show(thermal: boolean): void {
@@ -148,7 +151,7 @@ export class Fans {
 
   constructor(part: (name: string) => THREE.Object3D) {
     const map = streaks();
-    this.all = (Object.keys(FANS) as FanName[]).map((n) => [n, new Fan(FANS[n], FAN_RPM[n], part(FANS[n].part), map)] as const);
+    this.all = (Object.keys(FANS) as FanName[]).map((n) => [n, new Fan(FANS[n], n, part(FANS[n].part), map)] as const);
   }
 
   /** `dt` is 0 while the clock of the machine stands: then the fans stand as well. */

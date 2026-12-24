@@ -164,7 +164,7 @@ test('the header holds the longest words of a printer that starts or runs', asyn
   for (const [width, height] of [[1366, 768], [1020, 600], [900, 640], [861, 600], [844, 390], [768, 1024], [640, 360], [600, 800], [390, 844], [360, 640], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
     const at = `${width}x${height}`;
-    await expect.poll(() => head('starting', ', 0.88×', ', 12:34', 'Progress', 'Boot ROM'), at).toBe(true);
+    await expect.poll(() => head('installing', ', 0.88×', ', 12:34', 'Progress', 'Boot ROM'), at).toBe(true);
     await expect.poll(() => head('0.88×', ' speed', ', 2:34:05', 'Save or stop', 'Running'), { ...COMES, message: at }).toBe(true);
   }
 });

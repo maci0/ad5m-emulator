@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { DIMS, KY } from './dims';
+import { Z_PULLEY } from './drive';
 import { HeadLines } from './headlines';
 import type { Surface } from './materials';
 import { plain } from './plain';
@@ -15,7 +16,7 @@ const R = B.r;
  * Meshes made here have no place in a baked atlas: `aoUv` is 0 throughout,
  * which is a dark spot of it. Their surfaces come without baked shade.
  */
-function unplaced(g: THREE.BufferGeometry, mat: THREE.Material): void {
+export function unplaced(g: THREE.BufferGeometry, mat: THREE.Material): void {
   if ((mat as Partial<Surface>).baked) throw new Error(`Surface "${mat.name}" has baked shade, the mesh no place in it`);
   g.setAttribute('aoUv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
 }
@@ -80,8 +81,8 @@ export function coreXyPath(x: number, y: number, mirrored: boolean): PathPoint[]
 }
 
 /** Closed Z belt under the base, one straight run between each pulley. */
-function zBeltPath(): PathPoint[] {
-  const r = 9.55;
+export function zBeltPath(): PathPoint[] {
+  const r = Z_PULLEY;
   const m = DIMS.zMotor;
   const [rear, left, right] = DIMS.zScrews as [number[], number[], number[]];
   const c: [number, number][] = [
@@ -275,6 +276,8 @@ export class LiveTube {
     private readonly sides: number,
     private readonly r: number,
     mat: THREE.Material,
+    /** Whether its far end can be seen. */
+    private readonly closed = false,
   ) {
     const g = new THREE.BufferGeometry();
     const v = rings * (sides + 1);
@@ -309,7 +312,8 @@ export class LiveTube {
     this.curve.points = points;
     this.u.set(0.1, 1, 0.05).normalize();
     for (let i = 0; i < this.rings; i++) {
-      const f = i / (this.rings - 1);
+      const f = this.closed ? Math.min(1, i / (this.rings - 2)) : i / (this.rings - 1);
+      const r = this.closed && i === this.rings - 1 ? 0 : this.r;
       this.curve.getPoint(f, this.p);
       this.curve.getPoint(Math.min(1, f + 0.004), this.q);
       if (f + 0.004 <= 1) this.t.subVectors(this.q, this.p).normalize();
@@ -324,7 +328,7 @@ export class LiveTube {
         const nz = this.w.z * c + this.u.z * s;
         const o = i * (this.sides + 1) + k;
         this.nor.setXYZ(o, nx, ny, nz);
-        this.pos.setXYZ(o, this.p.x + nx * this.r, this.p.y + ny * this.r, this.p.z + nz * this.r);
+        this.pos.setXYZ(o, this.p.x + nx * r, this.p.y + ny * r, this.p.z + nz * r);
       }
     }
     this.pos.needsUpdate = this.nor.needsUpdate = true;

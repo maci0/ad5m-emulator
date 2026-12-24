@@ -1417,22 +1417,16 @@ for s_ in (-1, 1):
 fl.append(lathe("s", [(26, -30), (30, -30), (30, 30), (26, 30), (26, -30)], "black", 48, (0, 0, 0), "Y"))
 sm = merge(fl, "spool_mesh")
 sm.parent = SPG
-wd = []
-rr = sp["wind"]
-prof = [(30, -29)]
-nw = 33
-for k in range(nw):
-    z = -29 + 58 * (k + 0.5) / nw
-    prof += [(rr - 0.7, z - 0.88), (rr, z - 0.4), (rr, z + 0.4), (rr - 0.7, z + 0.88)]
-prof.append((30, 29))
-lathe("spool_wind", prof, "filament", 72, (0, 0, 0), "Y", SPG)
+# The page draws the filament (../turns.ts). Here it only shades the spool in the bake, and goes before the export.
+rr = sp["wind"] - 1.2
+lathe("spool_wind", [(30, -28.9), (rr, -28.9), (rr, 28.9), (30, 28.9)], "filament", 72, (0, 0, 0), "Y", SPG)
 
 FSN = node("filament_sensor", ROOT, (150, 168, 424))
 merge([box("fsensor", (0, 0, 4), (30, 22, 16), "black", 1.6, 3, FSN),
        cyl("f", (0, 14, 4), 4.4, 8, "black", "Y", 24, 0.6, parent=FSN),
        cyl("f", (-17, 0, 4), 4.4, 8, "black", "X", 24, 0.6, parent=FSN)], "fsensor")
 # White inlet tube at the rear edge of the cover.
-merge([tube("inlet_tube", [(150, 183, 428), (151, 196, 427), (154, 209, 420), (159, 217, 404), (163, 220, 386)], 2.6, "white", 12, ROOT),
+merge([tube("inlet_tube", [(150, 183, 428), (151, 196, 427), (153.5, 209, 421), (159, 218, 406), (167.5, 220, 387)], 2.6, "white", 12, ROOT),
        cyl("i", (151, 193.4, 427), 5, 3, "black", "Y", 24, 0.6)], "inlet_tube")
 CM = node("chain_mount", ROOT, tuple(D["chain"]["anchor"]))
 mt = [box("chain_bracket", (12, 1, -8.6), (34, 17, 1.8), "frame", 0.5, 2, CM),
@@ -1529,11 +1523,14 @@ def bake_ao(img, objs):
     Blender bakes object by object, and its own margin would lie over the faces
     of the objects before."""
     turning = [o for o in objs if o.name.split(".")[0] in TURNING]
-    for batch in ([o for o in objs if o not in turning], turning):
+    # The spool turns under its holder: it shades the panel, but takes no shade that would turn with it.
+    spool = [o for o in objs if under(o, {"spool"})]
+    rest = [o for o in objs if o not in turning and o not in spool]
+    for batch, seen in ((rest, rest + spool), (turning, turning), (spool, spool)):
         if not batch:
             continue
         for o in objs:
-            o.hide_render = o not in batch
+            o.hide_render = o not in seen
             o.select_set(o in batch)
         bpy.context.view_layer.objects.active = batch[0]
         bpy.ops.object.bake(type="AO", margin=0, use_clear=False)
@@ -1586,6 +1583,13 @@ def prepare_uv(objs, margin):
     # zero-area slivers that boolean cuts leave.
     bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0, area_weight=0.6,
                              correct_aspect=True, scale_to_bounds=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for o in objs:
+        if o.name == "spool_wind":
+            for v in o.data.uv_layers["AO"].data:
+                v.uv *= 0.02
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.pack_islands(margin=margin, rotate=True, shape_method="AABB")
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -1685,6 +1689,7 @@ if BAKE:
         o.hide_render = False
 
 os.makedirs(OUT, exist_ok=True)
+bpy.data.objects.remove(bpy.data.objects["spool_wind"])
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, "printer-raw.glb"), export_format="GLB",
                           export_yup=True, export_apply=True, export_extras=True, export_animations=False,
                           export_skins=False, export_morph=False, export_texcoords=True, export_normals=True,

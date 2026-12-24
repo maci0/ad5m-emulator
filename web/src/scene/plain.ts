@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import type { RoomLight } from './env';
+import { WOUND_FRAG, WOUND_VERT, WOUND_VERT_PARS } from './wound';
 
 /** Set once, before the first material is compiled or by Stage.simplify(). */
 export const plain = { on: false };
@@ -118,8 +119,10 @@ const VERT = /* glsl */ `
 #include <uv_pars_vertex>
 attribute vec2 aoUv;
 varying vec3 vN; varying vec3 vWP; varying vec2 vAO;
+${WOUND_VERT_PARS}
 void main() {
 	#include <uv_vertex>
+	${WOUND_VERT}
 	vec3 p = position, n = normal;
 	#ifdef USE_INSTANCING
 	p = ( instanceMatrix * vec4( p, 1. ) ).xyz; n = mat3( instanceMatrix ) * n;
@@ -135,7 +138,11 @@ const FRAG = /* glsl */ `
 #include <emissivemap_pars_fragment>
 uniform vec3 diffuse, emissive; uniform float roughness, metalness, opacity, uBoxed, uThermal, uTempC, uTempGrad, uOutside, uBare, uApart; uniform vec2 uSM; uniform sampler2D tAO, tSky;
 varying vec3 vN; varying vec3 vWP; varying vec2 vAO;
+#ifdef WOUND
+uniform mat4 modelMatrix;
+#endif
 ${LIGHT}
+${WOUND_FRAG}
 void main() {
 	vec3 N = normalize( vN ), V = normalize( cameraPosition - vWP );
 	#ifdef DOUBLE_SIDED
@@ -154,14 +161,27 @@ void main() {
 	float bare = 0.6 * uBare * smoothstep( 0.2, 0.6, - N.z ) * smoothstep( 130., 140., - vWP.z );
 	float a = max( texture2D( tAO, vAO ).r, bare );
 	a = mix( a, 0.5 + 0.5 * a, uApart );
-	float ao = a;
+	float ao = a, rough = roughness;
+	#ifdef WOUND
+	vec3 own = normalize( vSpoolN );
+	// The colour has most of the shade already.
+	ao *= mix( 1., wound( own, diffuseColor.rgb, rough ), 0.3 );
+	// This light lacks what the floor and the flanges throw onto upright faces.
+	#ifdef WOUND_ENDS
+	diffuseColor.rgb *= 1.25;
+	#endif
+	N = normalize( mat3( modelMatrix ) * own );
+	// Without samples the bright rim of a thin strand would be a row of dots, and so would a narrow reflection.
+	N = normalize( N + V * max( 0., 0.4 + 0.45 * woundMean - dot( N, V ) ) );
+	rough = max( rough, 0.5 );
+	#endif
 	if ( uOutside > 0.5 ) ao *= mix( 0.12, 1., max( max( texture2D( tSky, vAO ).r, bare ), 0.6 * uApart ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.42, 0.40, 0.37 ), uSM.y * ( 0.012 + 0.055 * smoothstep( 0.5, 1., N.y ) ) );
 	#ifdef GLASS
 	vec3 s = lit( N, V, vWP, vec3( 0. ), roughness, 0., 0., 1., 1. );
 	gl_FragColor = vec4( diffuseColor.rgb * diffuseColor.a * 0.4 + s, saturate( diffuseColor.a + 0.6 * s.g ) );
 	#else
-	gl_FragColor = vec4( lit( N, V, vWP, diffuseColor.rgb, roughness, metalness, uBoxed, ao, mix( 0.45, 1., a ) ) + totalEmissiveRadiance, diffuseColor.a );
+	gl_FragColor = vec4( lit( N, V, vWP, diffuseColor.rgb, rough, metalness, uBoxed, ao, mix( 0.45, 1., a ) ) + totalEmissiveRadiance, diffuseColor.a );
 	#endif
 }`;
 

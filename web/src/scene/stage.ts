@@ -6,17 +6,19 @@ import * as THREE from 'three';
 import groundUrl from './model/ao-ground.png?url';
 import { type FanDuty, Fans } from './fans';
 import { APART, apartBy, LIFT, travel } from './explode';
-import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, supplyLabel } from './decals';
+import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, spoolLabel, supplyLabel } from './decals';
 import { ChamberCamera, PICTURE, PLAIN_LOOK } from './chamber';
-import { DIMS, GLOW_FROM, KY, NOZZLE_Y, STEPS_PER_REV } from './dims';
+import { DIMS, GLOW_FROM, KY, NOZZLE_Y } from './dims';
+import { turns } from './drive';
 import { makeEnvironment, type RoomLight } from './env';
 import { PartMarks } from './marks';
 import { makeSurface, PANE_FILTER, type PaneFilter, patchLightChunks, PROBE, shared, type Surface, type SurfaceTextures } from './materials';
-import { Belt, beltMaterial, CableChain, coreXyPath, LiveTube, makeZBelt, RibbonCable } from './motion';
+import { Belt, beltMaterial, CableChain, coreXyPath, makeZBelt, RibbonCable } from './motion';
 import { Post, type PostSettings } from './post';
 import { loadMap, loadPrinter, type PrinterModel } from './printer';
 import { plain, setPlainLight } from './plain';
 import { looseSensor } from './sensor';
+import { Spool } from './spool';
 import { usbStick } from './stick';
 import { makeDetailTextures } from './textures';
 
@@ -45,7 +47,6 @@ export interface MachineState {
   lidClosed: boolean;
 }
 
-const TAU = Math.PI * 2;
 /** Table and room behind it in the thermal view, °C. One value: the table has no visible end. A guess. */
 const ROOM_C = 21.5;
 /** Upper ends of the thermal view's range, °C. */
@@ -111,7 +112,7 @@ export class Stage {
   /** Fixed wiring between parts; it has no exploded position. */
   private readonly loom: THREE.Object3D[] = [];
   private chain!: CableChain;
-  private feed!: LiveTube;
+  private spool!: Spool;
   private hotendSensor!: THREE.Group;
   private bedSensor!: THREE.Group;
   private stick!: THREE.Group;
@@ -315,6 +316,7 @@ void main(){
     mark.scale.setScalar(0.82);
     add('hotend', mark, 0, 22.4, 9.95, 0.08);
     add('panel_rear', ratingPlate(), -102, 62, -(DIMS.shell.rear + 0.24), 0, Math.PI);
+    add('spool', spoolLabel(), 58, 33.5, -32.4, 0, Math.PI);
     add('psu', supplyLabel(), 0, -72, -24.6, 0, Math.PI);
     for (const name of ['door', 'lid'] as const) {
       this.part(name).traverse((o) => {
@@ -382,9 +384,8 @@ void main(){
     ptfeMat.emissive.set(0x50585e);
     this.chain = new CableChain(M.linkGeometry, M.linkMaterial, ptfeMat, makeSurface('wire', M.textures, null));
     this.printer.add(this.chain.group);
-    // A tube has no place in the baked shade of the spool.
-    this.feed = new LiveTube(48, 7, 0.875, makeSurface('filament', M.textures, null, { inside: false }));
-    this.printer.add(this.feed.mesh);
+    // What is made here has no place in the baked shade of the spool.
+    this.spool = new Spool(this.part('spool'), this.printer, M.textures);
     this.part('bed').add(this.bedSpace);
     this.part('hotend').add(this.hotendSensor = looseSensor([[6, -6, 34], [10, -9.5, 32], [12.8, -11, 25], [12.4, -11, 17]], M.textures));
     this.part('bed').add(this.bedSensor = looseSensor([[84, -86, -5], [85, -88, -18], [88, -91, -32], [87, -92, -42]], M.textures));
@@ -566,30 +567,14 @@ void main(){
     this.place('toolhead', x, KY + y, NOZZLE_Y);
     this.place('bed', 0, KY, NOZZLE_Y - z);
     this.ribbon.update(NOZZLE_Y - z - 12);
-    const a = (st[0] / STEPS_PER_REV) * TAU;
-    const b = (st[1] / STEPS_PER_REV) * TAU;
-    this.part('pulley_a').rotation.y = a;
-    this.part('pulley_b').rotation.y = b;
-    const r = DIMS.belt.r;
-    const pa = (x + y) / r;
-    const pb = (x - y) / r;
-    this.part('idler_fa').rotation.y = pa;
-    this.part('idler_ra').rotation.y = pa;
-    this.part('idler_fb').rotation.y = pb;
-    this.part('idler_rb').rotation.y = pb;
-    this.part('idler_xla').rotation.y = -x / r;
-    this.part('idler_xrb').rotation.y = -x / r;
-    this.part('idler_xra').rotation.y = x / r;
-    this.part('idler_xlb').rotation.y = x / r;
+    const shafts = turns(st, x, y, s.filamentMm);
+    for (const axis of ['y', 'z'] as const) for (const [name, angle] of Object.entries(shafts[axis])) this.part(name).rotation[axis] = angle;
     this.beltA.update(coreXyPath(x, y, false));
     this.beltB.update(coreXyPath(x, y, true));
-    const za = (st[2] / STEPS_PER_REV) * TAU;
-    for (const n of ['zscrew_0', 'zscrew_1', 'zscrew_2', 'zmotor_pulley']) this.part(n).rotation.y = za;
-    this.zOffset.value = (za * 9.55) % 200;
-    this.part('e_shaft').rotation.z = (st[3] / STEPS_PER_REV) * TAU;
-    this.part('e_gear_drive').rotation.z = -s.filamentMm / 5.6;
-    this.part('e_gear_idle').rotation.z = s.filamentMm / 5.6 + Math.PI / 17;
-    this.part('spool').rotation.z = -s.filamentMm / DIMS.spool.wind;
+    // The pattern is counted along the path, so it moves on when the offset falls.
+    this.zOffset.value = -shafts.zBelt % 200;
+    this.spool.update(s.filamentMm, s.filament, running ? dt : 0);
+    this.spool.made[0]!.visible = k < 0.02 && !this.bay;
     this.part('servo_horn').rotation.y = ((s.servoDeg - 90) * Math.PI) / 180;
 
     // Seen edge-on behind the closed panel, the case shines through as a line when drawn by software. The grille shows the fan alone.
@@ -615,7 +600,6 @@ void main(){
     this.bedSensor.visible = s.bedSensorLoose;
     this.stick.visible = s.usbStick;
     this.button.parts.forEach((o, i) => { o.position.z = this.buttonAt[i]! - (s.powerButton ? BUTTON.travel : 0); });
-    this.updateFeed();
     this.updateHeat();
     this.updateGlow();
     this.updateLight();
@@ -635,28 +619,6 @@ void main(){
   }
 
   private wasExploded = false;
-
-  private readonly feedPts = Array.from({ length: 8 }, () => new THREE.Vector3());
-  private updateFeed(): void {
-    const sp = DIMS.spool;
-    const F = this.feedPts;
-    const wob = ((this.state.filamentMm / (TAU * sp.wind)) % 1) * TAU;
-    const oy = Math.sin(wob * 0.06) * 18;
-    // Along the winding and down into it, so that no cut end shows.
-    for (const [i, turn, deep] of [[0, 0.5, 1.6], [1, 0.25, 0.4]] as const) {
-      const r = sp.wind - deep;
-      F[i]!.set(sp.x + r * Math.cos(turn), sp.z - 12 - r * Math.sin(turn), -(sp.y + oy));
-    }
-    F[2]!.set(sp.x + sp.wind, sp.z - 12, -(sp.y + oy));
-    F[3]!.set(sp.x + sp.wind, sp.z + 34, -(sp.y + oy * 0.8));
-    F[4]!.set(sp.x + sp.wind - 14, sp.z + 76, -(sp.y - 5 + oy * 0.4));
-    // Into the white inlet tube at the rear edge of the cover.
-    F[5]!.set(177, 369, -222);
-    F[6]!.set(162.5, 388, -219.8);
-    F[7]!.set(158, 407, -215.6);
-    this.feed.mesh.visible = this.explode < 0.02 && !this.bay && this.state.filament;
-    this.feed.update(F);
-  }
 
   private readonly slip = [0, 0, 0];
   /**
@@ -715,7 +677,6 @@ void main(){
         v = t.ambient + (this.state.power ? (name === 'sink' || name === 'chip' || name === 'chiptop' ? 26 : 12) : 0);
       } else if (s.spec.inside) v = t.chamber;
       if (name === 'motor' && ao === 'body') v = t.chamber + 14;
-      if (name === 'filament') [v, g] = [t.ambient, 0];
       s.temp.value = v;
       s.grad.value = g;
       top = Math.max(top, v + Math.max(0, g));
@@ -727,7 +688,7 @@ void main(){
       });
     };
     as(t.chamber, this.chain.group, this.beltA.mesh, this.beltB.mesh, this.ribbon.mesh);
-    as(t.ambient, this.feed.mesh, this.stick);
+    as(t.ambient, ...this.spool.made, this.stick);
     // From just below the room to just above the hottest part, in steps that do not follow every degree.
     this.post.range = [Math.floor(t.ambient / 5) * 5 - 5, HEAT_ENDS.find((end) => end >= top) ?? HEAT_ENDS.at(-1)!];
   }
@@ -908,8 +869,7 @@ void main(){
 
   setFilament(hex: string): void {
     this.stale = true;
-    for (const [key, s] of this.model.surfaces) if (key.startsWith('filament|')) s.color.set(hex);
-    (this.feed.mesh.material as Surface).color.set(hex);
+    this.spool.color = hex;
   }
 
   /**
@@ -921,7 +881,7 @@ void main(){
     const c = this.camera;
     const now = [
       clock, ...c.position.toArray(), ...c.quaternion.toArray(), c.fov, c.aspect, c.near, this.explode,
-      ...s.pos, ...s.steps, s.filamentMm, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.powerButton), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), Number(s.usbStick), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
+      ...s.pos, ...s.steps, s.filamentMm, ...this.spool.state, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.powerButton), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), Number(s.usbStick), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
       ...(this.thermal ? Object.values(s.temp) : []),
     ];
     const door = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle)
