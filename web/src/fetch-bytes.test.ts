@@ -151,6 +151,9 @@ test('a missing file is asked for twice, other refusals once', async () => {
     expect(await failure(url)).toMatchObject({ status, gone: false });
     expect(ranges.length).toBe(times);
   }
+  const { url, ranges } = serve(404, 'good');
+  expect(await failure(url, { triesIfMissing: 1 })).toMatchObject({ status: 404 });
+  expect(ranges.length).toBe(1);
 });
 
 test('a missing file of the own site means that the page is old', async () => {

@@ -52,6 +52,8 @@ export interface FetchBytesOptions {
   onProgress?: ((done: number) => void) | undefined;
   /** A try failed and another one follows, or null: bytes come again. */
   onTrouble?: ((text: string | null) => void) | undefined;
+  /** Tries for a file that the server does not have. */
+  triesIfMissing?: number | undefined;
   retryAfterMs?: readonly number[] | undefined;
   silentMs?: number | undefined;
   behindOthersMs?: number | undefined;
@@ -84,9 +86,9 @@ export const isComing = (res: Pick<Response, 'status' | 'headers'>, url: string)
   res.status === 503 && res.headers.has('Retry-After') && serverName(new URL(url, here())) === 'this computer';
 
 /** `ours`: tools/bridge/live.ts, which answers 502 for a file that it could not download. */
-const failed = (status: number, ours: boolean, what = ''): Failure =>
+const failed = (status: number, ours: boolean, triesIfMissing: number, what = ''): Failure =>
   new Failure('status', ours && status === 502 ? 'it is not here yet, and the terminal says why it could not be downloaded' : `the server answered HTTP ${status}${what}`, status,
-    status === 404 || status === 410 ? TRIES_IF_MISSING : status >= 500 || status === 408 || status === 429 ? Infinity : 1);
+    status === 404 || status === 410 ? triesIfMissing : status >= 500 || status === 408 || status === 429 ? Infinity : 1);
 
 async function pause(ms: number, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
@@ -103,7 +105,7 @@ async function pause(ms: number, signal?: AbortSignal): Promise<void> {
  * new byte count. Rejects with DownloadError, or with the reason of `signal`.
  */
 export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promise<ArrayBuffer> {
-  const { range, signal, retryAfterMs = RETRY_AFTER_MS, silentMs = SILENT_MS, behindOthersMs = BEHIND_OTHERS_MS } = o;
+  const { range, signal, triesIfMissing = TRIES_IF_MISSING, retryAfterMs = RETRY_AFTER_MS, silentMs = SILENT_MS, behindOthersMs = BEHIND_OTHERS_MS } = o;
   const doFetch = o.fetch ?? ((u: string, init: RequestInit) => fetch(u, init));
   const address = new URL(url, here());
   const { origin } = address;
@@ -181,7 +183,7 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
       if (whole) restart();
       else if (!fromParts && res.status !== (ranged ? 206 : 200)) {
         void res.body?.cancel().catch(() => {}); // a 200 would send the whole file
-        throw failed(res.status, serverName(address) === 'this computer', ranged && res.status === 200 ? ' to a range request' : '');
+        throw failed(res.status, serverName(address) === 'this computer', triesIfMissing, ranged && res.status === 200 ? ' to a range request' : '');
       }
       reader = res.body?.getReader() ?? null;
       while (reader) {

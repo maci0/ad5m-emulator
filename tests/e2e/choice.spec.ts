@@ -1034,9 +1034,11 @@ test('a page that cannot start says so', async ({ browser, page }) => {
   await expect(wait.getByRole('progressbar')).toBeHidden();
   await page.unroute(/\/assets\/index-[^/]*\.js$/);
 
-  await page.route(/\.glb$/, (r) => r.fulfill({ status: 404, body: '' }));
+  let asked = 0;
+  await page.route(/\.glb$/, (r) => { asked++; return r.fulfill({ status: 404, body: '' }); });
   await page.reload();
   await expect(wait).toHaveText('The printer model did not load. Check the connection and reload the page.', { timeout: 60_000 });
+  expect(asked).toBe(1);
 
   const plain = await browser.newContext({ javaScriptEnabled: false });
   const still = await plain.newPage();
@@ -1045,6 +1047,26 @@ test('a page that cannot start says so', async ({ browser, page }) => {
   await expect(still.locator('#wait noscript p')).toBeVisible();
   await expect(still.locator('#wait-text')).toBeHidden();
   await plain.close();
+});
+
+test('a file of the printer model that fails once comes by itself', async ({ page }) => {
+  const asked = new Map<string, number>();
+  await page.route(/\/assets\/(printer-[^/]*\.glb|ao-[^/]*\.png)$/, (r) => {
+    const { pathname } = new URL(r.request().url());
+    const n = (asked.get(pathname) ?? 0) + 1;
+    asked.set(pathname, n);
+    if (n > 1) return r.continue();
+    return asked.size % 2 ? r.fulfill({ status: 503, body: '' }) : r.abort('connectionreset');
+  });
+  await page.goto(MACHINE.url);
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
+  expect([...asked.values()]).toEqual(Array(7).fill(2));
+});
+
+test('the page starts without the fonts of the display', async ({ page }) => {
+  await page.route(/\/b612-[^/]*$/, (r) => r.abort('connectionreset'));
+  await page.goto(MACHINE.url);
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
 });
 
 test('a page without its layout says so and goes on saying it', async ({ page }) => {

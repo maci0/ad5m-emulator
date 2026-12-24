@@ -13,7 +13,7 @@ import { PartMarks } from './marks';
 import { makeSurface, PANE_FILTER, type PaneFilter, patchLightChunks, PROBE, shared, type Surface, type SurfaceTextures } from './materials';
 import { Belt, beltMaterial, CableChain, coreXyPath, LiveTube, makeZBelt, RibbonCable } from './motion';
 import { Post, type PostSettings } from './post';
-import { loadPrinter, type PrinterModel } from './printer';
+import { loadMap, loadPrinter, type PrinterModel } from './printer';
 import { followPlain, plain, setPlainLight } from './plain';
 import { looseSensor } from './sensor';
 import { usbStick } from './stick';
@@ -187,7 +187,8 @@ export class Stage {
     const detail: SurfaceTextures['detail'] = plain.on ? {} : makeDetailTextures(gl, aniso);
     shared.uSmudge.value = detail.smudge ?? null;
     if (!plain.on) for (const r of ['studio', 'dark'] as const) this.envs.set(r, makeEnvironment(gl, r));
-    await Promise.all([document.fonts.load('700 20px B612'), document.fonts.load('400 20px B612'), document.fonts.load('400 20px "B612 Mono"'), document.fonts.load('700 20px "B612 Mono"')]);
+    await Promise.all([document.fonts.load('700 20px B612'), document.fonts.load('400 20px B612'), document.fonts.load('400 20px "B612 Mono"'), document.fonts.load('700 20px "B612 Mono"')])
+      .catch((e: unknown) => console.warn('The writing on the printer has another font:', e));
     this.model = await loadPrinter(detail, onProgress);
     this.printer.add(this.model.root);
     await this.makeFloor();
@@ -232,7 +233,7 @@ export class Stage {
   }
 
   private async makeFloor(): Promise<void> {
-    const ao = await new THREE.TextureLoader().loadAsync(groundUrl);
+    const ao = await loadMap(groundUrl);
     const g = new THREE.CircleGeometry(7000, 64);
     g.rotateX(-Math.PI / 2);
     // Seamless paper sweep: the table fades into the background tone.

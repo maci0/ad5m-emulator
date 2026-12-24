@@ -11,6 +11,7 @@ import aoSky from './model/ao-body-sky.png?url';
 import aoTool from './model/ao-tool.png?url';
 import aoBed from './model/ao-bed.png?url';
 import aoElec from './model/ao-elec.png?url';
+import { fetchBytes } from '../fetch-bytes';
 import { makeSurface, paneFilter, type Surface, type SurfaceTextures } from './materials';
 import { plain } from './plain';
 import type { DetailKind } from './textures';
@@ -59,12 +60,24 @@ const aoTag = (o: THREE.Object3D): string | null => (o.userData['ao'] as string 
 /** Parts that stay where they are, but that the memory map can point to. */
 export const MARKED: ReadonlySet<string> = new Set(['screen_glass', 'usb', 'camera', 'led_bar', 'power_button']);
 
+/** A file without which there is no picture: tried again by itself, but not if the site does not have it. */
+const modelFile = (url: string, onProgress?: (done: number) => void): Promise<ArrayBuffer> => fetchBytes(url, { triesIfMissing: 1, onProgress });
+
+/** A picture of the model as a texture. */
+export async function loadMap(url: string): Promise<THREE.Texture> {
+  const at = URL.createObjectURL(new Blob([await modelFile(url)], { type: 'image/png' }));
+  try {
+    return await new THREE.TextureLoader().loadAsync(at);
+  } finally {
+    URL.revokeObjectURL(at);
+  }
+}
+
 export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Texture>>, onProgress: (f: number) => void): Promise<PrinterModel> {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
-  const tl = new THREE.TextureLoader();
   const loadAo = async (url: string): Promise<THREE.Texture> => {
-    const t = await tl.loadAsync(url);
+    const t = await loadMap(url);
     t.flipY = false;
     t.anisotropy = plain.on ? 1 : 4;
     t.generateMipmaps = true;
@@ -72,7 +85,7 @@ export async function loadPrinter(detail: Partial<Record<DetailKind, THREE.Textu
     return t;
   };
   const [gltf, body, sky, tool, bed, elec] = await Promise.all([
-    loader.loadAsync(modelUrl, (e) => onProgress(e.loaded / Number(import.meta.env['MODEL_BYTES']))),
+    modelFile(modelUrl, (done) => onProgress(done / Number(import.meta.env['MODEL_BYTES']))).then((data) => loader.parseAsync(data, '')),
     loadAo(aoBody),
     loadAo(aoSky),
     loadAo(aoTool),
