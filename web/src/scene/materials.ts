@@ -338,6 +338,8 @@ function keyInside(): string {
 
 export type Surface = THREE.MeshStandardMaterial & {
   temp: { value: number };
+  /** Wound filament: where the layer over this one ends, along the axis of the mesh, mm. */
+  edge: { value: number };
   grad: { value: number };
   spec: SurfaceSpec;
   /** Has baked shade, so its meshes need a place in that atlas (`aoUv`). */
@@ -357,6 +359,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
   }) as Surface;
   m.spec = s;
   m.temp = { value: 24 };
+  m.edge = { value: 1e4 };
   m.grad = { value: 0 };
   m.envMapIntensity = s.envGain ?? 1;
   if (s.glass) {
@@ -392,6 +395,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
     sh.uniforms['uSM'] = { value: new THREE.Vector2(s.smudge ?? 0, s.dust ?? 0) };
     if (s.wound) {
       sh.uniforms['uWound'] = { value: s.wound };
+      sh.uniforms['uEdge'] = m.edge;
       sh.uniforms['uFirst'] = shared.uFirst;
       sh.uniforms['tEnds'] = shared.tEnds;
       sh.uniforms['uFade'] = { value: plain.on ? FADE_PLAIN : FADE };

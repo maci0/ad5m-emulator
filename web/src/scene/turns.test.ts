@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { DIMS } from './dims';
 import { core, layerGeometry } from './spool';
 import { OUTER, winding } from './strand';
-import { AROUND_ENDS, EDGE, ends, layerOf, LEVELS, THICK, TURNS } from './turns';
+import { AROUND_ENDS, EDGE, ends, layerOf, LEVELS, THICK, toneAt, tones, TURNS } from './turns';
 
 const PAIRS = [0, 1].flatMap((n) => Array.from({ length: (TURNS - 1) * 64 }, (_, i) => [n, i / 64] as const));
 
@@ -69,4 +69,23 @@ test('what lies below has corners between the flanges, where its shade is worked
   for (let i = 0; i < z.count; i++) middle = Math.min(middle, Math.abs(z.getZ(i)));
   // With corners at the ends alone it was dark all over, and thin gaps were rows of dots.
   expect(middle).toBeLessThan(4);
+});
+
+test('turns differ in tone, evenly enough to be seen where single turns are not', () => {
+  for (const kind of [0, 1]) {
+    const all = tones(kind);
+    let [low, high, step] = [Infinity, -Infinity, 0];
+    all.forEach((v, i) => {
+      [low, high] = [Math.min(low, v), Math.max(high, v)];
+      const next = all[i + 128];
+      if (next !== undefined) step = Math.max(step, Math.abs(next - v));
+    });
+    expect(high - low).toBeGreaterThan(0.12);
+    expect(low).toBeGreaterThan(0.6);
+    // From one turn to the next less than half of all: no stripes as fine as the turns.
+    expect(step).toBeLessThan((high - low) / 2);
+    // What lies below has the tone of the turn above it.
+    const at = layerOf(kind).at(12.25).at;
+    expect(toneAt(kind, 0.25, at)).toBe(all[12 * 128 + 32]!);
+  }
 });

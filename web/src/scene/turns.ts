@@ -94,6 +94,50 @@ const made: Layer[] = [];
 /** Even and odd layers differ; two of one kind are never seen at once. */
 export const layerOf = (n: number): Layer => (made[n % 2] ??= new Layer(100 + 7 * (n % 2)));
 
+/** Places around the spool where turns are worked out. */
+export const AROUND = 128;
+const toned: Float32Array[] = [];
+const placed: Float32Array[] = [];
+/**
+ * How bright a turn is as a whole, 1 on average, at every place of an even or
+ * odd layer. Gaps are dark, what lies high is light. Smoothed over about three
+ * turns, so it is still seen from where single turns are finer than a pixel,
+ * and makes no pattern with the pixels.
+ */
+export function tones(kind: number): Float32Array {
+  return (toned[kind % 2] ??= (() => {
+    const lies = layerOf(kind);
+    const rows = Array.from({ length: TURNS * AROUND + 1 }, (_, i) => lies.at(i / AROUND));
+    placed[kind % 2] = Float32Array.from(rows, (r) => r.at);
+    const raw = rows.map(({ at, lift }, i) => {
+      const next = rows[i + AROUND];
+      const gap = next ? Math.min(THICK, Math.max(0, next.at - at - THICK)) : 0;
+      return 0.2 * Math.max(0, lift / THICK) - (1.8 * gap) / (THICK + gap) + 0.09 * noise(kind + 960, (i / AROUND) * 0.43);
+    });
+    const soft = raw.map((_, i) => {
+      let [sum, weight] = [0, 0];
+      for (let k = -3; k <= 3; k++) {
+        const v = raw[i + k * AROUND];
+        const w = Math.exp((-k * k) / 2);
+        if (v !== undefined) [sum, weight] = [sum + w * v, weight + w];
+      }
+      return sum / weight;
+    });
+    const mean = soft.reduce((a, b) => a + b, 0) / soft.length;
+    return Float32Array.from(soft, (v) => 1 + v - mean);
+  })());
+}
+
+/** The tone at an angle, a part of a turn from 0 to 1, and a place across the layer as in `Turn.at`. */
+export function toneAt(kind: number, angle: number, at: number): number {
+  const all = tones(kind);
+  const places = placed[kind % 2]!;
+  const i = Math.round(angle * AROUND) % AROUND;
+  let best = i;
+  for (let k = i + AROUND; k < places.length; k += AROUND) if (Math.abs(places[k]! - at) < Math.abs(places[best]! - at)) best = k;
+  return all[best]!;
+}
+
 /** Rows of the picture of the faces beside the flanges: layers between core and rim. */
 export const LEVELS = 40;
 export const AROUND_ENDS = 512;
@@ -105,7 +149,7 @@ export const OUT = 0.5;
  * The faces beside the flanges show one turn of each layer: at the flange, or
  * where the layer has left it or not reached it, the one beside. Two halves for
  * the two flanges; per layer and angle how far the turn stands out of its place
- * towards the rim, and how far back from the flange.
+ * towards the rim, how far back from the flange, and half the tone, as in `tones`.
  */
 export function ends(): Uint8Array {
   const px = new Uint8Array(AROUND_ENDS * LEVELS * 2 * 4);
@@ -128,6 +172,8 @@ export function ends(): Uint8Array {
         const o = 4 * ((far * LEVELS + level) * AROUND_ENDS + i);
         px[o] = Math.round(255 * Math.min(1, Math.max(0, out / (2 * OUT) + 0.5)));
         px[o + 1] = Math.round(255 * Math.min(1, Math.max(0, back / BACK)));
+        const tone = 1 + 0.09 * ring(1000 + Math.floor(level / 3) + far * 50, 4) + 0.05 * ring(1100 + level + far * 50, 3);
+        px[o + 2] = Math.round(127.5 * tone);
         px[o + 3] = 255;
       }
     }

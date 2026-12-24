@@ -480,6 +480,8 @@ export class SourceBar {
     // The way to a saved state or a link may still be loading. This was chosen after it.
     if (this.saved) this.saved.wanted = false;
     this.share?.leave();
+    // Nor does a start that still waits for the list come after this one.
+    this.next = null;
     void picker.download(pack.offered ? pack.version : pack, picker.stored()?.version === pack.version);
   }
 

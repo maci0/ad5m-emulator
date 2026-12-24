@@ -9,11 +9,9 @@ import { makeSurface, shared, type Surface, type SurfaceTextures } from './mater
 import { LiveTube, unplaced } from './motion';
 import { plain } from './plain';
 import { INSIDE, NODES, OUTER, Strand, Unrolling } from './strand';
-import { AROUND_ENDS, EDGE, ends, LAYER, layerOf, LEVELS, THICK, TURNS } from './turns';
+import { AROUND, AROUND_ENDS, EDGE, ends, LAYER, layerOf, LEVELS, THICK, toneAt, tones, TURNS } from './turns';
 import { WOUND } from './wound';
 
-/** Steps around the spool. */
-const AROUND = 128;
 /** Corners over the outer side of a strand; in software every small triangle costs. */
 const OVER = 6;
 const OVER_PLAIN = 4;
@@ -21,6 +19,8 @@ const OVER_PLAIN = 4;
 const HELD = 6;
 const STEP = 0.013;
 const SIDES = 12;
+/** Where no layer ends, mm. */
+const NO_EDGE = 1e4;
 
 function mesh(g: THREE.BufferGeometry, mat: Surface): THREE.Mesh {
   unplaced(g, mat);
@@ -32,10 +32,11 @@ function mesh(g: THREE.BufferGeometry, mat: Surface): THREE.Mesh {
 /** A whole layer as one strand, from its first turn on. It begins at +EDGE. */
 export function layerGeometry(kind: number, over = OVER): THREE.BufferGeometry {
   const lies = layerOf(kind);
+  const tone = tones(kind);
   const rows = TURNS * AROUND + 1;
   const pos = new Float32Array(rows * over * 3);
   const nor = new Float32Array(rows * over * 3);
-  const turn = new Float32Array(rows * over * 2);
+  const turn = new Float32Array(rows * over * 4);
   const index: number[] = [];
   for (let i = 0; i < rows; i++) {
     const { at, lift } = lies.at(i / AROUND);
@@ -47,14 +48,14 @@ export function layerGeometry(kind: number, over = OVER): THREE.BufferGeometry {
       nor.set(n, 3 * c);
       const r = OUTER + lift + (THICK / 2) * Math.cos(b);
       pos.set([r * Math.cos(a), r * Math.sin(a), EDGE - at + (THICK / 2) * n[2]], 3 * c);
-      turn.set([b, 1], 2 * c);
+      turn.set([b, 1, tone[i]!, 1], 4 * c);
       if (i > 0 && k > 0) index.push(c - over - 1, c - 1, c, c - over - 1, c, c - over);
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  g.setAttribute('turn', new THREE.BufferAttribute(turn, 2));
+  g.setAttribute('turn', new THREE.BufferAttribute(turn, 4));
   g.setIndex(index);
   return g;
 }
@@ -74,13 +75,13 @@ function faces(first: number): THREE.BufferGeometry {
     const out = r > 30 ? r / Math.cos(Math.PI / n) : r;
     pos.push(out * Math.cos(a), out * Math.sin(a), side * (EDGE + THICK / 2));
     nor.push(0, 0, side);
-    turn.push(side, 1);
+    turn.push(side, 1, 1, 1);
     if (i > 0 && r > 30) index.push(...(side > 0 ? [c - 3, c - 2, c, c - 3, c, c - 1] : [c - 3, c, c - 2, c - 3, c - 1, c]));
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('turn', new THREE.Float32BufferAttribute(turn, 2));
+  g.setAttribute('turn', new THREE.Float32BufferAttribute(turn, 4));
   g.setIndex(index);
   return g;
 }
@@ -90,9 +91,22 @@ export function core(): THREE.BufferGeometry {
   // Below the edges of the strands above it, also in the middle of its flat pieces.
   const r = OUTER - LAYER - 0.35;
   // The shade of the flanges is worked out per corner, so there are some between them.
-  const g = new THREE.CylinderGeometry(r, r, 2 * EDGE + 1, AROUND, 16, true).rotateX(Math.PI / 2);
-  g.setAttribute('turn', new THREE.BufferAttribute(new Float32Array(2 * g.getAttribute('position').count).fill(1), 2));
+  const g = new THREE.CylinderGeometry(r, r, 2 * EDGE + 1, AROUND, 32, true).rotateX(Math.PI / 2);
+  g.setAttribute('turn', coreTurn(g, 0));
   return g;
+}
+
+/** For `turn` of the core, which is mirrored as the layer below: tone of the layer in use, even or odd, and in x of the one below. */
+function coreTurn(g: THREE.BufferGeometry, kind: number): THREE.BufferAttribute {
+  const p = g.getAttribute('position');
+  const turn = new Float32Array(4 * p.count).fill(1);
+  for (let i = 0; i < p.count; i++) {
+    const angle = Math.atan2(p.getY(i), p.getX(i)) / (2 * Math.PI);
+    const part = angle - Math.floor(angle);
+    turn[4 * i] = toneAt(kind + 1, part, EDGE - p.getZ(i));
+    turn[4 * i + 2] = toneAt(kind, part, EDGE + p.getZ(i));
+  }
+  return new THREE.BufferAttribute(turn, 4);
 }
 
 export class Spool {
@@ -103,6 +117,8 @@ export class Spool {
   /** Even and odd layers. */
   private readonly layers: readonly THREE.Mesh[];
   private readonly core: THREE.Mesh;
+  /** Its attribute `turn` under an even and an odd layer. */
+  private readonly coreTurns: readonly THREE.BufferAttribute[];
   private readonly beside: THREE.Mesh;
   /** Outermost layer that `beside` shows. */
   private first = 1;
@@ -123,15 +139,16 @@ export class Spool {
     const mat = (wound: number) => makeSurface('filament', textures, null, { inside: false, wound });
     const turns = mat(WOUND.turns);
     this.tube = new LiveTube(96, SIDES, THICK / 2, turns, true);
-    this.held = new THREE.BufferAttribute(new Float32Array(2 * this.tube.mesh.geometry.getAttribute('position').count), 2).setUsage(THREE.DynamicDrawUsage);
+    this.held = new THREE.BufferAttribute(new Float32Array(4 * this.tube.mesh.geometry.getAttribute('position').count), 4).setUsage(THREE.DynamicDrawUsage);
     this.tube.mesh.geometry.setAttribute('turn', this.held);
     this.tube.mesh.position.set(DIMS.spool.x, DIMS.spool.z - 12, -DIMS.spool.y);
     printer.add(this.tube.mesh);
     const wound = new THREE.Group();
     // A layer begins where the strand leaves the last whole turn: the start is half a turn from there.
     wound.rotation.z = Math.PI * TURNS;
-    this.layers = [0, 1].map((k) => mesh(layerGeometry(k, this.over), turns));
+    this.layers = [0, 1].map((k) => mesh(layerGeometry(k, this.over), mat(WOUND.turns)));
     this.core = mesh(core(), mat(WOUND.below));
+    this.coreTurns = [0, 1].map((k) => coreTurn(this.core.geometry, k));
     this.core.castShadow = true;
     this.core.renderOrder = 2;
     this.beside = mesh(faces(this.first), mat(WOUND.ends));
@@ -159,13 +176,17 @@ export class Spool {
       m.scale.set(r / OUTER, r / OUTER, n % 2 === 0 ? 1 : -1);
       // After what hides it, which saves shading it. The layer in use stays sorted by distance, as the printer may hide it, too.
       m.renderOrder = n === layer ? 0 : 1;
+      // The layer below is in the shade of the edge where the one in use ends. Its own side is mirrored.
+      (m.material as Surface).edge.value = n === layer ? NO_EDGE : -side * lay;
       m.geometry.setDrawRange(0, Math.floor(Math.min(TURNS, turns) * AROUND) * (this.over - 1) * 6);
     };
     draw(layer, radius, left);
     // Of the layer below is seen what the one in use has left, and a little under its edge.
     draw(layer + 1, radius - LAYER, TURNS - left + 3);
     const under = (radius - LAYER) / (OUTER - LAYER);
-    this.core.scale.set(under, under, 1);
+    this.core.geometry.setAttribute('turn', this.coreTurns[layer % 2]!);
+    this.core.scale.set(under, under, -side);
+    (this.core.material as Surface).edge.value = -side * lay;
     if (this.first !== layer + 1) {
       // An outline, not a test per pixel: that would make a software renderer shade what is hidden, too.
       this.first = shared.uFirst.value = layer + 1;
@@ -200,11 +221,11 @@ export class Spool {
       length -= d;
     }
     this.tube.update(pts.slice(0, n + 1));
-    this.hold(radius);
+    this.hold(radius, tones(layer)[Math.floor(left * AROUND)]!);
   }
 
   /** The strand has the light of its turn where it lies on the spool, and less of that the higher it is. */
-  private hold(radius: number): void {
+  private hold(radius: number, tone: number): void {
     const g = this.tube.mesh.geometry;
     const [pos, nor] = [g.getAttribute('position'), g.getAttribute('normal')];
     for (let i = 0; i < pos.count; i++) {
@@ -213,7 +234,9 @@ export class Spool {
       const y = pos.getY(i) - (ny * THICK) / 2;
       const r = Math.hypot(x, y);
       const out = Math.min(1, Math.max(-1, (nx * x + ny * y) / r));
-      this.held.setXY(i, Math.acos(out), 1 - THREE.MathUtils.smoothstep(r - radius, 0.3, 1.6 * THICK));
+      // From afar it goes over to its turn much more slowly, or it would be a line that ends.
+      const far = 1 - THREE.MathUtils.smoothstep(r - radius, 0.3, 14 * THICK);
+      this.held.setXYZW(i, Math.acos(out), 1 - THREE.MathUtils.smoothstep(r - radius, 0.3, 1.6 * THICK), tone, far);
     }
     this.held.needsUpdate = true;
   }

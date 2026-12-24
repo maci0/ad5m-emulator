@@ -17,16 +17,20 @@ const f = (v: number): string => v.toFixed(4);
 
 /**
  * `turn.x`: angle on the strand from the side away from the axis, or the flange
- * (-1, 1) for the faces beside them. `turn.y`: 1 between its neighbours, 0 in the air.
+ * (-1, 1) for the faces beside them. `turn.y`: 1 between its neighbours, 0 in the
+ * air; `turn.w`: the same from afar. `turn.z`: tone of the turn, see turns.ts.
+ * Below the turns, x is the tone where the layer in use has ended.
  */
 export const WOUND_VERT_PARS = /* glsl */ `
 #ifdef WOUND
-attribute vec2 turn; varying vec2 vTurn; varying vec3 vSpool, vSpoolN; varying float vAround;
-uniform float uWound;
+attribute vec4 turn; varying vec4 vTurn; varying vec3 vSpool, vSpoolN; varying float vAround;
+uniform float uWound, uEdge;
 #endif`;
 export const WOUND_VERT = /* glsl */ `
 #ifdef WOUND
 vTurn = turn; vSpool = position; vSpoolN = normal;
+// Shade at the foot of the edge where the layer above ends.
+if ( position.z > uEdge ) vTurn.z = ( uWound > 1.5 ? turn.x : turn.z ) * ( 1. - 0.3 * exp( ( uEdge - position.z ) / 3. ) );
 {
 	// Shade of the flanges, which stand higher than the layer. What lies below has that of the turns over it,
 	// or gaps thinner than a pixel would be a row of dots.
@@ -42,7 +46,7 @@ vTurn = turn; vSpool = position; vSpoolN = normal;
  */
 export const WOUND_FRAG = /* glsl */ `
 #ifdef WOUND
-varying vec2 vTurn; varying vec3 vSpool, vSpoolN; varying float vAround;
+varying vec4 vTurn; varying vec3 vSpool, vSpoolN; varying float vAround;
 uniform float uWound, uFirst; uniform vec3 uFade; uniform sampler2D tEnds;
 // Part of the room and lamps that the place mirrors.
 float woundGloss = 1.;
@@ -89,7 +93,7 @@ float wound( inout vec3 n, inout vec3 colour, inout float rough ) {
 		if ( uFade.z < 5. ) see = ( see + faceTurn( r - 0.33 * wide * ${f(LAYER)}, phi, wide ) + faceTurn( r + 0.33 * wide * ${f(LAYER)}, phi, wide ) ) / 3.;
 	}
 	n = normalize( er * see.x + flat_ * sqrt( 1. - see.x * see.x ) );
-	open = mix( see.y, 0.62, mean );
+	open = mix( see.y, 0.62 * 2. * textureLod( tEnds, vec2( phi / 6.28318531, ( clamp( ( ${f(OUTER)} - r ) / ${f(LAYER)} + 0.5, 0.5, ${f(LEVELS - 0.5)} ) + ( vTurn.x > 0. ? 0. : ${f(LEVELS)} ) ) / ${f(2 * LEVELS)} ), 0. ).b, mean );
 	// Glints of turns seen at a flat angle are the first to become dots.
 	woundGloss = see.y * ( 1. - 0.8 * smoothstep( 0.08, 0.3, wide ) );
 	// The edge of the window stands 3 mm before the face.
@@ -106,15 +110,15 @@ float wound( inout vec3 n, inout vec3 colour, inout float rough ) {
 	around = vAround;
 	if ( uWound < 1.5 ) {
 		float c = max( cos( vTurn.x ), 0. );
-		spread = vTurn.y;
-		open = mix( 1., mix( groove( c, wide ), 0.8, mean ), spread );
+		spread = mix( vTurn.y, vTurn.w, mean );
+		open = mix( 1., mix( groove( c, wide ), 0.8 * vTurn.z, mean ), spread );
 		// Towards its foot a strand mirrors its neighbour, not the room.
 		woundGloss = mix( 1., smoothstep( 0.1, 0.75, c ), spread * ( 1. - mean ) );
 		n += er * 0.3 * spread;
 	} else {
 		float s = 2. * fract( P.z / ${f(THICK)} ) - 1.;
 		// A thin gap goes over to what the turns beside it have at this distance.
-		open = mix( 0.65 - 0.25 * s * s, mix( groove( 0.85, wide ), 0.8, woundMean ), mean );
+		open = mix( 0.65 - 0.25 * s * s, mix( groove( 0.85, wide ), 0.8 * vTurn.z, woundMean ), mean );
 		// Light comes to it from the gap alone, whatever side of a strand lies there.
 		n = er;
 		woundGloss = 0.;
