@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
-import type { PublishedPacks } from "../disk/published";
+import { type PublishedPacks, releaseName } from "../disk/published";
 
 export type Group = "pack" | "boot" | "qemu" | "native" | "page" | "local" | "forge-x";
 
@@ -164,7 +164,7 @@ function intro(group: Group, packs: PublishedPacks, forgeX: boolean): string {
       : "This site has no copy of it at the moment: you download it from its release."} Not all of it is open source.`;
   }
   if (group === "native") {
-    return "Only in the archive ad5m-emulator-native-linux-x64.tar.gz for download: QEMU with the emulated printer as programs of their own beside ad5m-emulator, with these libraries linked in.";
+    return "Only for the program ad5m-emulator, which downloads it: QEMU with the emulated printer as programs of their own, with these libraries linked in.";
   }
   return packs.packs.length > 0
     ? "Open software on the emulated printer's storage. FlashForge's own software is not in it: it comes from the firmware package that you choose."
@@ -180,7 +180,7 @@ export function render(data: LicenceData, texts: Map<string, string>, packs: Pub
 <ul>${data.credits.map((c) => `<li>${esc(c.text)}</li>`).join("")}</ul>
 <h2>Source code</h2>
 <p>Every component below links its source archive. ${release
-    ? `Copies of the archives, with our patches and build scripts, are in <a href="${esc(release)}">release ${esc(packs.release!)}</a>.`
+    ? `Copies of the archives, with our patches and build scripts, are in <a href="${esc(release)}">release ${esc(releaseName(packs.release!))}</a>.`
     : "Copies of the archives will be in the release that holds the base system and the emulator."} The scripts and our own code are in the <a href="https://github.com/maci0/ad5m-emulator">repository</a>.</p>
 <p>Some projects have many authors. The lists name the holders in the licence texts and main source files; the archives name all of them.</p>
 </section>

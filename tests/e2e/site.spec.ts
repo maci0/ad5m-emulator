@@ -179,6 +179,25 @@ test('the page of the local program does not offer itself', async ({ page }) => 
   await expect(page.getByRole('link', { name: 'Run locally' })).toHaveCount(0);
 });
 
+test('the page of the local program tells its version, and of a newer one with the command', async ({ page }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  await page.addInitScript(() => {
+    const ask = globalThis.fetch;
+    // Not page.route(): the service worker of the public page asks in its place.
+    const answer = (...[url, init]: Parameters<typeof fetch>) => (url === './update.json' ? Promise.resolve(Response.json({ newer: '9.8.7' })) : ask(url, init));
+    Object.assign(globalThis, { AD5M_LOCAL: { updates: true }, fetch: answer });
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('./');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 60_000 });
+  await expect(page.locator('.head').getByText('Version 9.8.7 is out')).toBeVisible();
+  await page.getByRole('button', { name: 'Controls', exact: true }).click();
+  const about = page.locator('#extra').getByText(/^Version \d+\.\d+\.\d+$/);
+  await about.scrollIntoViewIfNeeded();
+  await expect(about).toBeVisible();
+  await expect(page.locator('#extra').getByText('ad5m-emulator 9.8.7 is out. To install it, in a terminal: ad5m-emulator update')).toBeVisible();
+});
+
 test('no button can be pressed before the page can answer it', async ({ page, baseURL }) => {
   // Hold the page's program back; what index.html shows is there already.
   let go = () => {};

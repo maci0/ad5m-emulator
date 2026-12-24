@@ -7,14 +7,16 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
 ## Run it
 
 1. **Public page:** <https://maci0.github.io/ad5m-emulator/>. Needs a browser. It plays a recording, the official firmware in the native build from power on to a finished print, and asks whether to watch that or to run the real firmware in your browser, with a download of about 120 MB. <https://maci0.github.io/ad5m-emulator/#run> starts it at once, `#run=5.1.9` that version.
-2. **One file, from your computer:** the same page, with QEMU as WebAssembly in your browser. Needs Linux on x86-64, nothing to install. Download `ad5m-emulator` from the [release](https://github.com/maci0/ad5m-emulator/releases), then:
+2. **On your own computer:** faster than in the browser, and slicers can reach it. One program for Linux on x86-64, no root, nothing else to install:
 
    ```sh
-   chmod +x ad5m-emulator
-   ./ad5m-emulator
+   curl -fsSL https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.sh | sh
+   ad5m-emulator
    ```
 
-3. **The same from a clone:** needs Linux, git and [Bun](https://bun.sh) 1.5, no build.
+   It goes to `~/.local/bin`. It tells when a newer version is out, and `ad5m-emulator update` installs that. The first start downloads about 130 MB, [the details](docs/running.md#the-program).
+
+3. **From a clone, in your browser:** QEMU as WebAssembly, as on the public page; needs Linux, git and [Bun](https://bun.sh) 1.5, no build.
 
    ```sh
    git clone https://github.com/maci0/ad5m-emulator && cd ad5m-emulator
@@ -22,15 +24,7 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
    bun tools/local.ts --browser
    ```
 
-4. **The native printer, unpacked:** QEMU as a program of its own, faster than in the browser, and shown there. Needs Linux on x86-64, nothing to install. Download `ad5m-emulator-native-linux-x64.tar.gz` from the [release](https://github.com/maci0/ad5m-emulator/releases), then:
-
-   ```sh
-   tar -xf ad5m-emulator-native-linux-x64.tar.gz
-   cd ad5m-emulator-native-linux-x64
-   ./ad5m-emulator
-   ```
-
-5. **The same, built from source:** needs also the [packages for the build](docs/running.md#packages-for-the-native-build).
+4. **The native printer, built from source:** needs also the [packages for the build](docs/running.md#packages-for-the-native-build).
 
    ```sh
    git clone https://github.com/maci0/ad5m-emulator && cd ad5m-emulator
@@ -39,7 +33,7 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
    bun tools/local.ts
    ```
 
-Open the address that the last command prints. The first start downloads about 120 MB, among it the official package from FlashForge or a public archive; way 4 only that package, 69 MB. Later starts need no network. `5.1.9` at the end starts that firmware instead of 5.2.0. More in [docs/running.md](docs/running.md).
+Open the address that the last command prints. The first start of ways 3 and 4 downloads about 120 MB. In all ways that includes the official package, 69 MB, from FlashForge or a public archive. Later starts need no network. `5.1.9` at the end starts that firmware instead of 5.2.0. More in [docs/running.md](docs/running.md).
 
 All ways take the open-source part of the disk from a [release](https://github.com/maci0/ad5m-emulator/releases) of this repository, which also has the source code of these parts.
 
@@ -47,12 +41,12 @@ The native machine keeps what it writes to its disk until `--reset`, takes files
 
 ## On the page
 
-These work on the public page and in ways 2 and 3:
+These work on the public page, in way 3 and with `ad5m-emulator --browser`:
 
-- **"Recording" or "Real firmware":** the switch in the header shows which one is on. The recording is on the public page only; ways 2 and 3 show a simulated run in its place. A printer that you have in this browser is offered first when the page opens. Going back to the recording switches the printer off, after a question.
+- **"Recording" or "Real firmware":** the switch in the header shows which one is on. The recording is on the public page only; the others show a simulated run in its place. A printer that you have in this browser is offered first when the page opens. Going back to the recording switches the printer off, after a question.
 - **Display and power button:** the tab "Display" under "Instruments" shows the printer's display and takes touches while the 3D view is elsewhere. The power button works on the 3D printer, too: the official firmware asks whether to turn off, goes dark after "Yes", and starts again at the next press.
 - **The view "Camera"** looks through the printer's own chamber camera, from its place and with its lens. The printer's software gets the same pictures once the camera is switched on in the printer's settings.
-- **"Print a G-code file":** puts your own sliced file on the USB stick of the printer and shows the way to it on the display. Dropping the file on the page does the same. The native machine (ways 4 and 5) also takes files straight from OrcaSlicer. See [print your own files](docs/running.md#print-your-own-files).
+- **"Print a G-code file":** puts your own sliced file on the USB stick of the printer and shows the way to it on the display. Dropping the file on the page does the same. The native machine (ways 2 and 4) also takes files straight from OrcaSlicer. See [print your own files](docs/running.md#print-your-own-files).
 - **"Print an example":** no G-code at hand? Eight small prints come with the page, from a snowflake of 2 minutes to a small printer of 25. One press puts one on the stick. See [example prints](docs/running.md#example-prints).
 - **USB stick:** a stick of your own with a file browser, kept in the browser. It goes in and out of the printer's USB port while the printer runs, with files to print, an update package or [Forge-X](docs/running.md#forge-x). The official updates and Forge-X 1.4.2 come with one press each: [ready-made sticks](docs/running.md#ready-made-sticks). See [the stick of the page](docs/running.md#the-stick-of-the-page).
 - **The disk is kept** in your browser, so an installed update or Forge-X is there at the next visit. "Reset to factory state" deletes the changes.

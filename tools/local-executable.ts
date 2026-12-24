@@ -1,18 +1,21 @@
 // tools/local.ts as one executable, made by scripts/build-local.sh. The built
-// page, the list of published files and the licences are inside. It runs the
-// machine natively if a qemu-system-arm stands beside it, as in the archive of
-// scripts/build-bundle.sh, else in the browser.
+// page, the list of published files and the licences are inside. It downloads
+// the native QEMU of its system, or runs QEMU in the browser where there is none.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { cacheDir, run } from './local.ts';
+import { readNativeParts, systemName } from './native.ts';
+import { movedToTerminal } from './terminal.ts';
+import { version } from './package.json' with { type: 'json' };
 
 const inside = join(import.meta.dir, '../build/local-app');
-const beside = dirname(process.execPath);
 /** For the program itself, which starts the bridge of the native machine as a process of its own. */
 const BRIDGE = '--bridge';
+const command = 'ad5m-emulator';
+const system = systemName();
 
 // flock and setpriv start QEMU. An empty environment names no place for them.
 process.env['PATH'] ||= '/usr/local/bin:/usr/bin:/bin';
@@ -20,14 +23,19 @@ process.env['PATH'] ||= '/usr/local/bin:/usr/bin:/bin';
 if (process.argv[2] === '--licences') {
   // A pager that ends early closes the pipe.
   process.stdout.on('error', () => process.exit(0));
-  process.stdout.write(readFileSync(join(inside, 'licences.txt')));
+  for (const name of ['licences.txt', 'licences-parts.txt']) process.stdout.write(readFileSync(join(inside, name)));
 } else if (process.argv[2] === BRIDGE) {
   process.argv.splice(2, 1);
   await import('./bridge/bridge.ts');
-} else {
+} else if (!movedToTerminal()) {
   await run({
-    command: 'ad5m-emulator', list: join(inside, 'published-packs.json'), site: join(inside, 'site'),
+    command, list: join(inside, 'published-packs.json'), site: join(inside, 'site'),
     dir: cacheDir(process.env['XDG_CACHE_HOME'], homedir()),
-    qemu: join(beside, 'qemu-system-arm'), beside, bridge: [BRIDGE],
+    native: readNativeParts(join(inside, 'native-parts.json'), system), bridge: [BRIDGE],
+    program: {
+      command, version, path: process.execPath, asset: `${command}-${system}${process.platform === 'win32' ? '.exe' : ''}`,
+      // The variable is for the trial of a release before it is published, see docs/base-pack.md.
+      releases: process.env['AD5M_RELEASES'] || 'https://github.com/maci0/ad5m-emulator/releases',
+    },
   });
 }

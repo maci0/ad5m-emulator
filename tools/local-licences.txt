@@ -11,8 +11,8 @@ SOURCE CODE
 
 ad5m-emulator, with scripts/build-local.sh, which makes this file:
   https://github.com/maci0/ad5m-emulator
-  The archive ad5m-emulator-COMMIT.tar.gz and published-packs.json in the
-  release that this file came with are what it was built from.
+  The archive ad5m-emulator-COMMIT.tar.gz in the release that this file came
+  with is what it was built from.
 Parts of the page: the page "Licences and source code" that the program shows,
   licences.html, has their licences and sources.
 Bun 1.5.0, commit 9749a871ac9f4fec0bc51eea60116890314e5e37:

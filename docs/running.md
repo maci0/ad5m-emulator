@@ -1,57 +1,79 @@
 # Running the machine on your computer
 
-## One file
+## The program
 
-    chmod +x ad5m-emulator
-    ./ad5m-emulator
+    curl -fsSL https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.sh | sh
+    ad5m-emulator
 
-`ad5m-emulator` is in the [release](https://github.com/maci0/ad5m-emulator/releases),
-with its SHA-256 in the notes. It runs on Linux on x86-64, needs nothing
-installed, and prints the address of the page. Choose "Run the real firmware" there.
-Ctrl-C ends it. The next start shows the same printers, if you use the
-[same port and browser](#the-port-of-the-page). More under
-[As one executable](#as-one-executable).
+The first line puts one file into `~/.local/bin`, the latest
+[version](https://github.com/maci0/ad5m-emulator/releases/latest) of the program, or
+a newer one over an older. The second starts the printer in a native QEMU and
+prints the address of the page that shows it. Ctrl-C ends it. You can also download
+`ad5m-emulator-linux-x64` from the release, `chmod +x` it and start it anywhere, by
+a double click too: it then opens a terminal.
 
-## The native printer, unpacked
+It needs Linux on x86-64 with glibc, nothing installed and no root. The same
+parts were tried as a normal user in containers of Debian 11 and 13, Ubuntu 22.04
+and Fedora 43 without any package added, and on Arch-based CachyOS. On AlmaLinux 8
+they were only started, not watched to the home screen. Alpine has another C
+library: there the program does not start. The processor has to be of about 2008 or
+later. `flock`, which keeps two machines off one disk, comes with util-linux and is
+part of these systems. Where it is missing the program says so, and `--fresh` works
+without it.
 
-    tar -xf ad5m-emulator-native-linux-x64.tar.gz
-    cd ad5m-emulator-native-linux-x64
-    ./ad5m-emulator
+| The first start downloads | From | Size |
+|---|---|---|
+| `qemu-system-arm` and `qemu-img`, linked statically | our release | 16 MB |
+| recipe and base pack, our part of the disk; eboard bootloader | our release | 46 MB |
+| official package | FlashForge's server, else the public archive, or `--ota FILE` | 69 MB |
 
-The archive is in the [release](https://github.com/maci0/ad5m-emulator/releases),
-with its SHA-256 in the notes; you can also [make it yourself](#as-an-archive-with-qemu).
-It has 79 MB, unpacked 122 MB. It runs the printer in the native QEMU and shows it in the
-browser, as `bun tools/local.ts` does from a clone, with the same options: those
-of `./ad5m-emulator --help`. It needs Linux on x86-64 with glibc, nothing
-installed and no root. Tried as a normal user in containers of Debian 11 and 13,
-Ubuntu 22.04 and Fedora 43 without any package added, and on Arch-based CachyOS.
-On AlmaLinux 8 it was only started, not watched to the home screen.
-Alpine has another C library: there `ad5m-emulator` does not start.
-
-The processor has to be of about 2008 or later: on an emulated Intel Nehalem the
-program starts, on a Core 2 it ends with "Illegal instruction". `flock`, which
-keeps two machines off one disk, comes with util-linux and is part of these
-systems. Where it is missing the program says so, and `--fresh` works without it.
-
-| File | What it is |
-|---|---|
-| `ad5m-emulator` | the program of [One file](#one-file), byte for byte |
-| `qemu-system-arm`, `qemu-img` | QEMU with the emulated printer, linked statically |
-| `base-5.2.0.pack`, `recipe-5.2.0.json`, `eboard_iap_64k.bin` | our part of the disk and the eboard bootloader |
-| `LICENCES.txt`, `README.txt` | licences of all but `ad5m-emulator`, which prints its own with `--licences` |
-
-- The first start downloads only the official package, 69 MB; `5.1.9` also the base
-  pack of that version, 46 MB. `--ota FILE` takes the package from a file.
+- The program knows size and SHA-256 of each and checks them at every start.
+  A download that breaks off is tried again and goes on where it stopped. Later
+  starts need no network.
 - Everything it writes is in `${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/local`,
-  also the printers that it keeps: about 490 MB at first, and what a printer
+  also the printers that it keeps: about 500 MB at first, and what a printer
   writes on top. A program that empties `~/.cache` deletes them. The first start
   asks for 2 GB of free space there, with `--fresh` for 800 MB. With less it stops
-  and says how much is missing.
-- Our three files are used if their SHA-256 is the one that the program knows, else
-  it takes them from the release. It does not check QEMU: you may put one of your own
-  there.
-- Without `qemu-system-arm` beside it the program says so and runs QEMU in the
-  browser. `--browser` does that too.
+  and says how much is missing. `XDG_CACHE_HOME=DIR` before the command names
+  another place, also on another disk.
+- `--help` lists the options, those of `bun tools/local.ts` among them. `5.1.9`
+  starts that firmware instead of 5.2.0; it has a base pack of its own, 46 MB.
+- `--browser` runs QEMU as WebAssembly in the browser, as the public page does.
+  Choose "Run the real firmware" there. The browser then keeps the printers, see
+  [The port of the page](#the-port-of-the-page).
+- `--qemu FILE` takes another native `qemu-system-arm`, with its `qemu-img` beside
+  it, for example one that you built.
+- Printers of the archive `ad5m-emulator-native-linux-x64.tar.gz` of v0.4.0
+  are in the same directory, and the program goes on with them. That archive has
+  no successor and can be deleted.
+
+### Updates
+
+    ad5m-emulator update
+
+installs the latest version; `upgrade` is the same. `update --check` only tells
+whether there is one. `update --rollback` goes back to the version before, which
+an update keeps as `ad5m-emulator.previous` beside the program. The line that
+installs the program does the same as `update`.
+
+- A printer that runs goes on with the version that it was started with. Kept
+  printers stay, whichever version you use.
+- If anything fails, the program that was there stays: no network, a wrong
+  checksum, a full disk, or a new version that does not run on this computer.
+- The checksum finds a download that is broken. It does not help against somebody
+  who has taken over the project's GitHub account: it comes from there too.
+- At the start, and every 6 hours while it runs, the program asks GitHub for the
+  number of the latest version, and tells you in the terminal and on the page if it
+  is newer. It installs nothing by itself, says nothing if there is no network, and
+  sends nothing about you or your computer. `--no-update-check` or
+  `AD5M_NO_UPDATE_CHECK=1` in the environment switches that off.
+
+### Remove it
+
+    rm ~/.local/bin/ad5m-emulator ~/.local/bin/ad5m-emulator.previous
+    rm -r ~/.cache/ad5m-emulator
+
+The second line deletes the kept printers too. There is nothing else.
 
 ## From a clone
 
@@ -162,7 +184,7 @@ Mainsail take files too.
 
 ### The port of the page
 
-With `--browser`, and from the executable, the page is always at
+With `--browser` the page is always at
 `http://127.0.0.1:17325/`. The browser keeps what the printers write, and it
 keeps it per address: under another port, or as `localhost`, they are not there.
 
@@ -232,7 +254,7 @@ is still there at the next start.
   a print.
 - Without a running printer the button opens the start panel. A native machine that
   has ended is started again in the terminal.
-- A state saved with `machine-3` or earlier goes on in the emulator of that
+- A state saved with v0.3.0 or earlier goes on in the emulator of that
   release, which ends when the printer cuts its supply. The page says so and
   offers to start the printer again, then in the present emulator.
 - How long the real button has to be held to start the printer is not known.
@@ -395,7 +417,7 @@ goes to the top of the stick, and the stick into the port.
 - What the printer writes to it or deletes on it is in the list once it is out,
   and the page says so. As with a real stick, let the printer finish first. If
   the page is closed or loaded again with the stick in, they are in the list at
-  the next visit. A saved printer of release `machine-2` goes on in the emulator
+  the next visit. A saved printer of v0.2.0 goes on in the emulator
   of that time, which does not hand these writes over; the tab says so.
 - Where the file system is damaged after that, whole files are taken over and
   nothing is deleted.
@@ -468,7 +490,7 @@ the disk then holds 990 MB.
 
 Forge-X needs a base system with glibc 2.25: a disk whose `recipe.json` has
 `"add_ons": true`, or an image of your own printer. The disks of the first
-release, `machine-1`, do not have it; the page says so beside a Forge-X package.
+release, v0.1.0, do not have it; the page says so beside a Forge-X package.
 
 - Before Forge-X is installed on a new disk, start the stock software on it
   once. The installation needs the `printer.cfg` that this start writes.
@@ -515,38 +537,31 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
   the official software instead, as long as the stick is in. See
   [its text on removal](https://github.com/DrA1ex/ff5m/blob/1.4.2/docs/UNINSTALL.md).
 
-### As one executable
+### Build the program
 
     scripts/build-local.sh
 
-writes `build/ad5m-emulator`, 58 MB: `bun tools/local.ts --browser` as one file
-for Linux on x86-64, with the built page and `published-packs.json` as they are
-at that moment. It needs neither git nor Bun. With a `qemu-system-arm` and a
-`qemu-img` beside it, it has the native way too, else it has no `--browser`,
-`--new`, `--printer`, `--fresh`, `--reset`, `--usb` or `--net`.
+writes `build/ad5m-emulator`, 60 MB: `bun tools/local.ts` as one file, with the
+built page, `published-packs.json` and `tools/native-parts.json` as they are at that
+moment. It needs neither git nor Bun.
 
-- Its files go to `${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/local`, about
-  120 MB. It asks for 500 MB of free space.
-- `--licences` prints the licences. The file contains Bun, so as a whole it is
-  under the GPL version 3 or later.
-- The same source, list and Bun 1.5.0 give the same bytes, in any directory.
+- QEMU is not in it: it is GPL-2.0-only as a whole, and the file contains Bun, so
+  as a whole it is under the GPL version 3 or later. `native-parts.json` names
+  release, size and SHA-256 of the native QEMU for each system. Without an entry
+  for a system the program there has only the way with `--browser`.
+- `--licences` prints the licences of the file and of the parts that it downloads
+  from our releases.
+- The same source tree and Bun 1.5.0 give the same bytes, in any directory.
 - It is compiled to machine code by `bun compile --trim`, which Bun calls
   experimental. `EXECUTABLE=build/ad5m-emulator bun test tools/local.test.ts`
   tests the file.
 - `bun compile` builds only for the system it runs on. Other systems are not
   tried.
 
-### As an archive with QEMU
+`scripts/build-bundle-qemu.sh` builds the native QEMU for it into
+`build/bundle-qemu`:
 
-    scripts/build-local.sh
-    scripts/build-bundle-qemu.sh
-    scripts/build-bundle.sh RELEASE_DIR
-
-write `build/ad5m-emulator-native-linux-x64.tar.gz`. `RELEASE_DIR` has
-`base-5.2.0.pack`, `recipe-5.2.0.json` and `eboard_iap_64k.bin` of the release in
-`published-packs.json`; `build/local` has them after a start of `bun tools/local.ts`.
-
-- `build-bundle-qemu.sh` needs docker. It builds in a container of Debian 13 with
+- It needs docker and builds in a container of Debian 13 with
   the packages of a fixed day and with glib, pcre2, zlib and libslirp from pinned
   archives, takes `qemu/` as it is, and leaves out VNC, PNG and all machines but
   those of the browser build. `qemu-system-arm` then has 12 MB and needs no library.

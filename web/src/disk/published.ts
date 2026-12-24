@@ -42,6 +42,9 @@ export interface PublishedRelease {
   qemu?: PublishedQemu;
 }
 
+/** The number of a release for people. The tags of the first four are other names, which addresses keep. */
+export const releaseName = (tag: string): string => tag.replace(/^machine-([1-4])$/, "v0.$1.0");
+
 /** Directory of a pack that a link names, which can be one of an earlier release. */
 export const packDirOf = (version: string, recipe: string): string => `firmware/${version}-${recipe}/`;
 

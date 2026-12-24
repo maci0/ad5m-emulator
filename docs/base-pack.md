@@ -1,10 +1,10 @@
 # The published base pack
 
-Published as [`machine-4`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-4)
-on 2026-12-24, from the public commit that this tag names. Before that, on the same
-day, as [`machine-3`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-3),
-and on 2026-12-23 as [`machine-2`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-2)
-from `c95551a` and [`machine-1`](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1)
+Published as [v0.4.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-4)
+(tag `machine-4`) on 2026-12-24, from the public commit that this tag names. Before that, on the same
+day, as [v0.3.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-3),
+and on 2026-12-23 as [v0.2.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-2)
+from `c95551a` and [v0.1.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1)
 from `11c7017`. The owner agreed on 2026-12-23 to base packs, the browser build of
 QEMU and their source archives, but not to the original boot loaders and the uncut
 `uboot-src.zip`. The executable for Linux goes with them, with links to the source
@@ -20,7 +20,7 @@ Only step 11 changes the public site. Until then the Pages workflow goes on with
 the release of the present list.
 
 `D` is `~/.cache/ad5m-emulator`, `WORK` a new directory outside the repository,
-`R` is `$WORK/rootfs`, `TAG` for example `machine-1`. Names in capitals are yours
+`R` is `$WORK/rootfs`, `TAG` the next version, for example `v1.1.0`. Names in capitals are yours
 to choose, output directories have to be new. The commands are for bash.
 
 Steps 1 to 4, 7, 9 and 11 need no file that is only on one computer, and no
@@ -38,7 +38,7 @@ the public repository. Besides git, curl, Docker, Bun 1.5.0 and
   run this command in a `debian:13` container there.
 
 Tried on 2026-12-24 in a clone of the public repository on Ubuntu 24.04 with 4
-cores and an empty cache: `rootfs.tar` `cd69da36` of `machine-3` and `boot-area.bin` came out the same,
+cores and an empty cache: `rootfs.tar` `cd69da36` of v0.3.0 and `boot-area.bin` came out the same,
 the base system takes 65 minutes, QEMU 11. A pack from another computer can have
 another hash with the same content: mtools writes its version into the boot sector
 of `p1`, and the header of a gzip member depends on the version of Python.
@@ -73,7 +73,7 @@ of `p1`, and the header of a gzip member depends on the version of Python.
    If `--check` finds a difference, run it without `--check` and commit the result.
    The licence page describes the published base, so a component that is new in the
    base comes onto it with the release and not before: iproute2 and sqlite with the
-   third one. The group `native` is the exception: it describes the archive of step 8.
+   third one. The group `native` is the exception: it describes the native QEMU.
 5. Commit the snapshot of the repository in a clone of the public one, with the old
    list, and push it as a tag only. `main` follows in step 11: a site built in
    between would have the new page with the machine of the previous release, and
@@ -89,34 +89,15 @@ of `p1`, and the header of a gzip member depends on the version of Python.
        bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm --previous web/src/disk/published-packs.json 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
 
    `--previous` is the list that is live. Its release goes into `earlier`, see "Earlier
-   releases". The second release did without: `machine-1` made no links. `stage`
+   releases". The second release did without: v0.1.0 made no links. `stage`
    stops if the new list lacks the release that the public `main` lists.
-7. Make the executable in a clean clone of the public commit, with the list from
-   step 6. `stage` does not compare `web/` and `tools/local.ts` with the public
-   commit, so a build from another tree could lack source. Needs Bun 1.5.0:
-
-       git clone https://github.com/maci0/ad5m-emulator LOCAL && git -C LOCAL checkout $COMMIT
-       cp OUT/published-packs.json LOCAL/web/src/disk/
-       LOCAL/scripts/build-local.sh          # LOCAL/build/ad5m-emulator
-       mkdir EXE && cp LOCAL/build/ad5m-emulator EXE/
-       bun tools/verify/scan-artifact.ts EXE # two notices for openssl, see tools/verify/README.md
-       cp EXE/ad5m-emulator OUT/ && sha256sum OUT/ad5m-emulator
-
-   Write the hash into `NOTES`. The list cannot pin this file, since the file
-   contains the list. QEMU must never be embedded in it: QEMU is GPL-2.0-only as a
-   whole, and Bun has parts under Apache-2.0, which only go with version 3.
-   `build-local.sh` stops if it finds a `.wasm` among the files to embed.
-8. Make the archive with the native QEMU, in the same clone and after step 7:
-
-       LOCAL/scripts/build-bundle-qemu.sh    # LOCAL/build/bundle-qemu
-       LOCAL/scripts/build-bundle.sh OUT     # LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz
-       mkdir TRY && tar -xf LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz -C TRY
-       bun tools/verify/scan-artifact.ts TRY # only notices
-       cmp TRY/*/ad5m-emulator OUT/ad5m-emulator
-       cp LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz OUT/ && sha256sum OUT/ad5m-emulator-native-linux-x64.tar.gz
-
-   Start the program in `TRY` once until the home screen, and write the hash into
-   `NOTES`. The list cannot pin this file either. See "The native QEMU for Linux".
+7. The program `ad5m-emulator` contains the list, so new packs or a new browser
+   QEMU need a new version of it. Put the version into `tools/package.json` before
+   step 5, and make the program as in [Release of the program](#release-of-the-program),
+   steps 2 to 4, with the list of step 6 copied into the clone. Its files go into
+   the same release.
+8. Check that `tools/native-parts.json` still names a release that has the native
+   QEMU. A new one is made by `scripts/build-bundle-qemu.sh`.
 9. Upload as a draft, look at it, then publish it. The workflow cannot read a
    draft:
 
@@ -281,6 +262,57 @@ after it. Two to four of them ran at once, at host loads of 18 to 49, so a quiet
 computer is faster: the print itself went at 0.27 to 0.47 times the real speed in
 the browser.
 
+## Release of the program
+
+One series of versions, tag and title alike: `v1.0.0`, `v1.1.0`. Fixes count up the
+last number, new functions the middle one. `tools/package.json` has the number;
+`--version`, `update` and the page show it. The releases v0.1.0 to v0.4.0 have the
+tags `machine-1` to `machine-4`, which stay: the site, its workflows and programs
+that people have use these addresses. No release is ever deleted, and no file in it
+replaced: programs of every version look for their parts there.
+
+1. Commit the snapshot in a clone of the public repository and push it as the tag
+   only, as in step 5 above. README, `scripts/install.sh` and the link "Run
+   locally" lead to the latest release: the public `main` gets them in step 6 and
+   not before.
+2. Make the program in a clean clone of that commit:
+
+       git clone https://github.com/maci0/ad5m-emulator LOCAL && git -C LOCAL checkout $COMMIT
+       LOCAL/scripts/build-local.sh          # LOCAL/build/ad5m-emulator
+       mkdir EXE && cp LOCAL/build/ad5m-emulator EXE/
+       bun tools/verify/scan-artifact.ts EXE # two notices for openssl, see tools/verify/README.md
+
+3. Collect the files. `OUT` gets the program under its name for the system, the
+   source of the commit and `SHA256SUMS`; v1.0.0 also gets the native QEMU out of
+   the published archive of v0.4.0, its licences and its sources, 340 MB, all
+   compared with their SHA-256:
+
+       cd LOCAL && bun tools/verify/stage-program.ts OUT --program build/ad5m-emulator --public . --commit $COMMIT
+
+4. Try exactly these files, in a new home directory:
+
+       bun tools/verify/serve-release.ts OUT 1.0.0 18765 &
+       export AD5M_RELEASES=http://127.0.0.1:18765 HOME=$(mktemp -d)
+       sed "s|releases=http.*|releases=$AD5M_RELEASES|" scripts/install.sh | sh
+       ~/.local/bin/ad5m-emulator            # until the home screen
+       ~/.local/bin/ad5m-emulator update --check
+
+   `AD5M_RELEASES` leads the program to another place for its updates and the
+   native QEMU. It is only for this trial.
+5. Upload all of `OUT` as a draft, compare names and sizes, and publish it as the
+   latest release:
+
+       gh release create vX.Y.Z OUT/* --repo maci0/ad5m-emulator --verify-tag --draft --title vX.Y.Z --notes-file NOTES
+       gh release view vX.Y.Z --repo maci0/ad5m-emulator --json assets --jq '.assets[] | "\(.size) \(.name)"'
+       gh release edit vX.Y.Z --repo maci0/ad5m-emulator --draft=false --latest
+
+   The notes begin with the line that installs it, one download per system and how
+   to start it. What the program and the page load by themselves comes below, under
+   "Parts that the program and the page load by themselves".
+6. Right after that push the commit to the public `main`, so that nobody meets a
+   line that does not work yet. Then run the line of the README in a new home
+   directory, without `AD5M_RELEASES`.
+
 ## Our own source
 
 The release holds this repository as `ad5m-emulator-COMMIT.tar.gz`. `COMMIT` is
@@ -307,7 +339,7 @@ area and QEMU came from.
 
 `verify_recipe.py` finds no wrong sector in either, and the scanner passes both.
 
-These are the packs of `machine-1`. Those for the second release, from
+These are the packs of v0.1.0. Those for the second release, from
 `rootfs.tar` `730065a8` (built from `b8f16aa`) and the same boot area, have
 `add_ons: true` in the recipe:
 
@@ -321,7 +353,7 @@ These are the packs of `machine-1`. Those for the second release, from
 | SHA-256 of `recipe.json` | `a1c63b1568eb` | `3785b0d2f312` |
 
 Both pass the same two checks, and a second build gives the same bytes. Their
-source archives are those of `machine-1` with glibc 2.25 in place of 2.21, plus
+source archives are those of v0.1.0 with glibc 2.25 in place of 2.21, plus
 bash 5.2.37 and our patch for Qt.
 
 Those for the third release, from `rootfs.tar` `cd69da36` (built from `6bc2b87`)
@@ -368,9 +400,9 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | `machine-4`: largest file 242 MB; 62 files, 1052 MB with the executable and the native archive | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | v0.4.0: largest file 242 MB; 62 files, 1052 MB with the executable and the native archive | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 44 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
-| "Published GitHub Pages sites may be no larger than 1 GB" | 308 MB, 147 files: `machine-4`, `machine-3` and `machine-2` as earlier releases and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
+| "Published GitHub Pages sites may be no larger than 1 GB" | 308 MB, 147 files: v0.4.0, v0.3.0 and v0.2.0 as earlier releases and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,800 starts of the machine: 34 MB of the pack until 20 s after Klipper is ready, and 2 MB for QEMU | same page |
 | Deployment stops after 10 minutes | 14 s with 112 MB | same page |
 | The artifact has to be "under 10GB", 1 GB recommended, without links | about 310 MB, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
@@ -397,7 +429,7 @@ Measured on the live site on 2026-12-23, with files that are there today:
 
 ### Only on the public site
 
-Measured there on 2026-12-23 with `machine-2`:
+Measured there on 2026-12-23 with v0.2.0:
 
 - A range of a `.pack` with `identity` gives 206, the size of the file and no
   `content-encoding`; the type is `application/octet-stream`. With `gzip` the
@@ -466,11 +498,13 @@ proven to be the same bytes.
 
 ### The native QEMU for Linux
 
-`ad5m-emulator-native-linux-x64.tar.gz` holds `qemu-system-arm` and `qemu-img`,
-linked statically, as programs of their own beside `ad5m-emulator`. They must not
-be in one file: QEMU is GPL-2.0-only as a whole, and the executable is under
-version 3 or later. `tools/bundle-files.ts` writes the notices and texts for all
-but the executable into `LICENCES.txt`, from the data of the licence page.
+`ad5m-emulator` downloads `qemu-system-arm` and `qemu-img`, linked statically, as
+programs of their own. They must not be in one file: QEMU is GPL-2.0-only as a
+whole, and the program is under version 3 or later. They came first in the archive
+`ad5m-emulator-native-linux-x64.tar.gz` of v0.4.0, and v1.0.0 has the same bytes
+as `qemu-system-arm-linux-x64` and `qemu-img-linux-x64`. `tools/native-parts.json`
+names release, size and SHA-256 per system. `tools/parts-licences.ts` writes the
+notices and texts, from the data of the licence page, into `LICENCES.txt`.
 
 The release needs the complete source of all that is linked in, the group `native`
 of `tools/image/licence-sources.json`. `licence_data.py --collect` copies it, and
@@ -517,7 +551,7 @@ configuration has the processor, the C library type and the serial port.
 `a0408ec5`, the end of the stable branch. The programs are linked against the
 toolchain's 2.21, whose shared libraries are not in the pack.
 
-The packs of `machine-1` have the 2.21 of `gcc-linaro-5.3.1-2016.05` as a binary.
+The packs of v0.1.0 have the 2.21 of `gcc-linaro-5.3.1-2016.05` as a binary.
 Its source, commit `a68cafa1` by Linaro's own record, stays in that release.
 
 ### Open before anything is published

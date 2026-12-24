@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build qemu-system-arm and qemu-img for the archive of scripts/build-bundle.sh:
+# Build the qemu-system-arm and qemu-img that ad5m-emulator downloads on Linux:
 # static, so that they run on any Linux on x86-64, and with only what the ad5m
 # machine needs. Takes whatever qemu/ holds.
 # Output: build/bundle-qemu/{qemu-system-arm,qemu-img}.
@@ -53,7 +53,7 @@ for f in qemu-system-arm qemu-img; do
     # The text of a property in hw/core/qdev-properties-system.c, not a path.
     LC_ALL=C sed 's#unspecified/root/aux#unspecified/aux#' "$obj/$f.stripped" >"$check/$f"
     "$root/wasm/check-paths.sh" "$check/$f"
-    # A library that it would load is not in the archive.
+    # A library that it would load does not come with it.
     needs=$(readelf -l "$obj/$f.stripped")
     if [[ $needs == *INTERP* ]]; then
         echo "$f is not static" >&2

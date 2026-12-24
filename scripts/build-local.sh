@@ -22,6 +22,8 @@ mkdir -p "$app"
 (cd web && bun x vite build --config ../tools/local-site.config.ts --outDir "../$app/site" --emptyOutDir --logLevel error)
 cp web/src/disk/published-packs.json "$app/"
 cp tools/local-licences.txt "$app/licences.txt"
+cp tools/native-parts.json "$app/"
+bun tools/parts-licences.ts "$app/licences-parts.txt"
 # QEMU is GPL-2.0-only as a whole and Bun has parts under Apache-2.0: they must
 # not be in one file. The program downloads QEMU. The page has no other .wasm.
 if find "$app" \( -iname '*.wasm' -o -iname 'qemu-system*' \) | grep . >&2 ||
@@ -35,8 +37,7 @@ find "$app" -exec touch -d @0 {} +
 assets=()
 while IFS= read -r file; do assets+=(--asset "$file"); done < <(find "$app" -type f | LC_ALL=C sort)
 
-# The warnings about files that are not inside belong to the native way, which
-# the executable does not have.
+# The warnings about files that are not inside belong to starts from a clone.
 bun compile --trim --minify "${assets[@]}" \
     tools/local-executable.ts --outfile "$out"
 

@@ -233,7 +233,7 @@ export interface Archives {
    * a part of the next release before that is out.
    */
   pack: Map<string, string>;
-  /** Of the native QEMU in the archive of scripts/build-bundle.sh, with every library in it. Only for `stage`, too: the site does not have it. */
+  /** Of the native QEMU that ad5m-emulator downloads, with every library in it. Only for `stage`, too: the site does not have it. */
   native: Map<string, string>;
 }
 
@@ -422,7 +422,7 @@ function checkPrevious({ publicRepo, previous }: Build, release: string): void {
 }
 
 /** Writes the public commit as an archive. The same commit gives the same bytes. */
-function writeOwnSource(repo: string, commit: string, out: string): void {
+export function writeOwnSource(repo: string, commit: string, out: string): void {
   const prefix = `ad5m-emulator-${commit.slice(0, 12)}/`;
   const run = git(repo, 'archive', '--format=tar.gz', `--prefix=${prefix}`, `--output=${resolve(out, ownSource(commit))}`, commit);
   if (!run.ok) throw new Error(`git archive ${commit}: ${run.err}`);

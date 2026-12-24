@@ -2151,7 +2151,7 @@
    "texts": [
     {
      "name": "tools/local-licences.txt",
-     "file": "62feb90743dc2bc7.txt"
+     "file": "4a6b28dfeea82d8d.txt"
     }
    ],
    "note": "The program that runs tools/local.ts, built in by scripts/build-local.sh. The text below is what ./ad5m-emulator --licences prints: all notices, the address of every source, and how to build the file with a changed JavaScriptCore or TinyCC."

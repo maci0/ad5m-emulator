@@ -39,7 +39,7 @@
 // address allows control of the machine: do not pass the address on.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { END_SIGNALS, hasTwinHeader, type Machine, startMachine, staysWithoutTerminal, tied } from './machine.ts';
@@ -162,8 +162,16 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
   });
 }
 
+/** The program that runs, also after an update has put another one in its place. */
+export function ownProgram(path = process.execPath): string {
+  const running = `/proc/${process.pid}/exe`;
+  if (!existsSync('/proc/self/exe')) return path;
+  const [now, mine] = [statSync(path, { throwIfNoEntry: false }), statSync(running)];
+  return now?.ino === mine.ino && now.dev === mine.dev ? path : running;
+}
+
 async function startBridge(command: readonly string[], twin: string, console: string | undefined, machine: Pick<Machine, 'usbImage' | 'qmp' | 'picture'> | null, pagePort: number) {
-  const proc = Bun.spawn(tied([process.execPath, ...command, '--twin', twin, '--port', '0',
+  const proc = Bun.spawn(tied([ownProgram(), ...command, '--twin', twin, '--port', '0',
     ...originsOf(pagePort).flatMap((origin) => ['--origin', origin]), ...(console ? ['--console', console] : []), ...(machine ? ['--stick', machine.usbImage, '--qmp', machine.qmp, '--picture', machine.picture, '--waits'] : [])]),
   { stdin: machine ? 'pipe' : 'ignore', stdout: 'pipe', stderr: 'inherit', detached: staysWithoutTerminal });
   let text = '';

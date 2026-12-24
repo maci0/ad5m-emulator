@@ -3,13 +3,15 @@
 
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { knownPacks, type PinnedFile, type PublishedPacks } from '../web/src/disk/published.ts';
 import { fetchBytes } from '../web/src/fetch-bytes.ts';
 import { servePage } from './bridge/live.ts';
+import { nativeAsset, systemName } from './native.ts';
+import { version } from './package.json' with { type: 'json' };
 import { INSTALLERS } from '../web/src/disk/installers.ts';
 import { alone, BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, forgeX, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
 
@@ -85,7 +87,7 @@ beforeEach(() => {
     qemu: { js: pin(parts.js), wasm: pin(parts.wasm), bootloader: pin(parts.bootloader) },
   };
   writeFileSync(join(dir, 'published-packs.json'), JSON.stringify(list));
-  source = { list: openSource(dir).list, base: server.url.href };
+  source = { list: openSource(dir).list, base: server.url.href, retryAfterMs: [1, 1] };
 });
 
 afterEach(async () => {
@@ -128,7 +130,7 @@ for (const file of [`recipe-${VERSION}.json`, `base-${VERSION}.pack`, 'eboard_ia
     const wrong = served.get(file)!.slice();
     wrong[wrong.length - 1]! ^= 1;
     served.set(file, wrong);
-    await expect(start()).rejects.toThrow(/SHA-256|The official package could not be downloaded.*checksum/s);
+    await expect(start()).rejects.toThrow(/checksum|The official package could not be downloaded.*checksum/s);
     expect(readdirSync(out).filter((f) => f === file || (file === OTA && f.startsWith('ota')) || f.endsWith('.part') || f.startsWith('disk'))).toEqual([]);
     // The package is asked for five times, 15 s in all.
   }, 60_000);
@@ -169,21 +171,6 @@ test('--ota takes the official package and refuses another file', async () => {
   expect(requests).not.toContain(OTA);
   damage(own, 5);
   await expect(start(own)).rejects.toThrow('is not the official package 5.2.0');
-});
-
-test('a file beside the program is used in its place, and one that differs is not', async () => {
-  const beside = join(dir, 'beside');
-  mkdirSync(beside);
-  const [pack, bootloader] = [`base-${VERSION}.pack`, 'eboard_iap_64k.bin'];
-  for (const f of [pack, bootloader]) writeFileSync(join(beside, f), served.get(f)!);
-  damage(join(beside, bootloader), 1);
-  source = { ...source, beside };
-  const { files, machine } = await start();
-  expect(files.basePack).toBe(join(beside, pack));
-  expect(machine[bootloader]).toBe(name(bootloader));
-  expect(requests).toContain(bootloader);
-  expect(requests).not.toContain(pack);
-  expect(existsSync(name(pack))).toBe(false);
 });
 
 test('an empty list, a missing version and a release without QEMU say what is wrong', async () => {
@@ -236,7 +223,7 @@ test('--help explains every option and goes to stdout; a missing port number is 
   expect(await errorOf(p)).toEqual([0, '']);
   const text = await new Response(p.stdout).text();
   const [first, ...rest] = text.split('\n');
-  for (const option of first!.match(/--[a-z]+/g)!) expect(rest.some((line) => line.startsWith(`  ${option} `))).toBe(true);
+  for (const option of first!.match(/--[a-z-]+/g)!) expect(rest.some((line) => line.startsWith(`  ${option} `))).toBe(true);
   expect(text).toContain(out);
   expect(await errorOf(program(out, '--port='))).toEqual([2, expect.stringMatching(/^--port: the number is missing\nUsage: /)]);
   const empty = await Promise.all(['ota', 'release', 'printer', 'usb'].map((o) => errorOf(program(out, `--${o}=`))));
@@ -453,7 +440,7 @@ describe('a printer of an earlier release whose pack comes slowly', () => {
     const old = served.get(`base-${VERSION}.pack`)!;
     const pack = { ...files.pack, recipe: { size: 1, sha256: 'f'.repeat(64) } };
     const list = { ...source.list, release: 'old', packs: [pack] };
-    const older = { from: { source: { list, base: slow.url.href }, pack, dir: join(out, 'old') }, recipe: files.recipe };
+    const older = { from: { source: { list, base: slow.url.href, retryAfterMs: [] }, pack, dir: join(out, 'old') }, recipe: files.recipe };
     // Its recipe is here from the start of the program.
     mkdirSync(older.from.dir, { recursive: true });
     const text = served.get(`recipe-${VERSION}.json`)!;
@@ -746,7 +733,7 @@ const EXECUTABLE = process.env['EXECUTABLE'];
 
 describe.skipIf(!EXECUTABLE)('the executable', () => {
   const release = () => join(dir, 'release');
-  const exe = (...args: string[]) => Bun.spawn([resolve(EXECUTABLE!), '--ota', join(release(), OTA), '--release', release(), '--port', '0', ...args], {
+  const exe = (...args: string[]) => Bun.spawn([resolve(EXECUTABLE!), '--browser', '--no-update-check', '--ota', join(release(), OTA), '--release', release(), '--port', '0', ...args], {
     env: { HOME: dir }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000,
   });
   const kept = () => join(dir, '.cache/ad5m-emulator/local');
@@ -780,32 +767,38 @@ describe.skipIf(!EXECUTABLE)('the executable', () => {
     });
   }
 
-  test('has the native way only with a qemu-system-arm beside it, and says so', async () => {
-    const alone = exe();
-    let said = '';
-    for await (const part of alone.stdout) if (/http:/.test(said += new TextDecoder().decode(part))) break;
-    alone.kill('SIGINT');
-    expect(await alone.exited).toBe(0);
-    expect(said).toContain('There is no qemu-system-arm beside this program, so QEMU runs in your browser.');
-    const refused = exe('--net');
-    expect(await refused.exited).toBe(1);
-    expect(await new Response(refused.stderr).text()).toStartWith('--net is for the native machine, which needs qemu-system-arm beside this program.');
+  test('tells its version, and its options for the native way and the update', async () => {
+    const says = (...args: string[]) => Bun.spawnSync([resolve(EXECUTABLE!), ...args], { env: { HOME: dir }, timeout: 60_000 }).stdout.toString();
+    expect(says('--version')).toBe(`ad5m-emulator ${version}\n`);
+    expect(says('--help')).toMatch(/^ {2}--net[^]*^ {2}--licences[^]*^ {2}update --rollback/m);
+    expect(says('--licences')).toMatch(/Licences of ad5m-emulator, the executable[^]*Licences of the files that ad5m-emulator downloads/);
+  });
 
-    const beside = join(dir, 'bundle');
-    mkdirSync(beside);
-    copyFileSync(resolve(EXECUTABLE!), join(beside, 'ad5m-emulator'), constants.COPYFILE_FICLONE);
-    writeFileSync(join(beside, 'qemu-system-arm'), '');
-    const help = (path: string) => Bun.spawnSync([path, '--help'], { env: { HOME: dir }, timeout: 60_000 }).stdout.toString();
-    expect(help(join(beside, 'ad5m-emulator'))).toMatch(/^ {2}--net[^]*^ {2}--licences/m);
-    expect(help(resolve(EXECUTABLE!))).not.toContain('--net');
+  test('says why the native QEMU cannot be had, and offers the browser', async () => {
+    // Another file than the program knows.
+    for (const file of ['qemu-system-arm', 'qemu-img']) writeFileSync(join(release(), nativeAsset(file, systemName())), 'x');
+    const p = Bun.spawn([resolve(EXECUTABLE!), '--no-update-check', '--release', release(), '--ota', join(release(), OTA)], { env: { HOME: dir, PATH: process.env['PATH']! }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
+    expect(await p.exited).toBe(1);
+    expect(await new Response(p.stderr).text()).toMatch(/qemu-system-arm-\S+: 1 bytes, expected \d+\nThe printer can run in your browser instead, slower: ad5m-emulator --browser\n$/);
+  });
+
+  test('a double click opens a terminal, a start by a script does not', async () => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'xdg-terminal-exec'), `#!/bin/sh\nprintf '%s\\n' "$@" > "$HOME/opened.part"; mv "$HOME/opened.part" "$HOME/opened"\n`, { mode: 0o755 });
+    // Without flock on the PATH the program ends by itself.
+    for (const tool of ['sh', 'mv']) symlinkSync(Bun.which(tool)!, join(bin, tool));
+    const opened = join(dir, 'opened');
+    const click = (...args: string[]) => Bun.spawn([resolve(EXECUTABLE!), ...args], { env: { HOME: dir, PATH: bin, DISPLAY: ':99', AD5M_NO_UPDATE_CHECK: '1' }, cwd: dir, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true, timeout: 60_000 }).exited;
+    expect(await click('--port', '0')).toBe(1);
+    expect(existsSync(opened)).toBe(false);
+    expect(await click()).toBe(0);
+    for (const end = Date.now() + 10_000; !existsSync(opened) && Date.now() < end;) await Bun.sleep(20);
+    expect(readFileSync(opened, 'utf8').trimEnd().split('\n').at(-1)).toBe(resolve(EXECUTABLE!));
   });
 
   test('names flock before any work if the native way misses it', async () => {
-    const beside = join(dir, 'bundle');
-    mkdirSync(beside);
-    copyFileSync(resolve(EXECUTABLE!), join(beside, 'ad5m-emulator'), constants.COPYFILE_FICLONE);
-    writeFileSync(join(beside, 'qemu-system-arm'), '');
-    const p = Bun.spawn([join(beside, 'ad5m-emulator')], { env: { HOME: dir, PATH: beside }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
+    const p = Bun.spawn([resolve(EXECUTABLE!), '--no-update-check'], { env: { HOME: dir, PATH: dir }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
     expect(await p.exited).toBe(1);
     expect(await new Response(p.stdout).text()).toBe('');
     expect(await new Response(p.stderr).text()).toStartWith('The program flock is missing; it comes with util-linux.');

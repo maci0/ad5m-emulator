@@ -39,6 +39,8 @@ import { isWarm, type PrinterRules, StickControl, touchedLately } from './ui/sti
 import { StickFiles } from './ui/stick-files';
 import { Installers } from './ui/installers';
 import { Examples } from './ui/examples';
+import { newerText, watchNewer } from './ui/newer';
+import { version } from '../../tools/package.json' with { type: 'json' };
 import { readLeftStick } from './vm/machine';
 import { TouchInput, type TouchPoint } from './ui/touch';
 
@@ -471,6 +473,19 @@ async function run(): Promise<void> {
   toLocal.removeAttribute('title');
   toLocal.hidden = false;
   local.append(toLocal, ` ${LOCALLY}`);
+  const about = document.createElement('p');
+  about.className = 'local';
+  about.textContent = `Version ${version}`;
+  const newer = document.createElement('p');
+  newer.className = 'local';
+  newer.hidden = true;
+  watchNewer((version) => {
+    newer.textContent = newerText(version);
+    const inHead = el('newer');
+    inHead.textContent = `Version ${version} is out`;
+    inHead.title = newerText(version);
+    inHead.hidden = newer.hidden = false;
+  });
   extra.append(
     filament,
     select('Colour by', VIEW_OPTIONS, 'plastic', (v) => {
@@ -478,7 +493,7 @@ async function run(): Promise<void> {
       stage.stale = true;
       updateLegend();
     }),
-    back, apart, switches, usb, why, local,
+    back, apart, switches, usb, why, local, about, newer,
   );
   tools.hidden = false;
 
