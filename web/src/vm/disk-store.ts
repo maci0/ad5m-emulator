@@ -59,20 +59,23 @@ export async function canStoreDisks(): Promise<boolean> {
   }
 }
 
+/** In words that say what helps. */
+const noRoom = (e: unknown): unknown => (e instanceof DOMException && e.name === 'QuotaExceededError' ? new StorageFull(e) : e);
+
 /** For a dedicated worker. `close` frees the disk for others. */
 export async function openChanges(id: string, size: number, slot: 'emmc' | 'usb' = 'emmc'): Promise<{ changes: DiskChanges; close: () => void }> {
-  const all = await root(true, slot === 'usb' ? STICKS : DIRECTORY);
-  const dir = await all.getDirectoryHandle(id, { create: true });
   const handles: SyncHandle[] = [];
   const close = () => { for (const h of handles.splice(0)) h.close(); };
   try {
+    const all = await root(true, slot === 'usb' ? STICKS : DIRECTORY);
+    const dir = await all.getDirectoryHandle(id, { create: true });
     for (const name of [DATA, INDEX]) handles.push(await openSync(await dir.getFileHandle(name, { create: true })));
     const [data, index] = handles;
     if (!data || !index) throw new Error('The stored changes of this disk cannot be opened');
     return { changes: new DiskChanges(data, index, size), close };
   } catch (e) {
     close();
-    throw e;
+    throw noRoom(e);
   }
 }
 
@@ -123,7 +126,7 @@ export async function noteDisk(id: string, note: Pick<StoredDisk, 'version' | 'r
     await out.write(JSON.stringify(note));
     await out.close();
   } catch (e) {
-    throw e instanceof DOMException && e.name === 'QuotaExceededError' ? new StorageFull(e) : e;
+    throw noRoom(e);
   }
 }
 

@@ -510,7 +510,7 @@ export class StickControl {
     else if (this.klipper === null || !(this.rules().home || s.vtimeNs - this.klipper >= MENU_NS)) {
       return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.shown || this.port ? 'The printer is starting.' : this.rules().comes ? 'The real firmware is on its way.' : 'Start the real firmware to print.'}`;
     }
-    else return wayText(only, this.rules().shows, this.rules().forgeXReads, this.unhomed);
+    else return wayText(way, this.rules().shows, this.rules().forgeXReads, this.unhomed);
     return null;
   }
 

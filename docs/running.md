@@ -270,7 +270,8 @@ The way disappears when the print starts or the stick comes out.
   binary G-code, empty files, and what does not fit on the stick.
 - Sliced for another printer or another bed: a warning, the file is added.
 - While Forge-X runs: a file that moves the print head before `START_PRINT` or
-  `G28` gets a note that Forge-X stops it, in the place of the way.
+  `G28` gets a note that Forge-X stops it, in the place of the way. Its display
+  lists `.gcode`, `.g` and `.gco` only, so `.gx` and `.3mf` get a note too.
 - Emoji, and scripts that the display of 5.2.0 does not draw, for example Hebrew,
   Arabic, Thai and Devanagari, are taken out of the name.
 
@@ -322,6 +323,8 @@ start panel, one press each brings an install package:
 
 Every package is checked by its SHA-256. It goes on the stick and the stick into
 the port, and the page offers the restart at which the printer installs it.
+Of several packages the official firmware installs the newest, Forge-X the first
+by name; the page names the one.
 Forge-X needs one start of the official software first: until then the page keeps
 the stick out, and puts it in and asks once that start is done.
 

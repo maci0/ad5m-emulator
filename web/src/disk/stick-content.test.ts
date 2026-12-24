@@ -57,6 +57,13 @@ describe('what a stick does', () => {
   });
 });
 
+test('of several packages Forge-X takes the first by name', () => {
+  const rules = { forgeX: true, startedOnce: true, forgeXReads: true, forgeXRuns: true };
+  const two = ['Adventurer5MPro-5.2.0.tgz', 'Adventurer5MPro-5.1.9.tgz'];
+  expect(stickContent(two, rules).text).toStartWith('The printer installs Adventurer5MPro-5.1.9.tgz when it starts. Of several packages Forge-X takes the first by name: delete those');
+  expect(stickContent(two.slice(0, 1), rules).text).toStartWith('The printer installs Adventurer5MPro-5.2.0.tgz when it starts. At "Upgrade completed!"');
+});
+
 test('a display of Forge-X that cannot read the stick is named', () => {
   const rules = { forgeX: true, startedOnce: true, forgeXReads: false, forgeXRuns: true };
   expect(stickContent(['a.gcode'], rules).text).toContain('Forge-X cannot read the stick');

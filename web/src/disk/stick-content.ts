@@ -43,13 +43,16 @@ export interface StickRules {
 export function stickContent(paths: readonly string[], rules: StickRules): StickContent {
   const root = paths.filter((p) => !p.includes('/'));
   const when = rules.out ? 'when it starts with the stick in' : 'when it starts';
-  const pack = root.find((n) => PACKAGE.test(n));
+  const packs = root.filter((n) => PACKAGE.test(n));
+  // Forge-X looks for one itself and takes the first by name (find_firmware_image() in install-image.sh, 1.4.2).
+  const byName = rules.forgeXRuns && packs.length > 1;
+  const pack = byName ? [...packs].sort()[0] : packs[0];
   // The script has the name without quotes, so it takes one with a space for several, and goes on.
   const spaced = pack?.includes(' ') && !root.includes(SCRIPT);
   if (pack && spaced) return no(`The printer cannot install ${pack}: there is a space in its name. Rename it on the stick, for example to ${withoutSpace(pack)}.`);
   if (pack && !pack.includes(' ')) {
     if (isForgeX(pack) && !rules.forgeX) return no(`${pack}: this version of the base system cannot install Forge-X yet.`);
-    const more = root.filter((n) => PACKAGE.test(n)).length > 1 ? ' It is the newest package on the stick; the others are not used.' : '';
+    const more = packs.length < 2 ? '' : byName ? ' Of several packages Forge-X takes the first by name: delete those that you do not want.' : ' It is the newest package on the stick; the others are not used.';
     // Forge-X changes the printer.cfg that the stock software writes at its first start.
     const first = isForgeX(pack) && rules.startedOnce !== true
       ? ` Before that, the printer must have started once without the stick${rules.startedOnce === null ? '' : `: ${rules.out ? '' : 'pull it, restart, and '}wait for the home screen`}.` : '';

@@ -399,6 +399,9 @@ test('a disk that was deleted while its printer runs is not taken for a full bro
   expect(await write(1)).toBe(1);
   await session.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
   expect(await write(200)).toContain('no space left for the printer\'s disk. Make room');
+  // A second printer gets files of its own.
+  expect(await page.evaluate((id) => window.stores.disk.openChanges(id, 1 << 20).then(() => null, (e: Error) => e.message), 'f'.repeat(64)))
+    .toContain('no space left for the printer\'s disk. Make room');
   await session.send('Storage.overrideQuotaForOrigin', { origin });
   const check = () => page.evaluate((id) => window.stores.disk.checkDisk(id).then(() => null, (e: Error) => e.message), DISK);
   expect(await check()).toBeNull();

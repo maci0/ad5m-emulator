@@ -241,6 +241,18 @@ go on differently from one that was not saved.
 Emptying them costs 7 % more instructions of the host during the start of the
 firmware and 2 % at the menu, counted on the native build.
 
+Two known differences after a load. Neither the official firmware nor Forge-X was
+seen to notice them:
+
+- **USB configuration.** QEMU does not save which configuration the guest has
+  chosen for a USB device. Until the next reset or replug, camera and stick
+  answer GET_CONFIGURATION with 0 instead of 1 and refuse SET_INTERFACE. The
+  kernel keeps its own copy, and accepts the refusal for an interface with one
+  setting (`usb_set_interface` in `drivers/usb/core/message.c`).
+- **DMA controller.** A step that waits its 20 us runs at once after the load, so
+  up to 20 us early. The driver sets the controller up at the start of the
+  kernel, and no transfer was seen after that.
+
 What the host decides, and why it does not change the run:
 
 | Event | Effect |

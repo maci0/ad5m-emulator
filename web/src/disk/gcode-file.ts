@@ -5,8 +5,10 @@
 
 import { nameKey, type StickFile } from './usb-stick';
 
-/** What the official firmware lists. Forge-X takes no .gx and no .3mf. */
+/** What the official firmware lists. */
 const PRINT = /.\.(gcode|gx|g|3mf)$/i;
+/** What the display of Forge-X lists (VALID_GCODE_EXTS in feather/files.py, 1.4.2). */
+const FORGE_X_PRINT = /\.(gcode|g|gco)$/i;
 const MODEL = /.\.(stl|obj|step|stp|amf|ply)$/i;
 const BINARY = /.\.bgcode$/i;
 /** Bytes looked at on each end. The settings of OrcaSlicer are about 20 KB. */
@@ -106,14 +108,20 @@ export type Shown = 'official' | 'forge-x' | null;
 export const shownBy = (forgeX: string | null | undefined, own: boolean, home: boolean): Shown =>
   home || (forgeX === null && !own) ? 'official' : typeof forgeX === 'string' ? 'forge-x' : null;
 
-/** The way to the print on the display. `file`: its name, or null for several. `unhomed`: those that Forge-X will not print. */
-export function wayText(file: string | null, shown: Shown, forgeXReads: boolean, unhomed: readonly string[] = []): string {
+/** The way to the print on the display. `files`: their names. `unhomed`: those that Forge-X will not print. */
+export function wayText(files: readonly string[], shown: Shown, forgeXReads: boolean, unhomed: readonly string[] = []): string {
+  const file = files.length === 1 ? files[0]! : null;
   const it = file ?? 'the file';
   const official = `the printing symbol on the left, the tab with the USB stick, ${it}, the green button`;
   const forgeX = `MENU, PRINT FILES, USB, ${it}, START PRINT`;
-  if (shown === 'forge-x' && unhomed.length > 0 && forgeXReads) {
-    const names = unhomed.slice(0, 3).join(', ') + (unhomed.length > 3 ? ` and ${unhomed.length - 3} more` : '');
-    return `Forge-X will stop ${names} with "Must home axis first". Put START_PRINT into the start G-code of the slicer and slice again.${file === null ? ` For any other: ${forgeX}.` : ''}`;
+  if (shown === 'forge-x' && forgeXReads) {
+    const some = (names: readonly string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+    const hidden = files.filter((n) => !FORGE_X_PRINT.test(n));
+    const wrong = [
+      ...(hidden.length > 0 ? [`The display of Forge-X does not list ${some(hidden)}. Export from the slicer as .gcode, or print with the official firmware.`] : []),
+      ...(unhomed.length > 0 ? [`Forge-X will stop ${some(unhomed)} with "Must home axis first". Put START_PRINT into the start G-code of the slicer and slice again.`] : []),
+    ];
+    if (wrong.length > 0) return `${wrong.join(' ')}${hidden.length + unhomed.length < files.length ? ` For any other: ${forgeX}.` : ''}`;
   }
   // Its welcome screen, up until the setup is done or skipped, has no MENU.
   if (shown === 'forge-x') return forgeXReads ? `On the display: ${forgeX}. If it still welcomes you: I'LL SET IT UP MYSELF, SKIP SETUP.` : CANNOT;
