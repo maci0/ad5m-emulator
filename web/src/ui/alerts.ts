@@ -36,6 +36,9 @@ export function alertsOf(s: TwinSnapshot, simulated: boolean): string[] {
   return out;
 }
 
+/** Changes with every fault and with the filament, not with a temperature. */
+export const wrong = (s: Pick<TwinSnapshot, 'faults' | 'inputs'>): string => `${s.faults} ${s.inputs & Ad5mInput.AD5M_IN_FILAMENT}`;
+
 /**
  * When the hidden status line is renewed: at once for a change of the faults,
  * a second after the last new step (a drag along the time bar crosses many),
@@ -44,12 +47,12 @@ export function alertsOf(s: TwinSnapshot, simulated: boolean): string[] {
 export class Telling {
   private at = 0;
   private step: string | null = null;
-  private faults = 0;
+  private faults = '';
 
-  /** `now` in milliseconds. True when the line is to be written now. */
-  due(now: number, step: string, faults: number): boolean {
+  /** `now` in milliseconds, `faults` from wrong(). True when the line is to be written now. */
+  due(now: number, step: string, faults: string): boolean {
     if (step !== this.step) this.at = now + 1000;
-    if (faults !== this.faults) this.at = now;
+    if (faults !== this.faults && this.faults !== '') this.at = now;
     this.step = step;
     this.faults = faults;
     if (now < this.at) return false;

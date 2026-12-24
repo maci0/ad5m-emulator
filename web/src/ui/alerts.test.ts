@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import type { TwinSnapshot } from '../twin/backend';
 import { Ad5mFault, Ad5mInput } from '../twin/layout.gen';
-import { alertsOf, Telling } from './alerts';
+import { alertsOf, Telling, wrong } from './alerts';
 
 const state = (faults: number, hotend = 200, inputs: number = Ad5mInput.AD5M_IN_FILAMENT) =>
   ({ faults, inputs, motorStalled: 0, temp: { hotend, bed: 60, chamber: 30, ambient: 22 } }) as unknown as TwinSnapshot;
@@ -41,6 +41,13 @@ test('the status line follows a new step and a fault, not each step of a drag', 
   const line = new Telling();
   const told: number[] = [];
   const step = (now: number) => (now < 5000 ? 'Power on' : now < 6000 ? `drag ${now}` : 'Done');
-  for (let now = 0; now <= 50_000; now += 250) if (line.due(now, step(now), now < 12_000 ? 0 : 1)) told.push(now);
+  for (let now = 0; now <= 50_000; now += 250) if (line.due(now, step(now), wrong(state(now < 12_000 ? 0 : 1)))) told.push(now);
   expect(told).toEqual([1000, 7000, 12_000, 42_000]);
+});
+
+test('filament that is gone or back is told at once', () => {
+  const line = new Telling();
+  const told: number[] = [];
+  for (let now = 0; now <= 20_000; now += 250) if (line.due(now, 'Running', wrong(state(0, 200, now >= 8000 && now < 14_000 ? 0 : Ad5mInput.AD5M_IN_FILAMENT)))) told.push(now);
+  expect(told).toEqual([1000, 8000, 14_000]);
 });

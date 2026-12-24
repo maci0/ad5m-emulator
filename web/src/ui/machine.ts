@@ -239,10 +239,10 @@ export class BrowserMachine {
       waited: ((a.ended?.at ?? this.now()) - a.since) / 1000,
       steps: [...STEPS.map(([, name]) => name), READY].map((name, i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
       own: told && { time: Number(told.atNs / 1_000_000n) / 1000, speed: told.x },
-      still: s && !finished(a) ? Number((s.vtimeNs - a.boards) / 1_000_000n) / 1000 : null,
+      still: s && !finished(a) && !a.off ? Number((s.vtimeNs - a.boards) / 1_000_000n) / 1000 : null,
       installs: a.installs,
       shown: a.shown,
-      done: finished(a),
+      done: finished(a) || a.off,
       off: a.off,
       restored: a.wanted && a.made ? a.made.restored : null,
       ended: a.ended?.why ?? null,
@@ -440,10 +440,11 @@ export class BrowserMachine {
     const stage = s?.bootStage ?? 0;
     const off = s !== null && (s.inputs & Ad5mInput.AD5M_IN_SWITCHED_OFF) !== 0;
     if (off) {
-      if (!mine.off) this.onChange?.();
+      const news = !mine.off;
       mine.off = true;
       // Saved like this it has no picture to wait for, and only its power button leads on.
       this.show();
+      if (news) this.onChange?.();
       return;
     }
     // The printer restarted: its start is followed from the beginning.

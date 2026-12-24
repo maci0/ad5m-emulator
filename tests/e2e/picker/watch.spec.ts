@@ -24,3 +24,16 @@ for (const [name, show] of [
     await expect(real).toBeFocused();
   });
 }
+
+test('a saved printer that is switched off is not one that starts, and can be saved', async ({ page }) => {
+  await page.goto(`${PICKER.url}watch.html?off`);
+  const real = page.getByRole('button', { name: /^Real firmware/ });
+  await expect(real).toContainText('switched off');
+  await real.press('Enter');
+  const panel = page.locator('#start');
+  await expect(panel.getByRole('heading', { name: 'The printer is switched off' })).toBeVisible();
+  await expect(panel).toContainText('Its power button starts it again.');
+  // This page has no style for it.
+  await expect(panel.locator('section', { hasText: 'Save this printer' })).not.toHaveAttribute('hidden');
+  await expect(panel.locator('.boot-steps ol')).toHaveAttribute('hidden');
+});

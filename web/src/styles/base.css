@@ -1453,9 +1453,9 @@ button.way:active {
     margin-left: auto;
   }
 }
-/* The same up to here for a printer that runs: the switch tells more then. */
+/* The same up to here for a printer that loads, starts or runs: the switch tells more then. */
 @media (min-width: 861px) and (max-width: 1020px) and (min-height: 481px) {
-  .head:has(.tag[data-live][aria-pressed="true"]) {
+  .head:has(.tag[data-live][aria-pressed="true"], .tag .act) {
     flex-wrap: wrap;
     & .read {
       order: 1;

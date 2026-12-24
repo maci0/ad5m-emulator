@@ -19,7 +19,7 @@ import { isHome } from './twin/chapters';
 import { Ad5mBootStage, Ad5mFault, Ad5mInput } from './twin/layout.gen';
 import { openSource } from './twin/native-page';
 import { OpeningView } from './twin/opening';
-import { Alerts, Telling, alertsOf } from './ui/alerts';
+import { Alerts, Telling, alertsOf, wrong } from './ui/alerts';
 import { Callouts, PartNote } from './ui/callouts';
 import { button, FILAMENTS, inkOn, select, showLegend, VIEW_OPTIONS } from './ui/controls';
 import { Demo, DemoScreen, layerOf } from './ui/demo';
@@ -716,7 +716,7 @@ async function run(): Promise<void> {
         door.setAttribute('aria-pressed', String(!S.doorClosed));
         lid.setAttribute('aria-pressed', String(!S.lidClosed));
         const step = stageOf(s.bootStage);
-        if (telling.due(now, `${shown} ${step}`, s.faults)) {
+        if (telling.due(now, `${shown} ${step}`, wrong(s))) {
           const what = shown === 'simulated' ? `layer ${layerOf(s.pos[2])} of ${DEMO.layers}` : `stage ${step}`;
           live.textContent = `${twin.state().label}: ${what}, nozzle ${s.temp.hotend.toFixed(0)} degrees. ${alertsOf(s, shown === 'simulated').join(' ')}`;
         }

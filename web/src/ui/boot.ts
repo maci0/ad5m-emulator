@@ -98,13 +98,14 @@ export class BootView {
     const doing = hinders?.state === 'again' ? hinders.text.replace(/\.$/, '') : p.doing;
     /** Nothing goes on before the visitor does something. */
     const stands = !p.done && hinders !== null && hinders.state !== 'again';
-    this.steps.hidden = p.restored === true;
-    this.note.hidden = p.restored === true || stands;
+    this.steps.hidden = p.restored === true || p.off;
+    this.note.hidden = (p.restored === true && !p.off) || stands;
     this.own.hidden = p.ended !== null || (p.done && p.restored !== false) || (stands && p.own === null && p.restored !== false);
     this.title.textContent = p.ended !== null ? `Its start, until it stopped after ${clock(p.waited)}`
+      : p.off ? 'The printer is switched off'
       : p.done ? (p.restored ? 'The saved printer goes on' : 'The printer has started')
       : stands ? `The start waits for a file: ${clock(p.waited)}` : `The printer is starting: ${clock(p.waited)}`;
-    this.note.textContent = stands ? '' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : startingText(p);
+    this.note.textContent = stands ? '' : p.off ? 'Its power button starts it again.' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : startingText(p);
     if (this.note.textContent === '') this.note.hidden = true;
     this.steps.replaceChildren(...p.steps.map(({ name, at }) => {
       const li = document.createElement('li');

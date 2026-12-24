@@ -161,6 +161,25 @@ test('the header holds the longest words of a printer that starts or runs', asyn
   }
 });
 
+test('the header holds the simulated run together with a printer that loads or starts behind it', async ({ page }) => {
+  await open(page);
+  await expect(both(page).getByRole('button', { name: 'Simulated run' })).toContainText('no firmware');
+  const wide = (now: string) => page.evaluate((now) => {
+    const [, real] = document.querySelectorAll('.tag');
+    if (real) real.innerHTML = `<strong>Real firmware</strong> <span class="now">${now}</span> <span class="act">Progress</span><svg class="icon"></svg>`;
+    const words = ['108 of 190', '220 °C', '110 °C', '130.52 mm'];
+    document.querySelectorAll('#read > * > :last-child').forEach((e, i) => { e.textContent = words[i] ?? ''; });
+    const boxes = [...document.querySelectorAll('.head h1, .tag, #dock-toggle, #read > *')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+    const over = boxes.some((a, i) => boxes.some((b, k) => k > i && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5));
+    // Or the whole page can be pushed aside.
+    return `${boxes.length} boxes, ${over ? 'overlap, ' : ''}${document.documentElement.scrollWidth - innerWidth}`;
+  }, now);
+  for (const [width, height] of [[1366, 768], [1100, 700], [1021, 700], [1020, 600], [932, 430], [900, 600], [861, 600], [861, 430], [844, 390], [768, 1024], [390, 844], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const now of ['starting, 12:34', 'waiting for a file']) await expect.poll(() => wide(now), `${width}x${height} ${now}`).toMatch(/^[4-8] boxes, 0$/);
+  }
+});
+
 test('all other ways to start stand behind one button', async ({ page }) => {
   await open(page);
   await card(page).getByRole('button', { name: /^Another version/ }).click();
