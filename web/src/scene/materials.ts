@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
-import { plain, usePlain, whitePixel } from './plain';
+import { plain, UNDER_FLOOR, usePlain, whitePixel } from './plain';
 import type { DetailKind } from './textures';
 import { WOUND, WOUND_FRAG, WOUND_VERT, WOUND_VERT_PARS } from './wound';
 
@@ -270,6 +270,7 @@ reflectedLight.directSpecular *= woundGloss;
 	aoS = mix( aoS, 0.5 + 0.5 * aoS, uApart );
 	float ao = aoS;
 	ao *= mix( 1.0, mix( 0.12, 1.0, max( max( texture2D( tSky, vAO ).r, bare ), 0.6 * uApart ) ), uOutside );
+	ao *= ${UNDER_FLOOR};
 	float dnv = saturate( dot( geometryNormal, geometryViewDir ) );
 	reflectedLight.indirectDiffuse *= ao;
 	reflectedLight.indirectSpecular *= computeSpecularOcclusion( dnv, ao, material.roughness );

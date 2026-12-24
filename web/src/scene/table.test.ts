@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
+import * as THREE from 'three';
 import { DIMS } from './dims';
-import { board, doorLight, frame, TABLE, windowLight } from './table';
+import { makeSurface, type SurfaceTextures } from './materials';
+import { board, doorLight, frame, TABLE, Table, windowLight } from './table';
 
 test('the table has its size, stands on the floor and carries the printer', () => {
   const [b, f] = [board(), frame()];
@@ -40,4 +42,25 @@ test('the light from the door is alike on both sides and fades to them', () => {
   const middle = v[16 * w + w / 2]!;
   expect(middle).toBeGreaterThan(0.1);
   expect(v[16 * w]!).toBeLessThan(middle / 5);
+});
+
+const none = (): THREE.Texture => new THREE.Texture();
+const TEX: SurfaceTextures = { detail: {}, ao: new Map([['body', none()]]), sky: none() };
+const fragment = (m: THREE.Material): string => {
+  const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader } as THREE.WebGLProgramParametersWithUniforms;
+  m.onBeforeCompile(sh, {} as THREE.WebGLRenderer);
+  return sh.fragmentShader;
+};
+
+test('the shadow takes the light of the room, not only the main light', () => {
+  const top = new Table(TEX, none(), none()).surfaces[0]!;
+  const ao = /float aoS = (.*);/.exec(fragment(top))?.[1] ?? '';
+  const share = Number(/1\. - ([\d.]+) \* \( 1\. - sunny \)/.exec(ao)?.[1]);
+  expect(share).toBeGreaterThan(0.4);
+  expect(share).toBeLessThan(0.8);
+});
+
+test('the frame under the floor does not shine in the light of the chamber', () => {
+  const src = fragment(makeSurface('frame', TEX, 'body'));
+  expect(/ao \*= mix\( 1\.0, mix\( 0\.15, 1\.0, smoothstep\( 38\.0, 44\.0, vWP\.y \) \), uBoxed \* uProbe \)/.test(src)).toBe(true);
 });

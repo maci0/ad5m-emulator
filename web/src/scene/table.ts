@@ -138,7 +138,9 @@ function meets(b: (typeof BLOCKS)[number], x: number, z: number, d: readonly [nu
 }
 
 /** The window as seen from the table, degrees: from the front to the left, and up. */
-const WINDOW = { az: [-78, -22], el: [14, 56] } as const;
+const WINDOW = { az: [-95, -30], el: [14, 56] } as const;
+/** Part of the light of the room on the table that comes from there, summed over the photograph. The rest comes from all sides. */
+const SHARE = 0.62;
 
 /** Share of the window that the machine leaves to a place on the table: a wide light has a soft shadow. */
 export function windowLight(): Float32Array {
@@ -171,7 +173,7 @@ export class Table {
   readonly group = new THREE.Group();
   /** Light that the chamber sends through the door, on a white surface that sees nothing else. */
   readonly glow = { value: new THREE.Color(0, 0, 0) };
-  /** How much of the window the machine hides: less when it lies apart. */
+  /** How much of the window the machine hides: less when it lies apart, or when the window is dim. */
   readonly casts = { value: 1 };
   readonly surfaces: readonly Surface[];
 
@@ -204,7 +206,8 @@ uniform sampler2D tLit, tSun; uniform vec3 uGlow; uniform float uCasts;
 float sunny = 1.;
 float squared( float v ) { return v * v; }`);
       // The baked picture ends before the shade does.
-      swap('texture2D( tAO, vAO ).r', `mix( texture2D( tAO, vAO ).r, 1., smoothstep( 0.36, 0.5, max( abs( vWP.x ), abs( vWP.z ) ) / ${SHADE.toFixed(1)} ) )`);
+      // Where the machine hides the window, the light of the room lacks its part. The power darkens the line at the feet.
+      swap('texture2D( tAO, vAO ).r', `( mix( pow( texture2D( tAO, vAO ).r, 1.5 ), 1., smoothstep( 0.36, 0.5, max( abs( vWP.x ), abs( vWP.z ) ) / ${SHADE.toFixed(1)} ) ) * ( 1. - ${SHARE.toFixed(2)} * ( 1. - sunny ) ) )`);
       swap('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 {
 	float top = step( - 1., vWP.y );

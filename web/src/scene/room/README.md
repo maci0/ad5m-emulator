@@ -17,7 +17,8 @@ A changed picture needs its new hash in `tools/verify/reviewed-files.tsv`.
   floor lies still under the table when the view turns. The size of the room is an estimate.
 - `table.ts` has the table, 1500 x 800 x 740 mm, the shadow of the machine in the
   light of the window and the light from its door. Both are computed at the start for
-  the closed machine; taken apart, its shadow is weaker.
+  the closed machine; taken apart, its shadow is weaker. The shadow takes the main light
+  and the window's share of the photograph's light, `SHARE`.
 - `bounds.ts` keeps the free camera over the table top (40 mm), within 2.7 m of its
   middle and at most 2.7 m above it. A view that the page chose may stand farther away in a narrow
   window; the walls then give way.

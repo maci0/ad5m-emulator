@@ -11,6 +11,9 @@ import { WOUND_FRAG, WOUND_VERT, WOUND_VERT_PARS } from './wound';
 /** Set once, before the first material is compiled or by Stage.simplify(). */
 export const plain = { on: false };
 
+/** GLSL factor: feet and frame below the floor of the chamber get next to nothing of its light. */
+export const UNDER_FLOOR = 'mix( 1.0, mix( 0.15, 1.0, smoothstep( 38.0, 44.0, vWP.y ) ), uBoxed * uProbe )';
+
 /**
  * Light on a white surface that faces +x, +y, +z, -x, -y, -z. Rendered from
  * the environment maps of env.ts and room.ts and from the chamber probe of the full
@@ -194,6 +197,7 @@ void main() {
 	rough = max( rough, 0.5 );
 	#endif
 	if ( uOutside > 0.5 ) ao *= mix( 0.12, 1., max( max( texture2D( tSky, vAO ).r, bare ), 0.6 * uApart ) );
+	ao *= ${UNDER_FLOOR};
 	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.42, 0.40, 0.37 ), uSM.y * ( 0.012 + 0.055 * smoothstep( 0.5, 1., N.y ) ) );
 	#ifdef GLASS
 	vec3 s = lit( N, V, vWP, vec3( 0. ), roughness, 0., 0., 1., 1. );

@@ -778,7 +778,7 @@ void main(){
     this.floor.material.uniforms['uSpill']!.value = L * (this.room === 'dark' ? 7 : 0.05) * (1 + 0.8 * Math.min(1, -this.doorAngle));
     // What passes the door: all of it, or the share that two ways through smoked panes leave to the eye.
     const out = 0.46 + 0.54 * clamp01(-this.doorAngle / 1.95);
-    this.table.casts.value = 1 - 0.75 * shared.uApart.value;
+    this.table.casts.value = (1 - 0.75 * shared.uApart.value) * (this.room === 'dark' ? 0.5 : 1);
     this.table.glow.value.set(1, 0.94, 0.84).multiplyScalar(L * out * 1.6);
     this.walls.set(this.room, L * out);
     const sk = `${this.doorAngle.toFixed(2)}|${this.lidAngle.toFixed(2)}|${this.explode.toFixed(3)}`;
