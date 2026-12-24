@@ -339,6 +339,22 @@
       "source": { "url": "https://github.com/IBM/plex" },
       "texts": [{ "name": "OFL-Plex.txt", "path": "web/src/styles/fonts/OFL-Plex.txt" }]
     },
+    "Brown Photostudio 02": {
+      "version": "4K HDR",
+      "spdx": "CC0-1.0",
+      "note": "Photograph of the room around the printer, from Poly Haven. Smaller, slightly out of focus and as WebP.",
+      "copyright": ["By Sergej Majboroda, given to the public domain"],
+      "source": { "url": "https://polyhaven.com/a/brown_photostudio_02" },
+      "texts": [{ "name": "CC0-1.0.txt", "path": "web/src/scene/room/CC0-1.0.txt" }]
+    },
+    "Silver Oak Veneer 01": {
+      "version": "2K",
+      "spdx": "CC0-1.0",
+      "note": "Photograph of the wood of the table, from Poly Haven. As WebP.",
+      "copyright": ["By Jenelle van Heerden, given to the public domain"],
+      "source": { "url": "https://polyhaven.com/a/silver_oak_veneer_01" },
+      "texts": [{ "name": "CC0-1.0.txt", "path": "web/src/scene/room/CC0-1.0.txt" }]
+    },
     "vite": {
       "version": "8.4.5",
       "spdx": "MIT",

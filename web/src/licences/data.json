@@ -2053,6 +2053,46 @@
   },
   {
    "group": "page",
+   "name": "Brown Photostudio 02",
+   "version": "4K HDR",
+   "licence": "CC0-1.0",
+   "contains": [],
+   "copyright": [
+    "By Sergej Majboroda, given to the public domain"
+   ],
+   "source": {
+    "url": "https://polyhaven.com/a/brown_photostudio_02"
+   },
+   "texts": [
+    {
+     "name": "CC0-1.0.txt",
+     "file": "a2010f343487d3f7.txt"
+    }
+   ],
+   "note": "Photograph of the room around the printer, from Poly Haven. Smaller, slightly out of focus and as WebP."
+  },
+  {
+   "group": "page",
+   "name": "Silver Oak Veneer 01",
+   "version": "2K",
+   "licence": "CC0-1.0",
+   "contains": [],
+   "copyright": [
+    "By Jenelle van Heerden, given to the public domain"
+   ],
+   "source": {
+    "url": "https://polyhaven.com/a/silver_oak_veneer_01"
+   },
+   "texts": [
+    {
+     "name": "CC0-1.0.txt",
+     "file": "a2010f343487d3f7.txt"
+    }
+   ],
+   "note": "Photograph of the wood of the table, from Poly Haven. As WebP."
+  },
+  {
+   "group": "page",
    "name": "vite",
    "version": "8.4.5",
    "licence": "MIT",

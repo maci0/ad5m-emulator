@@ -4,3 +4,5 @@
 sha256	name	origin	licence
 952ecb5de63d0d3c26fb0642ae170ba9cf6abd2641b5d06a36a966f642e5b1ce	eboard_iap_64k.bin	own eboard bootloader, firmware/eboard_iap at bc90da4, built by scripts/build-iap.sh with Arm GCC 10.3-2021.10	MIT
 11423fcd0900021eb7591b14032ad2a224a616b7ef2334e4121b677bc40c4e5c	eboard_iap_64k.bin	own eboard bootloader, firmware/eboard_iap at f006c21, built by scripts/build-iap.sh with Arm GCC 10.3-2021.10	MIT
+d431271cb0f633009ff820e1c42b127ac98d9f5831d677b9c11b3ca6b5261591	brown-photostudio-02.webp	web/src/scene/room/pack.py from brown_photostudio_02_4k.hdr of Poly Haven, SHA-256 368251c2	CC0-1.0
+2e9f097849d226c1591867f99e7f3d9372f2735eb9c6e5665aa91f8c7e864f59	silver-oak-veneer-01.webp	web/src/scene/room/pack.py from silver_oak_veneer_01_diff_2k.jpg of Poly Haven, SHA-256 a43f1836	CC0-1.0

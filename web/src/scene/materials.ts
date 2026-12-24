@@ -158,6 +158,9 @@ const SPECS: Record<string, SurfaceSpec> = {
   lcd: { color: 0x000000, rough: 0.1 },
   chain: { color: 0x232324, rough: 0.4, kind: 'grain', tile: 9, bump: 0.22, roughVar: 0.14, smudge: 0.08, dust: 0.5, inside: true },
   wire: { color: 0x17171a, rough: 0.46, kind: 'grain', tile: 9, bump: 0.12, roughVar: 0.12, dust: 0.3, inside: true },
+  // The table. Its colour is a photograph of the veneer.
+  oak: { color: 0xebebeb, rough: 0.5, kind: 'grain', tile: 31, bump: 0.12, roughVar: 0.12, smudge: 0.03, dust: 0.1 },
+  steel: { color: 0x2b2c2f, rough: 0.5, kind: 'powder', tile: 20, bump: 0.4, roughVar: 0.16 },
   filament: { color: 0xe3d51c, rough: 0.22, inside: true },
 };
 

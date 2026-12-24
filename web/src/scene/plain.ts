@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
-import type { RoomLight } from './env';
+import type { Place, RoomLight } from './env';
 import { WOUND_FRAG, WOUND_VERT, WOUND_VERT_PARS } from './wound';
 
 /** Set once, before the first material is compiled or by Stage.simplify(). */
@@ -13,23 +13,40 @@ export const plain = { on: false };
 
 /**
  * Light on a white surface that faces +x, +y, +z, -x, -y, -z. Rendered from
- * the environment maps of env.ts and from the chamber probe of the full
+ * the environment maps of env.ts and room.ts and from the chamber probe of the full
  * picture, times the intensity stage.ts gives them. `lamp` is what the
  * chamber gains when its lamp is on.
  */
-const AMBIENT: Record<RoomLight, Record<'room' | 'chamber' | 'lamp', readonly number[]>> = {
-  studio: {
-    room: [0.323, 0.66, 0.469, 0.441, 0.252, 0.278],
-    chamber: [0.107, 0.263, 0.295, 0.099, 0.085, 0.06],
-    lamp: [0.025, 0.091, 0.124, 0.024, 0.009, 0],
+const AMBIENT: Record<Place, Record<RoomLight, Record<'room' | 'chamber' | 'lamp', readonly number[]>>> = {
+  room: {
+    studio: {
+      room: [0.235, 1.08, 0.863, 1.4, 0.28, 0.26],
+      chamber: [0.134, 0.188, 0.185, 0.093, 0.094, 0.083],
+      lamp: [0.025, 0.091, 0.124, 0.024, 0.009, 0],
+    },
+    dark: {
+      room: [0.0145, 0.0244, 0.0239, 0.0312, 0.0111, 0.0141],
+      chamber: [0.014, 0.022, 0.013, 0.013, 0.017, 0.017],
+      lamp: [0.015, 0.078, 0.113, 0.014, 0, 0],
+    },
   },
-  dark: {
-    room: [0.015, 0.023, 0.013, 0.032, 0.006, 0.017],
-    chamber: [0.014, 0.022, 0.013, 0.013, 0.017, 0.017],
-    lamp: [0.015, 0.078, 0.113, 0.014, 0, 0],
+  paper: {
+    studio: {
+      room: [0.323, 0.66, 0.469, 0.441, 0.252, 0.278],
+      chamber: [0.107, 0.263, 0.295, 0.099, 0.085, 0.06],
+      lamp: [0.025, 0.091, 0.124, 0.024, 0.009, 0],
+    },
+    dark: {
+      room: [0.015, 0.023, 0.013, 0.032, 0.006, 0.017],
+      chamber: [0.014, 0.022, 0.013, 0.013, 0.017, 0.017],
+      lamp: [0.015, 0.078, 0.113, 0.014, 0, 0],
+    },
   },
 };
-const TINT: Record<RoomLight, THREE.Color> = { studio: new THREE.Color(0.99, 1, 1.01), dark: new THREE.Color(0.86, 0.97, 1.2) };
+const TINT: Record<Place, Record<RoomLight, THREE.Color>> = {
+  room: { studio: new THREE.Color(1.02, 1, 0.97), dark: new THREE.Color(0.9, 0.98, 1.2) },
+  paper: { studio: new THREE.Color(0.99, 1, 1.01), dark: new THREE.Color(0.86, 0.97, 1.2) },
+};
 const LAMP_TINT = new THREE.Color(1.03, 1, 0.95);
 
 const pair = () => ({ value: [new THREE.Vector3(), new THREE.Vector3()] });
@@ -47,6 +64,7 @@ const uniforms = {
 };
 
 export interface PlainLight {
+  place: Place;
   room: RoomLight;
   key: THREE.DirectionalLight;
   rim: THREE.DirectionalLight;
@@ -62,13 +80,13 @@ export interface PlainLight {
 }
 
 export function setPlainLight(l: PlainLight): void {
-  const a = AMBIENT[l.room];
+  const a = AMBIENT[l.place][l.room];
   const box = a.chamber.map((v, i) => (v + l.level * a.lamp[i]!) * l.gain);
   for (const i of [0, 1]) {
     uniforms.uRoomAmb.value[i]!.fromArray(a.room, i * 3);
     uniforms.uBoxAmb.value[i]!.fromArray(box, i * 3);
   }
-  uniforms.uTint.value.copy(TINT[l.room]);
+  uniforms.uTint.value.copy(TINT[l.place][l.room]);
   // In the dark the chamber lamp is the only light that matters.
   if (l.room === 'dark') uniforms.uTint.value.lerp(LAMP_TINT, l.level);
   [l.key, l.rim].forEach((d, i) => {

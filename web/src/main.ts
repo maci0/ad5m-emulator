@@ -383,6 +383,13 @@ async function run(): Promise<void> {
     room.setAttribute('aria-pressed', String(lit));
     dock.refresh();
   };
+  const around = button('Room', () => {
+    const on = stage.surroundings === 'paper';
+    stage.setSurroundings(on ? 'room' : 'paper');
+    rig.indoors = on;
+    around.setAttribute('aria-pressed', String(on));
+  }, true);
+  around.title = 'Off: a plain background';
   let heat = '';
   const updateLegend = () => {
     const v = growth.getView();
@@ -451,7 +458,7 @@ async function run(): Promise<void> {
   tools.append(pictured(powerSwitch(), 'power'), speed, pictured(room, 'lit', 'unlit'), pictured(loud, 'loud', 'mute'), more);
   const switches = document.createElement('div');
   switches.className = 'switches';
-  switches.append(door, lid, thermal);
+  switches.append(door, lid, thermal, around);
   const usb = document.createElement('div');
   usb.className = 'usb';
   const [inside, open, restart, contents, asked, print] = stick.tools;
@@ -810,7 +817,11 @@ async function run(): Promise<void> {
     const took = pacer.took() ?? (draw && drew ? ms : null);
     drew = draw;
     if (took !== null && frames > 40 && (demo?.progress ?? 1) === 1 && quality.frame(took)) applyQuality();
-    if (frames >= 20 && free) document.body.dataset['ready'] = '1';
+    if (frames >= 20 && free && document.body.dataset['ready'] !== '1') {
+      document.body.dataset['ready'] = '1';
+      // Its first pixels stand there already. Without it they stay.
+      void stage.sharpen().catch((e: unknown) => console.warn('The photograph of the room did not load:', e));
+    }
   };
   /** For the emulated USB camera, once a machine asks for pictures. */
   const chamberPicture = () => {
