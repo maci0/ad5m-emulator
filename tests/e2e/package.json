@@ -5,12 +5,11 @@
   "license": "GPL-2.0-or-later",
   "scripts": {
     "install-browser": "PLAYWRIGHT_BROWSERS_PATH=0 playwright install chromium",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "bun check --no-script -p tsconfig.json",
     "test": "PLAYWRIGHT_BROWSERS_PATH=0 playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
-    "@types/node": "^24.0.0",
-    "typescript": "7.1.2"
+    "@types/node": "^24.0.0"
   }
 }

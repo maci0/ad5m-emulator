@@ -4,11 +4,10 @@
   "type": "module",
   "license": "GPL-2.0-or-later",
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "bun check --no-script -p tsconfig.json",
     "test": "cd .. && bun test --timeout 60000 tools"
   },
   "devDependencies": {
-    "@types/bun": "1.5.0",
-    "typescript": "7.1.2"
+    "@types/bun": "1.5.0"
   }
 }
