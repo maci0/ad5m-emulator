@@ -25,7 +25,13 @@ browser, as `bun tools/local.ts` does from a clone, with the same options: those
 of `./ad5m-emulator --help`. It needs Linux on x86-64 with glibc, nothing
 installed and no root. Tried as a normal user in containers of Debian 11 and 13,
 Ubuntu 22.04 and Fedora 43 without any package added, and on Arch-based CachyOS.
+On AlmaLinux 8 it was only started, not watched to the home screen.
 Alpine has another C library: there `ad5m-emulator` does not start.
+
+The processor has to be of about 2008 or later: on an emulated Intel Nehalem the
+program starts, on a Core 2 it ends with "Illegal instruction". `flock`, which
+keeps two machines off one disk, comes with util-linux and is part of these
+systems. Where it is missing the program says so, and `--fresh` works without it.
 
 | File | What it is |
 |---|---|
@@ -38,7 +44,9 @@ Alpine has another C library: there `ad5m-emulator` does not start.
   pack of that version, 46 MB. `--ota FILE` takes the package from a file.
 - Everything it writes is in `${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/local`,
   also the printers that it keeps: about 490 MB at first, and what a printer
-  writes on top. A program that empties `~/.cache` deletes them.
+  writes on top. A program that empties `~/.cache` deletes them. The first start
+  asks for 2 GB of free space there, with `--fresh` for 800 MB. With less it stops
+  and says how much is missing.
 - Our three files are used if their SHA-256 is the one that the program knows, else
   it takes them from the release. It does not check QEMU: you may put one of your own
   there.

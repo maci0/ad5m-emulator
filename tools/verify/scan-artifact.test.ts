@@ -60,6 +60,13 @@ function cli(...args: string[]): number {
   return Bun.spawnSync(['bun', script, ...args], { timeout: 60_000, stderr: 'ignore' }).exitCode ?? -1; // null: timed out
 }
 
+test('many false starts of zlib data do not fill the memory', () => {
+  writeFileSync(join(dir, 'site', 'false.txt'), Buffer.alloc(1_200_000, Buffer.from([0x78, 0x9c, 0xff])));
+  const p = Bun.spawnSync(['bun', join(import.meta.dir, 'scan-artifact.ts'), join(dir, 'site')], { timeout: 60_000, stdout: 'ignore', stderr: 'ignore' });
+  expect(p.exitCode).toBe(1); // no known file type
+  expect(p.resourceUsage.maxRSS).toBeLessThan(600e6); // was 1480 MB, and 22 GB for the archive with the native QEMU
+}, 60_000);
+
 describe('scan-artifact', () => {
   test('lists every block, including the padded tail', async () => {
     expect(sets.blocks.size).toBe(1201);

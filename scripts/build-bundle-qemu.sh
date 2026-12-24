@@ -3,7 +3,8 @@
 # static, so that they run on any Linux on x86-64, and with only what the ad5m
 # machine needs. Takes whatever qemu/ holds.
 # Output: build/bundle-qemu/{qemu-system-arm,qemu-img}.
-# Needs docker. JOBS caps the compiler (default 8), CPUS the container (JOBS).
+# Needs docker. JOBS caps the compiler (default 8, or what the computer has),
+# CPUS the container (as JOBS). Docker refuses more CPUs than there are.
 # The container sees the source as /src and the objects as /obj, so the output
 # does not depend on where the build ran.
 # SPDX-License-Identifier: GPL-2.0-or-later
@@ -12,7 +13,9 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 src=${QEMU_SRC:-$("$root/scripts/qemu-prepare.sh")}
 out=${BUILD_DIR:-$root/build/bundle-qemu}
-jobs=${JOBS:-8}
+cores=$(nproc)
+jobs=${JOBS:-$((cores < 8 ? cores : 8))}
+cpus=${CPUS:-$((jobs < cores ? jobs : cores))}
 
 # A changed pin gives another tag, and so another image.
 tag=ad5m-bundle-qemu:$(sha256sum "$root/scripts/bundle/Dockerfile" | cut -c1-12)
@@ -29,7 +32,7 @@ cmp -s "$root/wasm/devices.mak" "$mak" || cp "$root/wasm/devices.mak" "$mak"
 
 # The source tree links to the overlay by its path on the host.
 docker run --rm --init --name "ad5m-bundle-build-$$" --user "$(id -u):$(id -g)" \
-    --cpus "${CPUS:-$jobs}" -v "$src:/src" -v "$obj:/obj" -w /obj \
+    --cpus "$cpus" -v "$src:/src" -v "$obj:/obj" -w /obj \
     -v "$root/qemu/overlay:$root/qemu/overlay:ro" \
     -e HOME=/tmp -e JOBS="$jobs" -e CFLAGS= \
     -e FLAGS="-ffile-prefix-map=../src/= -ffile-prefix-map=/src/=" "$tag" nice -n 10 bash -euo pipefail -c '

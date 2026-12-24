@@ -85,10 +85,9 @@ of `p1`, and the header of a gzip member depends on the version of Python.
 
 6. Collect and check the release. This uploads nothing:
 
-       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
+       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm --previous web/src/disk/published-packs.json 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
 
-   From the third release on, add `--previous web/src/disk/published-packs.json`
-   with the list that is live. Its release goes into `earlier`, see "Earlier
+   `--previous` is the list that is live. Its release goes into `earlier`, see "Earlier
    releases". The second release did without: `machine-1` made no links. `stage`
    stops if the new list lacks the release that the public `main` lists.
 7. Make the executable in a clean clone of the public commit, with the list from
@@ -113,7 +112,7 @@ of `p1`, and the header of a gzip member depends on the version of Python.
        mkdir TRY && tar -xf LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz -C TRY
        bun tools/verify/scan-artifact.ts TRY # only notices
        cmp TRY/*/ad5m-emulator OUT/ad5m-emulator
-       cp LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz OUT/ && sha256sum OUT/*.tar.gz
+       cp LOCAL/build/ad5m-emulator-native-linux-x64.tar.gz OUT/ && sha256sum OUT/ad5m-emulator-native-linux-x64.tar.gz
 
    Start the program in `TRY` once until the home screen, and write the hash into
    `NOTES`. The list cannot pin this file either. See "The native QEMU for Linux".

@@ -698,6 +698,7 @@ async function main(argv: string[], place: Place): Promise<number> {
   const scratch = place.site === undefined ? join(ROOT, '.scratch') : dir;
   mkdirSync(scratch, { recursive: true });
   if (v.usb) needSpace(scratch, stick + SPARE_BYTES);
+  if (!v.fresh && !Bun.which('flock')) throw new Error('The program flock is missing; it comes with util-linux. With --fresh the start works without it, but keeps nothing.');
   if (!v.fresh || v.reset) await hold(dir, version);
   let kept: string | null = null;
   if (!v.fresh || v.reset) {

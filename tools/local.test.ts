@@ -800,6 +800,17 @@ describe.skipIf(!EXECUTABLE)('the executable', () => {
     expect(help(resolve(EXECUTABLE!))).not.toContain('--net');
   });
 
+  test('names flock before any work if the native way misses it', async () => {
+    const beside = join(dir, 'bundle');
+    mkdirSync(beside);
+    copyFileSync(resolve(EXECUTABLE!), join(beside, 'ad5m-emulator'), constants.COPYFILE_FICLONE);
+    writeFileSync(join(beside, 'qemu-system-arm'), '');
+    const p = Bun.spawn([join(beside, 'ad5m-emulator')], { env: { HOME: dir, PATH: beside }, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
+    expect(await p.exited).toBe(1);
+    expect(await new Response(p.stdout).text()).toBe('');
+    expect(await new Response(p.stderr).text()).toStartWith('The program flock is missing; it comes with util-linux.');
+  });
+
   test('is the bridge of its native machine too', async () => {
     const p = Bun.spawn([resolve(EXECUTABLE!), '--bridge', '--port', '0'], { env: {}, cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
     expect(await p.exited).toBe(1);

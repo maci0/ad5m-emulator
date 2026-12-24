@@ -156,12 +156,15 @@ interface Stream {
   data: Buffer;
 }
 
+/** Attempts to read zlib data in one turn of the event loop. */
+const TURN = 1024;
+
 /**
  * Decodes every compressed stream in data. Members and frames that follow each
  * other directly are one stream, as gzip and zstd define it, so content that
  * crosses a member border stays whole. Oversized ones go to `failed`.
  */
-function* streams(path: string, data: Buffer, failed: (detail: string) => void): Generator<Stream> {
+async function* streams(path: string, data: Buffer, failed: (detail: string) => void): AsyncGenerator<Stream> {
   const attempt = (label: string, decode: () => Uint8Array): Uint8Array | null => {
     try {
       return decode();
@@ -215,9 +218,12 @@ function* streams(path: string, data: Buffer, failed: (detail: string) => void):
   }
   // RFC 1950: method 8 with a window of up to 32 KiB, and the header is a multiple of 31. Most chance matches are no
   // deflate data. SYNC_FLUSH as for gzip; a wrong checksum hides nothing either.
+  let tried = 0;
   for (let pos = 0; pos + 2 < data.length; pos++) {
     const [method, flags] = [data[pos]!, data[pos + 1]!];
     if ((method & 0x8f) !== 8 || flags & 0x20 || (method * 256 + flags) % 31 !== 0) continue;
+    // A failed attempt gives its memory back only between two turns of the event loop.
+    if (++tried % TURN === 0) await Bun.sleep(0);
     const out = attempt(`zlib@${pos}`, () => inflateRawSync(data.subarray(pos + 2), { maxOutputLength: MAX_OUTPUT, finishFlush: constants.Z_SYNC_FLUSH }));
     // Too short for a block, and the raw bytes are searched anyway.
     if (out && out.length >= BLOCK_SIZE) yield { label: `zlib@${pos}`, start: pos, end: -1, data: Buffer.from(out) };
@@ -339,7 +345,7 @@ export async function scanDirectory(
     /** Bytes at the start that are one intact stream. */
     let covered = 0;
     let decoded = false;
-    for (const stream of streams(path, data, unchecked)) {
+    for await (const stream of streams(path, data, unchecked)) {
       if (stream.start === 0) {
         covered = Math.max(0, stream.end);
         decoded = true;

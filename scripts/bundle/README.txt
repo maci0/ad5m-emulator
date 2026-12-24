@@ -3,7 +3,7 @@ ad5m-emulator: an emulated FlashForge Adventurer 5M Pro
     ./ad5m-emulator
 
 Open the address that it prints in a browser on this computer. Ctrl-C ends the
-printer. It needs Linux on x86-64 and nothing to install.
+printer. It needs Linux on x86-64, nothing to install, and 2 GB of free space.
 
 The first start downloads the official package of FlashForge, 69 MB, from
 FlashForge or a public archive. If you have it as a file: --ota FILE. Later
