@@ -98,6 +98,14 @@ export function readable(name: string, taken: ReadonlySet<string>): string {
 /** Whose display the printer shows. */
 export type Shown = 'official' | 'forge-x' | null;
 
+/**
+ * `forgeX`: its version as the disk had it before the printer started, null without it, undefined if not known. `home`:
+ * the official home screen was seen since. Forge-X can take itself off in a start, be skipped, or leave the display to
+ * the official software.
+ */
+export const shownBy = (forgeX: string | null | undefined, own: boolean, home: boolean): Shown =>
+  home || (forgeX === null && !own) ? 'official' : typeof forgeX === 'string' ? 'forge-x' : null;
+
 /** The way to the print on the display. `file`: its name, or null for several. `unhomed`: those that Forge-X will not print. */
 export function wayText(file: string | null, shown: Shown, forgeXReads: boolean, unhomed: readonly string[] = []): string {
   const it = file ?? 'the file';

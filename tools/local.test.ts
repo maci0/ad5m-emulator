@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { knownPacks, type PinnedFile, type PublishedPacks } from '../web/src/disk/published.ts';
+import { fetchBytes } from '../web/src/fetch-bytes.ts';
 import { servePage } from './bridge/live.ts';
 import { INSTALLERS } from '../web/src/disk/installers.ts';
 import { alone, BROWSER_PORT, cacheDir, choosePrinter, controllerWarning, keptDisk, describe as describeFile, forgeX, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
@@ -436,13 +437,75 @@ test('a file that has to be downloaded first may take longer than 10 s', async (
   const site = join(dir, 'site');
   mkdirSync(site);
   writeFileSync(join(site, 'index.html'), 'page');
-  const page = servePage(site, 0, new Map([['f', () => Bun.sleep(14_000).then(() => new Blob(['late']))]]));
+  const page = servePage(site, 0, new Map([['f', () => Bun.sleep(14_000).then(() => new Blob(['late']))]]), 60_000);
   try {
     expect(await (await fetch(`http://127.0.0.1:${page.port}/f`)).text()).toBe('late');
   } finally {
     await page.stop(true);
   }
 }, 60_000);
+
+describe('a printer of an earlier release whose pack comes slowly', () => {
+  /** The page asks for the pack of a second release; `answer` is what that release does. */
+  const ask = async (answer: () => Promise<Response>) => {
+    const { files, machine } = await start();
+    const slow = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, fetch: answer });
+    const old = served.get(`base-${VERSION}.pack`)!;
+    const pack = { ...files.pack, recipe: { size: 1, sha256: 'f'.repeat(64) } };
+    const list = { ...source.list, release: 'old', packs: [pack] };
+    const older = { from: { source: { list, base: slow.url.href }, pack, dir: join(out, 'old') }, recipe: files.recipe };
+    // Its recipe is here from the start of the program.
+    mkdirSync(older.from.dir, { recursive: true });
+    const text = served.get(`recipe-${VERSION}.json`)!;
+    writeFileSync(join(older.from.dir, `recipe-${VERSION}.json`), text);
+    pack.recipe = pin(Buffer.concat([text, Buffer.from('\n')]));
+    writeFileSync(join(older.from.dir, `recipe-${VERSION}.json`), Buffer.concat([text, Buffer.from('\n')]));
+    const site = join(dir, 'site');
+    mkdirSync(site, { recursive: true });
+    writeFileSync(join(site, 'index.html'), 'page');
+    const more = siteFiles(files, machine, source.list, [older]);
+    const page = servePage(site, 0, more, 100);
+    const path = [...more.keys()].filter((p) => p.endsWith('base.pack'))[1]!;
+    const said: string[] = [];
+    const limits = { silentMs: 400, behindOthersMs: 400, retryAfterMs: [10, 10, 10, 10], onTrouble: (t: string | null) => void (t && said.push(t)) };
+    try {
+      const got = await fetchBytes(`http://127.0.0.1:${page.port}/${path}`, { ...limits, range: { offset: 0, length: old.length } }).then((d) => sha(new Uint8Array(d)), (e: Error) => e.message);
+      return { got, said, old: sha(old) };
+    } finally {
+      await page.stop(true);
+      await slow.stop(true);
+    }
+  };
+
+  test('the page waits for it, though that takes longer than all its tries', async () => {
+    let asked = 0;
+    const { got, said, old } = await ask(async () => {
+      asked++;
+      await Bun.sleep(4000);
+      return new Response(served.get(`base-${VERSION}.pack`)!.slice());
+    });
+    expect(got).toBe(old);
+    expect(asked).toBe(1);
+    expect(new Set(said)).toEqual(new Set(['base.pack is still being downloaded by the program on this computer. Its terminal says what it does.']));
+  });
+
+  test('a download that fails later ends the wait, and the terminal says why, once each time', async () => {
+    const told = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      let asked = 0;
+      const { got } = await ask(async () => {
+        asked++;
+        await Bun.sleep(300);
+        return new Response(null, { status: 500 });
+      });
+      expect(got).toContain('it is not here yet, and the terminal says why it could not be downloaded, 5 times in a row');
+      expect(told.mock.calls).toHaveLength(asked);
+      expect(String(told.mock.calls[0]![0])).toContain('HTTP 500');
+    } finally {
+      told.mockRestore();
+    }
+  });
+});
 
 describe('the port of the browser way', () => {
   const told = (port: number) => needPort(port).then(() => '', (e: Error) => e.message);

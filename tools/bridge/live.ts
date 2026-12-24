@@ -50,6 +50,8 @@ const ROOT = resolve(import.meta.dir, '../..');
 const BUILD_MS = 300_000;
 /** After the end of a child: Ctrl-C reaches it too, and a busy computer can tell of its end first. QEMU's last words come in this time as well. */
 const SIGNAL_MS = 500;
+/** The page gives up a request that is silent for 15 s. */
+const NOT_YET_MS = 5000;
 const HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',
@@ -88,15 +90,48 @@ const originsOf = (port: number): string[] => ['127.0.0.1', 'localhost'].map((ho
  * Serves the files of `site`, and only to a browser that asked for this host.
  * They are read once: the directory is not needed any more.
  * `more` are files from elsewhere by their path; they answer range requests,
- * except those that still come and are passed on as a stream.
+ * except those that still come and are passed on as a stream. One that has
+ * nothing to send after `notYetMs` is answered with 503 and Retry-After, for
+ * which the page (web/src/fetch-bytes.ts) asks again for as long as it takes.
  */
-export function servePage(site: string, port: number, more: ReadonlyMap<string, Blob | (() => Promise<Blob | ReadableStream<Uint8Array>>)> = new Map()) {
+export function servePage(site: string, port: number, more: ReadonlyMap<string, Blob | (() => Promise<Blob | ReadableStream<Uint8Array>>)> = new Map(), notYetMs = NOT_YET_MS) {
   if (!existsSync(join(site, 'index.html'))) throw new Error(`No built page in ${site}`);
   const files = new Map([...new Bun.Glob('**/*').scanSync(site)].map((name) => [name, new Blob([readFileSync(join(site, name))], { type: Bun.file(name).type })]));
+  /** Of files whose request was answered before that. The next one hears of it, else the page would ask for ever. */
+  const failures = new Map<string, unknown>();
+  // All who wait for one download get the same error.
+  const told = new WeakSet<Error>();
+  const tell = (e: unknown) => {
+    if (!(e instanceof Error)) return console.error(String(e));
+    if (!told.has(e)) console.error(e.message);
+    told.add(e);
+  };
+  const ready = async (name: string, make: () => Promise<Blob | ReadableStream<Uint8Array>>) => {
+    if (failures.has(name)) {
+      const e = failures.get(name);
+      failures.delete(name);
+      throw e;
+    }
+    const made = make();
+    let late = false;
+    made.catch((e: unknown) => {
+      if (!late) return;
+      failures.set(name, e);
+      tell(e);
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const notYet = new Promise<null>((done) => {
+      timer = setTimeout(() => {
+        late = true;
+        done(null);
+      }, notYetMs);
+    });
+    return Promise.race([made, notYet]).finally(() => clearTimeout(timer));
+  };
   return Bun.serve({
     hostname: '127.0.0.1',
     port,
-    // A file can have to be downloaded first. Bun ends a request that is silent for 10 s.
+    // A file that is passed on as it comes can stand still. Bun ends a request that is silent for 10 s.
     idleTimeout: 0,
     async fetch(req, server) {
       const { pathname, origin } = new URL(req.url);
@@ -104,13 +139,14 @@ export function servePage(site: string, port: number, more: ReadonlyMap<string, 
       const name = pathname.slice(1) || 'index.html';
       const found = more.get(name);
       if (found) {
-        let extra: Blob | ReadableStream<Uint8Array>;
+        let extra: Blob | ReadableStream<Uint8Array> | null;
         try {
-          extra = typeof found === 'function' ? await found() : found;
+          extra = typeof found === 'function' ? await ready(name, found) : found;
         } catch (e) {
-          console.error(e instanceof Error ? e.message : String(e));
+          tell(e);
           return new Response('Not available', { status: 502, headers: HEADERS });
         }
+        if (extra === null) return new Response('Not here yet', { status: 503, headers: { ...HEADERS, 'Retry-After': '1' } });
         if (extra instanceof ReadableStream) return new Response(extra, { headers: HEADERS });
         const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get('range') ?? '');
         if (!range) return new Response(extra, { headers: HEADERS });

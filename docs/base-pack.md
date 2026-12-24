@@ -22,6 +22,26 @@ the release of the present list.
 `R` is `$WORK/rootfs`, `TAG` for example `machine-1`. Names in capitals are yours
 to choose, output directories have to be new. The commands are for bash.
 
+Steps 1 to 4, 7, 9 and 11 need no file that is only on one computer, and no
+account: sources, toolchains and the official packages have public addresses. The
+two packages are at the addresses in `tools/image/make_recipe.py`, and
+`KNOWN_OTA_SHA256` in `tools/image/geometry.py` has their hashes. Step 6 needs a
+public commit with the same sources; steps 5, 8 and 10 need the right to write to
+the public repository. Besides git, curl, Docker, Bun 1.5.0 and
+[uv](https://docs.astral.sh/uv/):
+
+- `tools/bootchain/own/build.sh`: a C compiler, bzip2, dtc, make, patch, python3,
+  xxd and xz.
+- `build_disk.py`: mtools, and e2fsprogs 1.47.1 or later with libarchive. Debian 13
+  has them as `e2fsprogs`, `libarchive13t64` and `mtools`. Ubuntu 24.04 has 1.47.0:
+  run this command in a `debian:13` container there.
+
+Tried on 2026-12-24 in a clone of the public repository on Ubuntu 24.04 with 4
+cores and an empty cache: `rootfs.tar` and `boot-area.bin` have the hashes above,
+the base system takes 65 minutes, QEMU 11. A pack from another computer can have
+another hash with the same content: mtools writes its version into the boot sector
+of `p1`, and the header of a gzip member depends on the version of Python.
+
 1. Check that "Open before anything is published" has no open point.
 2. Commit everything. `BUILT=$(git rev-parse HEAD)`. Build from this commit:
 

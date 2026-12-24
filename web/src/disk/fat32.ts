@@ -4,7 +4,7 @@
 // Layout: Microsoft FAT32 File System Specification 1.03.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { MAX_FOLDER, nameKey } from "./usb-stick";
+import { MAX_FOLDER, MAX_STICK, nameKey } from "./usb-stick";
 
 export type FatRead = (offset: number, length: number) => Promise<Uint8Array>;
 export interface FatEntry {
@@ -29,7 +29,8 @@ export class FatError extends Error {
 
 const SECTOR = 512;
 const ENTRY = 32;
-const MAX_ENTRIES = 20_000;
+/** More than MAX_STICK, for what the printer adds to a full stick. */
+const MAX_ENTRIES = 2 * MAX_STICK;
 const MAX_DEPTH = 32;
 /** At once in memory while a file is read. */
 const PIECE = 1024 * 1024;

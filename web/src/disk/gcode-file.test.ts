@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { describe, expect, test } from 'bun:test';
-import { examine, movesUnhomed, readable, wayText } from './gcode-file';
+import { examine, movesUnhomed, readable, shownBy, wayText } from './gcode-file';
 
 const look = (name: string, ...parts: (string | Uint8Array<ArrayBuffer>)[]) => examine({ name, data: new Blob(parts) });
 const GOOD = { refused: null, warning: null };
@@ -71,6 +71,17 @@ test('a file that Forge-X stops because nothing homes the printer', async () => 
   // No move in it, or not text for Klipper.
   expect(await unhomed('M104 S0\n')).toBe(false);
   expect(await unhomed(own, 'a.gx')).toBe(false);
+});
+
+test('whose display it is', () => {
+  expect(shownBy('1.4.2', false, false)).toBe('forge-x');
+  // Taken off or skipped in this start: the disk was read before it.
+  expect(shownBy('1.4.2', false, true)).toBe('official');
+  expect(shownBy(null, false, false)).toBe('official');
+  // An own image without a Forge-X of a known version can still have another display.
+  expect(shownBy(null, true, false)).toBeNull();
+  expect(shownBy(null, true, true)).toBe('official');
+  expect(shownBy(undefined, false, false)).toBeNull();
 });
 
 test('the way on the display', () => {

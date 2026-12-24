@@ -554,7 +554,10 @@ def _build_ext4(src: Staging, out_img: Path, size_bytes: int, uuid_str: str, has
     res = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
     src_tar.unlink()
     if res.returncode != 0:
-        raise RuntimeError(f"mke2fs failed for {label}:\n{res.stderr}")
+        # An older one takes the tar for a directory.
+        old = "Not a directory" in res.stderr
+        hint = "It has to be of e2fsprogs 1.47.1 or later: an older one cannot read a tar.\n" if old else ""
+        raise RuntimeError(f"mke2fs failed for {label}:\n{hint}{res.stderr}")
 
 
 def _scan_image_for_needles(img_path: Path, needles: list[bytes]) -> None:

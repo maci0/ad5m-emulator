@@ -7,7 +7,7 @@
 
 import { LENT } from '../vm/disk-store';
 import { FatError, type FatVolume } from './fat32';
-import { buildUsbStick, dosTime, nameKey, STICK_BYTES, StickError, type StickFile, type StickImage, stickName, type UsbImage } from './usb-stick';
+import { buildUsbStick, dosTime, MAX_STICK, nameKey, STICK_BYTES, StickError, type StickFile, type StickImage, stickName, type UsbImage } from './usb-stick';
 
 export interface StickEntry {
   /** With slashes, as on the stick. */
@@ -347,6 +347,8 @@ export class StickStore {
     return this.exclusive(async () => {
       const next = new Map(this.nodes);
       const result = await work(next, (e, data) => ({ ...e, id: ++this.last, data }));
+      // One that was stored with more can still lose files.
+      if (next.size > MAX_STICK && next.size > this.nodes.size) throw new StickError(`Too many files for the USB stick: it takes ${MAX_STICK.toLocaleString('en')} files and folders`);
       await this.commit(next, this.whole);
       return result;
     });

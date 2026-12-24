@@ -18,7 +18,7 @@ afterEach(async () => {
  * then nothing ("stall") or the end of the connection ("break"); other bytes;
  * the whole file although a range was asked for; or, without a word, all of it.
  */
-type Answer = number | { stall: number } | { break: number } | 'wrong' | 'whole' | 'good';
+type Answer = number | 'coming' | { stall: number } | { break: number } | 'wrong' | 'whole' | 'good';
 
 /** Raw TCP, since a HTTP server ends its answers properly. Repeats the last answer. */
 function serve(...answers: Answer[]) {
@@ -32,6 +32,10 @@ function serve(...answers: Answer[]) {
         const a = answers[Math.min(ranges.length, answers.length) - 1]!;
         if (typeof a === 'number') {
           socket.end(`HTTP/1.1 ${a} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+          return;
+        }
+        if (a === 'coming') {
+          socket.end('HTTP/1.1 503 No\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
           return;
         }
         const from = Number(range?.[1] ?? 0);
@@ -74,6 +78,17 @@ test('tries again after a passing server error', async () => {
     expect(await text(url)).toBe(TEXT);
     expect(ranges.length).toBe(3);
   }
+});
+
+test('waits as long as the program on this computer still downloads the file, but not for one that fails', async () => {
+  const { url, ranges } = serve(...Array<Answer>(12).fill('coming'), 'good');
+  const said: (string | null)[] = [];
+  expect(await text(url, { what: 'Open software', onTrouble: (t) => said.push(t) })).toBe(TEXT);
+  expect(ranges.length).toBe(13);
+  expect(new Set(said)).toEqual(new Set(['Open software (file.bin) is still being downloaded by the program on this computer. Its terminal says what it does.', null]));
+  const fails = serve('coming', 502, 'coming', 502, 502, 'coming', 502, 502);
+  expect(await failure(fails.url)).toMatchObject({ kind: 'status', status: 502 });
+  expect(fails.ranges.length).toBe(8);
 });
 
 test('a server that never answers is asked again', async () => {

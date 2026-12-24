@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFat32 } from './fat32';
 import { listOf, StickStore, type StickPlace } from './stick-store';
-import { buildUsbStick, STICK_BYTES, StickError, type StickFile } from './usb-stick';
+import { buildUsbStick, MAX_STICK, STICK_BYTES, StickError, type StickFile } from './usb-stick';
 
 class Place implements StickPlace {
   plugged = false;
@@ -141,6 +141,28 @@ describe('the stick of a browser', () => {
     await s.remove(names.slice(0, 16_000));
     expect((await StickStore.from(place)).entries.length).toBe(390);
     expect(s.free).toBeGreaterThan(7.9e9);
+  });
+
+  test('more files than the page reads again are not taken, and those of a full stick are all read again', async () => {
+    const place = new Place();
+    /** In folders of 1000, of which each is an entry too. */
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ path: i % 1000 === 0 ? `d${i / 1000}` : `d${Math.floor(i / 1000)}/${i}`, folder: i % 1000 === 0, size: 0, modified: 1.79e12, id: i + 1 }));
+    // Without files in the place: only their names matter here.
+    const store = (n: number) => { place.text = JSON.stringify({ whole: null, entries: many(n) }); return StickStore.from(place); };
+    place.get = async () => new Blob();
+    place.ids = async () => Array.from({ length: MAX_STICK + 1000 }, (_, i) => i + 1);
+    const full = await store(MAX_STICK);
+    await expect(full.add([file('one more')])).rejects.toThrow('takes 20,000 files and folders');
+    await expect(full.makeFolder('one more')).rejects.toThrow('Too many files');
+    expect(full.entries.length).toBe(MAX_STICK);
+
+    // One from before the limit, from which the printer has deleted a file.
+    const old = await store(MAX_STICK + 1000);
+    const { blob, size } = buildUsbStick(old.entries.filter((e) => !e.folder && e.path !== 'd0/1').map((e) => ({ name: e.path, data: new Blob(), modified: new Date(e.modified) })), new Date(), { bytes: STICK_BYTES });
+    const volume = await readFat32(async (at, n) => new Uint8Array(await blob.slice(at, at + n).arrayBuffer()), size);
+    expect(await old.take(volume)).toEqual({ written: [], deleted: ['d0/1'], unread: [] });
+    await old.remove(['d0/2']);
+    expect(old.entries.length).toBe(MAX_STICK + 998);
   });
 
   test('an image stands in place of the files and gives them back', async () => {

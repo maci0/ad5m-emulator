@@ -146,6 +146,7 @@ the emulator. Its limits:
 | No byte, or nothing after the last one | 15 s | TCP repeats a lost packet after about 1, 2, 4 and 8 s |
 | The same while other files come from that server | 45 s | HTTP/2 can send them one after another: at 1 Mbit/s three pieces of 1 MiB take 25 s |
 | Pauses before a new try | 1, 2, 4, 8 s | Five tries. A server that never answers is given up after 90 s |
+| HTTP 503 with `Retry-After` from this computer | none | The program of `tools/local.ts` still downloads the file. It answers so after 5 s, and HTTP 502 when the download has failed |
 | HTTP 404 and 410 | 2 tries | A new deployment reaches all servers of the host a little later |
 | The whole file (HTTP 200) instead of a range | Asked for again at once, past the browser's cache | Chromium sends `If-Range` when it has other parts of the file. GitHub Pages gives every file a new ETag at each deployment, and then sends all of it |
 | Other HTTP 4xx, except 408 and 429 | 1 try | It would be the same again |

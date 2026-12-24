@@ -22,7 +22,7 @@ const TRIES_IF_MISSING = 2;
 /** How often the bytes are looked at. Ticks are counted, not time: a computer that slept was not silent. */
 const TICKS = 15;
 
-export type FailureKind = 'silent' | 'broken' | 'status' | 'damaged';
+export type FailureKind = 'silent' | 'coming' | 'broken' | 'status' | 'damaged';
 
 /** A file did not come. The message is a sentence for the visitor. */
 export class DownloadError extends Error {
@@ -79,7 +79,7 @@ function serverName(url: URL): string {
   return /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/.test(url.hostname) ? 'this computer' : url.hostname;
 }
 
-/** `ours`: tools/bridge/live.ts, which answers 502 for a file of an earlier release that it could not download. */
+/** `ours`: tools/bridge/live.ts, which answers 502 for a file that it could not download. */
 const failed = (status: number, ours: boolean, what = ''): Failure =>
   new Failure('status', ours && status === 502 ? 'it is not here yet, and the terminal says why it could not be downloaded' : `the server answered HTTP ${status}${what}`, status,
     status === 404 || status === 410 ? TRIES_IF_MISSING : status >= 500 || status === 408 || status === 429 ? Infinity : 1);
@@ -170,6 +170,11 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
       }
       // Chromium answers so for a whole file of which it has every part, once they are out of date. Only a known size tells that it is whole.
       const fromParts = !ranged && want !== undefined && res.status === 206;
+      // `ours` too: it still downloads the file, however long that takes.
+      if (res.status === 503 && res.headers.has('Retry-After') && serverName(address) === 'this computer') {
+        void res.body?.cancel().catch(() => {});
+        throw new Failure('coming', 'it is still being downloaded', 503);
+      }
       if (whole) restart();
       else if (!fromParts && res.status !== (ranged ? 206 : 200)) {
         void res.body?.cancel().catch(() => {}); // a 200 would send the whole file
@@ -224,15 +229,16 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
       if (!(e instanceof Failure)) throw e;
       failure = e;
     }
-    // A download that gets further goes on, however often it breaks.
-    tries = done > furthest ? 1 : tries + 1;
+    const coming = failure.kind === 'coming';
+    // A download that gets further goes on, however often it breaks. To wait for the program on this computer is no try.
+    if (!coming) tries = done > furthest ? 1 : tries + 1;
     furthest = Math.max(furthest, done);
     // A range is short, and its server is known to take ranges.
     if (!resumes && done > 0) restart();
     const name = address.pathname.slice(address.pathname.lastIndexOf('/') + 1);
     const file = o.what === undefined ? name : `${o.what} (${name})`;
-    const wait = retryAfterMs[tries - 1];
-    if (wait === undefined || tries >= failure.tries) {
+    const wait = retryAfterMs[coming ? 0 : tries - 1];
+    if (wait === undefined || (!coming && tries >= failure.tries)) {
       const gone = failure.status === 404 || failure.status === 410;
       throw new DownloadError(gone && here() !== undefined && origin === new URL(here()!).origin
         ? `${file} is no longer on this site. The site was updated after this page was opened. Reload the page.`
@@ -240,7 +246,8 @@ export async function fetchBytes(url: string, o: FetchBytesOptions = {}): Promis
       failure.kind, failure.status, gone && here() !== undefined && origin === new URL(here()!).origin);
     }
     troubled = true;
-    o.onTrouble?.(`${file}, from ${serverName(address)}: ${failure.message}. Trying again.`);
+    o.onTrouble?.(coming ? `${file} is still being downloaded by the program on this computer. Its terminal says what it does.`
+      : `${file}, from ${serverName(address)}: ${failure.message}. Trying again.`);
     await pause(wait, signal);
   }
 }

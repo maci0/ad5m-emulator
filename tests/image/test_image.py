@@ -548,6 +548,19 @@ class TestBuildAndRecipe(unittest.TestCase):
                 self.assertFalse((Path(tmp) / "disk.img").exists())
 
 
+class TestOldMke2fs(unittest.TestCase):
+    def test_the_error_names_the_version(self) -> None:
+        for text, named in (("Not a directory while populating file system", True), ("No space left on device", False)):
+            answer = subprocess.CompletedProcess([], 1, "", f"mke2fs: {text}")
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                unittest.mock.patch("subprocess.run", return_value=answer),
+                self.assertRaisesRegex(RuntimeError, text) as caught,
+            ):
+                build_disk._build_ext4(build_disk.Staging(Path(tmp) / "s"), Path(tmp) / "x.img", 4096, "", "", "rootfs")
+            self.assertEqual("1.47.1 or later" in str(caught.exception), named)
+
+
 @unittest.skipUnless(shutil.which("mke2fs") and shutil.which("mformat"), "needs e2fsprogs and mtools")
 class TestFinishedImage(unittest.TestCase):
     """Builds one full-size sparse image from invented inputs and measures it."""

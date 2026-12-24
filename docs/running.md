@@ -323,7 +323,8 @@ version that it was started with.
 #### The stick of the page
 
 The page has one USB stick, in the browser and with the native machine alike. It
-is 8 GB large, formatted with FAT32, and empty at first. "Files on the stick"
+is 8 GB large, formatted with FAT32, and empty at first. It takes up to 20,000
+files and folders. "Files on the stick"
 under "Controls" and in the start panel, or the tab "USB stick" of the
 instruments, shows what is on it: add files or folders, also by dropping them,
 make folders, rename, download, delete. A file dropped anywhere else on the page

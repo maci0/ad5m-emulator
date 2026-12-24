@@ -53,6 +53,8 @@ export interface StickOptions {
 
 /** FAT's limit of a folder's list. Linux and fsck.fat do not go beyond it. */
 export const MAX_FOLDER = 2 * 1024 * 1024;
+/** Files and folders that a visitor can put on a stick: readFat32() reads them all again. */
+export const MAX_STICK = 20_000;
 
 /**
  * Two names that give the same are one name on the stick. Letter by letter, as FAT compares: "ß" is not "SS", and the

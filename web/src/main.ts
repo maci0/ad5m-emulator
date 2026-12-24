@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { Sound } from './audio/sound';
+import { shownBy } from './disk/gcode-file';
 import { BEAD_VIEWS, PrintGrowth } from './scene/beads';
 import { cameraHint, PICTURE } from './scene/chamber';
 import { DEMO } from './scene/demo-gcode';
@@ -317,8 +318,7 @@ async function run(): Promise<void> {
   let stockHome = false;
   function display(): Pick<PrinterRules, 'shows' | 'home' | 'comes' | 'forgeXRuns' | 'forgeXReads' | 'off'> {
     const live = shown === 'live';
-    const forgeX = live ? machine?.disk?.forgeX : undefined;
-    const shows = !live ? null : typeof forgeX === 'string' ? 'forge-x' : (forgeX === null && !machine?.own) || stockHome ? 'official' : null;
+    const shows = live ? shownBy(machine?.disk?.forgeX, machine?.own === true, stockHome) : null;
     return { shows, home: live && stockHome, comes: source.comes, off: !S.power || (!source.comes && (!live || twin.state().ended)), forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
   }
   const installers = new Installers(stick);

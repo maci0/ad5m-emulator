@@ -614,7 +614,12 @@ test('a saved state that was deleted meanwhile is not left without a word', asyn
   await real(page).click();
   const panel = page.locator('#start');
   const go = panel.getByRole('button', { name: 'Continue', exact: true });
-  await expect(go).toBeVisible();
+  await expect(go).toBeVisible({ timeout: 60_000 });
+  // The page has asked for the state up to three times by now, and one that is deleted under a read cannot be told. Behind them in the queue of the lock.
+  await page.evaluate(async () => {
+    await navigator.storage.getDirectory();
+    await navigator.locks.request('ad5m-vm-store', () => {});
+  });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Storage.clearDataForOrigin', { origin: new URL(MACHINE.url).origin, storageTypes: 'all' });
   await go.click();
