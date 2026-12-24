@@ -116,6 +116,21 @@ test('the camera can ask for pictures from every start on', async () => {
   expect((await start({})).machine.words[W.cameraLive]).toBe(0);
 });
 
+test('an emulator that ends because the printer was switched off says so, another end keeps its reason', async () => {
+  for (const [reason, text] of [['exit code 0', 'The printer has switched itself off. It was saved in the emulator of an earlier release, which ends with that.'], ['exit code 1', 'The emulator stopped by itself: exit code 1']] as const) {
+    const spy = spyOn(Vm, 'start').mockImplementation(async (o: VmOptions) => {
+      o.onExit!(reason);
+      throw new Error('It is gone');
+    });
+    spies.push(spy);
+    const backend = new WasmBackend({ moduleUrl: 'none', args: [] });
+    backends.push(backend);
+    await backend.start();
+    expect(backend.status()).toEqual({ phase: 'error', message: text });
+    spy.mockRestore();
+  }
+});
+
 test('a new machine after a reset can ask for pictures too', async () => {
   const { started, machine } = await start({ ...camera, again: async () => ({ args: ['new'] }) });
   machine.running = false;

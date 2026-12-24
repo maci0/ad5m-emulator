@@ -230,8 +230,9 @@ is still there at the next start.
   "Restart the printer".
 - Without a running printer the button opens the start panel. A native machine that
   has ended is started again in the terminal.
-- `machine-3` and earlier releases of the emulator end when the printer cuts
-  its supply. The page then offers to start it again.
+- A state saved with `machine-3` or earlier goes on in the emulator of that
+  release, which ends when the printer cuts its supply. The page says so and
+  offers to start the printer again, then in the present emulator.
 - How long the real button has to be held to start the printer is not known.
 
 ### USB stick

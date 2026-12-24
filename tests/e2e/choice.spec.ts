@@ -17,6 +17,12 @@ import { MACHINE, PICKER, REMOTE } from './run.ts';
 
 // Software rendering keeps a CI runner busy for 10 to 20 s per load.
 test.describe.configure({ timeout: 90_000 });
+
+/**
+ * Waits for what comes, up to the limit of the test. Drawn in software on a busy computer, one frame can take longer than
+ * the 5 s of an expect, and nothing in the page answers meanwhile.
+ */
+const COMES = { timeout: 0 } as const;
 test.use({ viewport: { width: 900, height: 640 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
 
 /** Opens the page. FlashForge's server refuses, and the archive stalls after the first of 6.5 MB. Counts the parts that were asked for. */
@@ -91,7 +97,7 @@ test('the real firmware starts from the choice, and the switch tells how far it 
   await expect(card(page)).toBeHidden();
   const panel = page.locator('#start');
   await expect(panel.getByRole('heading', { name: 'Start the real firmware' })).toBeVisible();
-  await expect(panel).toContainText('Downloading firmware 5.2.0');
+  await expect(panel).toContainText('Downloading firmware 5.2.0', COMES);
   await expect(real(page)).toHaveText(/^Real firmware loading, \d+ % Progress$/);
   await expect(real(page)).toHaveAttribute('aria-pressed', 'false');
   // It goes on behind the closed panel.
@@ -114,7 +120,7 @@ test('the card is whole and leaves the printer in view on every screen', async (
     await expect.poll(async () => {
       const [view, box] = [(await page.locator('#view').boundingBox())!, (await card(page).boundingBox())!];
       return box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
-    }, at).toBe(true);
+    }, { ...COMES, message: at }).toBe(true);
     // Text that is wider than its button, or a header wider than the page.
     expect(await page.locator('.choice, .choice button, .head, .switch .tag').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className)), at).toEqual([]);
     // The note about the project shows beside it.
@@ -159,7 +165,7 @@ test('the header holds the longest words of a printer that starts or runs', asyn
     await page.setViewportSize({ width, height });
     const at = `${width}x${height}`;
     await expect.poll(() => head('starting', ', 0.88×', ', 12:34', 'Progress', 'Boot ROM'), at).toBe(true);
-    await expect.poll(() => head('0.88×', ' speed', ', 2:34:05', 'Save or stop', 'Running'), at).toBe(true);
+    await expect.poll(() => head('0.88×', ' speed', ', 2:34:05', 'Save or stop', 'Running'), { ...COMES, message: at }).toBe(true);
   }
 });
 
@@ -178,7 +184,7 @@ test('the header holds the simulated run together with a printer that loads or s
   }, now);
   for (const [width, height] of [[1366, 768], [1100, 700], [1021, 700], [1020, 600], [932, 430], [900, 600], [861, 600], [861, 430], [844, 390], [768, 1024], [390, 844], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
-    for (const now of ['starting, 12:34', 'waiting for a file']) await expect.poll(() => wide(now), `${width}x${height} ${now}`).toMatch(/^[4-8] boxes, 0$/);
+    for (const now of ['starting, 12:34', 'waiting for a file']) await expect.poll(() => wide(now), { ...COMES, message: `${width}x${height} ${now}` }).toMatch(/^[4-8] boxes, 0$/);
   }
 });
 
@@ -193,7 +199,7 @@ test('all other ways to start stand behind one button', async ({ page }) => {
 test('an address starts the real firmware, with the download in view', async ({ page }) => {
   const asked = await open(page, '#run=5.1.9');
   const panel = page.locator('#start');
-  await expect(panel).toContainText('Downloading firmware 5.1.9');
+  await expect(panel).toContainText('Downloading firmware 5.1.9', COMES);
   await expect(panel.getByRole('button', { name: 'Cancel' })).toBeVisible();
   await expect(card(page)).toBeHidden();
   expect(page.url()).toBe(`${MACHINE.url}#run=5.1.9`);
@@ -206,7 +212,7 @@ test('an address starts the real firmware, with the download in view', async ({ 
   await expect(panel.getByRole('alert')).toHaveText('This page does not offer firmware 4.0.0. Choose another one.');
   expect(asked.parts).toBe(parts);
   await page.evaluate(() => { location.hash = '#run'; });
-  await expect(panel).toContainText('Downloading firmware 5.2.0');
+  await expect(panel).toContainText('Downloading firmware 5.2.0', COMES);
 });
 
 /** As the page names the disk made from a recipe. */
@@ -235,7 +241,7 @@ test('a printer from an earlier visit comes first', async ({ page }) => {
   await withPrinter(page);
   await expect(mine(page)).toHaveText(/^Go on with your printer, firmware 5\.1\.9.*with Forge-X 1\.4\.2 and the disk as you left it/, { timeout: 60_000 });
   await mine(page).click();
-  await expect(page.locator('#start')).toContainText('Downloading firmware 5.1.9');
+  await expect(page.locator('#start')).toContainText('Downloading firmware 5.1.9', COMES);
 });
 
 /** As the page names the emulator that a state was saved in. */
@@ -277,10 +283,7 @@ async function holdPrinters(page: Page): Promise<void> {
   });
 }
 
-/**
- * The page has drawn itself in its new size. Drawn in software on a busy computer, one frame can take longer than
- * the 5 s of an expect, and nothing in the page answers meanwhile: so this, and a read after it, has only the limit of the test.
- */
+/** The page has drawn itself in its new size. This, and a read after it, has only the limit of the test: see COMES. */
 const drawn = (page: Page) => page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
 
 test('a saved state stays in reach when its printer ran on after the save', async ({ page }) => {
@@ -337,11 +340,11 @@ for (const width of [900, 390]) {
     const before = await places();
     await mine(page).focus();
     await page.evaluate(() => { dispatchEvent(new Event('release')); });
-    await expect(mine(page)).toHaveText(/^Go on with your printer, firmware 5\.1\.9.*with Forge-X 1\.4\.2 and the disk as you left it/);
+    await expect(mine(page)).toHaveText(/^Go on with your printer, firmware 5\.1\.9.*with Forge-X 1\.4\.2 and the disk as you left it/, COMES);
     await expect(mine(page)).toBeFocused();
     expect(await places()).toEqual(before);
     await page.keyboard.press('Enter');
-    await expect(page.locator('#start')).toContainText('Downloading firmware 5.1.9');
+    await expect(page.locator('#start')).toContainText('Downloading firmware 5.1.9', COMES);
   });
 }
 
@@ -364,7 +367,7 @@ test('a question about a stored printer stays while the disks are read again', a
   await panel.getByRole('button', { name: 'Reset to factory state' }).click();
   await expect(panel.locator('.saved .question')).toContainText('firmware 5.1.9 has written to its disk');
   await page.evaluate(() => dispatchEvent(new Event('release')));
-  await expect(page.locator('body')).toHaveAttribute('data-read', '1');
+  await expect(page.locator('body')).toHaveAttribute('data-read', '1', COMES);
   await expect(panel.locator('.saved .question')).toBeVisible();
   // By keyboard: the question begins on the button that keeps it, and what was done has the focus after it.
   await expect(panel.getByRole('button', { name: 'Keep them' })).toBeFocused();
@@ -468,20 +471,21 @@ test('a printer of an earlier release goes on with its own pack, beside a new on
 
   names.length = 0;
   await row.getByRole('button', { name: 'Start this printer' }).click();
-  await expect(panel).toContainText('Downloading firmware 5.2.0');
+  await expect(panel).toContainText('Downloading firmware 5.2.0', COMES);
   expect(names).toEqual([`5.2.0-${OLD.name}`]);
   await panel.getByRole('button', { name: 'Cancel' }).click();
   names.length = 0;
   await panel.getByRole('button', { name: /^Download .* and start$/ }).click();
-  await expect(panel).toContainText('Downloading firmware 5.2.0');
+  await expect(panel).toContainText('Downloading firmware 5.2.0', COMES);
   expect(names).toEqual([]);
 
   // The address of the firmware means the printer used last, whatever its pack.
   await page.goto('about:blank');
   names.length = 0;
   await page.goto(`${MACHINE.url}#run=5.2.0`);
-  await expect(panel).toContainText('Downloading firmware 5.2.0', { timeout: 60_000 });
-  expect(names.at(-1)).toBe(`5.2.0-${OLD.name}`);
+  await expect(panel).toContainText('Downloading firmware 5.2.0', COMES);
+  // The list of the firmware, which asks for that of the other version too, can come later.
+  expect(names.filter((n) => n.startsWith('5.2.0-')).at(-1)).toBe(`5.2.0-${OLD.name}`);
 });
 
 test('two printers of one firmware stand side by side, and one without its files is kept', async ({ page }) => {
@@ -491,7 +495,7 @@ test('two printers of one firmware stand side by side, and one without its files
   await real(page).click();
   const panel = page.locator('#start');
   const rows = panel.locator('.disks > div');
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(3, COMES);
   await expect(rows.nth(0)).toHaveText(/It starts with them\./);
   await expect(rows.nth(1)).toContainText('earlier release of this page (before)');
   await expect(rows.nth(2)).toContainText('The disk stays in this browser until you delete it.');
@@ -603,10 +607,10 @@ for (const [name, clicks, back] of [
     await expect(card(page)).toBeVisible({ timeout: 60_000 });
     await real(page).click();
     const panel = page.locator('#start');
-    await expect(panel).toContainText('what was written or installed after it is lost');
+    await expect(panel).toContainText('what was written or installed after it is lost', COMES);
     for (const text of clicks) {
       await panel.getByRole('button', { name: text, exact: true }).click();
-      await expect(panel).toContainText('Downloading firmware 5.1.9');
+      await expect(panel).toContainText('Downloading firmware 5.1.9', COMES);
     }
     files.go();
     await expect(panel.getByRole('heading', { name: 'The printer did not start' })).toBeVisible({ timeout: 40_000 });
@@ -650,7 +654,7 @@ test('the panel shows what another tab has left when the visitor comes back to i
   await other.close();
   // Chromium without a window never hides a tab.
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(panel.getByRole('button', { name: 'Start this printer' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Start this printer' })).toBeVisible(COMES);
   await expect(panel.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
 });
 
@@ -682,7 +686,7 @@ test('a printer that runs in another tab is not downloaded for', async ({ page, 
   // The browser frees the lock of a closed tab a moment later.
   await page.evaluate((id) => navigator.locks.request(`ad5m-disk-${id}`, () => {}), PRINTER.id);
   await panel.getByRole('button', { name: 'Start this printer' }).click();
-  await expect(panel).toContainText('Downloading firmware 5.1.9');
+  await expect(panel).toContainText('Downloading firmware 5.1.9', COMES);
 });
 
 for (const where of ['the card', 'the panel'] as const) {
@@ -730,9 +734,9 @@ test('what was chosen last starts: the own printer, after that of a link', async
   }));
   const panel = page.locator('#start');
   await panel.getByRole('button', { name: 'Open this printer' }).click({ timeout: 60_000 });
-  await expect(panel).toContainText('Downloading firmware 5.1.9');
+  await expect(panel).toContainText('Downloading firmware 5.1.9', COMES);
   await panel.getByRole('button', { name: 'Start this printer' }).click();
-  await expect(panel).toContainText('Downloading firmware 5.1.9');
+  await expect(panel).toContainText('Downloading firmware 5.1.9', COMES);
   files.go();
   await expect(panel.getByRole('heading', { name: 'The printer did not start' })).toBeVisible({ timeout: 40_000 });
   await expect(panel.getByRole('button', { name: /again$/ })).toHaveText('Start firmware 5.1.9 again');
@@ -937,9 +941,9 @@ test('the example prints are whole and in reach on every screen', async ({ page 
     await expect.poll(async () => {
       const [view, box] = [(await page.locator('#view').boundingBox())!, (await card(page).boundingBox())!];
       return box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
-    }, at).toBe(true);
-    for (const one of [examples(page).getByRole('button').last(), examples(page).getByRole('button').first()]) await one.click({ trial: true, timeout: 5000 });
-    await card(page).getByRole('button', { name: 'Back' }).click({ trial: true, timeout: 5000 });
+    }, { ...COMES, message: at }).toBe(true);
+    for (const one of [examples(page).getByRole('button').last(), examples(page).getByRole('button').first()]) await one.click({ trial: true });
+    await card(page).getByRole('button', { name: 'Back' }).click({ trial: true });
     expect(await page.locator('.choice, .choice .example, .choice .example span').evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map((e) => e.className)), at).toEqual([]);
     // Each picture has come, and has enough points for a sharp screen.
     await expect.poll(() => examples(page).locator('img').evaluateAll((all) => all.filter((i) => (i as HTMLImageElement).naturalWidth < 2 * i.clientWidth || i.clientWidth === 0).length), at).toBe(0);
@@ -960,7 +964,7 @@ test('a file to print brings the display of a printer that runs, with no panel o
   const panel = page.locator('#start');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: 'Print a G-code file' }).click()]);
   await chooser.setFiles({ name: 'cube.gcode', mimeType: '', buffer: Buffer.from('G28') });
-  await expect(page.getByRole('button', { name: 'Display', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Display', exact: true })).toHaveAttribute('aria-pressed', 'true', COMES);
   await expect(panel).toBeHidden();
   await expect(page.locator('body')).not.toBeFocused();
 });
@@ -1053,7 +1057,7 @@ test('"Power" without a printer opens the start panel, and Escape closes it', as
       await page.locator(where).getByRole('button', { name: 'Power', exact: true }).click({ timeout: 2000 });
       await expect(panel).toBeVisible({ timeout: 400 });
     }).toPass({ timeout: 20_000 });
-    await expect(panel.getByRole('button', { name: 'Close' })).toBeFocused();
+    await expect(panel.getByRole('button', { name: 'Close' })).toBeFocused(COMES);
     await page.keyboard.press('Escape');
     await expect(panel).toBeHidden();
     await expect(page.locator('#dock')).toBeVisible();

@@ -81,6 +81,7 @@ const HELD = ' Nothing was started yet: this has changed in another tab since th
 const GONE = 'The saved state is no longer here. It was deleted in another tab, or with the data that this browser kept for the page.';
 const AGAIN = 'Reload the page to try again.';
 const LATER = ' The printer has run since and changed its disk. To continue here takes the disk back to the moment of the save: what was written or installed after it is lost. To keep that, start the printer below instead.';
+const EARLIER = ' The saved state goes on in the emulator of the earlier release that saved it. A new start of the printer takes the present one.';
 
 export class SavedView {
   /** Above the picker: the way back into the saved machine. */
@@ -259,7 +260,7 @@ export class SavedView {
         ? ' It cannot go on: a saved state only runs in the emulator that saved it, and that one is no longer here. The disk of the printer does not need it, see below.'
         : this.base === 'gone' ? ' It cannot go on: the files that its disk was made with are no longer here. It stays in this browser until you delete it.'
         : offered ? '' : ' The page is still looking for the files that it was made with. If this stays, reload the page.';
-      this.about.textContent = `Saved here on ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.${why}${offered && this.later ? LATER : ''}${this.held}`;
+      this.about.textContent = `Saved here on ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.${why}${offered && this.emulator !== null ? EARLIER : ''}${offered && this.later ? LATER : ''}${this.held}`;
       this.go.hidden = s.version === null || !offered;
       this.again.hidden = s.version !== null || !offered;
     }

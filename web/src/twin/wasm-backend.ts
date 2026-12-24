@@ -27,6 +27,8 @@ const TICK_NS = 5_000_000n;
 const USB_LIMIT_MS = 10_000;
 /** After a picture of the chamber failed. */
 const PICTURE_RETRY_MS = 1000;
+/** Builds up to `machine-3` end like this when the printer cuts its supply. Later ones go on, and nothing else ends one without an error. */
+const SWITCHED_OFF = 'exit code 0';
 
 class Listeners<T> {
   private readonly set = new Set<(v: T) => void>();
@@ -188,6 +190,7 @@ export class WasmBackend implements TwinBackend {
           if (run !== this.run) return;
           this.fail(this.options.resumeFrom && this.st.phase === 'loading'
             ? 'The saved state does not fit this version of the emulator. Start the printer again.'
+            : reason === SWITCHED_OFF ? 'The printer has switched itself off. It was saved in the emulator of an earlier release, which ends with that.'
             : `The emulator stopped by itself: ${reason}`);
         },
       });

@@ -23,6 +23,12 @@ function watch(page: Page, base: string): string[] {
 /** Software rendering of the main page keeps a CI runner busy for 10 to 20 s per load. */
 const SCENE_TIMEOUT = 90_000;
 
+/**
+ * Waits for what comes, up to the limit of the test. Drawn in software on a busy computer, one frame can take longer than
+ * the 5 s of an expect, and nothing in the page answers meanwhile.
+ */
+const COMES = { timeout: 0 } as const;
+
 /** Open a page and wait until the service worker reload has isolated it. */
 async function openIsolated(page: Page, path: string): Promise<void> {
   await page.goto(path);
@@ -203,8 +209,8 @@ test('the note about the project is in view whatever is open', async ({ page }) 
       await expect(open).toHaveAttribute('aria-expanded', 'true');
       await expect(note).toContainText('Not affiliated with or endorsed by FlashForge.');
       // A trial click fails when something lies over the middle of the element.
-      await note.click({ trial: true, timeout: 5000 });
-      await note.getByRole('link').click({ trial: true, timeout: 5000 });
+      await note.click({ trial: true });
+      await note.getByRole('link').click({ trial: true });
       await open.click();
       await expect(open).toHaveAttribute('aria-expanded', 'false');
     }
@@ -289,7 +295,7 @@ test('a fault set in the instruments is named beside the picture', async ({ page
 test('no note is half behind the start panel', async ({ page }) => {
   test.setTimeout(SCENE_TIMEOUT);
   await openIsolated(page, './');
-  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', COMES);
   await page.getByRole('button', { name: 'Instruments' }).click();
   await page.getByRole('tab', { name: 'Faults' }).click();
   await page.getByLabel(/Bed sensor: hangs loose/).check();
@@ -298,7 +304,7 @@ test('no note is half behind the start panel', async ({ page }) => {
   const open = page.getByRole('button', { name: 'Real firmware' });
   for (const [width, height, beside] of [[1280, 720, true], [1024, 768, false], [768, 1024, false], [844, 390, false]] as const) {
     await page.setViewportSize({ width, height });
-    await expect(notes).toBeVisible();
+    await expect(notes).toBeVisible(COMES);
     await open.click();
     if (beside) {
       const [note, panel] = [(await notes.boundingBox())!, (await page.locator('#start').boundingBox())!];
@@ -550,7 +556,7 @@ test('the picture takes in an open lid and goes back when it shuts', async ({ pa
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1280, height: 720 });
   await openIsolated(page, './');
-  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', COMES);
   const distance = async () => Number((await page.locator('#view').getAttribute('data-camera'))?.split(',')[2]);
   await expect.poll(distance).toBeGreaterThan(0);
   const shut = await distance();
@@ -558,9 +564,9 @@ test('the picture takes in an open lid and goes back when it shuts', async ({ pa
   const lid = page.getByRole('button', { name: 'Lid open', exact: true });
   await lid.click();
   // The lid stands about two thirds of the printer's height above it.
-  await expect.poll(distance, { timeout: 10_000 }).toBeGreaterThan(shut * 1.4);
+  await expect.poll(distance, COMES).toBeGreaterThan(shut * 1.4);
   await lid.click();
-  await expect.poll(async () => Math.abs((await distance()) - shut), { timeout: 10_000 }).toBeLessThan(2);
+  await expect.poll(async () => Math.abs((await distance()) - shut), COMES).toBeLessThan(2);
 });
 
 test('taken apart by the slider, the printer stays in the picture and its names stand in line', async ({ page }) => {

@@ -83,6 +83,7 @@ test('the printer to go on with is the one used last that this page can start', 
 test('two printers with one firmware are told apart, and a new one is never made without a word', () => {
   const [older, newer] = [printer('a', '5.2.0', named('a')), printer('c', '5.2.0', named('c'))];
   expect(diskText(older)).toContain('earlier release of this page (r2)');
+  expect(diskText(older)).toContain('in the present emulator');
   expect(diskText(newer)).not.toContain('earlier release');
   expect(aboutStart('5.2.0', [])).toBeNull();
   expect(aboutStart('5.2.0', [older])).toMatch(/^This starts a new printer\. The one that you have stays/);

@@ -8,6 +8,12 @@ import { MACHINE } from './run.ts';
 
 // Software rendering keeps a CI runner busy for 10 to 20 s per load.
 test.describe.configure({ timeout: 90_000 });
+
+/**
+ * Waits for what comes, up to the limit of the test. Drawn in software on a busy computer, one frame can take longer than
+ * the 5 s of an expect, and nothing in the page answers meanwhile.
+ */
+const COMES = { timeout: 0 } as const;
 test.use({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
 
 /** What the page puts on `window` in this build. */
@@ -35,7 +41,7 @@ async function standsStill(page: Page): Promise<void> {
     const before = last;
     last = await where(page);
     return last === before;
-  }, { intervals: [1000], timeout: 15_000 }).toBe(true);
+  }, { intervals: [1000], ...COMES }).toBe(true);
 }
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
 const where = (page: Page) => page.locator('#view').getAttribute('data-camera');
@@ -68,11 +74,13 @@ async function difference(page: Page): Promise<number> {
 test('the view "Camera" is the picture that the printer gets', async ({ page }) => {
   await open(page);
   await press(page, 'Camera');
-  await expect.poll(() => where(page)).toBe('chamber');
+  await expect.poll(() => where(page), COMES).toBe('chamber');
   // The part grows and the head moves between the two pictures.
   await page.evaluate(() => (window as unknown as Hooks).twin.pause());
   const differ = async () => {
     await page.waitForTimeout(600);
+    // One that was begun before can still show the way to the view.
+    await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
     return difference(page);
   };
   // 3.2 when drawn by software. Another direction, by 2 degrees only, makes it three times as much.
@@ -97,7 +105,7 @@ test('nothing turns the view "Camera", and the other views are as before', async
   await open(page);
   const before = await where(page);
   await press(page, 'Camera');
-  await expect.poll(() => where(page)).toBe('chamber');
+  await expect.poll(() => where(page), COMES).toBe('chamber');
   const at = await lens(page);
   const box = (await page.locator('#stage').boundingBox())!;
   const middle = [box.x + box.width / 2, box.y + box.height / 2] as const;
@@ -118,7 +126,7 @@ test('nothing turns the view "Camera", and the other views are as before', async
   await expect.poll(async () => {
     const label = (await name.boundingBox())!;
     return label.x > box.x && label.x + label.width < box.x + box.width;
-  }).toBe(true);
+  }, COMES).toBe(true);
   await page.keyboard.press('Escape');
   await press(page, 'Printer');
   await expect.poll(() => where(page)).toBe(before);
@@ -138,7 +146,7 @@ test('the view "Camera" is whole, 4 to 3, with its line beside it on every scree
     await expect.poll(async () => {
       const [view, box] = [(await page.locator('#view').boundingBox())!, (await page.locator('#stage').boundingBox())!];
       return Math.abs(box.width / box.height - 4 / 3) < 0.02 && box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
-    }, at).toBe(true);
+    }, { ...COMES, message: at }).toBe(true);
     const over = await page.evaluate(() => {
       const [stage, hint, ...rest] = ['#stage', '#hint', '#note', '#shots'].map((q) => document.querySelector(q)!.getBoundingClientRect()) as [DOMRect, DOMRect, DOMRect, DOMRect];
       const meet = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -165,9 +173,9 @@ test('the view "Print" shows the part when the bed has gone down with it, but no
   });
   const target = async () => (await where(page))!.split(',').slice(3).map(Number) as [number, number, number];
   // The tip of the nozzle is 300 mm above the table.
-  await expect.poll(async () => (await target())[1]).toBeGreaterThan(250);
+  await expect.poll(async () => (await target())[1], COMES).toBeGreaterThan(250);
   const part = (await end())!;
-  await expect.poll(async () => Math.abs((await target())[1] - (300 - 100 + part.top / 2)), { timeout: 15_000 }).toBeLessThan(1.5);
+  await expect.poll(async () => Math.abs((await target())[1] - (300 - 100 + part.top / 2)), COMES).toBeLessThan(1.5);
   expect(Math.abs((await target())[0] - (part.x0 + part.x1) / 2)).toBeLessThan(1.5);
 
   // The own turn stays when the head comes back over the part.

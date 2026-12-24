@@ -29,7 +29,7 @@ function baseText(base: Base): string {
   if (base === 'unread') return 'The page cannot start it yet: it is still looking for the files that this printer was made with. If this stays, reload the page.';
   if (base === 'later') return `It cannot start on this page, which does not know the files that it was made with. ${UPDATED}`;
   if (base === 'gone') return 'It cannot start: the files that it was made with are no longer here, and others would damage its disk. The disk stays in this browser until you delete it.';
-  return base.old ? `It was made with an earlier release of this page (${base.release}) and goes on with the files of that one. A new printer gets the present ones.` : 'It starts with them.';
+  return base.old ? `It was made with an earlier release of this page (${base.release}) and goes on with the files of that one, in the present emulator. A new printer gets the present files too, and starts as it comes from the factory.` : 'It starts with them.';
 }
 
 export const diskText = (d: Printer): string =>
