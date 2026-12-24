@@ -22,7 +22,15 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
    bun tools/local.ts --browser
    ```
 
-4. **Native QEMU, shown in your browser:** needs also the [packages for the build](docs/running.md#packages-for-the-native-build).
+4. **The native printer, unpacked:** QEMU as a program of its own, faster than in the browser, and shown there. Needs Linux on x86-64, nothing to install. Download `ad5m-emulator-native-linux-x64.tar.gz` from the [release](https://github.com/maci0/ad5m-emulator/releases), then:
+
+   ```sh
+   tar -xf ad5m-emulator-native-linux-x64.tar.gz
+   cd ad5m-emulator-native-linux-x64
+   ./ad5m-emulator
+   ```
+
+5. **The same, built from source:** needs also the [packages for the build](docs/running.md#packages-for-the-native-build).
 
    ```sh
    git clone https://github.com/maci0/ad5m-emulator && cd ad5m-emulator
@@ -31,7 +39,7 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
    bun tools/local.ts
    ```
 
-Open the address that the last command prints. The first start downloads about 120 MB, among it the official package from FlashForge or a public archive; later starts need no network. `5.1.9` at the end starts that firmware instead of 5.2.0. More in [docs/running.md](docs/running.md).
+Open the address that the last command prints. The first start downloads about 120 MB, among it the official package from FlashForge or a public archive; way 4 only that package, 69 MB. Later starts need no network. `5.1.9` at the end starts that firmware instead of 5.2.0. More in [docs/running.md](docs/running.md).
 
 All ways take the open-source part of the disk from a [release](https://github.com/maci0/ad5m-emulator/releases) of this repository, which also has the source code of these parts.
 
@@ -44,7 +52,7 @@ These work on the public page and in ways 2 and 3:
 - **"Recording" or "Real firmware":** the switch in the header shows which one is on. The recording is on the public page only; ways 2 and 3 show a simulated run in its place. A printer that you have in this browser is offered first when the page opens. Going back to the recording switches the printer off, after a question.
 - **Display and power button:** the tab "Display" under "Instruments" shows the printer's display and takes touches while the 3D view is elsewhere. The power button works on the 3D printer, too: the official firmware asks whether to turn off, goes dark after "Yes", and starts again at the next press.
 - **The view "Camera"** looks through the printer's own chamber camera, from its place and with its lens. The printer's software gets the same pictures once the camera is switched on in the printer's settings.
-- **"Print a G-code file":** puts your own sliced file on the USB stick of the printer and shows the way to it on the display. Dropping the file on the page does the same. The native machine (way 4) also takes files straight from OrcaSlicer. See [print your own files](docs/running.md#print-your-own-files).
+- **"Print a G-code file":** puts your own sliced file on the USB stick of the printer and shows the way to it on the display. Dropping the file on the page does the same. The native machine (ways 4 and 5) also takes files straight from OrcaSlicer. See [print your own files](docs/running.md#print-your-own-files).
 - **"Print an example":** no G-code at hand? Eight small prints come with the page, from a snowflake of 2 minutes to a small printer of 25. One press puts one on the stick. See [example prints](docs/running.md#example-prints).
 - **USB stick:** a stick of your own with a file browser, kept in the browser. It goes in and out of the printer's USB port while the printer runs, with files to print, an update package or [Forge-X](docs/running.md#forge-x). The official updates come with one press, Forge-X with its downloaded file: [ready-made sticks](docs/running.md#ready-made-sticks). See [the stick of the page](docs/running.md#the-stick-of-the-page).
 - **The disk is kept** in your browser, so an installed update or Forge-X is there at the next visit. "Reset to factory state" deletes the changes.

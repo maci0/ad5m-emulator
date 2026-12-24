@@ -166,27 +166,27 @@ static void test_tmc(void)
     w.t.reg[0x10] = (27 << 8) | 13;
     NEAR(tmc2209_current(&w.t, false), 0.928, 0.01);
     CHECK(tmc2209_microstep_units(&w.t) == 16, "microsteps");
-    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    tmc2209_live(&w.t, &motor, motor.dir, 0.001, SEC);
     CHECK(w.t.reg[0x06] >> 24 == 0x21, "version");
     /* 25600 steps of 1/256 per second, a quarter turn into the sine. */
     motor.vel = 25.6;
     motor.last_step_ns = SEC;
     w.t.mscnt = 256;
-    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    tmc2209_live(&w.t, &motor, motor.dir, 0.001, SEC);
     CHECK(w.t.reg[0x12] == 468, "TSTEP %u", w.t.reg[0x12]);
     CHECK((w.t.reg[0x6b] & 0x1ff) == 247, "MSCURACT %x", w.t.reg[0x6b]);
     /* Read from real drivers, sources at microstep_current(). */
     w.t.mscnt = 8;
-    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    tmc2209_live(&w.t, &motor, motor.dir, 0.001, SEC);
     CHECK(w.t.reg[0x6b] == (247 << 16 | 12), "MSCURACT %x", w.t.reg[0x6b]);
     w.t.mscnt = 4;
-    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    tmc2209_live(&w.t, &motor, motor.dir, 0.001, SEC);
     CHECK((w.t.reg[0x6b] & 0x1ff) == 6, "MSCURACT %x", w.t.reg[0x6b]);
     w.t.mscnt = 2;
-    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    tmc2209_live(&w.t, &motor, motor.dir, 0.001, SEC);
     CHECK(w.t.reg[0x6b] == (247 << 16 | 3), "MSCURACT %x", w.t.reg[0x6b]);
     motor.vel = 0;
-    tmc2209_live(&w.t, &motor, 0.001, SEC);
+    tmc2209_live(&w.t, &motor, motor.dir, 0.001, SEC);
     CHECK(w.t.reg[0x12] == 0xfffff, "TSTEP %u", w.t.reg[0x12]);
 }
 
@@ -432,6 +432,17 @@ static void test_deposit(void)
     NEAR(e, 5 * 0.7 - 1.2, 0.01);
     CHECK(dt < (h->t - start) * 1e-9 + 0.01, "time adds up to %g", dt);
     CHECK(extrude > 50, "%d extruding records", extrude);
+
+    /* A pause between two moves is in no record. */
+    path_wait(h, 5 * SEC);
+    first = h->n;
+    path_move(h, h->tx + 5, h->ty, 0.2, 0.2, 50, 2000);
+    path_wait(h, 50 * MS);
+    CHECK(h->n > first, "no record after the pause");
+    for (int i = first; i < h->n; i++) {
+        CHECK(h->rec[i].dt_s <= 0.0101, "record of %g s after a pause",
+              h->rec[i].dt_s);
+    }
 
     /* Clogged: the motor turns, no filament moves. */
     h->p.clogged = true;

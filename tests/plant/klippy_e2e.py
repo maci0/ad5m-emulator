@@ -500,6 +500,10 @@ def sensors(r: Rig) -> None:
     r.gcode("DUMP_TMC STEPPER=stepper_x REGISTER=MSCNT")
     # The chip stands in the middle of a microstep, here of 16 units.
     assert "mscnt=8" in "\n".join(r.output), r.output
+    r.gcode("DUMP_TMC STEPPER=extruder REGISTER=IOIN")
+    # Klipper starts with the pin low, which pushes filament.
+    ioin = [line for line in r.output if "IOIN" in line]
+    assert ioin and "dir=1" not in ioin[-1], ioin
     r.wait("filament seen", filament, 3)
     r.twin.command("INPUT", ENUMS["AD5M_IN_FILAMENT"], 0)
     r.wait("runout", lambda: not filament(), 3)

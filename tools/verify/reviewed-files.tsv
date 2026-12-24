@@ -3,3 +3,4 @@
 # from, and its licence. Vendor matches in the file still fail.
 sha256	name	origin	licence
 952ecb5de63d0d3c26fb0642ae170ba9cf6abd2641b5d06a36a966f642e5b1ce	eboard_iap_64k.bin	own eboard bootloader, firmware/eboard_iap at bc90da4, built by scripts/build-iap.sh with Arm GCC 10.3-2021.10	MIT
+11423fcd0900021eb7591b14032ad2a224a616b7ef2334e4121b677bc40c4e5c	eboard_iap_64k.bin	own eboard bootloader, firmware/eboard_iap at f006c21, built by scripts/build-iap.sh with Arm GCC 10.3-2021.10	MIT

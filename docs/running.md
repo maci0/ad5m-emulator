@@ -18,9 +18,9 @@ Ctrl-C ends it. The next start shows the same printers, if you use the
     cd ad5m-emulator-native-linux-x64
     ./ad5m-emulator
 
-The archive comes with the release after `machine-3`, on the
-[release page](https://github.com/maci0/ad5m-emulator/releases); until then
-[make it yourself](#as-an-archive-with-qemu). It has 79 MB, unpacked 122 MB. It runs the printer in the native QEMU and shows it in the
+The archive is in the [release](https://github.com/maci0/ad5m-emulator/releases),
+with its SHA-256 in the notes; you can also [make it yourself](#as-an-archive-with-qemu).
+It has 79 MB, unpacked 122 MB. It runs the printer in the native QEMU and shows it in the
 browser, as `bun tools/local.ts` does from a clone, with the same options: those
 of `./ad5m-emulator --help`. It needs Linux on x86-64 with glibc, nothing
 installed and no root. Tried as a normal user in containers of Debian 11 and 13,
@@ -135,6 +135,10 @@ In OrcaSlicer, the Wi-Fi symbol beside the printer opens "Physical Printer":
 - "Upload" puts the file into the printer's own memory, the first tab behind the
   printing symbol. "Upload and Print" starts it too. A list that is open on the
   display does not show new files: leave it and come back.
+- The tab "Device" opens the web page of a printer. The official firmware has none,
+  so it says "Connection refused". With `http://127.0.0.1:8081/?action=stream` in
+  the field "Device UI" it shows the chamber camera, if that is
+  [switched on](#network).
 - The search for printers does not find it: it asks the local network, and this
   printer is not there.
 - OrcaSlicer has both ports built in. If another program has one, the terminal
@@ -152,7 +156,8 @@ printer's settings, replace the start and the end:
     END_PRINT
 
 Under "Physical Printer" choose the Host Type `Octo/Klipper` or
-`Moonraker (Klipper)`, with `127.0.0.1:7125` and nothing else. Fluidd and
+`Moonraker (Klipper)`, with `127.0.0.1:7125` and nothing else. For Fluidd in the
+tab "Device" enter `http://127.0.0.1:8080/` in the field "Device UI". Fluidd and
 Mainsail take files too.
 
 ### The port of the page

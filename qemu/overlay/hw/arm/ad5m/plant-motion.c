@@ -407,6 +407,10 @@ void plant_motion_advance(PlantMotion *p, int64_t now,
             p->rx = (PlantResonator) { .hz = p->rx.hz, .pos = p->x, .in = p->x };
             p->ry = (PlantResonator) { .hz = p->ry.hz, .pos = p->y, .in = p->y };
             p->next_tick = now - now % MOTION_TICK_NS + MOTION_TICK_NS;
+            /* The next record starts with the next move, not with the rest. */
+            if (p->rec.last_t == p->rec.t0) {
+                p->rec.t0 = p->rec.last_t = p->next_tick - MOTION_TICK_NS;
+            }
             return;
         }
         for (int i = 0; i < NUM_MOTORS; i++) {

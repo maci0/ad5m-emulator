@@ -30,8 +30,9 @@ PL_CFG, POD = 0x00, 0x0C
 TIM4 = 0x40000800
 UART5 = 0x40005000            # load cell board
 STS, DAT, BRCF, UCTRL1 = 0x00, 0x04, 0x08, 0x0C
-CTRL1, CCMOD1, CCEN, PSC, AR, CCDAT1 = (
-    0x00, 0x18, 0x20, 0x28, 0x2C, 0x34)
+CTRL1, CCMOD1, CCEN, CNT, PSC, AR, CCDAT1 = (
+    0x00, 0x18, 0x20, 0x24, 0x28, 0x2C, 0x34)
+RCC = 0x40021000
 SECOND = 1_000_000_000
 
 
@@ -162,6 +163,26 @@ class Pwm(Case):
         b.w(TIM4 + CTRL1, 0)
         b.step(3 * SECOND)
         self.assertAlmostEqual(b.twin.state()["fan_pcb"], 0, delta=0.01)
+
+
+class Counter(Case):
+    def test_count_is_kept_at_72_mhz(self) -> None:
+        """No whole number of nanoseconds per count, and the time stands still."""
+        b = self.boards("a")
+        b.w(RCC + 4, 7 << 18 | 1 << 16 | 4 << 8 | 2)    # 9 x HSE, APB1 / 2
+        b.w(RCC, 1 << 24 | 1 << 16 | 0x83)              # PLL, HSE, HSI
+        b.w(TIM4 + AR, 999)
+        b.w(TIM4 + CTRL1, 1)
+        for n in range(20):
+            b.w(TIM4 + CNT, n)
+            self.assertEqual(b.r(TIM4 + CNT), n)
+        b.w(TIM4 + CNT, 500)
+        for n in range(20):
+            b.w(TIM4 + PSC, 1 + n % 2)
+        self.assertEqual(b.r(TIM4 + CNT), 500)
+        b.step(1_000_000)       # 24000 counts with a prescaler of 3
+        b.w(TIM4 + CTRL1, 0)
+        self.assertEqual(b.r(TIM4 + CNT), 500)
 
 
 class LoadCell(Case):

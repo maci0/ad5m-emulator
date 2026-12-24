@@ -5,6 +5,8 @@ import hashlib
 import importlib.util
 import io
 import os
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +21,29 @@ SPEC.loader.exec_module(source)
 CACHE = Path(os.environ.get("AD5M_BOOT_CACHE", Path.home() / ".cache/ad5m-emulator/bootchain"))
 ORIGINAL = CACHE / "downloads" / source.ORIGIN
 TABLE = "# note\npath\treason\nlib/x/\tdirectory\na.bin\tone file\n"
+
+
+class Build(unittest.TestCase):
+    def test_missing_tools_are_named_before_a_download(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp, "bin")
+            tools.mkdir()
+            bash = shutil.which("bash")
+            assert bash
+            for name in ("bzip2", "cc", "curl", "dtc", "make", "patch", "python3"):
+                (tools / name).symlink_to("/bin/true")
+            (tools / "dirname").symlink_to(shutil.which("dirname") or "")
+            made = [Path(tmp, "out"), Path(tmp, "cache")]
+            run = subprocess.run(
+                [bash, ROOT / "tools/bootchain/own/build.sh", made[0]],
+                env={"PATH": str(tools), "AD5M_BOOT_CACHE": str(made[1])},
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual((run.returncode, run.stderr), (1, "not installed: xxd xz\n"))
+            self.assertFalse(any(p.exists() for p in made))
 
 
 class Source(unittest.TestCase):

@@ -1,0 +1,409 @@
+Subject: icount: with catchup=on a save, a load and a pause leave no trace
+
+A run is repeated from power on, but a machine that was saved and loaded goes
+on from its state, and that lacks two things a guest can notice:
+
+- The TLBs. They are emptied in every run every 50 ms of virtual time, and the
+  page stops a machine for a save or a pause only there. dacr_tlb of 0117,
+  which decides what a DACR write flushes, is saved.
+- The order of timers with the same deadline. It was the one in which they were
+  armed, and a load arms them in the order of the state. Now it is the one in
+  which they were made.
+
+And a pause turned the virtual clock off before the CPUs had ended their round.
+One with a single instruction left then ran it before a timer that was due.
+
+diff --git a/target/arm/machine.c b/target/arm/machine.c
+--- a/target/arm/machine.c
++++ b/target/arm/machine.c
+@@ -547,6 +547,32 @@
+     }
+ };
+ 
++static bool dacr_tlb_needed(void *opaque)
++{
++    ARMCPU *cpu = opaque;
++
++    return cpu->dacr_tlb.domain || cpu->dacr_tlb.n_pages ||
++           cpu->dacr_tlb.kept;
++}
++
++/*
++ * It decides what a DACR write flushes. The TLB is empty after a load, but the
++ * run goes on alike only if the next writes flush the same.
++ */
++static const VMStateDescription vmstate_dacr_tlb = {
++    .name = "cpu/dacr-tlb",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = dacr_tlb_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32_ARRAY(dacr_tlb.page, ARMCPU, 8),
++        VMSTATE_UINT8(dacr_tlb.n_pages, ARMCPU),
++        VMSTATE_UINT8(dacr_tlb.domain, ARMCPU),
++        VMSTATE_UINT16(dacr_tlb.kept, ARMCPU),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ static bool m_fpca_needed(void *opaque)
+ {
+     ARMCPU *cpu = opaque;
+@@ -1494,6 +1520,7 @@
+         &vmstate_pstate64,
+         &vmstate_event,
+         &vmstate_halt_reason,
++        &vmstate_dacr_tlb,
+         &vmstate_fpmr,
+         &vmstate_secure_banked_regs_ok,
+         NULL
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -325,6 +325,31 @@
+     }
+ }
+ 
++void tlb_reset(CPUState *cpu)
++{
++    int64_t now = tlb_window_clock(cpu);
++    int i;
++
++    assert_cpu_is_self_or_stopped(cpu);
++    qemu_spin_lock(&cpu->neg.tlb.c.lock);
++    cpu->neg.tlb.c.dirty = 0;
++    for (i = 0; i < NB_MMU_MODES; i++) {
++        CPUTLBDesc *desc = &cpu->neg.tlb.d[i];
++        CPUTLBDescFast *fast = cpu_tlb_fast(cpu, i);
++
++        if (tlb_n_entries(fast) != 1 << CPU_TLB_DYN_DEFAULT_BITS) {
++            g_free(fast->table);
++            g_free(desc->fulltlb);
++            tlb_mmu_init(desc, fast, now);
++        } else {
++            tlb_window_reset(desc, now, 0);
++            tlb_mmu_flush_locked(desc, fast);
++        }
++    }
++    qemu_spin_unlock(&cpu->neg.tlb.c.lock);
++    tcg_flush_jmp_cache(cpu);
++}
++
+ void tlb_destroy(CPUState *cpu)
+ {
+     int i;
+diff --git a/accel/tcg/tcg-accel-ops-rr.c b/accel/tcg/tcg-accel-ops-rr.c
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -33,6 +33,7 @@
+ #include "qemu/guest-random.h"
+ #include "migration/vmstate.h"
+ #include "exec/cpu-common.h"
++#include "exec/cputlb.h"
+ #include "accel/tcg/cpu-loop.h"
+ #include "tcg/startup.h"
+ #include "tcg-accel-ops.h"
+@@ -326,6 +327,13 @@
+     return false;
+ }
+ 
++static bool rr_repeat_due;
++
++void icount_repeat_point(void)
++{
++    rr_repeat_due = true;
++}
++
+ /*
+  * catchup=on: between two slices, do what other threads asked for, and pass
+  * idle time. Returns true if there was some. What the machine does next must
+@@ -338,6 +346,13 @@
+     int ms;
+ 
+     for (;;) {
++        if (rr_repeat_due) {
++            rr_repeat_due = false;
++            CPU_FOREACH(cpu) {
++                current_cpu = cpu;
++                tlb_reset(cpu);
++            }
++        }
+         CPU_FOREACH(cpu) {
+             current_cpu = cpu;
+             qemu_process_cpu_events_common(cpu);
+@@ -431,6 +446,7 @@
+                 /* NULL for the end of a round, as below */
+                 cpu = qemu_get_cpu(rr_position.next);
+                 rr_position.loaded = false;
++                rr_repeat_due = true;
+             }
+             rr_position.next = cpu ? cpu->cpu_index : UINT32_MAX;
+             if (rr_wait_repeatable()) {
+@@ -462,7 +478,8 @@
+              */
+             icount_handle_deadline();
+ 
+-            if (icount_catchup_enabled() && rr_any_stopped()) {
++            if (icount_catchup_enabled() &&
++                (rr_any_stopped() || rr_repeat_due)) {
+                 /* A timer stopped the machine: before the next instruction. */
+                 replay_mutex_unlock();
+                 continue;
+diff --git a/include/exec/cputlb.h b/include/exec/cputlb.h
+--- a/include/exec/cputlb.h
++++ b/include/exec/cputlb.h
+@@ -125,6 +125,14 @@
+  * use one of the other functions for efficiency.
+  */
+ void tlb_flush(CPUState *cpu);
++/**
++ * tlb_reset:
++ * @cpu: CPU that does not run, in the thread that runs it
++ *
++ * Put the TLBs of @cpu into the state in which it was created: empty, and of
++ * the size they had then.
++ */
++void tlb_reset(CPUState *cpu);
+ 
+ /**
+  * tlb_flush_all_cpus_synced:
+diff --git a/include/exec/icount.h b/include/exec/icount.h
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -98,5 +98,16 @@
+  * whole. Changes nothing, unlike a read of the clock.
+  */
+ int64_t icount_catchup_now(CPUState *cpu);
++/*
++ * catchup=on: a saved machine does not hold its TLBs, and a guest can notice
++ * what is in them. So they are emptied in every run at the end of the round in
++ * which this was called, before a stop is taken, and when a machine was
++ * loaded. A machine that is stopped by the timer that calls this, and saved,
++ * goes on after a load as if it had not been.
++ * Called with the BQL from the vCPU thread, at times that do not depend on the
++ * host: the board does it on multiples of ICOUNT_REPEAT_NS.
++ */
++void icount_repeat_point(void);
++#define ICOUNT_REPEAT_NS (50 * SCALE_MS)
+ 
+ #endif /* EXEC_ICOUNT_H */
+diff --git a/include/qemu/timer.h b/include/qemu/timer.h
+--- a/include/qemu/timer.h
++++ b/include/qemu/timer.h
+@@ -90,6 +90,7 @@
+     QEMUTimer *next;
+     int attributes;
+     int scale;
++    uint64_t seq;               /* in the order of timer_init_full() */
+ };
+ 
+ extern QEMUTimerListGroup main_loop_tlg;
+diff --git a/include/system/wasm-bridge.h b/include/system/wasm-bridge.h
+--- a/include/system/wasm-bridge.h
++++ b/include/system/wasm-bridge.h
+@@ -79,7 +79,11 @@
+     uint32_t camera_addr; /* 0 if the machine has no camera */
+     uint32_t camera_len;  /* page */
+     uint32_t camera_live; /* page: 1 = ask it for pictures. Not repeatable */
+-    uint64_t stop_at_ns;  /* page: pause at the first tick from then on; 0 once paused */
++    /*
++     * page: pause at the first tick from then on; 0 once paused. For a digest
++     * at the first repeat point, see icount_repeat_point().
++     */
++    uint64_t stop_at_ns;
+     uint64_t stopped_ns;  /* QEMU: the tick at which it did */
+     uint32_t digest;      /* WASM_DIGEST_* */
+     uint32_t digest_log;  /* page: 1 = report the digest of each part */
+diff --git a/stubs/icount.c b/stubs/icount.c
+--- a/stubs/icount.c
++++ b/stubs/icount.c
+@@ -34,6 +34,9 @@
+ {
+     return 0;
+ }
++void icount_repeat_point(void)
++{
++}
+ bool icount_catchup_enabled(void)
+ {
+     return false;
+diff --git a/system/cpus.c b/system/cpus.c
+--- a/system/cpus.c
++++ b/system/cpus.c
+@@ -593,7 +593,13 @@
+ {
+     CPUState *cpu;
+ 
+-    qemu_clock_enable(QEMU_CLOCK_VIRTUAL, false);
++    /*
++     * With catchup=on the CPUs finish their round. Without the clock they
++     * would not see the deadline of a timer and overrun it.
++     */
++    if (!icount_catchup_enabled()) {
++        qemu_clock_enable(QEMU_CLOCK_VIRTUAL, false);
++    }
+     CPU_FOREACH(cpu) {
+         cpu_pause(cpu);
+     }
+@@ -610,6 +616,9 @@
+             qemu_cpu_kick(cpu);
+         }
+     }
++    if (icount_catchup_enabled()) {
++        qemu_clock_enable(QEMU_CLOCK_VIRTUAL, false);
++    }
+ 
+     bql_unlock();
+     replay_mutex_lock();
+diff --git a/system/wasm-bridge.c b/system/wasm-bridge.c
+--- a/system/wasm-bridge.c
++++ b/system/wasm-bridge.c
+@@ -247,11 +247,20 @@
+ 
+ /* A tick asked for the stop; the main loop carries it out. */
+ static bool tick_stops;
++/*
++ * The page wants a pause, or a save. In a machine that can be repeated both
++ * wait for the next repeat point, see icount_repeat_point().
++ */
++static bool pause_wanted, save_wanted;
++/* The machine was stopped on one. A loaded machine was. */
++static bool on_point = true;
+ 
+ void wasm_bridge_tick(int64_t now)
+ {
+     struct WasmBridge *b = &wasm_bridge_state;
+     uint64_t stop_at = qatomic_read(&b->stop_at_ns);
++    bool point = now % ICOUNT_REPEAT_NS < AD5M_TWIN_PERIOD_NS;
++    bool stop;
+     char hex[STATE_DIGEST_LEN + 1];
+     Error *err = NULL;
+ 
+@@ -264,10 +273,13 @@
+     if (!b->camera_live) {
+         wasm_camera_still();
+     }
+-    if (!stop_at || now < stop_at) {
++    /* The visitor may save the machine where it stopped for a digest. */
++    stop = stop_at && now >= stop_at &&
++           (point || b->digest != WASM_DIGEST_WANTED);
++    if (!stop && !(pause_wanted && point)) {
+         return;
+     }
+-    if (b->digest == WASM_DIGEST_WANTED) {
++    if (stop && b->digest == WASM_DIGEST_WANTED) {
+         if (state_digest(hex, b->digest_log ? stderr : NULL, &err)) {
+             memcpy(b->digest_hex, hex, sizeof(b->digest_hex));
+             b->digest = WASM_DIGEST_DONE;
+@@ -276,8 +288,12 @@
+             b->digest = WASM_DIGEST_FAILED;
+         }
+     }
+-    b->stopped_ns = now;
+-    tick_stops = true;
++    if (stop) {
++        b->stopped_ns = now;
++        tick_stops = true;
++    }
++    pause_wanted = false;
++    on_point = point;
+     vm_stop(RUN_STATE_PAUSED);
+ }
+ 
+@@ -317,6 +333,7 @@
+ {
+     if (runstate_is_running()) {
+         qatomic_inc(&wasm_bridge_state.resets);
++        on_point = false;
+         qemu_system_vmstop_request_prepare();
+         qemu_system_vmstop_request(RUN_STATE_PAUSED);
+     }
+@@ -342,18 +359,31 @@
+     }
+     switch (qatomic_xchg(&b->ctl, WASM_CTL_NONE)) {
+     case WASM_CTL_PAUSE:
+-        vm_stop(RUN_STATE_PAUSED);
++        if (runstate_is_running() && wasm_repeatable()) {
++            pause_wanted = true;
++        } else {
++            vm_stop(RUN_STATE_PAUSED);
++        }
+         break;
+     case WASM_CTL_RESUME:
+         if (runstate_check(RUN_STATE_INMIGRATE)) {
+             /* Once loaded, it is paused as it was when saved. */
+             qatomic_cmpxchg(&b->ctl, WASM_CTL_NONE, WASM_CTL_RESUME);
+         } else {
++            pause_wanted = save_wanted;
+             wasm_resume();
+         }
+         break;
+     case WASM_CTL_SAVE:
+-        wasm_save();
++        save_wanted = true;
++        if (wasm_repeatable()) {
++            if (!runstate_is_running() && !on_point) {
++                wasm_resume();
++            }
++            pause_wanted = runstate_is_running();
++        } else {
++            vm_stop(RUN_STATE_PAUSED);
++        }
+         break;
+     case WASM_CTL_QUIT:
+         qemu_system_shutdown_request(SHUTDOWN_CAUSE_HOST_UI);
+@@ -364,6 +394,10 @@
+         qatomic_store_release(&b->running, 0);
+         qatomic_store_release(&b->stop_at_ns, 0);
+     }
++    if (save_wanted && !runstate_is_running()) {
++        save_wanted = pause_wanted = false;
++        wasm_save();
++    }
+     icount_turbo = qatomic_read(&b->turbo);
+     if (b->camera_live || !wasm_repeatable()) {
+         wasm_camera_poll(b);
+diff --git a/util/qemu-timer.c b/util/qemu-timer.c
+--- a/util/qemu-timer.c
++++ b/util/qemu-timer.c
+@@ -389,6 +389,23 @@
+ #endif /* !EMSCRIPTEN */
+ 
+ 
++static uint64_t timers_made;
++
++/*
++ * Whether @ts goes after @t. Timers with the same deadline run in the order in
++ * which they were armed. Loading a machine arms them in another order, so with
++ * catchup=on the order is the one in which they were made.
++ */
++static bool timer_goes_after(const QEMUTimer *ts, const QEMUTimer *t,
++                             int64_t expire_time)
++{
++    if (!timer_expired_ns(t, expire_time)) {
++        return false;
++    }
++    return !icount_catchup_enabled() || t->expire_time != expire_time ||
++           t->seq < ts->seq;
++}
++
+ void timer_init_full(QEMUTimer *ts,
+                      QEMUTimerListGroup *timer_list_group, QEMUClockType type,
+                      int scale, int attributes,
+@@ -403,6 +420,7 @@
+     ts->scale = scale;
+     ts->attributes = attributes;
+     ts->expire_time = -1;
++    ts->seq = qatomic_fetch_inc(&timers_made);
+ }
+ 
+ void timer_deinit(QEMUTimer *ts)
+@@ -467,7 +485,7 @@
+     pt = &timer_list->active_timers;
+     for (;;) {
+         t = *pt;
+-        if (!timer_expired_ns(t, expire_time)) {
++        if (!timer_goes_after(ts, t, MAX(expire_time, 0))) {
+             break;
+         }
+         pt = &t->next;

@@ -1,0 +1,127 @@
+Subject: cputlb: measure the use of the TLB in virtual time with catchup=on
+
+A TLB gets smaller when 100 ms have passed in which little of it was used. That
+was time of the host, and it decided which entries stay. A guest that changes a
+page table sees whether an entry was still there until it flushes the TLB, so a
+run was not always repeated exactly (tests/icount).
+
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -37,6 +37,7 @@
+ #include "exec/vaddr.h"
+ #include "tcg/tcg.h"
+ #include "qemu/error-report.h"
++#include "exec/icount.h"
+ #include "exec/log.h"
+ #include "exec/helper-proto-common.h"
+ #include "exec/tlb-flags.h"
+@@ -118,6 +119,18 @@
+     return &cpu_tlb_fast(cpu, mmu_idx)->table[tlb_index(cpu, mmu_idx, addr)];
+ }
+ 
++/*
++ * Time for the window of tlb_mmu_resize_locked(). The guest can notice whether
++ * an entry is still there: while one CPU changes a page table and has not yet
++ * flushed the others, those fault or not. So in a run that can be repeated,
++ * the size must not depend on the time of the host.
++ */
++static int64_t tlb_window_clock(CPUState *cpu)
++{
++    return icount_catchup_enabled() ? icount_catchup_now(cpu)
++                                    : get_clock_realtime();
++}
++
+ static void tlb_window_reset(CPUTLBDesc *desc, int64_t ns,
+                              size_t max_entries)
+ {
+@@ -299,7 +312,7 @@
+ 
+ void tlb_init(CPUState *cpu)
+ {
+-    int64_t now = get_clock_realtime();
++    int64_t now = tlb_window_clock(cpu);
+     int i;
+ 
+     qemu_spin_init(&cpu->neg.tlb.c.lock);
+@@ -349,7 +362,7 @@
+ {
+     MMUIdxMap asked = data.host_int;
+     MMUIdxMap all_dirty, work, to_clean;
+-    int64_t now = get_clock_realtime();
++    int64_t now = tlb_window_clock(cpu);
+ 
+     assert_cpu_is_self_or_stopped(cpu);
+ 
+@@ -480,7 +493,7 @@
+ 
+     /* Check if we need to flush due to large pages.  */
+     if ((page & lp_mask) == lp_addr) {
+-        tlb_flush_one_mmuidx_locked(cpu, midx, get_clock_realtime());
++        tlb_flush_one_mmuidx_locked(cpu, midx, tlb_window_clock(cpu));
+         return true;
+     }
+     if (tlb_flush_entry_locked(tlb_entry(cpu, midx, page), page)) {
+@@ -652,7 +665,7 @@
+      * test all of the entries in the TLB than it will to flush it all.
+      */
+     if (mask < f->mask || len > f->mask) {
+-        tlb_flush_one_mmuidx_locked(cpu, midx, get_clock_realtime());
++        tlb_flush_one_mmuidx_locked(cpu, midx, tlb_window_clock(cpu));
+         return true;
+     }
+ 
+@@ -662,7 +675,7 @@
+      * we only need to test the end of the range.
+      */
+     if (((addr + len - 1) & d->large_page_mask) == d->large_page_addr) {
+-        tlb_flush_one_mmuidx_locked(cpu, midx, get_clock_realtime());
++        tlb_flush_one_mmuidx_locked(cpu, midx, tlb_window_clock(cpu));
+         return true;
+     }
+ 
+diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -254,6 +254,13 @@
+     return icount_catchup;
+ }
+ 
++int64_t icount_catchup_now(CPUState *cpu)
++{
++    return qatomic_read(&timers_state.qemu_icount_bias) +
++           icount_to_ns(qatomic_read(&timers_state.qemu_icount) +
++                        icount_get_executed(cpu));
++}
++
+ /* Real time minus virtual time, after dropping what is not made up for */
+ static int64_t icount_catchup_lag(void)
+ {
+diff --git a/include/exec/icount.h b/include/exec/icount.h
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -93,5 +93,10 @@
+  * slices, and other threads cannot cut a slice short.
+  */
+ bool icount_catchup_enabled(void);
++/*
++ * Virtual time for @cpu, also in the middle of a TB, which then counts as a
++ * whole. Changes nothing, unlike a read of the clock.
++ */
++int64_t icount_catchup_now(CPUState *cpu);
+ 
+ #endif /* EXEC_ICOUNT_H */
+diff --git a/stubs/icount.c b/stubs/icount.c
+--- a/stubs/icount.c
++++ b/stubs/icount.c
+@@ -30,6 +30,10 @@
+ {
+     abort();
+ }
++int64_t icount_catchup_now(CPUState *cpu)
++{
++    return 0;
++}
+ bool icount_catchup_enabled(void)
+ {
+     return false;

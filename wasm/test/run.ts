@@ -215,10 +215,17 @@ function chromium(url: string, onPid: (pid: number) => void): () => Promise<void
     url,
   ], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
   onPid(chrome.pid);
-  return async () => {
+  // timeout(1) ends this process only, and the browser would go on without it.
+  const end = async () => {
     chrome.kill();
     await chrome.exited;
     rmSync(profile, { recursive: true, force: true });
+  };
+  const stop = () => { void end().finally(() => process.exit(1)); };
+  process.once('SIGTERM', stop).once('SIGINT', stop);
+  return async () => {
+    process.off('SIGTERM', stop).off('SIGINT', stop);
+    await end();
   };
 }
 

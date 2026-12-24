@@ -229,9 +229,9 @@ void tmc2209_timer(Tmc2209 *t, int64_t now);
 int tmc2209_microstep_units(const Tmc2209 *t);
 double tmc2209_current(const Tmc2209 *t, bool standstill);
 /* Refresh the live registers before a reply is built. */
-/* unit_mm: travel per 1/256 full step */
-void tmc2209_live(Tmc2209 *t, const PlantMotor *m, double unit_mm,
-                  int64_t now);
+/* dir_pin: level of the pin; unit_mm: travel per 1/256 full step */
+void tmc2209_live(Tmc2209 *t, const PlantMotor *m, bool dir_pin,
+                  double unit_mm, int64_t now);
 
 /* Heat */
 

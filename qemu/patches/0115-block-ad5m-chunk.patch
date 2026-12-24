@@ -8,7 +8,7 @@ new file mode 100644
 index 0000000000..3a71ceec69
 --- /dev/null
 +++ b/block/ad5m-chunk.c
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,445 @@
 +/*
 + * Block driver for a disk whose contents are supplied by a JavaScript worker
 + *
@@ -84,13 +84,15 @@ index 0000000000..3a71ceec69
 +    return MIN(CHUNK_SIZE, s->length - (uint64_t)i * CHUNK_SIZE);
 +}
 +
-+static void evict_one(ChunkState *s)
++/* @keep is about to be read: a hand that goes round must not take it. */
++static void evict_one(ChunkState *s, uint32_t keep)
 +{
 +    for (;;) {
-+        Chunk *c = &s->chunks[s->hand];
++        uint32_t i = s->hand;
++        Chunk *c = &s->chunks[i];
 +
-+        s->hand = (s->hand + 1) % s->n_chunks;
-+        if (c->state != CHUNK_CLEAN) {
++        s->hand = (i + 1) % s->n_chunks;
++        if (c->state != CHUNK_CLEAN || i == keep) {
 +            continue;
 +        }
 +        if (c->used) {
@@ -204,7 +206,7 @@ index 0000000000..3a71ceec69
 +    }
 +    reap(s, i);
 +    while (s->n_clean > s->max_clean) {
-+        evict_one(s);
++        evict_one(s, i);
 +    }
 +    return ret;
 +}
@@ -227,6 +229,9 @@ index 0000000000..3a71ceec69
 +        if (c->state == CHUNK_ABSENT || c->state == CHUNK_PENDING) {
 +            if (is_write && c->state == CHUNK_ABSENT &&
 +                n == chunk_len(s, i)) {
++                if (s->n_dirty >= DIRTY_LIMIT / CHUNK_SIZE) {
++                    return -ENOSPC;
++                }
 +                c->data = g_malloc(CHUNK_SIZE);
 +                c->state = CHUNK_CLEAN;
 +                s->n_clean++;

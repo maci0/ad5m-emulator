@@ -479,6 +479,15 @@ static const double unit_mm[NUM_MOTORS] = {
     P_ROT_Z / UNITS_PER_TURN, P_ROT_E / UNITS_PER_TURN,
 };
 
+/*
+ * The extruder is mounted the other way round: DIR low pushes filament.
+ * Pin level to direction, or back.
+ */
+static bool plant_dir(int motor, bool level)
+{
+    return level != (motor == MOT_E);
+}
+
 static void plant_tmc_live(Ad5mPlant *s, int i)
 {
     const PlantMotor *m = &s->c.motion.m[i];
@@ -492,7 +501,7 @@ static void plant_tmc_live(Ad5mPlant *s, int i)
      */
     t->mscnt = ((i == MOT_E ? m->elec : -m->elec) +
                 tmc2209_microstep_units(t) / 2) & (ELEC_CYCLE - 1);
-    tmc2209_live(t, m, unit_mm[i], plant_now());
+    tmc2209_live(t, m, plant_dir(i, m->dir), unit_mm[i], plant_now());
 }
 
 static void plant_tmc_timer(Ad5mPlant *s, int i)
@@ -524,12 +533,6 @@ static void plant_tmc_timer_z(void *opaque)
 static void plant_tmc_timer_e(void *opaque)
 {
     plant_tmc_timer(opaque, MOT_E);
-}
-
-/* The extruder is mounted the other way round: DIR low pushes filament. */
-static bool plant_dir(int motor, bool level)
-{
-    return level != (motor == MOT_E);
 }
 
 static void plant_pin(Ad5mPlant *s, int board, int n, bool level)

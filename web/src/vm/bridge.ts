@@ -130,7 +130,8 @@ export class VmBridge {
 
   /**
    * Pause at the first tick (5 ms of virtual time) from `ns` on, before the
-   * next instruction. With `digest`, the state at that tick gets one.
+   * next instruction. With `digest` it is the first multiple of 50 ms, and the
+   * state there gets one.
    */
   stopAt(ns: bigint, digest: boolean): void {
     Atomics.store(this.words, BridgeWord.digest, digest ? Digest.wanted : Digest.none);

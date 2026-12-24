@@ -216,8 +216,10 @@ static void n32_tim_set_count(N32TimState *s, uint32_t cnt)
     s->updates = 0;
     s->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     if (hz) {
-        s->start_ns -= muldiv64((uint64_t)cnt * (s->regs[R_PSC] + 1),
-                                NANOSECONDS_PER_SECOND, hz);
+        /* Rounded up: the count that is read back is rounded down. */
+        s->start_ns -= muldiv64_round_up((uint64_t)cnt *
+                                         (s->regs[R_PSC] + 1),
+                                         NANOSECONDS_PER_SECOND, hz);
     }
 }
 

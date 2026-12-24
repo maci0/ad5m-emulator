@@ -10,12 +10,17 @@
 #                    (default ~/.cache/ad5m-emulator/bootchain)
 #   JOBS             parallel jobs (default 2)
 #
-# Needs bzip2, dtc, python3 and a host C compiler. No vendor file is read.
+# Needs a host C compiler and the tools checked below. No vendor file is read.
 set -euo pipefail
 
 own=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 here=$(dirname "$own")
 [[ $# == 1 && $1 != -* ]] || { sed -n '5,14s/^# \?//p' "$0" >&2; exit 2; }
+missing=()
+for tool in bzip2 cc curl dtc make patch python3 xxd xz; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+done
+((${#missing[@]} == 0)) || { echo "not installed: ${missing[*]}" >&2; exit 1; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 cache=${AD5M_BOOT_CACHE:-$HOME/.cache/ad5m-emulator/bootchain}

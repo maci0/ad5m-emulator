@@ -91,8 +91,8 @@ static int microstep_current(double wave)
     return wave < 0 ? -v : v;
 }
 
-void tmc2209_live(Tmc2209 *t, const PlantMotor *m, double unit_mm,
-                  int64_t now)
+void tmc2209_live(Tmc2209 *t, const PlantMotor *m, bool dir_pin,
+                  double unit_mm, int64_t now)
 {
     bool still = now - m->last_step_ns > 90000000; /* 2^20 clocks, 12 MHz */
     unsigned cs = (t->reg[IHOLD_IRUN] >> (still ? 0 : 8)) & 0x1f;
@@ -102,7 +102,7 @@ void tmc2209_live(Tmc2209 *t, const PlantMotor *m, double unit_mm,
     int cur_b = microstep_current(cos(phase));
 
     t->reg[IOIN] = TMC_VERSION | (m->pin_en ? 0 : 1) | (1u << 6) |
-                   (m->step ? 1u << 7 : 0) | (m->dir ? 1u << 9 : 0);
+                   (m->step ? 1u << 7 : 0) | (dir_pin ? 1u << 9 : 0);
     t->reg[MSCNT] = t->mscnt;
     /* cur_a is the low field: Klipper, tmc2208.py. */
     t->reg[MSCURACT] = (cur_a & 0x1ff) | ((uint32_t)(cur_b & 0x1ff) << 16);

@@ -49,6 +49,9 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0121 | `ad5m-chunk` sends writes to the worker of the page, which stores them; for the stick only if the page asks |
 | 0130 | An erase of the eMMC is one request that writes zeros and frees the space, so `fstrim` does not fill the disk file |
 | 0131 | The eMMC announces `EN_REL_WR`, so a reliable write is one command. Linux sent the commit block of a journal sector by sector, and a restart in between tore it |
+| 0139 | With `catchup=on` the size of the TLB follows virtual time, not the clock of the host, which decided what a guest found in it |
+| 0140 | The bit of the N32G455 that says "FP registers in use" is saved. Without it the first interrupt after a load could change them |
+| 0141 | With `catchup=on` a save, a load and a pause leave no trace, see below |
 
 ## Browser requirements
 
@@ -230,7 +233,13 @@ while the guest does not read the camera. A run cannot be repeated from the
 first picture on.
 
 A saved machine that is loaded goes on like one that was not saved. Its inputs
-since power on are kept with it.
+since power on are kept with it. A save does not hold the TLBs, and a guest can
+notice whether an old entry is still there. So every run empties them every 50 ms
+of virtual time, and the page stops a machine for a pause, a save or the state of
+a link only there. A native `savevm` stops anywhere: that machine works, but may
+go on differently from one that was not saved.
+Emptying them costs 7 % more instructions of the host during the start of the
+firmware and 2 % at the menu, counted on the native build.
 
 What the host decides, and why it does not change the run:
 
@@ -239,7 +248,9 @@ What the host decides, and why it does not change the run:
 | Buffer of translated code full (256 MiB) | It is emptied, and the CPU goes on with the rest of its slice |
 | Buffer emptied for a loaded machine | Before the first instruction |
 | Place of that buffer in the heap | Differs between equal runs. Blocks hold pointers of variable length, so the buffer is full a few blocks earlier or later. Forced offsets of 1, 3 and 6 MiB: same state |
-| Size of the TLB, set by real time | Lookups that miss are repeated. Never and always at the end of the time window: same state |
+| Size of the TLB | It gets smaller after 100 ms with little use, on virtual time since patch 0139. Before, on the time of the host: a guest can notice which entries are left, and one shared state of six was not reached again |
+| Several timers due at the same moment | They run in the order in which they were made. Before patch 0141 it was the order in which they were armed, which a load changes |
+| Pause between two rounds | The virtual clock stops after the CPUs have. Before patch 0141 it could shorten a slice, and a timer ran one instruction late |
 | Division into blocks | At most 40 instructions per block: same state |
 | Another thread stops the machine or queues work | Taken between two slices. A probe counted no work queued on a running CPU |
 | Kick timer, RCU | On virtual time; no effect with `catchup=on` |
@@ -387,6 +398,11 @@ Two runs with the same inputs are compared by a digest of the machine:
 
 `TB=8` limits the buffer of translated code to 8 MiB, so it is emptied about 30
 times per virtual second. A CPU goes on with its slice after that.
+
+`tests/icount/test_repeat.py` runs a small guest while the clock of the host
+stands still and while it jumps, with and without a save, and with and without
+pauses; `QEMU` names the native binary. `tests/disk/run.sh`
+runs `ad5m-chunk` on the host against stand-ins that answer late.
 
 The cost of one virtual second is compared from a saved machine:
 

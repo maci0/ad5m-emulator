@@ -543,6 +543,9 @@ static void twin_publish_tick(void *opaque)
         }
     }
     if (icount_catchup_enabled()) {
+        if (now % ICOUNT_REPEAT_NS < t->period_ns) {
+            icount_repeat_point();
+        }
         twin_run_commands(now);
     }
     twin_publish();
