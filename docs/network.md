@@ -31,6 +31,9 @@ Services that listen after that, on both root file systems:
 | TCP 8899 | G-code lines, no login; also open without a network |
 | UDP 48899, 19000 | search for printers; the printer also joins the group 225.0.0.9 |
 
+While the camera is switched on, firmware 5.2.0 and 5.1.9 on the published disks
+also have TCP 8080: the pictures, for `GET /?action=stream` only.
+
 ## Isolation
 
 The stock firmware calls vendor services. Start it only with

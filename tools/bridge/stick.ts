@@ -5,6 +5,7 @@
 import { accessSync, chmodSync, constants, copyFileSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from 'node:fs';
 import { open, rm, statfs } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { stickContent } from '../../web/src/disk/stick-content.ts';
 import { buildUsbStick, type StickFile } from '../../web/src/disk/usb-stick.ts';
 
 const SECTOR = 512;
@@ -89,6 +90,14 @@ export async function makeStick(paths: readonly string[], out: string): Promise<
   await writeImage(blob.stream(), out);
   const more = names.length - NAMES_TOLD;
   return more > 1 ? `${names.slice(0, NAMES_TOLD).join(', ')} and ${more} more files` : names.join(', ');
+}
+
+/** Why the printer starts nothing from this stick by itself, in the words of the page. Null: it does, or the stick is an image. */
+export function whyNothingStarts(paths: readonly string[], base: { forgeX: boolean; forgeXReads: boolean }): string | null {
+  if (paths.some(isImage)) return null;
+  const newestFirst = filesOf(paths).sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs).map((f) => f.name);
+  const { atStart, text } = stickContent(newestFirst, { ...base, startedOnce: null, forgeXRuns: false });
+  return atStart ? null : text;
 }
 
 async function freeAt(path: string): Promise<number> {

@@ -235,7 +235,8 @@ is still there at the next start.
     bun tools/local.ts --usb stick.img
 
 puts a stick into the port before power on: up to 10,000 files and folders with
-2 GB together, or one raw image.
+2 GB together, or one raw image. If the printer will start nothing from it by
+itself, the terminal says so, with the reason for a package it does not take.
 The printer gets a copy and what it writes there is lost at the end; the
 originals stay as they are. While the machine runs, "USB stick in" under
 "Controls" on the page takes this stick out. The page has a stick of its own,
@@ -377,16 +378,28 @@ at ports of 127.0.0.1, and nobody else does; the printer has no way out
 
 | Service | In the printer | On this computer |
 |---|---|---|
-| Fluidd or Mainsail | 80 | `http://127.0.0.1:8080/` |
+| Fluidd, and Mainsail under `/mainsail/` | 80 | `http://127.0.0.1:8080/` |
 | Moonraker | 7125 | `http://127.0.0.1:7125/` |
 | SSH | 22 | `ssh -p 2222 root@127.0.0.1` |
 | Interface for slicers, with serial number and check code | 8898 | `127.0.0.1:8898` |
 | Interface for slicers, G-code lines | 8899 | `127.0.0.1:8899` |
+| Chamber camera, while it is switched on | 8080 | `http://127.0.0.1:8081/?action=stream` |
 
 If a port is taken, a free one is used. The terminal prints each address when
 its service answers for the first time. The first three are of
-[Forge-X](#forge-x), the last two of the official firmware. Port 8899 asks for no
-password: every program on this computer can print through it.
+[Forge-X](#forge-x), the two for slicers of the official firmware, the camera of
+both. Port 8899 asks for no password: every program on this computer can print
+through it.
+
+The camera of the official firmware is switched on under the gear, fifth tab,
+"Camera". The page has to stay open, because it draws the picture. This firmware
+answers `?action=stream` only, not `?action=snapshot`.
+
+With two printers at once, or a Klipper of your own at port 7125, the second gets
+other ports. Its Fluidd and Mainsail then show the first printer, or none: these
+pages ask port 7125 whatever port they came from. In Fluidd press the menu at the
+top right, "Add printer", and enter the address of Moonraker from the terminal.
+Mainsail has no such field.
 
 ### Forge-X
 

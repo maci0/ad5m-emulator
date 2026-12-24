@@ -44,6 +44,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { END_SIGNALS, hasTwinHeader, type Machine, startMachine, staysWithoutTerminal, tied } from './machine.ts';
 import { announce, pickPorts } from './net.ts';
+import { whyNothingStarts } from './stick.ts';
 import { alive } from './twin-place.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -262,7 +263,11 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
     }
     bridge = await startBridge(command, machine?.twin ?? resolve(v.attach!), machine?.console ?? v.console, machine, page.port!);
     await machine?.powerOn();
-    if (machine?.stick) console.log(`On the USB stick: ${machine.stick}`);
+    if (machine?.stick) {
+      console.log(`On the USB stick: ${machine.stick}`);
+      const why = whyNothingStarts(v.usb!, { forgeX: !v['no-add-ons'], forgeXReads: !v['no-forge-x-usb'] });
+      if (why) console.log(why);
+    }
     console.log(`Open http://127.0.0.1:${page.port}/#native=${bridge.address}${v['no-add-ons'] ? '&add-ons=no' : ''}${v['no-forge-x-usb'] ? '&forge-x-usb=no' : ''}\nCtrl-C ends the machine.`);
     if (net) {
       console.log('Network on. The addresses follow when the printer answers.');

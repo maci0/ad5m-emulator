@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC } from './layout.ts';
 import { type MachineOptions, startMachine, waitForSpace } from './machine.ts';
-import { announce, pickPorts } from './net.ts';
+import { announce, answers, pickPorts } from './net.ts';
 import { until } from './roundtrip.ts';
-import { checkStick, makeStick, NoRoomError, writeImage } from './stick.ts';
+import { checkStick, makeStick, NoRoomError, whyNothingStarts, writeImage } from './stick.ts';
 
 const SCRATCH = resolve(import.meta.dir, '../../.scratch');
 
@@ -147,6 +147,31 @@ test('the stick has the files, or is a copy of an image of the user', async () =
   await expect(start({ usb: [at('none')] })).rejects.toThrow('not found');
 }, 60_000);
 
+test('a package that the printer does not install from the stick is named with the reason', async () => {
+  const base = { forgeX: true, forgeXReads: true };
+  const put = (name: string) => {
+    mkdirSync(dirname(at(name)), { recursive: true });
+    writeFileSync(at(name), 'x');
+    return at(name);
+  };
+  const good = put('Adventurer5MPro-ForgeX-1.4.2.tgz');
+  expect(whyNothingStarts([good], base)).toBeNull();
+  expect(whyNothingStarts([good, put('one.gcode')], base)).toBeNull();
+  expect(whyNothingStarts([good], { ...base, forgeX: false })).toContain('cannot install Forge-X yet');
+  expect(whyNothingStarts([put('forgex.tgz')], base)).toBe('The printer does not take forgex.tgz: the name of a package starts with Adventurer5MPro- and ends with .tgz.');
+  expect(whyNothingStarts([put('Adventurer5M-ForgeX-1.4.2.tgz')], base)).toContain('is for the Adventurer 5M.');
+  put('down/new/Adventurer5MPro-3.tgz');
+  expect(whyNothingStarts([at('down')], base)).toContain('new/Adventurer5MPro-3.tgz lies in a folder.');
+  // The newest package counts.
+  const spaced = put('Adventurer5MPro-ForgeX-1.4.2 (1).tgz');
+  utimesSync(spaced, 1e9, 1e9);
+  expect(whyNothingStarts([spaced, good], base)).toBeNull();
+  utimesSync(good, 9e8, 9e8);
+  expect(whyNothingStarts([good, spaced], base)).toContain('there is a space in its name');
+  writeFileSync(at('own.img'), Buffer.alloc(512));
+  expect(whyNothingStarts([at('own.img')], base)).toBeNull();
+});
+
 test('a stick that cannot be made is told by the name of the file or folder', async () => {
   const prints = at('prints');
   mkdirSync(join(prints, 'old'), { recursive: true });
@@ -194,8 +219,8 @@ test('the network has no way out, and its ports are those of 127.0.0.1', async (
   const args = readFileSync(at('args'), 'utf8').split('\n');
   const nic = args[args.indexOf('-nic') + 1]!;
   expect(nic).toStartWith('user,model=emac,restrict=on,hostfwd=');
-  expect(nic.match(/hostfwd=tcp:127\.0\.0\.1:\d+-:(80|7125|22|8898|8899)(?=,|$)/g)).toHaveLength(5);
-  expect(nic.match(/hostfwd/g)).toHaveLength(5);
+  expect(nic.match(/hostfwd=tcp:127\.0\.0\.1:\d+-:(80|7125|22|8898|8899|8080)(?=,|$)/g)).toHaveLength(6);
+  expect(nic.match(/hostfwd/g)).toHaveLength(6);
   await (await start()).stop();
   expect(readFileSync(at('args'), 'utf8')).toContain('-nic\nnone\n');
 }, 60_000);
@@ -227,6 +252,51 @@ test('a taken port is replaced; an address is told once, when the service answer
   } finally {
     web.close();
     ssh.close();
+  }
+}, 60_000);
+
+test('the line of Fluidd names the other address of Moonraker if its usual port was taken', async () => {
+  const taken = createServer().listen(0, '127.0.0.1');
+  await new Promise((done) => taken.once('listening', done));
+  const busy = (taken.address() as AddressInfo).port;
+  const services = (moonraker: number) => [
+    { name: 'Fluidd', guest: 80, host: 0, asks: 7125, ask: '', address: (p: number) => `http://127.0.0.1:${p}/` },
+    { name: 'Moonraker', guest: 7125, host: moonraker, ask: '', address: (p: number) => `http://127.0.0.1:${p}/` },
+  ];
+  const lines = async (moonraker: number) => {
+    const net = await pickPorts(services(moonraker));
+    taken.close();
+    const servers = net.map((f) => createServer((s) => { s.end('x'); }).listen(f.port, '127.0.0.1'));
+    const told: string[] = [];
+    try {
+      await announce(net, (t) => told.push(t), () => false, 20);
+    } finally {
+      for (const s of servers) s.close();
+    }
+    return { told: told.find((t) => t.startsWith('Fluidd'))!, ports: net.map((f) => f.port) };
+  };
+  const other = await lines(busy);
+  expect(other.told).toBe(`Fluidd answers: http://127.0.0.1:${other.ports[0]}/. The page asks port ${busy} for the printer, which was taken, and shows the one that answers there. In Fluidd, "Add printer" in the menu at the top right takes the right address: http://127.0.0.1:${other.ports[1]}/`);
+  const usual = await lines(busy);
+  expect(usual.told).toBe(`Fluidd answers: http://127.0.0.1:${usual.ports[0]}/`);
+}, 60_000);
+
+test('the camera is asked for its stream and nothing else', async () => {
+  // Like firmwareExe 5.2.0: no byte for any other request, and the connection stays open.
+  const asked: string[] = [];
+  const camera = createServer((s) => s.once('data', (d) => {
+    asked.push(d.toString('latin1').split('\r\n')[0]!);
+    if (/^GET \/\?action=stream /.test(asked.at(-1)!)) s.write('HTTP/1.0 200 OK\r\n');
+  })).listen(0, '127.0.0.1');
+  await new Promise((done) => camera.once('listening', done));
+  const { port } = camera.address() as AddressInfo;
+  try {
+    const service = (await pickPorts()).find((f) => f.service.guest === 8080)!.service;
+    expect(await answers({ service, port }, 5000)).toBe(true);
+    expect(asked).toEqual(['GET /?action=stream HTTP/1.0']);
+    expect(service.address(port)).toBe(`http://127.0.0.1:${port}/?action=stream`);
+  } finally {
+    camera.close();
   }
 }, 60_000);
 
