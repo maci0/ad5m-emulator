@@ -155,6 +155,8 @@ export class SourceBar {
   onShow: (() => void) | null = null;
   /** The visitor wants to choose a file to print. */
   onPrint: (() => void) | null = null;
+  /** The visitor asked to watch the start of the machine, which shows now. */
+  onWatch: (() => void) | null = null;
   /** Closes the start panel. A focus in it goes to its button, any other stays. */
   readonly shut: () => void;
   private readonly show: (on: boolean) => void;
@@ -246,6 +248,7 @@ export class SourceBar {
     this.named.className = 'named';
     this.named.ariaHidden = 'true';
     const boot = (this.boot = machine && new BootView(machine));
+    if (boot) boot.onWatch = () => this.onWatch?.();
     const packs = this.packs = new PackFinder();
     this.saved = machine && new SavedView(machine, undefined, packs);
     this.disks = machine && new DisksView(machine, () => this.show(true), undefined, packs);

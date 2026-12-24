@@ -106,7 +106,7 @@ h3 {
 button,
 .tool select {
   min-height: var(--tap);
-  padding: 0 10px;
+  padding: 0 var(--side);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -219,8 +219,8 @@ button[aria-disabled="true"]:hover {
   z-index: 4;
   display: flex;
   align-items: center;
-  gap: 6px 12px;
-  padding: 6px 12px;
+  gap: 4px 12px;
+  padding: var(--bar) var(--edge);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -263,7 +263,7 @@ button[aria-disabled="true"]:hover {
   gap: 0;
   min-height: var(--tap);
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 var(--side);
   border: 1px solid var(--line);
   border-radius: 0;
   background: var(--surface);
@@ -347,10 +347,10 @@ button[aria-disabled="true"]:hover {
 /* Below the bar, under its button. */
 .about {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 6px);
   width: max-content;
   max-width: min(320px, 100vw - 24px);
-  padding: 8px 10px;
+  padding: 6px var(--side);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -443,7 +443,7 @@ button[aria-disabled="true"]:hover {
   justify-items: start;
   gap: 0;
   max-width: 220px;
-  padding: 5px 9px;
+  padding: 3px 7px;
   text-align: left;
   white-space: normal;
   pointer-events: auto;
@@ -459,18 +459,18 @@ button[aria-disabled="true"]:hover {
   padding: 0 6px;
   background: var(--veil);
   border-radius: var(--radius);
-  line-height: 20px;
+  line-height: 17px;
   white-space: nowrap;
 }
 
 .legend {
   position: absolute;
-  top: 10px;
-  left: 12px;
+  top: 8px;
+  left: var(--edge);
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 2px 9px;
+  padding: 2px 7px;
   background: var(--veil);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -508,15 +508,15 @@ button[aria-disabled="true"]:hover {
 .hint,
 .note {
   position: absolute;
-  bottom: 8px;
+  bottom: 6px;
   max-width: calc(100% - 24px);
   padding: 2px 7px;
   background: var(--veil);
   border-radius: var(--radius);
 }
 .hint {
-  bottom: 34px;
-  left: 12px;
+  bottom: calc(1.4 * var(--small) + 16px);
+  left: var(--edge);
 }
 /* Right below the picture of the chamber camera. */
 #view[data-eye] .hint {
@@ -529,7 +529,7 @@ button[aria-disabled="true"]:hover {
   color: #d5dcda;
 }
 .note {
-  left: 12px;
+  left: var(--edge);
   font-size: var(--small);
   color: var(--muted);
 }
@@ -548,10 +548,10 @@ button[aria-disabled="true"]:hover {
 
 .alerts {
   position: absolute;
-  top: 10px;
-  left: 12px;
+  top: 8px;
+  left: var(--edge);
   display: grid;
-  gap: 4px;
+  gap: 3px;
   justify-items: start;
   max-width: min(456px, calc(100% - 24px));
   margin: 0;
@@ -560,7 +560,7 @@ button[aria-disabled="true"]:hover {
   pointer-events: none;
 }
 .legend:not([hidden]) ~ .alerts {
-  top: 42px;
+  top: calc(1.4 * var(--body) + 20px);
 }
 /* Beside the printer, which is 0.94 times as wide as high and goes to the right as far as it can. */
 @container view (min-aspect-ratio: 6 / 5) and (min-height: 420px) {
@@ -589,7 +589,7 @@ button[aria-disabled="true"]:hover {
 .alerts li {
   display: flex;
   gap: 7px;
-  padding: 3px 8px;
+  padding: 2px 7px;
   background: var(--veil);
   border-radius: var(--radius);
   text-wrap: pretty;
@@ -623,8 +623,8 @@ button[aria-disabled="true"]:hover {
 .saved {
   display: grid;
   justify-items: start;
-  gap: 6px;
-  padding-top: 10px;
+  gap: 5px;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
 }
 /* The first part of the panel needs no line above it, the next one does. */
@@ -635,7 +635,7 @@ button[aria-disabled="true"]:hover {
 /* The changed printers, one below the other. */
 .disks {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 .disks > div {
   display: grid;
@@ -663,7 +663,7 @@ button[aria-disabled="true"]:hover {
   justify-self: stretch;
   min-width: 0;
   min-height: var(--tap);
-  padding: 0 8px;
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -673,7 +673,7 @@ button[aria-disabled="true"]:hover {
 .saved input::file-selector-button {
   min-height: var(--tap);
   margin: 0 8px 0 0;
-  padding: 0 10px;
+  padding: 0 var(--side);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -687,8 +687,8 @@ button[aria-disabled="true"]:hover {
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 6px 14px;
-  padding: 6px 12px;
+  gap: 4px 12px;
+  padding: var(--bar) var(--edge);
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
@@ -851,15 +851,15 @@ button[aria-disabled="true"]:hover {
 /* Rare controls, over the picture they change. */
 .extra {
   position: absolute;
-  right: 12px;
-  bottom: calc(100% + 8px);
+  right: var(--edge);
+  bottom: calc(100% + 6px);
   display: grid;
-  gap: 4px;
-  width: 272px;
+  gap: 3px;
+  width: 244px;
   min-width: 0;
   margin: 0;
   max-height: calc(100dvh - 120px);
-  padding: 10px;
+  padding: 8px;
   overflow-y: auto;
   background: var(--over);
   border: 1px solid var(--line);
@@ -873,7 +873,7 @@ button[aria-disabled="true"]:hover {
 }
 .extra .tool {
   display: grid;
-  grid-template-columns: 70px minmax(0, 1fr) auto;
+  grid-template-columns: 62px minmax(0, 1fr) auto;
   min-height: var(--tap);
 }
 .extra .tool > select {
@@ -907,7 +907,7 @@ button[aria-disabled="true"]:hover {
 .stick {
   gap: 6px;
   margin: 0;
-  padding: 10px 0 0;
+  padding: 8px 0 0;
   border: 0;
   border-top: 1px solid var(--line);
 }
@@ -915,7 +915,7 @@ button[aria-disabled="true"]:hover {
   display: grid;
   grid-template-columns: 1fr 1fr;
   margin-top: 4px;
-  padding-top: 6px;
+  padding-top: 5px;
 }
 .usb:not(:has(button:not([hidden]))) {
   display: none;
@@ -927,7 +927,7 @@ button[aria-disabled="true"]:hover {
 }
 /* One more row under the ways to start, as far from the last as they are from each other. */
 .start .source-picker:has(.sp-ways) + .stick {
-  margin-top: -10px;
+  margin-top: -8px;
 }
 :is(.usb, .stick) > :is(h3, p, .why) {
   grid-column: 1 / -1;
@@ -987,15 +987,15 @@ button[aria-disabled="true"]:hover {
 .start {
   position: absolute;
   z-index: 2;
-  top: 8px;
+  top: 6px;
   left: var(--at, 12px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  width: min(400px, calc(100% - 24px));
+  gap: 8px;
+  width: min(352px, calc(100% - 24px));
   /* Ends above the note about the project, which always shows. */
-  max-height: calc(100% - 44px);
-  padding: 4px 12px 12px;
+  max-height: calc(100% - 40px);
+  padding: 4px var(--edge) var(--edge);
   overflow-y: auto;
   scroll-padding-top: calc(var(--tap) + 4px);
   background: var(--over);
@@ -1008,16 +1008,16 @@ button[aria-disabled="true"]:hover {
   position: absolute;
   z-index: 2;
   /* Above the note about the project, which always shows. */
-  bottom: 36px;
+  bottom: 32px;
   left: 50%;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  width: min(640px, calc(100% - 24px));
+  gap: 6px;
+  width: min(560px, calc(100% - 24px));
   /* Its last links scroll on a phone that is too small for all of them. */
   max-height: calc(100% - 40px);
   overflow-y: auto;
-  padding: 8px;
+  padding: 6px;
   transform: translateX(-50%);
   background: var(--over);
   border: 1px solid var(--line);
@@ -1030,7 +1030,7 @@ button[aria-disabled="true"]:hover {
   align-items: start;
   justify-content: start;
   gap: 2px;
-  padding: 8px 12px 10px;
+  padding: 6px 10px 8px;
   border: 1px solid transparent;
   border-radius: var(--radius);
   background: var(--surface-2);
@@ -1076,9 +1076,6 @@ button.way:active {
     gap: 6px;
     padding: 6px;
   }
-  .way {
-    padding: 6px 10px 8px;
-  }
 }
 /* A phone held sideways has room beside the printer, not below it. */
 @container view (max-height: 420px) and (min-width: 480px) {
@@ -1112,8 +1109,8 @@ button.way:active {
   top: 0;
   visibility: hidden;
   height: calc(var(--tap) + 1px);
-  margin: -4px -12px calc(3px - var(--tap));
-  padding-left: 12px;
+  margin: -4px calc(-1 * var(--edge)) calc(3px - var(--tap));
+  padding-left: var(--edge);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   /* Up to the edge: a browser may keep it below the panel's padding. */
@@ -1146,7 +1143,7 @@ button.way:active {
 }
 .start :is(.saved, .boot-steps):not([hidden]) ~ .source-picker {
   --beside: 0px;
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
   border-radius: 0;
 }
@@ -1226,7 +1223,7 @@ button.way:active {
   top: 40%;
   width: max-content;
   max-width: min(360px, calc(100% - 24px));
-  padding: 10px 14px;
+  padding: 8px 12px;
   transform: translate(-50%, -50%);
   background: var(--over);
   border: 1px solid var(--line);
@@ -1283,7 +1280,7 @@ button.way:active {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 8px 10px 10px;
+  padding: 6px 8px 8px;
   border: 1px solid var(--text);
   border-radius: var(--radius);
 }
@@ -1298,7 +1295,7 @@ button.way:active {
 
 #dock {
   grid-area: dock;
-  width: clamp(386px, 46vw, 420px);
+  width: clamp(334px, 40vw, 372px);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1306,7 +1303,7 @@ button.way:active {
   background: var(--surface);
 }
 #dock[data-wide] {
-  width: clamp(386px, 58vw, 820px);
+  width: clamp(334px, 56vw, 820px);
 }
 .dock-head {
   container-type: inline-size;
@@ -1319,7 +1316,7 @@ button.way:active {
 }
 .dock-head p {
   flex-basis: 100%;
-  padding: 4px 8px 7px;
+  padding: 2px calc(var(--edge) - 4px) 5px;
   font-size: var(--small);
   color: var(--muted);
 }
@@ -1333,8 +1330,8 @@ button.way:active {
 }
 .tabs {
   /* Closer in a narrow dock, so that the last name is whole. The first one stays in line with the panels. */
-  --pad: clamp(4px, calc(10cqi - 37px), 8px);
-  margin-left: calc(8px - var(--pad));
+  --pad: clamp(4px, calc(10cqi - 3.1 * var(--body)), 8px);
+  margin-left: calc(var(--edge) - 4px - var(--pad));
   display: flex;
   flex: 1 1 0;
   min-width: 0;
@@ -1344,7 +1341,7 @@ button.way:active {
 .tab {
   position: relative;
   flex: none;
-  min-height: max(var(--tap), 34px);
+  min-height: max(var(--tap), 26px);
   padding: 0 var(--pad);
   border: 0;
   background: none;
@@ -1373,9 +1370,9 @@ button.way:active {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 12px;
+  padding: 8px var(--edge) var(--edge);
   display: grid;
-  gap: 14px;
+  gap: 10px;
   align-content: start;
 }
 .panels[data-fill] {
@@ -1389,7 +1386,7 @@ button.way:active {
   min-width: 0;
 }
 .panels > div + div {
-  padding-top: 12px;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
 }
 .panels[data-fill] > div {

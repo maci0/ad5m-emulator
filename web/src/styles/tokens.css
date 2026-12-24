@@ -28,17 +28,27 @@
   --font-ui: "IBM Plex Sans Condensed", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   /* The only three text sizes of the interface: notes, controls, titles. */
-  --small: 11px;
-  --body: 12px;
-  --title: 14px;
-  /* Height of everything that can be pressed. */
-  --tap: 26px;
+  --small: 10px;
+  --body: 11px;
+  --title: 12px;
+  /* Height of everything that can be pressed, its room at the sides, that of a bar above and below. */
+  --tap: 22px;
+  --side: 8px;
+  --bar: 3px;
+  /* From the edge of the page or of a panel to what is in it. */
+  --edge: 10px;
   --radius: 3px;
   color-scheme: light;
 }
 @media (pointer: coarse), (max-width: 600px) {
   :root {
+    --small: 11px;
+    --body: 12px;
+    --title: 14px;
     --tap: 40px;
+    --side: 10px;
+    --bar: 6px;
+    --edge: 12px;
   }
 }
 

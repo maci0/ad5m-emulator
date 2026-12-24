@@ -20,7 +20,7 @@ export const startingText = (p: Pick<Progress, 'installs'>): string => (p.instal
 /** Said while a package is installed, and when no step has come for LONG_S. Else empty. */
 export const longText = (p: Pick<Progress, 'still' | 'installs' | 'shown'>): string => (p.still === null || (!p.installs && p.still < LONG_S) ? '' : (p.installs
   ? 'The printer found a package on the stick. An install takes some minutes. How far it is, when it is done and what to do then stands on its display'
-  : `The last step came ${clock(p.still)} of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments"`) +
+  : `The last step came ${clock(p.still)} of its own clock ago, longer than usual. What the printer reports is in ${p.shown ? 'the tab "Console" of "Instruments"' : 'its console'}`) +
   `${p.shown ? '' : ', after "Watch it start"'}.`);
 
 /** What keeps a file from coming, and the way on. */
@@ -63,9 +63,14 @@ export class BootView {
   private readonly waits: Hindrance;
   private readonly over: Hindrance;
   readonly notice: HTMLElement;
+  /** The visitor asked for the start, and the machine shows. */
+  onWatch: (() => void) | null = null;
 
   constructor(private readonly machine: BrowserMachine) {
-    this.watch = button('Watch it start', () => machine.show());
+    this.watch = button('Watch it start', () => {
+      machine.show();
+      this.onWatch?.();
+    });
     this.watch.className = 'go';
     this.title.tabIndex = -1;
     this.list.className = 'boot-steps';

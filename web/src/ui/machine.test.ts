@@ -213,7 +213,7 @@ test('tells an install from a start that is stuck, until the printer starts agai
   expect(m.progress()).toMatchObject({ still: 70, installs: false });
   // The start after an update of the official firmware writes both boards in a step of this length.
   expect(longText({ still: 70, installs: false, shown: false })).toBe('');
-  expect(longText({ still: 130, installs: false, shown: false })).toBe('The last step came 2:10 of its own clock ago, longer than usual. What the printer reports is in the tab "Console" of "Instruments", after "Watch it start".');
+  expect(longText({ still: 130, installs: false, shown: false })).toBe('The last step came 2:10 of its own clock ago, longer than usual. What the printer reports is in its console, after "Watch it start".');
 });
 
 test('a package that comes after the printer has looked is not installed', async () => {

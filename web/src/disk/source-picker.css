@@ -20,8 +20,8 @@
 }
 .source-picker .sp-view {
   display: grid;
-  gap: 10px;
-  margin-top: 6px;
+  gap: 8px;
+  margin-top: 4px;
 }
 .source-picker .sp-view .sp-view {
   margin-top: 0;
@@ -43,8 +43,8 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
-  min-height: max(var(--tap), 32px);
+  gap: 8px;
+  min-height: max(var(--tap), 26px);
   padding: 0;
   font-weight: 600;
   cursor: pointer;
@@ -58,8 +58,8 @@
 .source-picker .sp-body {
   display: grid;
   justify-items: start;
-  gap: 8px;
-  padding: 2px 0 12px 26px;
+  gap: 6px;
+  padding: 0 0 9px 24px;
 }
 .source-picker .sp-body label {
   display: grid;
@@ -75,8 +75,8 @@
 .source-picker .sp-body .sp-check {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 24px;
+  gap: 6px;
+  min-height: var(--tap);
 }
 .source-picker .sp-check input {
   flex: none;
@@ -90,7 +90,7 @@
   justify-items: start;
   gap: 6px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 6px 8px;
   background: var(--surface-2);
   border-radius: var(--radius);
 }
@@ -108,7 +108,7 @@
 .source-picker input[type="file"]::file-selector-button {
   min-height: var(--tap);
   margin: 0 8px 0 0;
-  padding: 0 10px;
+  padding: 0 var(--side);
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--line);
@@ -136,7 +136,7 @@
 }
 .source-picker progress {
   width: 100%;
-  height: 6px;
+  height: 5px;
   accent-color: var(--accent);
 }
 .source-picker .sp-amount {

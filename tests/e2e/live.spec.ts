@@ -195,6 +195,23 @@ test('the keyboard gets into the console and out of it', async ({ page, machine 
   await expect(page.locator('#dock')).toBeVisible();
 });
 
+test('the console is the same terminal after a look at another tab', async ({ page, machine }) => {
+  await openLive(page, machine);
+  await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+  await page.getByRole('tab', { name: 'Console' }).click();
+  const terminal = page.locator('.inst-term .xterm');
+  await expect(terminal).toBeVisible();
+  await terminal.evaluate((e) => { e.dataset['seen'] = 'yes'; });
+  await page.getByRole('tab', { name: 'Printer' }).click();
+  await expect(terminal).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Console' }).click();
+  await expect(terminal).toHaveAttribute('data-seen', 'yes');
+  // It takes keys as before.
+  await page.getByRole('textbox', { name: 'Terminal input' }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('textbox', { name: 'Terminal input' })).not.toBeFocused();
+});
+
 test('single accesses are listed where they are asked for, and no longer than that', async ({ page, machine }) => {
   await openLive(page, machine);
   await page.getByRole('button', { name: 'Instruments', exact: true }).click();

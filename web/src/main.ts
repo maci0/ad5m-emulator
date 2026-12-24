@@ -517,6 +517,8 @@ async function run(): Promise<void> {
     part.control.addEventListener('click', () => showExtra(false));
   }
   source.onPrint = () => stick.choosePrints();
+  // A start is text for most of its time, and the display dark.
+  source.onWatch = () => dock.reveal('console');
   source.onShow = () => {
     if (meet(extra, el('start'))) showExtra(false);
   };

@@ -19,7 +19,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 20px;
+  min-height: 16px;
 }
 .inst-head h3 {
   flex: 1 0 auto;
@@ -30,7 +30,7 @@
 }
 /* In the colours of the label at the top of the page. */
 .inst-tag {
-  padding: 1px 6px;
+  padding: 0 5px;
   border-radius: var(--radius);
   background: var(--not-live);
   color: #14201f;
@@ -47,7 +47,7 @@
 .inst-facts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px 10px;
+  gap: 4px 8px;
 }
 .inst-facts dt,
 .inst-small {
@@ -91,7 +91,7 @@
 .inst-stages li {
   flex: 1 1 auto;
   padding: 0 2px 3px 0;
-  border-bottom: 3px solid var(--line);
+  border-bottom: 2px solid var(--line);
   color: var(--muted);
 }
 .inst-stages li[data-done] {
@@ -103,8 +103,8 @@
 }
 .inst-chart {
   position: relative;
-  margin-bottom: 15px;
-  height: 118px;
+  margin-bottom: 13px;
+  height: 100px;
   font-size: var(--small);
   color: var(--muted);
 }
@@ -155,11 +155,11 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) 8.6ch 6.2ch;
   align-items: center;
-  gap: 3px 10px;
+  gap: 1px 8px;
 }
 .inst-motors > div {
   position: relative;
-  height: 6px;
+  height: 5px;
   background: var(--surface-2);
 }
 .inst-motors > div > i {
@@ -200,7 +200,7 @@
 .inst-log {
   flex: 1;
   min-height: 120px;
-  padding: 5px 7px;
+  padding: 4px 6px;
   overflow: auto;
   background: var(--surface-2);
   font: 400 var(--small) / 1.45 var(--font-mono);
@@ -251,7 +251,7 @@
   color: var(--muted);
 }
 .inst-head button {
-  min-width: 64px;
+  min-width: 56px;
   padding: 0 8px;
   cursor: pointer;
 }
@@ -266,10 +266,10 @@
 }
 .inst-switches label {
   display: grid;
-  grid-template-columns: 16px 148px minmax(0, 1fr);
+  grid-template-columns: 16px 136px minmax(0, 1fr);
   align-items: center;
   gap: 0 6px;
-  min-height: max(24px, var(--tap));
+  min-height: var(--tap);
   margin-inline: -4px;
   padding: 0 4px;
   border-radius: var(--radius);
@@ -321,15 +321,17 @@
     grid-column: 2;
   }
 }
-/* xterm rounds the width of a row down and then cuts its last letter. */
-.inst-term .xterm-rows > div {
-  box-sizing: content-box;
-  padding-right: 2px;
-}
+/* A terminal is dark in every room, see console.ts. */
 .inst-term {
   flex: 1;
   min-height: 160px;
   padding: 5px 0 5px 7px;
   overflow: auto hidden;
-  background: var(--bg);
+  border-radius: var(--radius);
+  background: #0d1214;
+}
+/* xterm rounds the width of a row down and then cuts its last letter. */
+.inst-term .xterm-rows > div {
+  box-sizing: content-box;
+  padding-right: 2px;
 }
