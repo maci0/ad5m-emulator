@@ -169,6 +169,7 @@ test('a package that the printer does not install from the stick is named with t
   utimesSync(good, 9e8, 9e8);
   expect(whyNothingStarts([good, spaced], base)).toContain('there is a space in its name');
   writeFileSync(at('own.img'), Buffer.alloc(512));
+  expect(whyNothingStarts([put('REMOVE_MOD')], base)).toBe('Nothing on it starts by itself. If Forge-X is on the printer: Forge-X finds REMOVE_MOD when it starts and removes itself with its settings.');
   expect(whyNothingStarts([at('own.img')], base)).toBeNull();
 });
 

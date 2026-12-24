@@ -188,6 +188,8 @@ export interface Progress {
   still: number | null;
   /** A package was on the stick when this start came to look for one: the printer installs it. */
   installs: boolean;
+  /** Forge-X was on the disk when the printer started. */
+  forgeX: boolean;
   /** The printer is ready. */
   done: boolean;
   /** Whether it goes on from the saved state; null if that was not asked for. */
@@ -241,6 +243,7 @@ export class BrowserMachine {
       own: told && { time: Number(told.atNs / 1_000_000n) / 1000, speed: told.x },
       still: s && !finished(a) && !a.off ? Number((s.vtimeNs - a.boards) / 1_000_000n) / 1000 : null,
       installs: a.installs,
+      forgeX: typeof this.disk?.forgeX === 'string',
       shown: a.shown,
       done: finished(a) || a.off,
       off: a.off,

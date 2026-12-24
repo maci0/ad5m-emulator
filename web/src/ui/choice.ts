@@ -22,6 +22,8 @@ export function loadOf({ recipe }: Pick<Firmware, 'recipe'>, stored: number, mac
 }
 
 const TIME = 'takes about two minutes on a fast computer';
+/** docs/running.md has the measurements. */
+const FORGE_X_TIME = 'takes about three minutes on a fast computer, five to six the first time with Forge-X';
 const loads = (l: Load | null): string => (l ? `${l.more ? 'more than' : 'up to'} ${Math.round(l.bytes / 1e6)}\u00a0MB` : 'the firmware and the emulator');
 
 /** The way to the real firmware that suits this visitor. */
@@ -40,7 +42,8 @@ export interface Real {
  */
 export function realWay(version: string, load: Load | null, saved: About | null, printer: StoredDisk | null): Real {
   const own = 'Choose the image of your printer again to go on.';
-  const start = load?.local ? `Everything comes from this computer. The start ${TIME}.` : `This start downloads ${loads(load)}, then ${TIME}.`;
+  const time = !saved && printer?.forgeX ? FORGE_X_TIME : TIME;
+  const start = load?.local ? `Everything comes from this computer. The start ${time}.` : `This start downloads ${loads(load)}, then ${time}.`;
   if (saved) {
     const then = load?.local ? 'Everything comes from this computer.' : `It downloads ${loads(load)} first.`;
     return {

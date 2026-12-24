@@ -224,10 +224,12 @@ is still there at the next start.
   0.3 s, and for at least 50 ms on the clock of a slow printer.
 - The view "Display" shows the display. In a picture that is wider than high it
   shows the power button and the USB port beside it too.
-- The official firmware 5.2.0 then asks "Do you want to turn off the printer ?".
+- The official firmware then asks "Do you want to turn off the printer ?".
   After "Yes" it cuts its own supply: display, light, fans and motors are off,
   and the bed and the nozzle cool down. The button starts it again, and so does
   "Restart the printer".
+- Forge-X does not ask: one press switches the printer off at once, also during
+  a print.
 - Without a running printer the button opens the start panel. A native machine that
   has ended is started again in the terminal.
 - A state saved with `machine-3` or earlier goes on in the emulator of that
@@ -273,7 +275,9 @@ The way disappears when the print starts or the stick comes out.
   `G28` gets a note that Forge-X stops it, in the place of the way. Its display
   lists `.gcode`, `.g` and `.gco` only, so `.gx` and `.3mf` get a note too.
 - Emoji, and scripts that the display of 5.2.0 does not draw, for example Hebrew,
-  Arabic, Thai and Devanagari, are taken out of the name.
+  Arabic, Thai and Devanagari, are taken out of the name. The display of Forge-X
+  draws less: Cyrillic and the Latin letters of western Europe. For it Greek,
+  Chinese, Japanese and Korean signs go too, and other accents fall away.
 
 #### Example prints
 
@@ -294,8 +298,9 @@ file" does with a file of yours, in the browser and with the native machine.
 
 - The times are the slicer's, by the clock of the printer, which needed 3 to 11 % less.
   Before that the official firmware homes, heats the bed and the nozzle and measures
-  the height with the nozzle at 140 °C, about 6 minutes. In a browser the clock is
-  often slower than yours: the header says by how much.
+  the height with the nozzle at 140 °C, about 6 minutes. Forge-X also cleans the
+  nozzle and needed 8 minutes. In a browser the clock is often slower than yours:
+  the header says by how much.
 - WebKit, the engine of Safari, gets much slower after the first print, also when
   the printer is switched off and on. Reload the page before the next one: the
   printer keeps its disk. Seen in Playwright's WebKit on Linux; Safari was not tried.
@@ -327,14 +332,17 @@ start panel, one press each brings an install package:
 Every package is checked by its SHA-256. It goes on the stick and the stick into
 the port, and the page offers the restart at which the printer installs it.
 Of several packages the official firmware installs the newest, Forge-X the first
-by name; the page names the one.
+by name; the page names the one, and both before it knows which firmware starts.
+Forge-X also takes a package with a space in its name and one that ends in
+`.tar.xz`; the official firmware takes neither.
 Forge-X needs one start of the official software first: until then the page keeps
 the stick out, and puts it in and asks once that start is done.
 
 At "Upgrade completed!" of an official update, untick "Plugged in" and press
 "Restart the printer", both in the tab "USB stick". The printer writes the
-firmware of its controllers and restarts once more by itself. For the end of a
-Forge-X install see [Forge-X](#forge-x).
+firmware of its controllers and restarts once more by itself. With Forge-X on the
+printer they are written before "Upgrade completed!", there is no second restart,
+and Forge-X stays. For the end of a Forge-X install see [Forge-X](#forge-x).
 
 A printer in this browser keeps the disk that it was made with, so the page then
 names both versions: "firmware 5.2.0 (delivered with 5.1.9)". "Factory state"
@@ -393,7 +401,7 @@ at ports of 127.0.0.1, and nobody else does; the printer has no way out
 |---|---|---|
 | Fluidd, and Mainsail under `/mainsail/` | 80 | `http://127.0.0.1:8080/` |
 | Moonraker | 7125 | `http://127.0.0.1:7125/` |
-| SSH | 22 | `ssh -p 2222 root@127.0.0.1` |
+| SSH, password `root` | 22 | `ssh -p 2222 root@127.0.0.1` |
 | Interface for slicers, with serial number and check code | 8898 | `127.0.0.1:8898` |
 | Interface for slicers, G-code lines | 8899 | `127.0.0.1:8899` |
 | Chamber camera, while it is switched on | 8080 | `http://127.0.0.1:8081/?action=stream` |
@@ -486,6 +494,10 @@ release, `machine-1`, do not have it; the page says so beside a Forge-X package.
   axes: the stock software does that before it prints, Forge-X heats up and then
   says "PRINT FAILED".
 - Forge-X leaves the camera off after an install.
+- To take Forge-X off again, put an empty file `REMOVE_MOD` on the top of the stick
+  and restart the printer; `REMOVE_MOD_SOFT` keeps its settings. `SKIP_MOD` starts
+  the official software instead, as long as the stick is in. See
+  [its text on removal](https://github.com/DrA1ex/ff5m/blob/1.4.2/docs/UNINSTALL.md).
 
 ### As one executable
 
@@ -584,7 +596,7 @@ the disk are discarded.
 - The page can be opened late or reloaded: the bridge keeps the plastic and the
   console text from before.
 - The console takes a login only on an image of which you know the root password.
-  That of the official firmware was set by FlashForge.
+  That of the official firmware was set by FlashForge, with Forge-X it is `root`.
 - Page and bridge listen on 127.0.0.1 only. The address holds a token that allows
   control of the machine, so do not pass it on. The page takes it out of the
   address bar and keeps it for the tab. A page from any other address, the

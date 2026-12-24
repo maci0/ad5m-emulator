@@ -238,7 +238,8 @@ test('tells an install from a start that is stuck, until the printer starts agai
   expect(m.progress()).toMatchObject({ still: 89, installs: true });
   expect(longText({ still: 1, installs: true, shown: true })).toBe('The printer found a package on the stick. An install takes some minutes. How far it is, when it is done and what to do then stands on its display.');
   // "About two minutes" would stand right below it.
-  expect([startingText({ installs: true }), startingText({ installs: false })]).toEqual(['', expect.stringContaining('about two minutes')]);
+  expect([startingText({ installs: true, forgeX: false }), startingText({ installs: false, forgeX: false }), startingText({ installs: false, forgeX: true })])
+    .toEqual(['', expect.stringMatching(/^This takes about two minutes/), expect.stringMatching(/^With Forge-X a start takes about three minutes/)]);
   // At its end the stick is taken out, and the display waits for a press.
   packaged = false;
   f.run(Ad5mBootStage.AD5M_STAGE_UI, 400);

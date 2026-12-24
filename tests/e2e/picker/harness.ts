@@ -15,7 +15,7 @@ export interface PickerTestHooks {
   /** Reads the disk that was handed over last, as the VM's worker does. */
   read(offset: number, length: number): Promise<number[]>;
   /** The machine that was made from the disk. `software`: the version on it. */
-  power(now: MachinePower, software?: string): void;
+  power(now: MachinePower, software?: string, forgeX?: string): void;
   /** The machine ends by itself; `again` names the button that starts it anew. */
   end(why: string, again: string | null): void;
 }
@@ -32,7 +32,7 @@ const hooks: PickerTestHooks = {
     if (!disk) throw new Error('no disk');
     return [...await (await openPickedDisk(disk)).read(offset, length)];
   },
-  power: (now, software) => sources.power(now, software),
+  power: (now, software, forgeX) => sources.power(now, software, forgeX),
   end: (why, again) => sources.stopped('The printer has stopped', why, again === null ? null : { text: again, go: () => { document.title = again; } }),
 };
 (window as unknown as { hooks: PickerTestHooks }).hooks = hooks;

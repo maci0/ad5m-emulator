@@ -31,6 +31,7 @@ import { icon, pictured } from './ui/icon';
 import { link } from './ui/link';
 import { blockName, CHIPS, PICKABLE, partName, selectionOf, underFinger } from './ui/map/blocks';
 import { BrowserMachine, machineMaker } from './ui/machine';
+import { startsForgeX } from './disk/stick-content';
 import { PowerButton } from './ui/power';
 import { hasSpeed, inactive, SourceBar, touchHint } from './ui/source';
 import { isWarm, type PrinterRules, StickControl, touchedLately } from './ui/stick';
@@ -270,7 +271,7 @@ async function run(): Promise<void> {
   const powerSwitch = () => {
     const b = power.wire(button('Power', () => {}));
     b.classList.add('power');
-    b.title = 'The power button of the printer. It is down for as long as you hold it.';
+    b.title = 'The power button of the printer. It is down for as long as you hold it. The official firmware asks before it switches off, Forge-X does not, also during a print.';
     return b;
   };
   const panelScreen = new DisplayView(takesTouch, touched, () => el('tab-display').focus(), powerSwitch());
@@ -313,15 +314,17 @@ async function run(): Promise<void> {
     printing: shown === 'live' && line.latest !== null && line.latest.temp.hotend > 150 && line.latest.motorStepHz.some((hz) => hz !== 0),
     warm: shown === 'live' && line.latest !== null && isWarm(line.latest),
     moves: shown === 'live' && line.latest !== null && line.latest.motorStepHz.some((hz) => hz !== 0),
+    installs: machine?.progress()?.installs === true,
+    restored: machine?.progress()?.restored === true,
     touched: shown === 'live' && line.latest !== null && touchedLately(line.latest.vtimeNs, touchedNs),
     ...display(),
   }), undefined, readLeftStick);
   /** The page has seen the home screen of the official firmware since this start of the printer. */
   let stockHome = false;
-  function display(): Pick<PrinterRules, 'shows' | 'home' | 'comes' | 'forgeXRuns' | 'forgeXReads' | 'off'> {
+  function display(): Pick<PrinterRules, 'shows' | 'home' | 'comes' | 'forgeXRuns' | 'forgeXStarts' | 'forgeXReads' | 'off'> {
     const live = shown === 'live';
     const shows = live ? shownBy(machine?.disk?.forgeX, machine?.own === true, stockHome) : null;
-    return { shows, home: live && stockHome, comes: source.comes, off: !S.power || (!source.comes && (!live || twin.state().ended)), forgeXRuns: shows === 'forge-x', forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
+    return { shows, home: live && stockHome, comes: source.comes, off: !S.power || (!source.comes && (!live || twin.state().ended)), forgeXRuns: shows === 'forge-x', forgeXStarts: startsForgeX(live ? machine?.disk?.forgeX : undefined, machine?.progress()?.installs === true), forgeXReads: twin.usb?.forgeXReads ?? (machine?.progress() ? machine.forgeXReads : source.offersForgeXReads) };
   }
   const installers = new Installers(stick);
   const examples = new Examples(stick);

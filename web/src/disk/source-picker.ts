@@ -25,8 +25,8 @@ export interface SourcePicker {
   readonly root: HTMLElement;
   /** PickerOptions.about has something new to say. */
   refresh(): void;
-  /** How far the machine is that was made from the source. Until the first call there is none. `software`: the version on its disk, if known. */
-  power(now: MachinePower, software?: string | null): void;
+  /** How far the machine is that was made from the source. Until the first call there is none. `software`: the version on its disk, if known. `forgeX`: that of Forge-X on it. */
+  power(now: MachinePower, software?: string | null, forgeX?: string | null): void;
   /** The machine ended by itself or did not start: tells why and offers what comes next. The first call counts. */
   stopped(title: string, why: string, again: Again | null): void;
   /** Cancels, stops the machine through onRelease, deletes copies and empties the container. */
@@ -267,6 +267,7 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
   let ended: { title: string; why: string; again: Again | null } | null = null;
   let power: "none" | MachinePower = "none";
   let software: string | null = null;
+  let forgeX: string | null = null;
 
   function say(text: string): void {
     if (text === said) return;
@@ -347,9 +348,10 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
         // Another version was installed from a stick.
         const updated = !image && power !== "none" && software !== null && software !== state.version;
         const version = updated ? software : state.version;
+        const mod = power !== "none" && forgeX !== null ? ` with Forge-X ${forgeX}` : "";
         const now = power === "none" ? `${image ? "The image of your printer" : `Firmware ${version}`} is ready.`
-          : power === "switched off" ? `The printer with ${image ? "your image" : `firmware ${version}`} is switched off.`
-          : `${image ? "The firmware of your image" : `Firmware ${version}`} ${power === "on" ? "runs" : "is starting"}.`;
+          : power === "switched off" ? `The printer with ${image ? "your image" : `firmware ${version}`}${mod === "" ? "" : ` and Forge-X ${forgeX}`} is switched off.`
+          : `${image ? "The firmware of your image" : `Firmware ${version}`}${mod} ${power === "on" ? "runs" : "is starting"}.`;
         const what = `${now}${updated ? ` The printer was delivered with ${state.version}.` : ""}`;
         const origin =
           state.way === "official" ? officialOrigin(state)
@@ -446,10 +448,11 @@ export function mountSourcePicker(container: HTMLElement, options: PickerOptions
     picker,
     root,
     refresh: () => choice?.refresh(),
-    power(now, on = null) {
-      if ((power === now && software === on) || picker.state().phase !== "ready") return;
+    power(now, on = null, mod = null) {
+      if ((power === now && software === on && forgeX === mod) || picker.state().phase !== "ready") return;
       power = now;
       software = on;
+      forgeX = mod;
       render(picker.state());
     },
     stopped(title, why, again) {

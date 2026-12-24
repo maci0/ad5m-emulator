@@ -58,6 +58,10 @@ export interface PrinterRules extends StickRules {
   home: boolean;
   /** Real firmware is on its way: it loads, or its machine is made. */
   comes: boolean;
+  /** This start installs a package, or has: it ends with a message on the display. */
+  installs?: boolean;
+  /** It goes on from a saved state, so its start is over. */
+  restored?: boolean;
 }
 
 /** `danger`: a yes deletes something or can end a print. */
@@ -434,6 +438,8 @@ export class StickControl {
     const good: StickFile[] = [];
     const prints: string[] = [];
     const unhomed: string[] = [];
+    const { shows, forgeXStarts, forgeXReads } = this.rules();
+    const forgeX = forgeXReads && (shows ?? (forgeXStarts ? 'forge-x' : 'official')) === 'forge-x';
     for (const f of unpacked(files)) {
       // What lies in a folder is the visitor's own order.
       if (f.name.includes('/') || !isPrint(f.name)) {
@@ -443,7 +449,7 @@ export class StickControl {
       const { refused, warning } = await examine(f);
       if (refused !== null) said.push(refused);
       else {
-        const shown = readable(f.name, taken);
+        const shown = readable(f.name, taken, forgeX);
         const name = stickName(shown);
         taken.add(nameKey(name));
         if (name !== f.name) said.push(`${shown === f.name ? 'A USB stick cannot take' : 'The display cannot show'} the name ${f.name}. On the stick it is ${name}.`);
@@ -507,8 +513,8 @@ export class StickControl {
     const only = way.length === 1 ? way[0]! : null;
     if (!this.plugged || (this.shown && s.motorStepHz.some((hz) => hz !== 0) && Math.max(s.duty.bed, s.duty.hotend) > HEATING)) this.way = null;
     else if (this.writing) return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the way to the printer.`;
-    else if (this.klipper === null || !(this.rules().home || s.vtimeNs - this.klipper >= MENU_NS)) {
-      return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.shown || this.port ? 'The printer is starting.' : this.rules().comes ? 'The real firmware is on its way.' : 'Start the real firmware to print.'}`;
+    else if (this.klipper === null || !(this.rules().home || this.rules().restored || s.vtimeNs - this.klipper >= MENU_NS)) {
+      return `${only ?? `${way.length} files`} ${only === null ? 'are' : 'is'} on the stick. ${this.rules().installs ? 'The printer installs a package first, its display tells how far it is.' : this.shown || this.port ? 'The printer is starting.' : this.rules().comes ? 'The real firmware is on its way.' : 'Start the real firmware to print.'}`;
     }
     else return wayText(way, this.rules().shows, this.rules().forgeXReads, this.unhomed);
     return null;
@@ -770,7 +776,7 @@ export function unpacked(files: readonly StickFile[]): readonly StickFile[] {
   const top = `${files[0]?.name.split('/')[0] ?? ''}/`;
   if (!files.every((f) => f.name.startsWith(top))) return files;
   const inside = files.map((f) => ({ ...f, name: f.name.slice(top.length) }));
-  return stickContent(inside.map((f) => f.name), { forgeX: true, startedOnce: true, forgeXReads: true, forgeXRuns: false }).atStart ? inside : files;
+  return stickContent(inside.map((f) => f.name), { forgeX: true, startedOnce: true, forgeXReads: true, forgeXRuns: false, forgeXStarts: false }).atStart ? inside : files;
 }
 
 export function asStickFile(f: File): StickFile {

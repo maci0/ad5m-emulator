@@ -65,7 +65,7 @@ export class Examples {
     });
     const note = document.createElement('p');
     note.className = 'examples-note';
-    note.textContent = 'The time is for the print alone. Before it the printer heats up and measures its height, about 6\u00a0minutes. In a browser its clock is often slower than yours.';
+    note.textContent = 'The time is for the print alone. Before it the printer heats up and measures its height, about 6\u00a0minutes, with Forge-X about 8. In a browser its clock is often slower than yours.';
     const said = document.createElement('p');
     said.className = 'sr';
     said.setAttribute('role', 'status');

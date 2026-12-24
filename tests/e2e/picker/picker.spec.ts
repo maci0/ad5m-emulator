@@ -106,7 +106,7 @@ test('asks before it stops a printer that runs, and not one that only starts', a
 });
 
 test('says that the firmware is ready only until the power is on', async ({ page }) => {
-  const power = (now: 'starting' | 'on' | 'switched off', software?: string) => page.evaluate(([n, v]) => (window as unknown as Hooked).hooks.power(n!, v), [now, software] as const);
+  const power = (now: 'starting' | 'on' | 'switched off', software?: string, forgeX?: string) => page.evaluate(([n, v, f]) => (window as unknown as Hooked).hooks.power(n!, v, f), [now, software, forgeX] as const);
   const line = page.locator('.source-picker .sp-view p').first();
   await open(page);
   await start(page).click();
@@ -119,6 +119,10 @@ test('says that the firmware is ready only until the power is on', async ({ page
   await expect(line).toHaveText('Firmware 5.2.0 runs.');
   await expect(page.getByRole('status')).toHaveText('Firmware 5.2.0 runs.');
   await expect(page.getByText('is ready')).toHaveCount(0);
+  await power('on', '5.2.0', '1.4.2');
+  await expect(line).toHaveText('Firmware 5.2.0 with Forge-X 1.4.2 runs.');
+  await power('switched off', '5.2.0', '1.4.2');
+  await expect(line).toHaveText('The printer with firmware 5.2.0 and Forge-X 1.4.2 is switched off.');
   // After a restart with another package on the stick.
   await power('on', '5.2.0');
   await expect(line).toHaveText('Firmware 5.2.0 runs.');

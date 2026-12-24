@@ -5,7 +5,7 @@
 
 import { nameKey, type StickFile } from './usb-stick';
 
-/** What the official firmware lists. */
+/** What the official firmware lists (seen with 5.2.0; .gco is not in its list). */
 const PRINT = /.\.(gcode|gx|g|3mf)$/i;
 /** What the display of Forge-X lists (VALID_GCODE_EXTS in feather/files.py, 1.4.2). */
 const FORGE_X_PRINT = /\.(gcode|g|gco)$/i;
@@ -85,9 +85,16 @@ async function hasPlate(data: Blob): Promise<boolean> {
 const UNREADABLE =
   /(?:[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Common}\p{Script=Inherited}]|[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f])+/gu;
 
-/** A name that can be found on the display, for one that cannot be read there. `taken`: by nameKey(). */
-export function readable(name: string, taken: ReadonlySet<string>): string {
-  const clean = name.replaceAll(UNREADABLE, '');
+/** What the fonts of Forge-X lack, which leave it blank (unicode_ranges in ui/font_metrics.json, 1.4.2): all but these signs of Latin and Cyrillic. */
+const FORGE_X_UNREADABLE =
+  /[^ -~¡ª«·º»¿-ÄÇ-ÏÑ-ÖÙ-Üß-äç-ïñ-öù-üÿŒœŸЁЄІЇЎА-яёєіїўҐґ\u2010\u2013\u2014‘-‚“-„•…‹›€]/gu;
+
+/** `ż` is `z` there. */
+const plainLetter = (sign: string): string => sign.normalize('NFD').replaceAll(FORGE_X_UNREADABLE, '');
+
+/** A name that can be found on the display, for one that cannot be read there. `taken`: by nameKey(). `forgeX`: it is that of Forge-X. */
+export function readable(name: string, taken: ReadonlySet<string>, forgeX = false): string {
+  const clean = forgeX ? name.normalize('NFC').replaceAll(FORGE_X_UNREADABLE, plainLetter) : name.replaceAll(UNREADABLE, '');
   if (clean === name) return name;
   const dot = clean.lastIndexOf('.');
   const stem = clean.slice(0, dot).trim();
@@ -107,6 +114,9 @@ export type Shown = 'official' | 'forge-x' | null;
  */
 export const shownBy = (forgeX: string | null | undefined, own: boolean, home: boolean): Shown =>
   home || (forgeX === null && !own) ? 'official' : typeof forgeX === 'string' ? 'forge-x' : null;
+
+/** Whether that display has a file of this name in its list. */
+export const lists = (name: string, shown: 'official' | 'forge-x'): boolean => (shown === 'official' ? PRINT : FORGE_X_PRINT).test(name);
 
 /** The way to the print on the display. `files`: their names. `unhomed`: those that Forge-X will not print. */
 export function wayText(files: readonly string[], shown: Shown, forgeXReads: boolean, unhomed: readonly string[] = []): string {

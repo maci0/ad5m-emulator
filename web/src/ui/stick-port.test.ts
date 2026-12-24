@@ -66,7 +66,7 @@ class Port implements UsbPort {
 const file = (name: string): StickFile => ({ name, data: new Blob(['x']), modified: new Date(2026, 1, 1) });
 
 async function page(port: UsbPort | null, more: Partial<PrinterRules> = {}, store = new StickStore(null, ''), left?: ReadLeft) {
-  const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: true, comes: false, forgeXReads: true, forgeXRuns: false, ...more }), async () => store, left);
+  const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: true, comes: false, forgeXReads: true, forgeXRuns: false, forgeXStarts: false, ...more }), async () => store, left);
   control.use(port);
   await settled();
   const [toggle, , , text] = control.tools as unknown as readonly Element[];
@@ -447,7 +447,7 @@ describe('a ready-made stick', () => {
   test('Forge-X goes in only after the official software has started', async () => {
     const now: Partial<PrinterRules> = { startedOnce: false, home: false };
     const store = new StickStore(null, '');
-    const control = new StickControl(() => ({ forgeX: true, startedOnce: null, printing: false, shows: null, home: false, comes: false, forgeXReads: true, forgeXRuns: false, ...now }), async () => store);
+    const control = new StickControl(() => ({ forgeX: true, startedOnce: null, printing: false, shows: null, home: false, comes: false, forgeXReads: true, forgeXRuns: false, forgeXStarts: false, ...now }), async () => store);
     await control.install(file(FORGE_X));
     const port = new Quiet();
     control.started(port);
@@ -552,7 +552,7 @@ describe('a G-code file', () => {
   test('is not told to start a firmware that is on its way', async () => {
     const now = { off: true };
     const p = await page(null, now);
-    Object.defineProperty(p.control, 'told', { value: () => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: false, comes: !now.off, forgeXReads: true, forgeXRuns: false, ...now }) });
+    Object.defineProperty(p.control, 'told', { value: () => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: false, comes: !now.off, forgeXReads: true, forgeXRuns: false, forgeXStarts: false, ...now }) });
     await p.control.bring([file('a.gcode')]);
     await settled();
     p.control.wayNow(idle);
@@ -587,7 +587,7 @@ describe('a G-code file', () => {
     const rules = { shows: null, home: false, comes: false } as Partial<PrinterRules>;
     const store = new StickStore(null, '');
     let now: Partial<PrinterRules> = rules;
-    const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: false, comes: false, forgeXReads: true, forgeXRuns: false, ...now }), async () => store);
+    const control = new StickControl(() => ({ forgeX: true, startedOnce: true, printing: false, shows: null, home: false, comes: false, forgeXReads: true, forgeXRuns: false, forgeXStarts: false, ...now }), async () => store);
     await control.bring([file('a.gcode')]);
     const says = (vtimeS: number, bootStage: number = Ad5mBootStage.AD5M_STAGE_KLIPPER) => control.wayNow({ ...idle, bootStage, vtimeNs: BigInt(vtimeS) * 1_000_000_000n });
     expect(says(0)).toEndWith('Start the real firmware to print.');
@@ -598,9 +598,13 @@ describe('a G-code file', () => {
     expect(says(0)).toEndWith('The printer is starting.');
     control.use(port);
     expect([says(5, Ad5mBootStage.AD5M_STAGE_UI), says(20), says(49)]).toEqual(Array(3).fill('a.gcode is on the stick. The printer is starting.'));
+    now = { installs: true };
+    expect(says(20)).toEndWith('The printer installs a package first, its display tells how far it is.');
     now = { home: true, shows: 'official' };
     expect(says(49)).toStartWith('On the display: the printing symbol');
-    // Forge-X has no home screen that the page knows.
+    // Forge-X has no home screen that the page knows. One that goes on from a save is past its start.
+    now = { shows: 'forge-x', restored: true };
+    expect(says(20)).toStartWith('On the display: MENU');
     now = { shows: 'forge-x' };
     expect(says(50)).toStartWith('On the display: MENU');
     // A restart.

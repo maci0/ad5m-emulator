@@ -58,6 +58,17 @@ test('names that the display cannot show', () => {
   expect(readable('\u{1f600}.gx', new Set(['PRINT.GX', 'PRINT 2.GX']))).toBe('print 3.gx');
 });
 
+test('a name that the display of Forge-X leaves blank', () => {
+  const on = (name: string, ...taken: string[]) => readable(name, new Set(taken), true);
+  for (const name of ['Würfel (1).gcode', 'куб.gcode', 'Größe-é_#1.gcode', 'їжак.g', 'Œuvre – “a”.gco']) expect(on(name)).toBe(name);
+  for (const name of ['立方体.gcode', 'かたかな.gcode', '한국어.gcode', 'Χιόνι.gcode', '\u05e2\u05d1\u05e8.gcode', '\u{1f600}.gcode']) expect(on(name)).toBe('print.gcode');
+  expect(on('雪花.gcode', 'PRINT.GCODE')).toBe('print 2.gcode');
+  expect(on('Věž 2.gcode')).toBe('Vez 2.gcode');
+  expect(on('Việt.gcode')).toBe('Viet.gcode');
+  // From a Mac: the letter and its accent as two signs.
+  expect(on('Gro\u0308ße.gcode')).toBe('Größe.gcode');
+});
+
 test('a file that Forge-X stops because nothing homes the printer', async () => {
   const unhomed = (text: string, name = 'a.gcode') => movesUnhomed({ name, data: new Blob([text]) });
   // As OrcaSlicer's own profile for this printer begins.

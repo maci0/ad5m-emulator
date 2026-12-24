@@ -92,12 +92,15 @@ export async function makeStick(paths: readonly string[], out: string): Promise<
   return more > 1 ? `${names.slice(0, NAMES_TOLD).join(', ')} and ${more} more files` : names.join(', ');
 }
 
-/** Why the printer starts nothing from this stick by itself, in the words of the page. Null: it does, or the stick is an image. */
+/**
+ * Why the official firmware starts nothing from this stick by itself, in the words of the page, and what Forge-X does
+ * with it, which a kept disk can have. Null: it does, or the stick is an image.
+ */
 export function whyNothingStarts(paths: readonly string[], base: { forgeX: boolean; forgeXReads: boolean }): string | null {
   if (paths.some(isImage)) return null;
   const newestFirst = filesOf(paths).sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs).map((f) => f.name);
-  const { atStart, text } = stickContent(newestFirst, { ...base, startedOnce: null, forgeXRuns: false });
-  return atStart ? null : text;
+  const content = (forgeXStarts: false | null) => stickContent(newestFirst, { ...base, startedOnce: null, forgeXRuns: false, forgeXStarts });
+  return content(false).atStart ? null : content(null).text;
 }
 
 async function freeAt(path: string): Promise<number> {

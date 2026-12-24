@@ -36,7 +36,7 @@ test('what the visitor has here comes first: the saved machine, then the printer
   // The version that a start loads stays that of the base disk.
   expect(realWay('5.2.0', load, null, { ...DISK, version: '5.1.9', software: '5.2.0' })).toMatchObject({ version: '5.1.9', title: 'Go on with your printer, firmware 5.2.0' });
   expect(realWay('5.2.0', load, { ...SAVED, software: '5.2.0' }, null)).toMatchObject({ version: '5.1.9', title: 'Go on where you stopped, firmware 5.2.0' });
-  expect(printer.text).toBe('The real firmware, with Forge-X 1.4.2 and the disk as you left it. This start downloads up to 119\u00a0MB, then takes about two minutes on a fast computer.');
+  expect(printer.text).toBe('The real firmware, with Forge-X 1.4.2 and the disk as you left it. This start downloads up to 119\u00a0MB, then takes about three minutes on a fast computer, five to six the first time with Forge-X.');
 });
 
 test('an own image has to be chosen again', () => {

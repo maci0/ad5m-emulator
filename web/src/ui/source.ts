@@ -30,9 +30,11 @@ const DETAIL: Record<OpeningSource, string> = {
   live: '',
 };
 const NO_MACHINE = 'The official printer firmware is not running in this version yet.';
-const IN_BROWSER = 'The official firmware runs in this browser';
+/** Of its disk at the last start. */
+const inBrowser = (forgeX: string | null | undefined): string => `The official firmware ${forgeX ? `with Forge-X ${forgeX} ` : ''}runs in this browser`;
 const OWN_IMAGE = 'The firmware of your image runs in this browser';
-const NATIVE = 'The official firmware runs in QEMU on this computer';
+/** It may have Forge-X on its disk, which the page does not know. */
+const NATIVE = 'The firmware of the printer runs in QEMU on this computer';
 
 const INACTIVE: Record<OpeningSource, string | null> = {
   loading: 'Nothing is running yet',
@@ -299,7 +301,7 @@ export class SourceBar {
         if (now && fixed === root && at >= 0) (now === 'on' ? close : boot.title).focus();
         else if (at >= 0) held?.scrollIntoView({ block: 'nearest' });
       }
-      if (p && now) sources.power(p.off ? 'switched off' : now, machine.disk?.software);
+      if (p && now) sources.power(p.off ? 'switched off' : now, machine.disk?.software, machine.disk?.forgeX);
     };
     if (machine && boot) machine.onChange = () => {
       // "Watch it start" goes with the start and would take the focus along.
@@ -739,7 +741,7 @@ export class SourceBar {
     if (this.off()) return SWITCHED_OFF;
     if (this.waits !== null) return this.waits;
     const rate = this.rate ? ` at ${speedText(this.rate.x)}. Its clock: ${clock(seconds(this.rate.atNs))}` : '';
-    return `${this.view.kind === 'native' ? NATIVE : this.machine?.own ? OWN_IMAGE : IN_BROWSER}${rate}.`;
+    return `${this.view.kind === 'native' ? NATIVE : this.machine?.own ? OWN_IMAGE : inBrowser(this.machine?.disk?.forgeX)}${rate}.`;
   }
 
   /** The position; call a few times per second. */

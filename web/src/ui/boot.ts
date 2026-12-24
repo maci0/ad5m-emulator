@@ -9,13 +9,15 @@ import type { BrowserMachine, Progress } from './machine';
 /** Against the real printer, whose clock runs like ours. */
 export const speedText = (x: number): string => `${x.toFixed(2)} times the real speed`;
 
-const STARTING = 'This takes about two minutes on a fast computer. Waiting times are skipped until Klipper is ready. After that this printer is never faster than a real one, and clearly slower while it prints.';
+/** Measured in Chromium on one fast computer, see docs/running.md. */
+const FORGE_X = 'With Forge-X a start takes about three minutes on a fast computer, and five to six for its first start.';
+const STARTING = 'Waiting times are skipped until Klipper is ready. After that this printer is never faster than a real one, and clearly slower while it prints.';
 
 /** Of the printer's own clock. A step takes 15 s at most in a usual start, and 65 s in the one after an update, which writes both boards. */
 const LONG_S = 120;
 
 /** What a start takes. Not said of an install, which takes longer and ends with a message instead of the next step. */
-export const startingText = (p: Pick<Progress, 'installs'>): string => (p.installs ? '' : STARTING);
+export const startingText = (p: Pick<Progress, 'installs' | 'forgeX'>): string => (p.installs ? '' : `${p.forgeX ? FORGE_X : 'This takes about two minutes on a fast computer.'} ${STARTING}`);
 
 /** Said while a package is installed, and when no step has come for LONG_S. Else empty. */
 export const longText = (p: Pick<Progress, 'still' | 'installs' | 'shown'>): string => (p.still === null || (!p.installs && p.still < LONG_S) ? '' : (p.installs
