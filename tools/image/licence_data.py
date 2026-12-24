@@ -244,8 +244,11 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
                 content = added_file(content, part["file"])
             texts[part["name"]] = cut(content, part, name) if "from" in part else content
         lines = dict.fromkeys(extra.get("copyright", []))
-        for text in texts.values():
-            lines.update(dict.fromkeys(notices(text)))
+        # A list of the files of one component names their holders itself.
+        lists = {part["name"] for part in extra.get("texts", []) if part.get("list")}
+        for text_name, text in texts.items():
+            if text_name not in lists:
+                lines.update(dict.fromkeys(notices(text)))
         for member in extra.get("copyright_from", []):
             lines.update(dict.fromkeys(notices(read[member], None)))
         # "blessing" is the SPDX name of the notice of SQLite, whose author disclaims copyright.

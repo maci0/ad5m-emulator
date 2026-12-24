@@ -1340,7 +1340,9 @@
    "licence": "GPL-2.0-only",
    "contains": [
     "Tiny Code Generator (MIT)",
-    "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"
+    "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)",
+    "SD card, hw/sd/sd.c (BSD-2-Clause)",
+    "exit with parent, system/exit-with-parent.c (BSD-3-Clause)"
    ],
    "copyright": [
     "Copyright (c) 2008 Fabrice Bellard",
@@ -1371,9 +1373,13 @@
     {
      "name": "fpu/softfloat.c",
      "file": "9d050f1f3acba246.txt"
+    },
+    {
+     "name": "Notices in the source files",
+     "file": "7f1ec60bb1a4ec76.txt"
     }
    ],
-   "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). Many files have their own notices; they are in the source archive."
+   "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). The files under other licences, with their notices, are in the list below; the source archive has all files."
   },
   {
    "group": "qemu",
@@ -1610,7 +1616,9 @@
    "licence": "GPL-2.0-only",
    "contains": [
     "Tiny Code Generator (MIT)",
-    "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"
+    "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)",
+    "SD card, hw/sd/sd.c (BSD-2-Clause)",
+    "exit with parent, system/exit-with-parent.c (BSD-3-Clause)"
    ],
    "copyright": [
     "Copyright (c) 2008 Fabrice Bellard",
@@ -1641,9 +1649,13 @@
     {
      "name": "fpu/softfloat.c",
      "file": "9d050f1f3acba246.txt"
+    },
+    {
+     "name": "Notices in the source files",
+     "file": "b488ed3b5698b062.txt"
     }
    ],
-   "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. Many files have their own notices; they are in the source archive."
+   "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. The files under other licences, with their notices, are in the list below. LICENCES.txt of v1.0.0 does not have this list; the source archives in that release have every one of these files with its notice."
   },
   {
    "group": "native",

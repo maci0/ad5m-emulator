@@ -101,8 +101,8 @@
     "qemu": {
       "version": "11.2.0",
       "spdx": "GPL-2.0-only",
-      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"],
-      "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). Many files have their own notices; they are in the source archive.",
+      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)", "SD card, hw/sd/sd.c (BSD-2-Clause)", "exit with parent, system/exit-with-parent.c (BSD-3-Clause)"],
+      "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). The files under other licences, with their notices, are in the list below; the source archive has all files.",
       "source": { "url": "https://download.qemu.org/qemu-11.2.0.tar.xz", "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5" },
       "offer": true,
       "copyright_from": ["system/vl.c"],
@@ -111,7 +111,8 @@
         { "name": "COPYING", "member": "COPYING" },
         { "name": "COPYING.LIB", "member": "COPYING.LIB" },
         { "name": "tcg/tcg.c", "member": "tcg/tcg.c", "from": "Tiny Code Generator", "to": "THE SOFTWARE." },
-        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" }
+        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" },
+        { "name": "Notices in the source files", "path": "tools/image/qemu-notices/browser.txt", "list": true }
       ]
     },
     "ad5m machine": {
@@ -190,8 +191,8 @@
     "qemu": {
       "version": "11.2.0",
       "spdx": "GPL-2.0-only",
-      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"],
-      "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. Many files have their own notices; they are in the source archive.",
+      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)", "SD card, hw/sd/sd.c (BSD-2-Clause)", "exit with parent, system/exit-with-parent.c (BSD-3-Clause)"],
+      "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. The files under other licences, with their notices, are in the list below. LICENCES.txt of v1.0.0 does not have this list; the source archives in that release have every one of these files with its notice.",
       "source": { "url": "https://download.qemu.org/qemu-11.2.0.tar.xz", "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5" },
       "offer": true,
       "copyright_from": ["system/vl.c", "qemu-img.c"],
@@ -200,7 +201,8 @@
         { "name": "COPYING", "member": "COPYING" },
         { "name": "COPYING.LIB", "member": "COPYING.LIB" },
         { "name": "tcg/tcg.c", "member": "tcg/tcg.c", "from": "Tiny Code Generator", "to": "THE SOFTWARE." },
-        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" }
+        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" },
+        { "name": "Notices in the source files", "path": "tools/image/qemu-notices/linux-x64.txt", "list": true }
       ]
     },
     "ad5m machine": {

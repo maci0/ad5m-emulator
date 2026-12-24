@@ -137,3 +137,16 @@ test("a published release is linked next to the origin", () => {
   expect(html.match(/It is not part of this site yet/g)).toHaveLength(2);
   expect(render(data, texts, none).match(/It is not part of this site yet/g)).toHaveLength(3);
 });
+
+test("the notices of QEMU are those of the published files", () => {
+  const { texts } = reload();
+  const list = (group: string) => {
+    const c = data.components.find((x) => x.group === group && x.name === "qemu")!;
+    return texts.get(c.texts.find((t) => t.name === "Notices in the source files")!.file)!;
+  };
+  const { qemu } = JSON.parse(readFileSync(join(root, "src/disk/published-packs.json"), "utf8")) as { qemu: Record<"wasm" | "js", { sha256: string }> };
+  for (const file of [qemu.wasm, qemu.js]) expect(list("qemu")).toContain(file.sha256);
+  const parts = JSON.parse(readFileSync(join(root, "../tools/native-parts.json"), "utf8")) as { "linux-x64": { files: Record<string, { sha256: string }> } };
+  for (const file of Object.values(parts["linux-x64"].files)) expect(list("native")).toContain(file.sha256);
+  for (const group of ["qemu", "native"]) for (const name of ["hw/sd/sd.c", "system/exit-with-parent.c", "Copyright (c) 2007 CodeSourcery"]) expect(list(group)).toContain(name);
+});

@@ -8,9 +8,9 @@ changes are in `u-boot.patch`.
 |---|---|---|
 | GPL-2.0+ | 136 | 185 |
 | GPL-2.0 | 62 | 98 |
-| GPL-2.0, no notice in the file | 19 | 65 |
+| GPL-2.0, no notice in the file | 18 | 65 |
 | GPL-2.0-or-later | 7 | 13 |
-| Zlib | 1 | 5 |
+| Zlib | 2 | 5 |
 | eCos-2.0 | 2 | 2 |
 | BSD-2-Clause | 1 | 3 |
 | GPL-2.0-or-later OR BSD-2-Clause | 0 | 4 |
@@ -266,7 +266,7 @@ changes are in `u-boot.patch`.
 | [lib/time.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/time.c) | GPL-2.0+ |
 | [lib/uuid.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/uuid.c) | GPL-2.0+ |
 | [lib/vsprintf.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/vsprintf.c) | GPL-2.0, no notice in the file |
-| [lib/zlib/zlib.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/zlib.c) | GPL-2.0, no notice in the file |
+| [lib/zlib/zlib.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/zlib.c) | Zlib |
 | [net/arp.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/arp.c) | GPL-2.0 |
 | [net/checksum.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/checksum.c) | BSD-2-Clause |
 | [net/eth_common.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/eth_common.c) | GPL-2.0+ |

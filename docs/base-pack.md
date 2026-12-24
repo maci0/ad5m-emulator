@@ -530,6 +530,21 @@ as `qemu-system-arm-linux-x64` and `qemu-img-linux-x64`. `tools/native-parts.jso
 names release, size and SHA-256 per system. `tools/parts-licences.ts` writes the
 notices and texts, from the data of the licence page, into `LICENCES.txt`.
 
+Files inside QEMU have licences of their own, mostly MIT and BSD, that ask for
+their notice beside the program. `tools/image/qemu-notices/` has one list per
+build, made from the records of the build itself, so it needs the directory
+`obj` of the build that made the published files, and its source tree:
+
+    python3 tools/image/qemu_notices.py files build/wasm/obj qemu-system-arm.js > .scratch/browser.list
+    python3 tools/image/qemu_notices.py text .scratch/qemu-11.2.0 .scratch/browser.list "Notices in the source files of the QEMU in the browser" build/wasm/qemu-system-arm.js build/wasm/qemu-system-arm.wasm > tools/image/qemu-notices/browser.txt
+    python3 tools/image/qemu_notices.py files build/bundle-qemu/obj qemu-system-arm qemu-img > .scratch/linux-x64.list
+    python3 tools/image/qemu_notices.py text .scratch/qemu-11.2.0 .scratch/linux-x64.list "Notices in the source files of qemu-system-arm and qemu-img for Linux" build/bundle-qemu/qemu-system-arm build/bundle-qemu/qemu-img > tools/image/qemu-notices/linux-x64.txt
+
+Then `licence_data.py` as in step 4. A notice that it does not know stops it. The
+lists name the SHA-256 of their program files, and a test of the licence page
+fails when others are published. `LICENCES.txt` of v1.0.0 was made before the
+list; the source archives of that release have all these files with their notices.
+
 The release needs the complete source of all that is linked in, the group `native`
 of `tools/image/licence-sources.json`. `licence_data.py --collect` copies it, and
 `stage` stops if one is missing. These come on top of the archives of the browser

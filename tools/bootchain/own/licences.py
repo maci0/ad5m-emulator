@@ -7,7 +7,7 @@ The compile units come from the debug information of the linked U-Boot, the
 headers from the dependency files of those units. A file without a notice of
 its own is marked: Licenses/README puts it under GPL-2.0. Exits with 1 when a
 file must not be there (lib/openssl, or one of the files that build.sh leaves
-out).
+out), or has a notice that NOTICES does not know.
 """
 
 import re
@@ -33,14 +33,33 @@ NOTICES = (
     ),
     (r"libfdt is dual licensed", "GPL-2.0-or-later OR BSD-2-Clause"),
     (r"BEER-WARE", "Beerware"),
-    (r"Lesser General Public|Library General Public", "LGPL-2.1-or-later"),
+    (r"Lesser General Public|Library General Public|\bLGPL\b", "LGPL-2.1-or-later"),
     (r"General Public License.{0,200}any later version", "GPL-2.0-or-later"),
     (r"General Public License|under the terms of the GPL|\bGPL\b", "GPL-2.0"),
     (r"Redistribution and use in source and binary", "BSD"),
     (r"Permission is hereby granted, free of charge", "MIT"),
     (r"Permission to use, copy, modify, and(?:/or)? distribute", "ISC"),
+    (
+        (
+            r"Permission to use, copy, modify and distribute this software and its"
+            r" documentation is hereby granted, provided that both the copyright notice"
+            r" and this permission notice"
+        ),
+        "MIT-CMU",
+    ),
     (r"public domain", "public domain"),
-    (r"conditions of distribution and use, see copyright notice in zlib", "Zlib"),
+    (
+        (
+            r"conditions of distribution and use, see copyright notice in zlib"
+            r"|see zlib\.h for conditions of distribution and use"
+        ),
+        "Zlib",
+    ),
+)
+# A file with one of these has a notice, whether NOTICES knows it or not.
+SIGNS = re.compile(
+    r"SPDX|licensed under|Permission to use|Redistribution and use|public domain|All Rights Reserved",
+    re.IGNORECASE,
 )
 
 
@@ -50,6 +69,8 @@ def licence(path: Path) -> str:
     for pattern, name in NOTICES:
         if m := re.search(pattern, text, re.IGNORECASE | re.DOTALL):
             return name or m.group(1)
+    if m := SIGNS.search(text):
+        raise SystemExit(f"licences.py: {path}: unknown notice, it has {m.group()!r}")
     return NO_NOTICE
 
 
