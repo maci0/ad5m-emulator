@@ -9,6 +9,7 @@ build/native/qemu-system-arm).
 """
 import json
 import os
+import random
 import socket
 import subprocess
 import sys
@@ -30,8 +31,8 @@ PL_CFG, POD = 0x00, 0x0C
 TIM4 = 0x40000800
 UART5 = 0x40005000            # load cell board
 STS, DAT, BRCF, UCTRL1 = 0x00, 0x04, 0x08, 0x0C
-CTRL1, CCMOD1, CCEN, CNT, PSC, AR, CCDAT1 = (
-    0x00, 0x18, 0x20, 0x24, 0x28, 0x2C, 0x34)
+CTRL1, TIM_STS, CCMOD1, CCEN, CNT, PSC, AR, CCDAT1 = (
+    0x00, 0x10, 0x18, 0x20, 0x24, 0x28, 0x2C, 0x34)
 RCC = 0x40021000
 SECOND = 1_000_000_000
 
@@ -183,6 +184,63 @@ class Counter(Case):
         b.step(1_000_000)       # 24000 counts with a prescaler of 3
         b.w(TIM4 + CTRL1, 0)
         self.assertEqual(b.r(TIM4 + CNT), 500)
+
+
+    def test_update_flag_comes_on_time(self) -> None:
+        """The flag against the plain formula, through changes in mid-period."""
+        b = self.boards("a")
+        b.w(RCC + 4, 7 << 18 | 1 << 16 | 4 << 8 | 2)
+        b.w(RCC, 1 << 24 | 1 << 16 | 0x83)
+        hz, rnd = 108_000_000, random.Random(1)     # 9 x 12 MHz
+        regs = {PSC: 0, AR: 99, CTRL1: 1}
+        for reg, value in regs.items():
+            b.w(TIM4 + reg, value)
+        b.w(TIM4 + CNT, 0)
+        b.w(TIM4 + TIM_STS, 0)
+        now = start = updates = 0
+        flag = False
+
+        def count() -> int:
+            return ((now - start) * hz // SECOND // (regs[PSC] + 1)
+                    % (regs[AR] + 1))
+
+        def sync() -> None:
+            nonlocal flag, updates
+            n = ((now - start) * hz // SECOND
+                 // ((regs[PSC] + 1) * (regs[AR] + 1)))
+            flag = flag or n > updates
+            updates = max(updates, n)
+
+        def restart(cnt: int) -> None:
+            nonlocal start, updates
+            start = now + -cnt * (regs[PSC] + 1) * SECOND // hz
+            updates = 0
+
+        for i in range(400):
+            period = (regs[PSC] + 1) * (regs[AR] + 1)
+            due = start - -(updates + 1) * period * SECOND // hz
+            ns = rnd.choice((due - now - 1, due - now, 1, 700, 3 * period * 14))
+            if ns > 0:
+                b.step(ns)
+                now += ns
+            sync()
+            self.assertEqual(b.r(TIM4 + TIM_STS) & 1, flag, f"step {i}")
+            what = rnd.randrange(6)
+            if what < 3:
+                b.w(TIM4 + TIM_STS, 0)
+                flag = False
+            elif what == 3:
+                cnt = rnd.randrange(regs[AR] + 1)
+                b.w(TIM4 + CNT, cnt)
+                restart(cnt)
+            else:
+                reg = PSC if what == 4 else AR
+                value = rnd.randrange(1, 300)
+                if value != regs[reg]:
+                    cnt = count()
+                    b.w(TIM4 + reg, value)
+                    regs[reg] = value
+                    restart(cnt)
 
 
 class LoadCell(Case):

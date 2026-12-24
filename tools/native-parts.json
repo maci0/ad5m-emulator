@@ -5,5 +5,8 @@
       "qemu-system-arm": { "size": 11839368, "sha256": "6e34f142869495280f00e80f5b0c193c9b41509602648e2d9fa58419de628495" },
       "qemu-img": { "size": 3938312, "sha256": "fef90b7ffe83176b4ef2e13aa25aec498d9ee0ac60fd356e0927456687a7c5c8" }
     }
-  }
+  },
+  "macos-arm64": { "release": "v1.1.0", "files": null },
+  "macos-x64": { "release": "v1.1.0", "files": null },
+  "windows-x64": { "release": "v1.1.0", "files": null }
 }

@@ -23,6 +23,7 @@ RUN rm /etc/apt/sources.list.d/* && \
 ENV PREFIX=/opt/static PKG_CONFIG_PATH=/opt/static/lib/pkgconfig CFLAGS="-O2 -ffile-prefix-map=/build/=" \
     PYTHONHASHSEED=0 SOURCE_DATE_EPOCH=0
 ARG JOBS=8
+COPY maths /opt/maths
 RUN set -e; mkdir /build; cd /build; \
     get() { \
         curl -fsSL --retry 5 -o "$1.tar" "$2"; \
@@ -37,6 +38,11 @@ RUN set -e; mkdir /build; cd /build; \
         f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a; \
     get slirp https://snapshot.debian.org/file/adb5990113b6703d23880dace53412570bad5e5f \
         f801d68e0d296fea5df3bb450e5462f187d0a0c0ed9de9e49e4293007c012d2d; \
+    get musl https://snapshot.debian.org/file/36210d3423172a40ddcf83c762207c5f760b60a6 \
+        a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4; \
+    get glibc https://snapshot.debian.org/file/ecf54de179ba3fb468949af843c8270979e53cc8 \
+        f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998; \
+    mkdir -p $PREFIX/lib; /opt/maths/build.sh musl glibc $PREFIX/lib/libad5mmaths.a; \
     (cd zlib && ./configure --static --prefix=$PREFIX && make -j$JOBS install); \
     (cd pcre2 && ./configure --prefix=$PREFIX --libdir=$PREFIX/lib --disable-shared --enable-jit=no && make -j$JOBS install); \
     set -- --prefix=$PREFIX --libdir=lib --default-library=static --buildtype=plain --wrap-mode=nodownload; \

@@ -1,0 +1,131 @@
+Subject: tcg/wasm64: let the browser free the code of a flushed buffer
+
+Three things kept code that nobody used:
+
+- Every thunk took one entry at the end of the function table. The next block
+  for TBs was then not contiguous, table_base moved behind it, and the
+  functions in front of it stayed in the table for good: 73480 of them in the
+  first 20 s of a printer, in every browser. Thunks have a block of their own.
+- Entries of the buffer before were only used again, not cleared.
+- Firefox does not collect by itself in the thread that compiles: it does not
+  see how large the functions are.
+
+WebKit keeps the first version of an optimized function until its collector
+has run in every thread of the page. That is not solved here, see
+docs/wasm.md.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -815,9 +815,15 @@
+     return n_types - 1;
+ }
+ 
+-/* Function table entries owned by this backend: [table_base, table_end) */
++/* Function table entries for TBs: [table_base, table_end) */
+ static uint32_t table_base, table_next, table_end;
+ 
++/* End of the entries that a flush left behind, 0 if there are none */
++static uint32_t table_stale;
++
++/* First of MAX_TYPES entries for thunks. They outlive the code buffer. */
++static uint32_t thunk_base;
++
+ EM_JS(uint32_t, tcg_wasm_table_grow, (uint32_t n), {
+     return wasmTable.grow(n);
+ });
+@@ -831,17 +837,65 @@
+                              { e: { m: wasmMemory, t: wasmTable } });
+ });
+ 
++/*
++ * Drop the functions of an earlier code buffer, so that the browser can free
++ * their modules.
++ */
++EM_JS(void, tcg_wasm_table_clear, (uint32_t from, uint32_t to), {
++    for (var i = from; i < to; i++) {
++        wasmTable.set(i, null);
++    }
++});
++
++/*
++ * Firefox does not see how large the dropped functions are, so its collector
++ * would come late. Buffers that nobody uses count as memory too. They take
++ * address space only, and it does not matter if there is none.
++ */
++EM_JS(void, tcg_wasm_collect, (void), {
++    var ua = globalThis.navigator ? navigator.userAgent : "";
++    if (!ua.includes("Firefox")) {
++        return;
++    }
++    try {
++        for (var i = 0; i < 8; i++) {
++            new ArrayBuffer(0x40000000);
++        }
++    } catch (e) {
++    }
++});
++
++/*
++ * One block for all thunks: single entries in between would end the block of
++ * the TBs, and what is in front of table_base is never used again.
++ */
++static uint32_t thunk_entry(uint32_t type)
++{
++    if (!thunk_base) {
++        thunk_base = tcg_wasm_table_grow(MAX_TYPES);
++    }
++    return thunk_base + type;
++}
++
+ static uint32_t table_alloc(uint32_t n)
+ {
+     uint32_t ret;
+ 
++    if (table_stale) {
++        tcg_wasm_table_clear(table_base, table_stale);
++        table_stale = 0;
++        tcg_wasm_collect();
++    }
+     if (table_next + n > table_end) {
+         uint32_t grow = MAX(n, TABLE_CHUNK);
+-        uint32_t start = tcg_wasm_table_grow(grow);
++        uint32_t start;
+ 
+-        if (start != table_end) {
++        thunk_entry(0);
++        start = tcg_wasm_table_grow(grow);
++        if (!table_end) {
+             table_base = table_next = start;
+         }
++        g_assert(!table_end || start == table_end);
+         table_end = start + grow;
+     }
+     ret = table_next;
+@@ -955,8 +1009,7 @@
+ 
+     buf_leb(&code, body.len);
+     buf_put(&code, body.data, body.len);
+-    /* Thunks outlive the code buffer, so they get an entry of their own. */
+-    idx = tcg_wasm_table_grow(1);
++    idx = thunk_entry(type);
+     instantiate(thunk_type, idx, 1, &code);
+     g_free(body.data);
+     g_free(code.data);
+@@ -1124,12 +1177,13 @@
+ }
+ 
+ /*
+- * Old functions stay reachable through the table until their entries are
+- * reused, which bounds the number of live modules.
++ * Can run in any thread, and each has a table of its own. So the entries are
++ * cleared by the thread that compiles, before it uses the first one again.
+  */
+ void tcg_wasm_flush(void)
+ {
+     queue_len = 0;
++    table_stale = MAX(table_stale, table_next);
+     table_next = table_base;
+ }
+ 

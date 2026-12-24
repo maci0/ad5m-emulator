@@ -1417,9 +1417,22 @@ for s_ in (-1, 1):
 fl.append(lathe("s", [(26, -30), (30, -30), (30, 30), (26, 30), (26, -30)], "black", 48, (0, 0, 0), "Y"))
 sm = merge(fl, "spool_mesh")
 sm.parent = SPG
-# The page draws the filament (../turns.ts). Here it only shades the spool in the bake, and goes before the export.
-rr = sp["wind"] - 1.2
-lathe("spool_wind", [(30, -28.9), (rr, -28.9), (rr, 28.9), (30, 28.9)], "filament", 72, (0, 0, 0), "Y", SPG)
+wd = []
+# Without the outermost layer, which the page draws strand by strand.
+lay = 1.75 * math.sqrt(0.75)
+rr = sp["wind"] - lay
+nw = 33
+# The sides show the turns next to the flange, one per layer.
+side = []
+for k in range(32, -1, -1):
+    r0 = rr - (k + 1) * lay
+    side += [(r0 + 0.12, 28.35), (r0 + lay / 2, 29)]
+prof = [(30, -28)] + [(r, -z) for r, z in side]
+for k in range(nw):
+    z = -29 + 58 * (k + 0.5) / nw
+    prof += [(rr - 0.7, z - 0.88), (rr, z - 0.4), (rr, z + 0.4), (rr - 0.7, z + 0.88)]
+prof += side[::-1] + [(30, 28)]
+lathe("spool_wind", prof, "filament", 72, (0, 0, 0), "Y", SPG)
 
 FSN = node("filament_sensor", ROOT, (150, 168, 424))
 merge([box("fsensor", (0, 0, 4), (30, 22, 16), "black", 1.6, 3, FSN),
@@ -1567,6 +1580,34 @@ def fill_margin(px, reach=16):
     px[..., 3] = 1
 
 
+def flatten_sides(me):
+    """One island for each side of the winding, at the scale of the others.
+
+    Cut by angle, every ridge becomes strips of its own, whose shades differ by steps."""
+    lay = me.uv_layers["AO"].data
+    co = [v.co for v in me.vertices]
+    # The spool is narrowest along its axis.
+    ax = min(range(3), key=lambda i: max(c[i] for c in co) - min(c[i] for c in co))
+    a, b = [i for i in range(3) if i != ax]
+    edge = max(math.hypot(c[a], c[b]) for c in co) - 0.5
+    area = uv_area = 0.0
+    side = []
+    for p in me.polygons:
+        c = [co[v] for v in p.vertices]
+        if all(abs(v[ax]) > 27.9 and math.hypot(v[a], v[b]) < edge for v in c):
+            side.append(p)
+            continue
+        q = [lay[i].uv for i in p.loop_indices]
+        uv_area += abs(sum(q[i - 1].x * q[i].y - q[i].x * q[i - 1].y for i in range(len(q)))) / 2
+        area += p.area
+    if not side:
+        raise RuntimeError("the winding has no sides")
+    k = math.sqrt(uv_area / area)
+    for p in side:
+        for i, v in zip(p.loop_indices, p.vertices):
+            lay[i].uv = (math.copysign(k, co[v][ax]) * co[v][a], k * co[v][b])
+
+
 def prepare_uv(objs, margin):
     for o in bpy.data.objects:
         o.select_set(False)
@@ -1585,9 +1626,8 @@ def prepare_uv(objs, margin):
                              correct_aspect=True, scale_to_bounds=False)
     bpy.ops.object.mode_set(mode="OBJECT")
     for o in objs:
-        if o.name == "spool_wind":
-            for v in o.data.uv_layers["AO"].data:
-                v.uv *= 0.02
+        if o.name.split(".")[0] == "spool_wind":
+            flatten_sides(o.data)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
@@ -1689,7 +1729,6 @@ if BAKE:
         o.hide_render = False
 
 os.makedirs(OUT, exist_ok=True)
-bpy.data.objects.remove(bpy.data.objects["spool_wind"])
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, "printer-raw.glb"), export_format="GLB",
                           export_yup=True, export_apply=True, export_extras=True, export_animations=False,
                           export_skins=False, export_morph=False, export_texcoords=True, export_normals=True,

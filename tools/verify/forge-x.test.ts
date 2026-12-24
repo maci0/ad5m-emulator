@@ -91,7 +91,7 @@ test('a site that was built without its address gets no package', async () => {
 
 test('the limit of the site counts it', async () => {
   const nothing = { release: null, packs: [], sources: [] };
-  const none = { boot: new Map(), qemu: new Map(), pack: new Map(), native: new Map() };
+  const none = { boot: new Map(), qemu: new Map(), pack: new Map(), native: new Map(), windows: new Map(), macos: new Map() };
   mkdirSync(at('site', FORGE_X_DIR));
   const file = Bun.file(at('site', FORGE_X_DIR, 'big'));
   await Bun.write(file, '');

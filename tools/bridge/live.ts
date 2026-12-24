@@ -5,7 +5,7 @@
 //
 // Usage: bun tools/bridge/live.ts IMAGE --mcus DIR [--area DIR | --flash-boot |
 //          --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE]
-//          [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net]
+//          [--icount OPTIONS] [--keep DISK [--seed]] [--usb PATH]... [--net]
 //          [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]
 //        bun tools/bridge/live.ts --attach TWIN [--console SOCKET] [--port N]
 //          [--site DIR]
@@ -23,6 +23,7 @@
 //   --keep DISK   raw disk used instead of IMAGE, with all changes kept for
 //                 the next start; made from IMAGE if it is missing
 //                 (default: changes are discarded)
+//   --seed        give DISK random numbers of its own when it is made
 //   --usb PATH    USB stick in the port at power on: files or folders, or one
 //                 raw .img; what the printer writes to it is discarded
 //   --net         network of the printer, without a way out: this computer
@@ -196,7 +197,7 @@ function clearDead(parent: string, kind: 'live' | 'site'): void {
 /** The port that `text` names, or null. An empty text is none: 0 would mean any. */
 export const portOf = (text: string): number | null => (/^\d{1,5}$/.test(text) && Number(text) <= 65535 ? Number(text) : null);
 
-const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--keep DISK] [--usb PATH]... [--net] [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
+const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--keep DISK [--seed]] [--usb PATH]... [--net] [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
 
 /** What differs where there is no clone. */
 export interface Own {
@@ -224,6 +225,7 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
       qemu: { type: 'string', default: join(ROOT, 'build/native/qemu-system-arm') },
       icount: { type: 'string', default: 'shift=0,sleep=on,align=on' },
       keep: { type: 'string' },
+      seed: { type: 'boolean', default: false },
       usb: { type: 'string', multiple: true },
       net: { type: 'boolean', default: false },
       'no-add-ons': { type: 'boolean', default: false },
@@ -236,7 +238,7 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
   });
   const port = portOf(v.port);
   const starts = [v.area !== undefined, v['flash-boot'], v.direct || v.kernel !== undefined].filter(Boolean).length;
-  const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 || v.keep !== undefined || v.usb !== undefined || v.net || v['no-add-ons'] || v['no-forge-x-usb'] : positionals.length !== 1 || !v.mcus || starts > 1;
+  const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 || v.keep !== undefined || v.seed || v.usb !== undefined || v.net || v['no-add-ons'] || v['no-forge-x-usb'] : positionals.length !== 1 || !v.mcus || starts > 1 || v.seed && v.keep === undefined;
   if (wrong || port === null) {
     console.error(USAGE);
     return 2;
@@ -273,7 +275,7 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
     if (v.attach === undefined) {
       console.log('Starting the machine');
       machine = await startMachine({
-        image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, burstUs: 200, keep: v.keep, usb: v.usb, net,
+        image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, burstUs: 200, keep: v.keep, seed: v.seed, usb: v.usb, net,
         onWait: (why) => {
           waits = why;
           tellPage();

@@ -36,6 +36,7 @@
 #include "ui/input.h"
 #include "hw/ad5m/twin.h"
 #include "t113.h"
+#include "twin-skip.h"
 #ifndef EMSCRIPTEN
 #include <sys/mman.h>
 #endif
@@ -359,6 +360,25 @@ static MemTxResult watch_write(void *opaque, hwaddr addr, uint64_t data,
     }
     w->orig->write(w->opaque, addr, data, size);
     return MEMTX_OK;
+}
+
+bool ad5m_twin_skip(MemoryRegion *mr, uint32_t reads, uint32_t writes)
+{
+    if (trace_cores) {
+        return false;
+    }
+    if (mr->ops->read_with_attrs == watch_read) {
+        WatchedRegion *w = mr->opaque;
+
+        if (w->region >= 0) {
+            Ad5mMmioCount *count =
+                (Ad5mMmioCount *)(twin_base + OFF_MMIO_COUNT) + w->region;
+
+            count->reads += reads;
+            count->writes += writes;
+        }
+    }
+    return true;
 }
 
 static void watch_leaves(MemoryRegion *mr, uint32_t base, int region)

@@ -101,8 +101,8 @@
     "qemu": {
       "version": "11.2.0",
       "spdx": "GPL-2.0-only",
-      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)", "SD card, hw/sd/sd.c (BSD-2-Clause)", "exit with parent, system/exit-with-parent.c (BSD-3-Clause)"],
-      "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). The files under other licences, with their notices, are in the list below; the source archive has all files.",
+      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"],
+      "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). Many files have their own notices; they are in the source archive.",
       "source": { "url": "https://download.qemu.org/qemu-11.2.0.tar.xz", "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5" },
       "offer": true,
       "copyright_from": ["system/vl.c"],
@@ -111,8 +111,7 @@
         { "name": "COPYING", "member": "COPYING" },
         { "name": "COPYING.LIB", "member": "COPYING.LIB" },
         { "name": "tcg/tcg.c", "member": "tcg/tcg.c", "from": "Tiny Code Generator", "to": "THE SOFTWARE." },
-        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" },
-        { "name": "Notices in the source files", "path": "tools/image/qemu-notices/browser.txt", "list": true }
+        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" }
       ]
     },
     "ad5m machine": {
@@ -191,8 +190,8 @@
     "qemu": {
       "version": "11.2.0",
       "spdx": "GPL-2.0-only",
-      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)", "SD card, hw/sd/sd.c (BSD-2-Clause)", "exit with parent, system/exit-with-parent.c (BSD-3-Clause)"],
-      "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. The files under other licences, with their notices, are in the list below. LICENCES.txt of v1.0.0 does not have this list; the source archives in that release have every one of these files with its notice.",
+      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"],
+      "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. Many files have their own notices; they are in the source archive.",
       "source": { "url": "https://download.qemu.org/qemu-11.2.0.tar.xz", "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5" },
       "offer": true,
       "copyright_from": ["system/vl.c", "qemu-img.c"],
@@ -201,8 +200,7 @@
         { "name": "COPYING", "member": "COPYING" },
         { "name": "COPYING.LIB", "member": "COPYING.LIB" },
         { "name": "tcg/tcg.c", "member": "tcg/tcg.c", "from": "Tiny Code Generator", "to": "THE SOFTWARE." },
-        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" },
-        { "name": "Notices in the source files", "path": "tools/image/qemu-notices/linux-x64.txt", "list": true }
+        { "name": "fpu/softfloat.c", "member": "fpu/softfloat.c", "from": "QEMU float support", "to": "version 2 or later. See the COPYING file" }
       ]
     },
     "ad5m machine": {
@@ -234,7 +232,7 @@
     "pcre2": {
       "version": "10.50",
       "spdx": "BSD-3-Clause WITH PCRE2-exception",
-      "note": "Part of glib. Built without its compiler for expressions.",
+      "note": "The build of glib needs it. Nothing of it is in the two programs.",
       "source": { "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2", "sha256": "7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d" },
       "offer": true,
       "texts": [{ "name": "LICENCE.md", "member": "LICENCE.md" }]
@@ -259,10 +257,23 @@
         { "name": "src/slirp.c", "member": "src/slirp.c", "from": "Copyright (c) 2004-2008 Fabrice Bellard", "to": "THE SOFTWARE." }
       ]
     },
+    "musl": {
+      "version": "1.2.5",
+      "spdx": "MIT",
+      "note": "Only log, exp and pow with their tables, unchanged, so that the models of the printer count alike on every system.",
+      "source": {
+        "url": "https://snapshot.debian.org/file/36210d3423172a40ddcf83c762207c5f760b60a6",
+        "file": "musl_1.2.5.orig.tar.gz",
+        "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"
+      },
+      "offer": true,
+      "copyright_from": ["src/math/pow.c"],
+      "texts": [{ "name": "COPYRIGHT", "member": "COPYRIGHT" }]
+    },
     "glibc": {
       "version": "2.41-12+deb13u6",
       "spdx": "LGPL-2.1-or-later",
-      "note": "The C library of Debian 13, from its package libc6-dev. The changes by Debian are listed next.",
+      "note": "The C library of Debian 13, from its package libc6-dev, and cbrt (sysdeps/ieee754/dbl-64/s_cbrt.c) compiled from the unchanged source. The changes by Debian are listed next.",
       "source": { "url": "https://snapshot.debian.org/file/ecf54de179ba3fb468949af843c8270979e53cc8", "file": "glibc_2.41.orig.tar.xz", "sha256": "f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998" },
       "offer": true,
       "copyright_from": ["csu/libc-start.c"],
@@ -278,7 +289,7 @@
     "gcc-runtime": {
       "version": "14.2.0-19",
       "spdx": "GPL-3.0-or-later WITH GCC-exception-3.1",
-      "note": "Small parts of libgcc and libatomic that the compiler of Debian 13 puts into a program. The exception allows to pass them on in a program under another licence, here version 2 of the GPL. The changes by Debian are listed next.",
+      "note": "Small parts of libgcc that the compiler of Debian 13 puts into a program. The exception allows to pass them on in a program under another licence, here version 2 of the GPL. The changes by Debian are listed next.",
       "source": { "url": "https://snapshot.debian.org/file/40f4fae7a993865facd67321c28b95ef19aa7ab1", "file": "gcc-14_14.2.0.orig.tar.gz", "sha256": "e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29" },
       "offer": true,
       "copyright": ["Copyright (C) 1989-2024 Free Software Foundation, Inc."],
@@ -291,6 +302,245 @@
       "offer": true,
       "copyright": ["Copyright (C) 2009 Free Software Foundation, Inc."],
       "texts": [{ "name": "GCC Runtime Library Exception", "member": "copyright", "from": "GCC RUNTIME LIBRARY EXCEPTION", "to": "requirements of the license of GCC." }]
+    }
+  },
+  "native-port": {
+    "qemu": {
+      "version": "11.2.0",
+      "spdx": "GPL-2.0-only",
+      "contains": ["Tiny Code Generator (MIT)", "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)"],
+      "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-port-qemu.sh builds them. Many files have their own notices; they are in the source archive.",
+      "source": {
+        "url": "https://download.qemu.org/qemu-11.2.0.tar.xz",
+        "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5"
+      },
+      "offer": true,
+      "copyright_from": ["system/vl.c", "qemu-img.c"],
+      "texts": [
+        { "name": "LICENSE", "member": "LICENSE" },
+        { "name": "COPYING", "member": "COPYING" },
+        { "name": "COPYING.LIB", "member": "COPYING.LIB" },
+        { "name": "tcg/tcg.c", "member": "tcg/tcg.c", "from": "Tiny Code Generator", "to": "THE SOFTWARE." },
+        {
+          "name": "fpu/softfloat.c",
+          "member": "fpu/softfloat.c",
+          "from": "QEMU float support",
+          "to": "version 2 or later. See the COPYING file"
+        }
+      ],
+      "systems": ["windows", "macos"]
+    },
+    "ad5m machine": {
+      "version": "in-tree",
+      "spdx": "GPL-2.0-or-later",
+      "note": "The emulated printer inside QEMU: devices in qemu/overlay, patches in qemu/patches, machine list in wasm/, build scripts in scripts/.",
+      "source": { "url": "https://github.com/maci0/ad5m-emulator", "path": "qemu/, scripts/, wasm/" },
+      "copyright": ["Copyright 2026 Marcel W. Wysocki"],
+      "texts": [{ "name": "LICENSE", "path": "LICENSE" }],
+      "systems": ["windows", "macos"]
+    },
+    "libfdt": {
+      "version": "b6910bec1161",
+      "spdx": "GPL-2.0-or-later OR BSD-2-Clause",
+      "note": "Only in qemu-system-arm. The QEMU archive does not contain it; the QEMU build downloads this commit.",
+      "source": {
+        "url": "https://gitlab.com/qemu-project/dtc/-/archive/b6910bec11614980a21e46fbccc35934b671bd81/dtc-b6910bec11614980a21e46fbccc35934b671bd81.tar.gz",
+        "file": "dtc-b6910bec1161.tar.gz",
+        "sha256": "e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7"
+      },
+      "offer": true,
+      "copyright_from": ["libfdt/fdt.c"],
+      "texts": [{"name": "GPL", "member": "GPL"}, {"name": "BSD-2-Clause", "member": "BSD-2-Clause"}],
+      "systems": ["windows", "macos"]
+    },
+    "glib": {
+      "version": "2.84.0",
+      "spdx": "LGPL-2.1-or-later",
+      "note": "Only libglib-2.0, unchanged. scripts/port/libs.sh builds it.",
+      "source": {
+        "url": "https://download.gnome.org/sources/glib/2.84/glib-2.84.0.tar.xz",
+        "sha256": "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a"
+      },
+      "offer": true,
+      "copyright_from": ["glib/gmain.c", "glib/gthread.c", "glib/libcharset/localcharset.c"],
+      "texts": [{ "name": "LGPL-2.1-or-later.txt", "member": "LICENSES/LGPL-2.1-or-later.txt" }],
+      "systems": ["windows", "macos"]
+    },
+    "zlib": {
+      "version": "1.3.2",
+      "spdx": "Zlib",
+      "source": {
+        "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz",
+        "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
+      },
+      "offer": true,
+      "texts": [{ "name": "LICENSE", "member": "LICENSE" }],
+      "systems": ["windows", "macos"]
+    },
+    "libslirp": {
+      "version": "4.9.8",
+      "spdx": "BSD-3-Clause AND MIT",
+      "note": "The network of the emulated printer, only in qemu-system-arm. scripts/port/libs.sh takes one line out of its meson.build, a library that it does not need; the code is unchanged.",
+      "source": {
+        "url": "https://snapshot.debian.org/file/adb5990113b6703d23880dace53412570bad5e5f",
+        "file": "libslirp_4.9.8.orig.tar.bz2",
+        "sha256": "f801d68e0d296fea5df3bb450e5462f187d0a0c0ed9de9e49e4293007c012d2d"
+      },
+      "offer": true,
+      "copyright_from": ["src/tcp_input.c"],
+      "texts": [
+        { "name": "LICENSE", "member": "LICENSE" },
+        { "name": "COPYRIGHT", "member": "COPYRIGHT" },
+        {
+          "name": "src/slirp.c",
+          "member": "src/slirp.c",
+          "from": "Copyright (c) 2004-2008 Fabrice Bellard",
+          "to": "THE SOFTWARE."
+        }
+      ],
+      "systems": ["windows", "macos"]
+    },
+    "proxy-libintl": {
+      "version": "33934de09af6",
+      "spdx": "LGPL-2.0-or-later",
+      "note": "Stands in for the translations that glib asks for.",
+      "source": {
+        "url": "https://github.com/frida/proxy-libintl/archive/33934de09af6a6627eb44e310a8079df009abdbb.tar.gz",
+        "file": "proxy-libintl-33934de09af6.tar.gz",
+        "sha256": "4ab5af85ec6124cb526a15c58bbc0877d241807e30855779808dbf9292d861aa"
+      },
+      "offer": true,
+      "copyright_from": ["libintl.c"],
+      "texts": [{ "name": "COPYING", "member": "COPYING" }],
+      "systems": ["windows", "macos"]
+    },
+    "musl": {
+      "version": "1.2.5",
+      "spdx": "MIT",
+      "note": "Only log, exp and pow with their tables, unchanged, so that the models of the printer count alike on every system.",
+      "source": {
+        "url": "https://snapshot.debian.org/file/36210d3423172a40ddcf83c762207c5f760b60a6",
+        "file": "musl_1.2.5.orig.tar.gz",
+        "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"
+      },
+      "offer": true,
+      "copyright_from": ["src/math/pow.c"],
+      "texts": [{ "name": "COPYRIGHT", "member": "COPYRIGHT" }],
+      "systems": ["windows", "macos"]
+    },
+    "glibc": {
+      "version": "2.41",
+      "spdx": "LGPL-2.1-or-later",
+      "note": "Only cbrt (sysdeps/ieee754/dbl-64/s_cbrt.c), unchanged, compiled with the headers in scripts/port/maths.",
+      "source": {
+        "url": "https://snapshot.debian.org/file/ecf54de179ba3fb468949af843c8270979e53cc8",
+        "file": "glibc_2.41.orig.tar.xz",
+        "sha256": "f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998"
+      },
+      "offer": true,
+      "copyright_from": ["sysdeps/ieee754/dbl-64/s_cbrt.c"],
+      "texts": [{ "name": "COPYING.LIB", "member": "COPYING.LIB" }],
+      "systems": ["windows", "macos"]
+    },
+    "mingw-w64": {
+      "version": "12.0.0-5",
+      "spdx": "LicenseRef-public-domain AND ZPL-2.1 AND BSD-3-Clause AND LGPL-2.1-or-later",
+      "contains": [
+        "gdtoa (permissive notice of Lucent)",
+        "getopt (ISC, BSD-2-Clause)",
+        "identifiers from headers of Wine, only in qemu-system-arm (LGPL-2.1-or-later)"
+      ],
+      "note": "The start of the programs and parts of the C library for Windows, from the packages of Debian 13. The changes by Debian are listed next. The text of the LGPL is with glibc above.",
+      "source": {
+        "url": "https://snapshot.debian.org/file/8a725388147e7aa2b367c35e52e91a92713e1faf",
+        "file": "mingw-w64_12.0.0.orig.tar.bz2",
+        "sha256": "cc41898aac4b6e8dd5cffd7331b9d9515b912df4420a3a612b5ea2955bbeed2f"
+      },
+      "offer": true,
+      "texts": [
+        { "name": "COPYING", "member": "COPYING" },
+        { "name": "DISCLAIMER.PD", "member": "DISCLAIMER.PD" },
+        { "name": "COPYING.MinGW-w64-runtime.txt", "member": "COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt" }
+      ],
+      "systems": ["windows"]
+    },
+    "mingw-w64, changes by Debian": {
+      "version": "12.0.0-5",
+      "spdx": "LicenseRef-public-domain AND ZPL-2.1",
+      "source": {
+        "url": "https://snapshot.debian.org/file/f88e2d7c3b5b972b28b8f8ee0053f2ab0562eba3",
+        "file": "mingw-w64_12.0.0-5.debian.tar.xz",
+        "sha256": "27513ca9c5730bc58eadda089022979b40fa1a5c05893ca3e339345d8c832dba"
+      },
+      "offer": true,
+      "texts": [{ "name": "copyright", "member": "copyright" }],
+      "systems": ["windows"]
+    },
+    "winpthreads": {
+      "version": "12.0.0-5",
+      "spdx": "MIT AND BSD-3-Clause",
+      "note": "Threads for Windows, part of mingw-w64.",
+      "source": {
+        "url": "https://snapshot.debian.org/file/8a725388147e7aa2b367c35e52e91a92713e1faf",
+        "file": "mingw-w64_12.0.0.orig.tar.bz2",
+        "sha256": "cc41898aac4b6e8dd5cffd7331b9d9515b912df4420a3a612b5ea2955bbeed2f"
+      },
+      "offer": true,
+      "texts": [{ "name": "COPYING", "member": "mingw-w64-libraries/winpthreads/COPYING" }],
+      "systems": ["windows"]
+    },
+    "gcc-runtime": {
+      "version": "14.2.0-19",
+      "spdx": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "note": "Small parts of libgcc that the compiler of Debian 13 for Windows puts into a program. The exception allows to pass them on in a program under another licence, here version 2 of the GPL. The changes by Debian are listed next.",
+      "source": {
+        "url": "https://snapshot.debian.org/file/40f4fae7a993865facd67321c28b95ef19aa7ab1",
+        "file": "gcc-14_14.2.0.orig.tar.gz",
+        "sha256": "e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29"
+      },
+      "offer": true,
+      "copyright": ["Copyright (C) 1989-2024 Free Software Foundation, Inc."],
+      "texts": [
+        {
+          "name": "COPYING3",
+          "path": "tools/local-licences.txt",
+          "from": "                    GNU GENERAL PUBLIC LICENSE",
+          "to": "<https://www.gnu.org/licenses/why-not-lgpl.html>."
+        }
+      ],
+      "systems": ["windows"]
+    },
+    "gcc, changes by Debian": {
+      "version": "14.2.0-19",
+      "spdx": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "source": {
+        "url": "https://snapshot.debian.org/file/47c1fc8b2b6a5643058a6d903ba5734cae7c03b7",
+        "file": "gcc-14_14.2.0-19.debian.tar.xz",
+        "sha256": "31cbab4bafa48aa1c540497bd8098cbcf98e673778f927651ed944709f687781"
+      },
+      "offer": true,
+      "copyright": ["Copyright (C) 2009 Free Software Foundation, Inc."],
+      "texts": [
+        {
+          "name": "GCC Runtime Library Exception",
+          "member": "copyright",
+          "from": "GCC RUNTIME LIBRARY EXCEPTION",
+          "to": "requirements of the license of GCC."
+        }
+      ],
+      "systems": ["windows"]
+    },
+    "gcc for Windows, changes by Debian": {
+      "version": "14.2.0-19+27",
+      "spdx": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "source": {
+        "url": "https://snapshot.debian.org/file/2171842749126ae72b6b073986454e35ed3181f8",
+        "file": "gcc-mingw-w64_27.tar.xz",
+        "sha256": "c1bf57cbe5f952ee5a7fa8b3e91dd031474e5ce61f468628f48b00e5bcbe8e30"
+      },
+      "offer": true,
+      "texts": [{ "name": "copyright", "member": "debian/copyright" }],
+      "systems": ["windows"]
     }
   },
   "page": {
@@ -338,22 +588,6 @@
       "note": "The Latin 1 files of IBM in WOFF2, regular and semibold, unchanged.",
       "source": { "url": "https://github.com/IBM/plex" },
       "texts": [{ "name": "OFL-Plex.txt", "path": "web/src/styles/fonts/OFL-Plex.txt" }]
-    },
-    "Brown Photostudio 02": {
-      "version": "4K HDR",
-      "spdx": "CC0-1.0",
-      "note": "Photograph of the room around the printer, from Poly Haven. Smaller, slightly out of focus and as WebP.",
-      "copyright": ["By Sergej Majboroda, given to the public domain"],
-      "source": { "url": "https://polyhaven.com/a/brown_photostudio_02" },
-      "texts": [{ "name": "CC0-1.0.txt", "path": "web/src/scene/room/CC0-1.0.txt" }]
-    },
-    "Silver Oak Veneer 01": {
-      "version": "2K",
-      "spdx": "CC0-1.0",
-      "note": "Photograph of the wood of the table, from Poly Haven. As WebP.",
-      "copyright": ["By Jenelle van Heerden, given to the public domain"],
-      "source": { "url": "https://polyhaven.com/a/silver_oak_veneer_01" },
-      "texts": [{ "name": "CC0-1.0.txt", "path": "web/src/scene/room/CC0-1.0.txt" }]
     },
     "vite": {
       "version": "8.4.5",

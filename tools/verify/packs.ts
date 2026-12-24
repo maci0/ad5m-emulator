@@ -235,27 +235,31 @@ export interface Archives {
   pack: Map<string, string>;
   /** Of the native QEMU that ad5m-emulator downloads, with every library in it. Only for `stage`, too: the site does not have it. */
   native: Map<string, string>;
+  /** The same for Windows and macOS. Empty while nobody has checked what is linked in there. */
+  windows: Map<string, string>;
+  macos: Map<string, string>;
 }
 
 /** As SOURCE in tools/image/component_list.py. Of a choice of licences the one that asks for less is taken. */
 const asksForSource = (licence: string): boolean => licence.split(' OR ').every((one) => /\b(?:L?GPL-|MPL-2\.0|eCos-2\.0)/i.test(one));
 
 export function readArchives(data: string): Archives {
-  const { components } = JSON.parse(data) as { components: { group: string; name: string; licence?: string; contains?: string[]; source: { url: string; file?: string; sha256?: string } }[] };
-  const of = (wanted: string) => {
+  const { components } = JSON.parse(data) as { components: { group: string; name: string; licence?: string; contains?: string[]; systems?: string[]; source: { url: string; file?: string; sha256?: string } }[] };
+  const of = (wanted: string, system?: string) => {
     const found = new Map<string, string>();
-    for (const { group, name, licence = '', contains = [], source } of components) {
+    for (const { group, name, licence = '', contains = [], source, systems } of components) {
       // Our own source comes from the commit, see ownSource().
-      if (group !== wanted || source.url === REPOSITORY) continue;
+      if (group !== wanted || system !== undefined && !systems?.includes(system) || source.url === REPOSITORY) continue;
       if (group === 'pack' && ![licence, ...contains].some(asksForSource)) continue;
       if (!source.sha256) throw new Error(`${name}: source archive without SHA-256`);
       // component_list.py --collect writes "_" too: GitHub renames files with a "+".
       found.set((source.file ?? source.url.split('/').at(-1)!).replaceAll('+', '_'), source.sha256);
     }
-    if (found.size === 0) throw new Error(`no source archive of group ${wanted} is listed`);
+    if (found.size === 0 && system === undefined) throw new Error(`no source archive of group ${wanted} is listed`);
     return found;
   };
-  return { boot: of('boot'), qemu: of('qemu'), pack: of('pack'), native: of('native') };
+  const port = (system: string) => of('native-port', system);
+  return { boot: of('boot'), qemu: of('qemu'), pack: of('pack'), native: of('native'), windows: port('windows'), macos: port('macos') };
 }
 
 /** Loader, patches, devices and build scripts at the public commit. */

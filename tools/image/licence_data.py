@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "web/src/licences"
 LICENCE_DIR = "usr/share/licenses/"
 # Groups of licence-sources.json that are not in components.json.
-HAND_GROUPS = ("boot", "qemu", "native", "page", "local", "forge-x")
+HAND_GROUPS = ("boot", "qemu", "native", "native-port", "page", "local", "forge-x")
 YEAR = re.compile(r"(?:19|20)\d\d")
 NOTICE = re.compile(r"(?:copyright|\(c\)|©).*", re.IGNORECASE)
 # Sentences about copyright, and the holder of the GNU licence texts themselves.
@@ -244,11 +244,8 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
                 content = added_file(content, part["file"])
             texts[part["name"]] = cut(content, part, name) if "from" in part else content
         lines = dict.fromkeys(extra.get("copyright", []))
-        # A list of the files of one component names their holders itself.
-        lists = {part["name"] for part in extra.get("texts", []) if part.get("list")}
-        for text_name, text in texts.items():
-            if text_name not in lists:
-                lines.update(dict.fromkeys(notices(text)))
+        for text in texts.values():
+            lines.update(dict.fromkeys(notices(text)))
         for member in extra.get("copyright_from", []):
             lines.update(dict.fromkeys(notices(read[member], None)))
         # "blessing" is the SPDX name of the notice of SQLite, whose author disclaims copyright.
@@ -266,7 +263,7 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
         }
         if "path" in source:
             row["source"]["path"] = source["path"]
-        for key in ("note", "modules", "package"):
+        for key in ("note", "modules", "package", "systems"):
             if key in extra:
                 row[key] = extra[key]
         if entry.get("buildroot_patches"):

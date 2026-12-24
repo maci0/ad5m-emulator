@@ -1,0 +1,218 @@
+Subject: Trial only: counters and switches
+
+diff --git a/accel/tcg/tcg-accel-ops-icount.c b/accel/tcg/tcg-accel-ops-icount.c
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -49,13 +49,18 @@
+         /*
+          * Realtime timers help with input. macOS, catchup=on: main loop only.
+          */
+-#ifndef CONFIG_DARWIN
+-        if (!icount_catchup_enabled()) {
++        if (!icount_catchup_enabled() && qemu_clock_deadline_ns_all(
++                QEMU_CLOCK_REALTIME, QEMU_TIMER_ATTR_ALL) == 0) {
++            COUNT(N_LATE);
++            if (deadline != 0) {
++                COUNT(N_LATE_ONLY);
++            }
++        }
++        if (ad5m_bound && !icount_catchup_enabled()) {
+             deadline = qemu_soonest_timeout(deadline,
+                     qemu_clock_deadline_ns_all(QEMU_CLOCK_REALTIME,
+                                                QEMU_TIMER_ATTR_ALL));
+         }
+-#endif
+         /*
+          * Maintain prior (possibly buggy) behaviour where if no deadline
+          * was set (as there is no QEMU_CLOCK_VIRTUAL timer) or it is more than
+diff --git a/accel/tcg/tcg-accel-ops-rr.c b/accel/tcg/tcg-accel-ops-rr.c
+index c970e59c8..f621b6488 100644
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -154,7 +154,10 @@ static void rr_wait_io_event(void)
+ 
+     while (all_cpu_threads_idle()) {
+         rr_stop_kick_timer();
++        int64_t t0 = ad5m_ns();
+         qemu_cond_wait_bql(first_cpu->halt_cond);
++        COUNT(N_IDLE);
++        ad5m_n[N_IDLE_NS] += ad5m_ns() - t0;
+     }
+ 
+     rr_start_kick_timer();
+@@ -463,6 +466,7 @@ static void *rr_cpu_thread_fn(void *arg)
+             }
+             rr_wait_io_event();
+         }
++        COUNT(N_TURN);
+         rr_deal_with_unplugged_cpus();
+ 
+         bql_unlock();
+@@ -554,6 +558,10 @@ resume:
+                     }
+                 }
+                 tb_buffer_was_full = false;
++                COUNT(N_CPU_EXEC);
++                if (cpu->icount_budget <= 0) {
++                    COUNT(N_EMPTY);
++                }
+                 excp = tcg_cpu_exec(cpu);
+                 if (icount_enabled()) {
+                     left = cpu->icount_extra + cpu->neg.icount_decr.u16.low;
+diff --git a/include/qemu/osdep.h b/include/qemu/osdep.h
+index b27d159d5..c5172e5d5 100644
+--- a/include/qemu/osdep.h
++++ b/include/qemu/osdep.h
+@@ -861,6 +861,15 @@ size_t qemu_get_host_physmem(void);
+  * Toggle write/execute on the pages marked MAP_JIT
+  * for the current thread.
+  */
++/* Trial only: what a run did, printed at the end. AD5M_ON turns parts on. */
++enum { N_TURN, N_CPU_EXEC, N_EMPTY, N_LATE, N_LATE_ONLY, N_IDLE, N_IDLE_NS,
++       N_POLL, N_POLL_TIMED, N_POLL_ASK, N_POLL_NS, N_POLL_LONG, N_BQL_WAIT, N_BQL_NS, N_BQL_LONG, N_BQL_MAX,
++       N_ALL };
++extern uint64_t ad5m_n[N_ALL];
++extern bool ad5m_bound, ad5m_fair, ad5m_qos;
++int64_t ad5m_ns(void);
++void ad5m_thread(const char *name);
++#define COUNT(x) (ad5m_n[x]++)
+ #ifdef __APPLE__
+ static inline void qemu_thread_jit_execute(void)
+ {
+diff --git a/util/main-loop.c b/util/main-loop.c
+index e59af0e27..6c330eec5 100644
+--- a/util/main-loop.c
++++ b/util/main-loop.c
+@@ -340,10 +340,29 @@ static int os_host_main_loop_wait(int64_t timeout)
+     bql_unlock();
+     replay_mutex_unlock();
+ 
++    int64_t t0 = ad5m_ns(), t1, t2;
++    static bool said;
++    if (!said) {
++        said = true;
++        ad5m_thread("main");
++    }
+     ret = qemu_poll_ns((GPollFD *)gpollfds->data, gpollfds->len, timeout);
++    t1 = ad5m_ns();
++    COUNT(N_POLL);
++    if (timeout > 0 && !ret) {
++        COUNT(N_POLL_TIMED);
++        ad5m_n[N_POLL_ASK] += timeout;
++        ad5m_n[N_POLL_NS] += t1 - t0;
++        ad5m_n[N_POLL_LONG] += t1 - t0 - timeout > 4000000;
++    }
+ 
+     replay_mutex_lock();
+     bql_lock();
++    t2 = ad5m_ns() - t1;
++    COUNT(N_BQL_WAIT);
++    ad5m_n[N_BQL_NS] += t2;
++    ad5m_n[N_BQL_LONG] += t2 > 1000000;
++    ad5m_n[N_BQL_MAX] = MAX(ad5m_n[N_BQL_MAX], t2);
+ 
+     glib_pollfds_poll();
+ 
+diff --git a/util/osdep.c b/util/osdep.c
+index 4a8b8b5a9..0bf7d2acc 100644
+--- a/util/osdep.c
++++ b/util/osdep.c
+@@ -611,6 +611,59 @@ writev(int fd, const struct iovec *iov, int iov_cnt)
+  * Unfortunately even in 2009 many operating systems do not support
+  * fdatasync and have to fall back to fsync.
+  */
++#include <sys/resource.h>
++uint64_t ad5m_n[N_ALL];
++bool ad5m_bound, ad5m_fair, ad5m_qos;
++int64_t ad5m_ns(void)
++{
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return t.tv_sec * 1000000000LL + t.tv_nsec;
++}
++#ifdef __APPLE__
++#include <pthread.h>
++#include <pthread/qos.h>
++#endif
++void ad5m_thread(const char *name)
++{
++#ifdef __APPLE__
++    int before = qos_class_self();
++    if (ad5m_qos) {
++        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++    }
++    fprintf(stderr, "count: thread %s class %#x, now %#x, priority %d\n",
++            name, before, (int)qos_class_self(), getpriority(PRIO_PROCESS, 0));
++#endif
++}
++static void ad5m_print(void)
++{
++    static const char *const name[] = {
++        "turn", "cpu_exec", "empty", "realtime late", "realtime late alone",
++        "idle", "idle ns", "poll", "poll timed", "poll ask ns", "poll ns", "poll over 4 ms late",
++        "main lock", "main lock ns", "main lock over 1 ms", "main lock longest ns" };
++    struct rusage u;
++    const char *path = getenv("AD5M_COUNTS");
++    FILE *f = path && ad5m_n[N_TURN] ? fopen(path, "a") : NULL;
++    FILE *to = f ?: stderr;
++    fprintf(to, "count: on '%s'\n", getenv("AD5M_ON") ?: "");
++    for (int i = 0; i < N_ALL; i++) {
++        fprintf(to, "count: %s %" PRIu64 "\n", name[i], ad5m_n[i]);
++    }
++    getrusage(RUSAGE_SELF, &u);
++    fprintf(to, "count: switches %ld %ld\n", u.ru_nvcsw, u.ru_nivcsw);
++    if (f) {
++        fclose(f);
++    }
++}
++static void __attribute__((constructor)) ad5m_count_init(void)
++{
++    const char *on = getenv("AD5M_ON") ?: "";
++    ad5m_bound = strstr(on, "bound") != NULL;
++    ad5m_fair = strstr(on, "fair") != NULL;
++    ad5m_qos = strstr(on, "qos") != NULL;
++    atexit(ad5m_print);
++}
++
+ int qemu_fdatasync(int fd)
+ {
+ #ifdef CONFIG_FDATASYNC
+diff --git a/util/qemu-thread-posix.c b/util/qemu-thread-posix.c
+index 089606c93..4b4d29cf4 100644
+--- a/util/qemu-thread-posix.c
++++ b/util/qemu-thread-posix.c
+@@ -83,7 +83,25 @@ void qemu_mutex_init(QemuMutex *mutex)
+ {
+     int err;
+ 
+-    err = pthread_mutex_init(&mutex->lock, NULL);
++    pthread_mutexattr_t attr;
++
++    pthread_mutexattr_init(&attr);
++#ifdef __APPLE__
++    int policy = -1;
++    pthread_mutexattr_getpolicy_np(&attr, &policy);
++    static bool said;
++    if (ad5m_fair) {
++        pthread_mutexattr_setpolicy_np(&attr, PTHREAD_MUTEX_POLICY_FAIRSHARE_NP);
++    }
++    if (!said) {
++        int now = -1;
++        pthread_mutexattr_getpolicy_np(&attr, &now);
++        fprintf(stderr, "count: mutex policy %d, now %d (fair share is %d, first fit %d)\n",
++                policy, now, PTHREAD_MUTEX_POLICY_FAIRSHARE_NP, PTHREAD_MUTEX_POLICY_FIRSTFIT_NP);
++        said = true;
++    }
++#endif
++    err = pthread_mutex_init(&mutex->lock, &attr);
+     if (err)
+         error_exit(err, __func__);
+     qemu_mutex_post_init(mutex);
+@@ -390,6 +408,7 @@ static void *qemu_thread_start(void *args)
+ 
+     if (qemu_thread_args->name) {
+         qemu_thread_set_name(qemu_thread_args->name);
++        ad5m_thread(qemu_thread_args->name);
+     }
+     QEMU_TSAN_ANNOTATE_THREAD_NAME(qemu_thread_args->name);
+     g_free(qemu_thread_args->name);

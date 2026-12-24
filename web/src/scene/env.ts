@@ -4,8 +4,6 @@
 import * as THREE from 'three';
 
 export type RoomLight = 'studio' | 'dark';
-/** What stands around the printer: a room with a table, or paper without end. */
-export type Place = 'room' | 'paper';
 
 function panel(w: number, h: number, rgb: [number, number, number], k: number, p: THREE.Vector3Tuple): THREE.Mesh {
   const m = new THREE.Mesh(

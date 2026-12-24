@@ -16,12 +16,9 @@ const onStick = (page: Page) => page.evaluate(() => window.onStick());
 const THERE = [`${PACKAGE.name} ${PACKAGE.size}`];
 const KEPT = 'This browser keeps Forge-X 0.0.1, 3 MB';
 
-test.beforeEach(async ({ page }) => {
-  // The WebKit of Playwright gives a site 1,000 MiB, a private window of Chromium, as here, a part of the memory: less than a package is kept for.
-  await page.addInitScript(() => {
-    StorageManager.prototype.estimate = () => Promise.resolve({ quota: 1e10, usage: 0 });
-    FileSystemWritableFileStream.prototype.truncate = () => Promise.resolve();
-  });
+test.beforeEach(async ({ page, browserName }) => {
+  // The WebKit of Playwright gives a site 1,000 MiB, less than a package is kept for.
+  if (browserName === 'webkit') await page.addInitScript(() => { StorageManager.prototype.estimate = () => Promise.resolve({ quota: 1e10, usage: 0 }); });
 });
 
 async function open(page: Page, name: string): Promise<{ asked: string[] }> {
@@ -121,13 +118,11 @@ test('the progress is seen, and a cancelled download puts nothing on the stick',
   await expect(view(page).getByText(KEPT)).toBeHidden();
 });
 
-for (const full of ['refuses it', 'has little room', 'has less room than it says'] as const) {
-  test(`a browser that ${full} still puts it on the stick, and keeps nothing`, async ({ page, browserName }) => {
-    test.skip(full === 'has less room than it says' && browserName === 'webkit', 'A private window of WebKit, as every one here, has no files to ask with.');
+for (const full of ['refuses it', 'has little room'] as const) {
+  test(`a browser that ${full} still puts it on the stick, and keeps nothing`, async ({ page }) => {
     await page.addInitScript((how) => {
       if (how === 'refuses it') Cache.prototype.put = () => Promise.reject(new DOMException('full', 'QuotaExceededError'));
-      else if (how === 'has little room') StorageManager.prototype.estimate = () => Promise.resolve({ quota: 1e9, usage: 0 });
-      else FileSystemWritableFileStream.prototype.truncate = () => Promise.reject(new DOMException('full', 'QuotaExceededError'));
+      else StorageManager.prototype.estimate = () => Promise.resolve({ quota: 1e9, usage: 0 });
     }, full);
     await open(page, 'ok');
     await press(page);

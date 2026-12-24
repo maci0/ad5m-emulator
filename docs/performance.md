@@ -62,6 +62,14 @@ backend with slow generated code feels this first.
 
 The cost comes from a pixel format, see [the print page](wasm.md#the-print-page-and-its-pixel-format).
 
+## How small a difference can be shown
+
+The same build against itself, in turn, in the print, Chromium, on a rented
+machine with nothing else running: 8.2 % less CPU for one side, with the same
+sign in 5 of 5 pairs. So five pairs prove nothing below about 10 %. The cause of
+the scatter is not known yet. A smaller difference needs the old build twice in
+the series, random order, at least 12 rounds, an interval, and two machines.
+
 ## What is left in the browser build
 
 Print of `Cube-PLA-Test.gx` with patch 0119 and the premultiplied `libQtGui`,
@@ -174,6 +182,34 @@ CPU time fell by 33 to 35 %, 48 to 55 % and 18 to 35 %. An earlier series on
 The motors keep their step times: with 0 and 200 the edges are at most 352 ns
 apart on the extruder (MCU suite), and whole prints with 200 pass
 `compare-motion.ts` (ledger).
+
+Of the 20 ticks in such a burst 18 are charged, not executed (patch 0164,
+`n32g455-tick.c`): the counters and registers get the values that the handler
+would leave, and its instructions come off the budget, so virtual time is the
+same. The first tick runs because its registers have to be known, the last one
+because it leaves the handler. A burst is also executed further when SysTick or
+another interrupt of the same or a higher priority is pending, when a counter of
+the handler reaches its limit, at the end of an icount slice, while accesses are
+traced and under a debugger. In a print 90 % of the ticks of the eboard and 89 %
+of those of the mainboard are charged. The handler is known by its code only.
+Before each charge the vector and the code are compared with what was recognised.
+`-global n32g455-soc.tick-skip=off` runs every tick.
+
+Home screen, CPU time of the machine's thread in the browser per virtual second,
+12 rounds in random order with the base twice, medians with the 95 % interval of
+the change. Measured on `0bcb546` with the patch as it was before it compared the
+code at each charge:
+
+| Browser, machine | Before | With 0164 | Change | Base against itself |
+|---|---|---|---|---|
+| Chromium, 1 | 0.861 s | 0.548 s | -35.3 % (-37.6 to -34.3) | -2.0 % (-6.6 to +2.2) |
+| Chromium, 2 | 1.123 s | 0.730 s | -35.5 % (-39.5 to -32.8) | +0.5 % (-2.9 to +7.6) |
+| Firefox, 3 | 1.014 s | 0.624 s | -37.3 % (-39.1 to -34.4) | -0.1 % (-4.5 to +5.4) |
+| Firefox, 4 | 1.389 s | 0.841 s | -36.1 % (-36.5 to -32.8) | -3.0 % (-11.3 to -0.4) |
+
+The comparison takes 0.2 % of the native guest thread on the home screen and at
+most 0.05 % in a print (call stacks, two machines). Print and native speed: see
+the ledger.
 
 Proposal 1 is dropped: with bursts, exception stacking is in 1.6 % (idle) and
 1.3 % (print) of the samples.

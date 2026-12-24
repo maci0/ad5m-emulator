@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { DIMS } from './dims';
-import { NODES, Strand, STUB, Unrolling, winding } from './strand';
-import { THICK, TURNS } from './turns';
+import { NODES, Strand, STUB, THICK, TURNS, Unrolling, winding } from './strand';
 
 /** Feed at `v` mm/s for `s` seconds; returns the least and most the spool gave per step. */
 function run(u: Unrolling, from: number, v: number, s: number, fps = 60): [fed: number, least: number, most: number] {
@@ -29,7 +28,7 @@ test('the spool turns so that its rim moves with the strand', () => {
   }
 });
 
-test('the leaving point moves on with every turn and turns round at the flange without a jump', () => {
+test('the leaving point moves by one strand per turn and turns round at the flange without a jump', () => {
   const inner = DIMS.spool.width / 2 - 2;
   let last = winding(0);
   let turned = 0;
@@ -37,10 +36,7 @@ test('the leaving point moves on with every turn and turns round at the flange w
     const w = winding(out);
     const turn = (w.angle - last.angle) / (2 * Math.PI);
     expect(turn).toBeGreaterThan(0);
-    // At most the way over two turns and into the groove, laid within an eighth of a turn.
-    expect(Math.abs(w.lay - last.lay)).toBeLessThanOrEqual(turn * 60 + 1e-9);
-    // Also from layer to layer.
-    expect(Math.abs(w.radius + w.lift - last.radius - last.lift)).toBeLessThan(0.5);
+    expect(Math.abs(w.lay - last.lay)).toBeLessThanOrEqual(turn * THICK + 1e-9);
     expect(Math.abs(w.lay) + THICK / 2).toBeLessThanOrEqual(inner);
     if (w.side !== last.side) {
       turned++;
@@ -50,8 +46,7 @@ test('the leaving point moves on with every turn and turns round at the flange w
     expect(w.left).toBeLessThanOrEqual(TURNS);
     last = w;
   }
-  // Half a layer and three whole ones of 31 turns are 57.6 m.
-  expect(turned).toBe(4);
+  expect(turned).toBe(3);
 });
 
 test('what left the spool is what was fed plus the free strand', () => {

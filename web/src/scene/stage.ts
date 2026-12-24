@@ -4,16 +4,13 @@
 
 import * as THREE from 'three';
 import groundUrl from './model/ao-ground.png?url';
-import photoUrl from './room/brown-photostudio-02.webp?url';
-import firstUrl from './room/first.webp?inline';
-import woodUrl from './room/silver-oak-veneer-01.webp?url';
 import { type FanDuty, Fans } from './fans';
 import { APART, apartBy, LIFT, travel } from './explode';
 import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, spoolLabel, supplyLabel } from './decals';
 import { ChamberCamera, PICTURE, PLAIN_LOOK } from './chamber';
 import { DIMS, GLOW_FROM, KY, NOZZLE_Y } from './dims';
 import { turns } from './drive';
-import { makeEnvironment, type Place, type RoomLight } from './env';
+import { makeEnvironment, type RoomLight } from './env';
 import { PartMarks } from './marks';
 import { makeSurface, PANE_FILTER, type PaneFilter, patchLightChunks, PROBE, shared, type Surface, type SurfaceTextures } from './materials';
 import { Belt, beltMaterial, CableChain, coreXyPath, makeZBelt, RibbonCable } from './motion';
@@ -22,9 +19,7 @@ import { loadMap, loadPrinter, type PrinterModel } from './printer';
 import { plain, setPlainLight } from './plain';
 import { looseSensor } from './sensor';
 import { Spool } from './spool';
-import { Room } from './room';
 import { usbStick } from './stick';
-import { Table } from './table';
 import { makeDetailTextures } from './textures';
 
 export interface MachineState {
@@ -62,20 +57,10 @@ const IN_FRONT: ReadonlySet<string> = new Set(['header']);
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 const UP = new THREE.Vector3(0, 1, 0);
-const LIGHTS = {
-  room: {
-    studio: { bg: 0xd3d7d6, floor: 0xc3c8c7, key: 2, fill: 0.8, env: 1, exposure: 0.92, chamber: 2.4 },
-    dark: { bg: 0x0a0b0e, floor: 0x15161a, key: 0.0, fill: 0.3, env: 3, exposure: 1.9, chamber: 2.6 },
-  },
-  paper: {
-    studio: { bg: 0xd3d7d6, floor: 0xc3c8c7, key: 2.6, fill: 0.8, env: 0.62, exposure: 0.92, chamber: 2.4 },
-    dark: { bg: 0x0a0b0e, floor: 0x15161a, key: 0.0, fill: 0.3, env: 1.6, exposure: 1.9, chamber: 2.6 },
-  },
+const ROOM = {
+  studio: { bg: 0xd3d7d6, floor: 0xc3c8c7, key: 2.6, fill: 0.8, env: 0.62, exposure: 0.92, chamber: 2.4 },
+  dark: { bg: 0x0a0b0e, floor: 0x15161a, key: 0.0, fill: 0.3, env: 1.6, exposure: 1.9, chamber: 2.6 },
 } as const;
-/** From where the main light comes, mm: the window of the photograph, or a soft box. */
-const KEY_FROM = { room: [-940, 860, 790], paper: [-620, 1150, 760] } as const;
-/** Time in which the photograph takes the place of its first pixels, s. */
-const SHARPEN = 0.7;
 
 /** A flat rectangle by the corner and the edges of its picture, in the axes of the mesh. */
 interface Quad {
@@ -115,10 +100,7 @@ export class Stage {
   /** Called with the chamber reflection map whenever it is renewed. */
   onProbe: ((map: THREE.Texture | null, gain: number) => void) | null = null;
   thermal = false;
-  private envs = new Map<string, THREE.Texture>();
-  private around_: Place = 'room';
-  private readonly walls = new Room();
-  private table!: Table;
+  private envs = new Map<RoomLight, THREE.Texture>();
   private readonly key = new THREE.DirectionalLight(0xffffff, 2);
   private readonly rim = new THREE.DirectionalLight(0xdfe9ff, 0.8);
   readonly led = new THREE.SpotLight(0xfff7ea, 0, 1400, 1.28, 0.5, 2);
@@ -175,6 +157,7 @@ export class Stage {
     this.renderer.info.autoReset = false;
     this.post = new Post(this.renderer);
     this.scene.add(this.printer);
+    this.key.position.set(-620, 1150, 760);
     this.key.target.position.set(0, 180, 0);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
@@ -205,13 +188,12 @@ export class Stage {
     const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
     const detail: SurfaceTextures['detail'] = plain.on ? {} : makeDetailTextures(gl, aniso);
     shared.uSmudge.value = detail.smudge ?? null;
+    if (!plain.on) for (const r of ['studio', 'dark'] as const) this.envs.set(r, makeEnvironment(gl, r));
     await Promise.all([document.fonts.load('700 20px B612'), document.fonts.load('400 20px B612'), document.fonts.load('400 20px "B612 Mono"'), document.fonts.load('700 20px "B612 Mono"')])
       .catch((e: unknown) => console.warn('The writing on the printer has another font:', e));
     this.model = await loadPrinter(detail, onProgress);
     this.printer.add(this.model.root);
-    const shade = await loadMap(groundUrl);
-    this.makeFloor(shade);
-    await this.makeRoom(shade);
+    await this.makeFloor();
     this.dress();
     this.setRoom(this.room);
     await this.warm();
@@ -252,7 +234,8 @@ export class Stage {
     return p;
   }
 
-  private makeFloor(ao: THREE.Texture): void {
+  private async makeFloor(): Promise<void> {
+    const ao = await loadMap(groundUrl);
     const g = new THREE.CircleGeometry(7000, 64);
     g.rotateX(-Math.PI / 2);
     // Seamless paper sweep: the table fades into the background tone.
@@ -301,43 +284,6 @@ void main(){
     this.floor = new THREE.Mesh(g, mat);
     this.floor.receiveShadow = true;
     this.scene.add(this.floor);
-  }
-
-  private async makeRoom(shade: THREE.Texture): Promise<void> {
-    const [first, wood] = await Promise.all([new THREE.TextureLoader().loadAsync(firstUrl), loadMap(woodUrl)]);
-    this.walls.first(this.renderer, first);
-    wood.colorSpace = THREE.SRGBColorSpace;
-    wood.wrapS = wood.wrapT = THREE.MirroredRepeatWrapping;
-    wood.anisotropy = plain.on ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    if (plain.on) wood.minFilter = THREE.LinearMipmapNearestFilter;
-    this.table = new Table(this.model.textures, wood, shade);
-    this.scene.add(this.walls.backdrop, this.table.group);
-  }
-
-  /** The photograph itself, which the first picture does not wait for. */
-  async sharpen(): Promise<void> {
-    this.walls.photograph(this.renderer, await loadMap(photoUrl));
-    // Now things that shine mirror it, too. Its light is that of the first pixels.
-    for (const r of ['studio', 'dark'] as const) this.envs.get(`room ${r}`)?.dispose(), this.envs.delete(`room ${r}`);
-    this.setRoom(this.room);
-  }
-
-  private environment(): THREE.Texture | null {
-    if (plain.on) return null;
-    const name = `${this.around_} ${this.room}`;
-    let map = this.envs.get(name);
-    if (!map) this.envs.set(name, (map = this.around_ === 'room' ? this.walls.environment(this.renderer, this.room) : makeEnvironment(this.renderer, this.room)));
-    return map;
-  }
-
-  get surroundings(): Place {
-    return this.around_;
-  }
-
-  setSurroundings(p: Place): void {
-    this.around_ = p;
-    this.key.shadow.needsUpdate = true;
-    this.setRoom(this.room);
   }
 
   private dress(): void {
@@ -439,7 +385,7 @@ void main(){
     this.chain = new CableChain(M.linkGeometry, M.linkMaterial, ptfeMat, makeSurface('wire', M.textures, null));
     this.printer.add(this.chain.group);
     // What is made here has no place in the baked shade of the spool.
-    this.spool = new Spool(this.part('spool'), this.printer, M.textures);
+    this.spool = new Spool(this.part('spool'), this.printer, makeSurface('filament', M.textures, null, { inside: false }));
     this.part('bed').add(this.bedSpace);
     this.part('hotend').add(this.hotendSensor = looseSensor([[6, -6, 34], [10, -9.5, 32], [12.8, -11, 25], [12.4, -11, 17]], M.textures));
     this.part('bed').add(this.bedSensor = looseSensor([[84, -86, -5], [85, -88, -18], [88, -91, -32], [87, -92, -42]], M.textures));
@@ -464,11 +410,8 @@ void main(){
   setRoom(room: RoomLight): void {
     this.stale = true;
     this.room = room;
-    const r = LIGHTS[this.around_][room];
-    this.scene.environment = this.environment();
-    this.key.position.fromArray(KEY_FROM[this.around_]);
-    this.floor.visible = this.around_ === 'paper';
-    this.table.group.visible = !this.floor.visible;
+    const r = ROOM[room];
+    this.scene.environment = this.envs.get(room) ?? null;
     this.scene.environmentIntensity = r.env;
     this.setBackground();
     this.key.intensity = r.key;
@@ -483,8 +426,7 @@ void main(){
 
   /** The thermal view reads red as degrees / 300, also where an edge pixel averages part and backdrop. */
   private setBackground(): void {
-    this.scene.background = this.thermal ? new THREE.Color(ROOM_C / 300, 0, 0) : new THREE.Color(LIGHTS[this.around_][this.room].bg);
-    this.walls.backdrop.visible = this.around_ === 'room' && !this.thermal;
+    this.scene.background = this.thermal ? new THREE.Color(ROOM_C / 300, 0, 0) : new THREE.Color(ROOM[this.room].bg);
     this.lidEdge.material.color = new THREE.Color(this.state.temp.ambient / 300, 0, 0);
   }
 
@@ -658,7 +600,6 @@ void main(){
     this.bedSensor.visible = s.bedSensorLoose;
     this.stick.visible = s.usbStick;
     this.button.parts.forEach((o, i) => { o.position.z = this.buttonAt[i]! - (s.powerButton ? BUTTON.travel : 0); });
-    if (this.walls.whole && this.walls.sharp < 1) this.walls.sharp = Math.min(1, this.walls.sharp + dt / SHARPEN);
     this.updateHeat();
     this.updateGlow();
     this.updateLight();
@@ -736,6 +677,7 @@ void main(){
         v = t.ambient + (this.state.power ? (name === 'sink' || name === 'chip' || name === 'chiptop' ? 26 : 12) : 0);
       } else if (s.spec.inside) v = t.chamber;
       if (name === 'motor' && ao === 'body') v = t.chamber + 14;
+      if (name === 'filament') [v, g] = [t.ambient, 0];
       s.temp.value = v;
       s.grad.value = g;
       top = Math.max(top, v + Math.max(0, g));
@@ -748,7 +690,6 @@ void main(){
     };
     as(t.chamber, this.chain.group, this.beltA.mesh, this.beltB.mesh, this.ribbon.mesh);
     as(t.ambient, ...this.spool.made, this.stick);
-    as(ROOM_C, this.table.group);
     // From just below the room to just above the hottest part, in steps that do not follow every degree.
     this.post.range = [Math.floor(t.ambient / 5) * 5 - 5, HEAT_ENDS.find((end) => end >= top) ?? HEAT_ENDS.at(-1)!];
   }
@@ -774,13 +715,8 @@ void main(){
     shared.uLed.value = L;
     // Dark parts on a light table: the camera opens up when they lie apart.
     shared.uApart.value = travel(0, this.explode);
-    this.post.exposure = LIGHTS[this.around_][this.room].exposure * (1 + 0.32 * shared.uApart.value);
+    this.post.exposure = ROOM[this.room].exposure * (1 + 0.32 * shared.uApart.value);
     this.floor.material.uniforms['uSpill']!.value = L * (this.room === 'dark' ? 7 : 0.05) * (1 + 0.8 * Math.min(1, -this.doorAngle));
-    // What passes the door: all of it, or the share that two ways through smoked panes leave to the eye.
-    const out = 0.46 + 0.54 * clamp01(-this.doorAngle / 1.95);
-    this.table.casts.value = (1 - 0.75 * shared.uApart.value) * (this.room === 'dark' ? 0.5 : 1);
-    this.table.glow.value.set(1, 0.94, 0.84).multiplyScalar(L * out * 1.6);
-    this.walls.set(this.room, L * out);
     const sk = `${this.doorAngle.toFixed(2)}|${this.lidAngle.toFixed(2)}|${this.explode.toFixed(3)}`;
     if (sk !== this.lastShadowKey) {
       this.lastShadowKey = sk;
@@ -790,9 +726,9 @@ void main(){
     const still = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle) < 0.05;
     if (still) this.openings = `${s.doorClosed}|${s.lidClosed}`;
     else if (this.probeKey === '') this.openings = 'moving';
-    const pk = `${this.around_}|${this.walls.whole}|${this.room}|${Math.round(L * 12)}|${this.openings}|${this.roomLit()}`;
+    const pk = `${this.room}|${Math.round(L * 12)}|${this.openings}|${this.roomLit()}`;
     if (plain.on) {
-      setPlainLight({ place: this.around_, room: this.room, key: this.key, rim: this.rim, lamp: this.led, level: L, gain: (1 + 1.25 * this.smoked()) * (1 + 0.8 * this.bounced()), bay: this.bay, apart: this.explode > 0.4 });
+      setPlainLight({ room: this.room, key: this.key, rim: this.rim, lamp: this.led, level: L, gain: (1 + 1.25 * this.smoked()) * (1 + 0.8 * this.bounced()), bay: this.bay, apart: this.explode > 0.4 });
     } else if (pk !== this.probeKey && !this.keepProbe) {
       this.probeKey = pk;
       this.captureProbe();
@@ -813,7 +749,7 @@ void main(){
   /** Give the chamber the light of the cube map, more of it behind smoked panes. */
   private gainProbe(): void {
     if (!this.probe || shared.uProbe.value === 0) return;
-    const gain = LIGHTS[this.around_][this.room].chamber * (1 + 1.25 * this.smoked());
+    const gain = ROOM[this.room].chamber * (1 + 1.25 * this.smoked());
     const lamp = this.bounced();
     if (Math.abs(gain - this.probeGain) + Math.abs(lamp - this.probeLamp) < 1e-3) return;
     this.probeGain = gain;
@@ -934,7 +870,8 @@ void main(){
 
   setFilament(hex: string): void {
     this.stale = true;
-    this.spool.color = hex;
+    for (const [key, s] of this.model.surfaces) if (key.startsWith('filament|')) s.color.set(hex);
+    (this.spool.made[0]!.material as Surface).color.set(hex);
   }
 
   /**
@@ -951,7 +888,7 @@ void main(){
     ];
     const door = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle)
       + this.panes.reduce((sum, [name, pane]) => sum + Math.abs(Number(this.seeThrough === name) - pane.material.uniforms.uClear.value), 0);
-    const same = !this.stale && !(this.walls.whole && this.walls.sharp < 1) && door < 0.002 && now.length === this.drawn.length && now.every((v, i) => v === this.drawn[i]);
+    const same = !this.stale && door < 0.002 && now.length === this.drawn.length && now.every((v, i) => v === this.drawn[i]);
     this.drawn = now;
     return !same;
   }

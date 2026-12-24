@@ -5,7 +5,6 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { keepInside, REACH } from './bounds';
 import { DIMS } from './dims';
 import { throughLens } from './chamber';
 import { travel } from './explode';
@@ -82,11 +81,6 @@ export class CameraRig {
   private k = 1;
   /** Angle of the free camera, degrees, while the view is through the one in the chamber. */
   private fov: number | null = null;
-  /** The machine stands in a room, whose walls and table hold the free camera. */
-  indoors = true;
-  /** How far the camera may be from the middle of the table, mm: a narrow picture shows a view from beyond the walls. */
-  private reach = REACH;
-  private readonly chosen = new THREE.Vector3();
   current: Shot | null = null;
   onFree: (() => void) | null = null;
   /** The picture the machine goes into: what is taken at its edges, and with the names of the parts; `beside`, px, is the width of open controls. */
@@ -181,11 +175,9 @@ export class CameraRig {
     const e = (el * Math.PI) / 180;
     // A tall, narrow window needs a longer distance to fit a wide view.
     this.controls.maxDistance = Math.max(MAX_DISTANCE, d * 1.15);
+    this.camera.far = Math.max(FAR, d + 2600);
     target.copy(at);
     pos.set(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)).multiplyScalar(d).add(target);
-    this.reach = Math.max(REACH, pos.length() * 1.05);
-    this.chosen.copy(target);
-    this.camera.far = Math.max(FAR, this.reach * 2.2);
   }
 
   /** To and from the camera in the chamber there is no way to fly: walls are between. */
@@ -240,11 +232,6 @@ export class CameraRig {
     this.camera.lookAt(t);
   }
 
-  private hold(): void {
-    keepInside(this.camera.position, this.controls.target, this.reach, this.chosen);
-    this.camera.lookAt(this.controls.target);
-  }
-
   /** Turn and height in degrees, distance and target in mm; "chamber" through the camera there. */
   where(): string {
     if (this.current?.eye) return 'chamber';
@@ -265,10 +252,7 @@ export class CameraRig {
       this.k = Math.min(1, this.k + dt / 1.5);
       const e = this.k * this.k * this.k * (this.k * (this.k * 6 - 15) + 10);
       this.place(e);
-    } else if (!this.current || !this.live) {
-      this.controls.update(dt);
-      if (!this.current && this.indoors) this.hold();
-    }
+    } else if (!this.current || !this.live) this.controls.update(dt);
     // Keep the near plane as far out as the view allows; depth is precious.
     const d = this.camera.position.distanceTo(this.controls.target);
     this.camera.near = Math.min(60, Math.max(8, d * 0.06));

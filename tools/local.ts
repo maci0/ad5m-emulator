@@ -39,7 +39,7 @@ import { createHash } from 'node:crypto';
 import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { FORGE_X } from '../web/src/disk/installers.ts';
@@ -54,7 +54,7 @@ import { checkStick } from './bridge/stick.ts';
 import { SYSTEM } from './bridge/system.ts';
 import { assembleDisk, dataBytes, hashDisk } from './image/assemble.ts';
 import { type Lock, take } from './lock.ts';
-import { getNative, nativeAsset, nativeDir, NATIVE_FILES, type NativeParts, readNativeParts, systemName } from './native.ts';
+import { ending, getNative, nativeAsset, nativeDir, NATIVE_FILES, type NativeParts, readNativeParts, systemName } from './native.ts';
 import { mb, progress } from './progress.ts';
 import { untilRead } from './terminal.ts';
 import { check, type Program, rollback, update, UpdateCheck } from './update.ts';
@@ -329,12 +329,14 @@ export interface Source {
   list: PublishedPacks;
   /** URL of the directory that has the files, with a slash at its end. */
   base: string;
+  /** The same for the directory of all releases. Default: those on GitHub. */
+  releases?: string | undefined;
   /** For tests. */
   retryAfterMs?: FetchBytesOptions['retryAfterMs'];
 }
 
 /** Throws with words for the user if nothing is published yet. */
-export function openSource(release?: string, list = LIST): Source {
+export function openSource(release?: string, list = LIST, releases = RELEASES): Source {
   const from = release === undefined ? list : join(release, 'published-packs.json');
   if (!existsSync(from)) throw new Error(`${from} not found. --release takes a directory made by tools/verify/packs.ts stage.`);
   let packs: PublishedPacks;
@@ -346,7 +348,7 @@ export function openSource(release?: string, list = LIST): Source {
   if (packs.packs.length === 0) {
     throw new Error('No release with the base pack is published yet, so there is nothing to download.\nWith files of your own, from tools/verify/packs.ts stage: --release DIR');
   }
-  return { list: packs, base: release === undefined ? `${RELEASES}${packs.release}/` : `${pathToFileURL(resolve(release)).href}/` };
+  return { list: packs, releases, base: release === undefined ? `${releases}${packs.release}/` : `${pathToFileURL(resolve(release)).href}/` };
 }
 
 export interface Files {
@@ -487,12 +489,12 @@ export interface Older {
 }
 
 /** All packs of the list but `pack`: those of its other versions, then those of earlier releases. */
-export function others({ list, base }: Source, pack: PublishedPack, dir: string): Older[] {
+export function others({ list, base, releases = RELEASES }: Source, pack: PublishedPack, dir: string): Older[] {
   const { earlier = [], ...now } = list;
   const seen = new Set([recipeName(pack)]);
   const all: Older[] = [];
   for (const one of [now, ...earlier]) {
-    const from = one === now ? { source: { list: now, base }, dir } : { source: { list: one, base: `${RELEASES}${one.release}/` }, dir: join(dir, String(one.release)) };
+    const from = one === now ? { source: { list: now, base }, dir } : { source: { list: one, base: `${releases}${one.release}/`, releases }, dir: join(dir, String(one.release)) };
     for (const p of one.packs) {
       if (seen.has(recipeName(p))) continue;
       seen.add(recipeName(p));
@@ -650,7 +652,7 @@ async function plan(source: Source, version: string, { dir, ota, parts, native }
   const add = (name: string, { size }: { size: number }, path = join(dir, name)) => {
     if (!existsSync(path) || statSync(path).size !== size) progress.plan(name, size);
   };
-  if (native) for (const name of NATIVE_FILES) add(nativeAsset(name, systemName()), native.files[name], join(nativeDir(dir, native), name));
+  if (native) for (const name of NATIVE_FILES) add(nativeAsset(name, systemName()), native.files[name], join(nativeDir(dir, native), name + ending(systemName())));
   add(packAsset(version), pack.pack);
   for (const part of parts) if (source.list.qemu) add(QEMU_FILES[part], source.list.qemu[part]);
   if (ota === undefined) add(OTA, recipe.ota, join(dir, `ota-${version}.tgz`));
@@ -706,11 +708,11 @@ async function updating(args: string[], { command, program }: Place): Promise<nu
 }
 
 /** The native QEMU of the executable. A release directory can have it, and its own list of it. */
-async function fetchNative({ native, command, program }: Place, { base, retryAfterMs }: Source, dir: string, release?: string): Promise<string> {
+async function fetchNative({ native, command }: Place, { base, releases = RELEASES, retryAfterMs }: Source, dir: string, release?: string): Promise<string> {
   const system = systemName();
   try {
     if (!native) throw new Error(`There is no native QEMU for this system (${system}).`);
-    const from = release !== undefined && existsSync(join(release, nativeAsset(NATIVE_FILES[0], system))) ? base : `${program ? `${program.releases}/download/` : RELEASES}${native.release}/`;
+    const from = release !== undefined && existsSync(join(release, nativeAsset(NATIVE_FILES[0], system))) ? base : `${releases}${native.release}/`;
     const source = { base: from, retryAfterMs } as Source;
     return await getNative(native, system, dir, (asset, want, path) => getAsset(source, asset, want, dir, path));
   } catch (e) {
@@ -749,7 +751,7 @@ async function main(argv: string[], place: Place): Promise<number> {
     return 2;
   }
   // What the user has to do comes before any download.
-  const source = openSource(v.release, place.list);
+  const source = openSource(v.release, place.list, place.program && `${place.program.releases}/download/`);
   const pack = packOf(source, version);
   const native = (['fresh', 'reset', 'new', 'printer', 'usb', 'net', 'qemu'] as const).find((name) => v[name] !== undefined && v[name] !== false);
   if (inBrowser && native) {
@@ -760,7 +762,7 @@ async function main(argv: string[], place: Place): Promise<number> {
   if (port !== 0) await needPort(port, inBrowser);
   const stick = v.usb ? checkStick(v.usb) : 0;
   if (v.ota !== undefined && !existsSync(v.ota)) throw new Error(`--ota: ${v.ota} not found`);
-  if (v.qemu !== undefined) for (const path of [v.qemu, join(dirname(v.qemu), 'qemu-img')]) {
+  if (v.qemu !== undefined) for (const path of [v.qemu, join(dirname(v.qemu), `qemu-img${extname(v.qemu)}`)]) {
     if (!existsSync(path)) throw new Error(`--qemu: ${path} not found`);
   }
   if (!inBrowser && place.site === undefined && !existsSync(v.qemu ?? place.qemu!)) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
@@ -818,7 +820,7 @@ async function main(argv: string[], place: Place): Promise<number> {
       if (warning) console.error(warning);
     } else console.log(`What the printer writes is kept in ${kept}. Factory state: --reset`);
     needSpace(printers, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
-    keep.push('--keep', kept);
+    keep.push('--keep', kept, '--seed');
   }
   const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p]), '--qemu', qemu, ...(place.site === undefined ? [] : ['--site', place.site])],
   { scratch, bridge: place.bridge, more: place.site === undefined ? undefined : new Map<string, SiteFile>([['local.js', localJs({ list: source.list, installers: {}, updates: newer !== null })], ...(newer ? [[UPDATE_JSON, updateJson(newer)] as const] : [])]) });

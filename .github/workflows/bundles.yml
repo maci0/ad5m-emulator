@@ -1,7 +1,8 @@
 # Builds ad5m-emulator on systems that we do not have, and tries it there. Runs
-# only for a push to trial/bundles. It releases nothing, and no file of
-# FlashForge is read, stored or cached here. The native machine is not tried:
-# that needs a QEMU for these systems, see docs/base-pack.md.
+# only for a push to trial/bundles. It releases nothing. The native machine runs
+# with the QEMU that the run QEMU_RUN has built, where it has built one. For that
+# the program loads the official firmware into the temporary directory of the
+# runner, which try-native.ts deletes; it is in no artifact, cache or log.
 name: Trial of the program
 on:
   push:
@@ -9,6 +10,12 @@ on:
 
 permissions:
   contents: read
+  # For the artifacts of QEMU_RUN.
+  actions: read
+
+env:
+  # Artifacts qemu-SYSTEM with qemu-system-arm and qemu-img, see docs/base-pack.md.
+  QEMU_RUN: '51642417964'
 
 concurrency:
   group: trial-bundles
@@ -22,13 +29,13 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, system: linux-x64 }
+          # Makes the program for Intel too: Homebrew has no ready packages for Intel any more, and a second Mac with
+          # Apple silicon is often not to be had. Only bun compile runs with the Bun for Intel, under Rosetta.
           - { os: macos-15, system: macos-arm64 }
-          # With the Bun for Intel under Rosetta: Homebrew has no ready packages for Intel any more.
-          - { os: macos-15, system: macos-x64 }
           - { os: windows-2025, system: windows-x64, exe: .exe }
     name: ${{ matrix.system }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -42,7 +49,7 @@ jobs:
         with:
           bun-version: 1.5.0
       - name: Bun for Intel
-        if: matrix.system == 'macos-x64'
+        if: matrix.system == 'macos-arm64'
         timeout-minutes: 5
         run: |
           /usr/bin/arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
@@ -50,10 +57,8 @@ jobs:
           curl -fsSL --retry 3 -o bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-darwin-x64-baseline.zip
           echo '4a680c67c2534ead464546ef32f541a74de6559790ff9876e029e937d0dfc4ec  bun.zip' | shasum -a 256 -c
           unzip -q bun.zip
-          echo "$RUNNER_TEMP/bun-darwin-x64-baseline" >>"$GITHUB_PATH"
-      - name: The Bun is the one for this system
-        if: matrix.system == 'macos-x64'
-        run: test "$(bun -p process.arch)" = x64
+          test "$(bun-darwin-x64-baseline/bun -p process.arch)" = x64
+          echo "BUN_INTEL=$RUNNER_TEMP/bun-darwin-x64-baseline/bun" >>"$GITHUB_ENV"
       # Only for the build: the trial uses what a Mac has. If this step fails or runs out of time, Homebrew is the reason.
       - name: GNU tools from Homebrew
         if: runner.os == 'macOS'
@@ -63,21 +68,82 @@ jobs:
           gnu=$(brew --prefix)/bin:
           for name in coreutils findutils grep gnu-sed; do gnu=$(brew --prefix "$name")/libexec/gnubin:$gnu; done
           echo "GNU=$gnu" >>"$GITHUB_ENV"
+      # A system without an artifact is reported and not tried. Linux then has the files of the last release.
+      - name: The QEMU for this system
+        id: qemu
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: qemu-${{ matrix.system }}
+          path: build/qemu
+          run-id: ${{ env.QEMU_RUN }}
+          github-token: ${{ github.token }}
+      - name: The QEMU for Intel Macs
+        id: intel
+        if: matrix.system == 'macos-arm64'
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: qemu-macos-x64
+          path: build/qemu-intel
+          run-id: ${{ env.QEMU_RUN }}
+          github-token: ${{ github.token }}
+      - name: The table of the QEMU files
+        run: |
+          whole=no
+          if bun tools/verify/pin-native.ts --check; then whole=yes; fi
+          mkdir -p build/native-parts
+          if [ "${{ steps.qemu.outcome }}" = success ]; then
+            bun tools/verify/pin-native.ts v1.1.0 build/native-parts "${{ matrix.system }}=build/qemu"
+          else
+            echo "::warning::Run $QEMU_RUN has no QEMU for ${{ matrix.system }}"
+          fi
+          if [ "${{ steps.intel.outcome }}" = success ]; then
+            bun tools/verify/pin-native.ts v1.1.0 build/native-parts macos-x64=build/qemu-intel
+          fi
+          if [ $whole = yes ]; then
+            # The programs of a release: exactly what git has. Another QEMU than the pinned one fails below.
+            git checkout tools/native-parts.json
+          else
+            # For the trial only: without the systems that have none yet.
+            sed -i.bak 's/"version": "[0-9.]*"/"version": "1.1.0"/' tools/package.json
+            jq 'with_entries(select(.value.files != null))' tools/native-parts.json >"$RUNNER_TEMP/parts.json"
+            cp "$RUNNER_TEMP/parts.json" tools/native-parts.json
+          fi
       - run: PATH="${GNU:-}$PATH" scripts/build-local.sh
+      - name: The program for Intel Macs
+        if: matrix.system == 'macos-arm64'
+        run: |
+          mkdir -p build/intel
+          COMPILE_BUN="$BUN_INTEL" OUT=build/intel/ad5m-emulator PATH="${GNU:-}$PATH" scripts/build-local.sh
       - name: The same with a higher version
         run: |
           export PATH="${GNU:-}$PATH"
           sed -i 's/"version": "[0-9.]*"/"version": "99.0.0"/' tools/package.json
           OUT="build/next/ad5m-emulator${{ matrix.exe }}" scripts/build-local.sh
-          git checkout tools/package.json
+          if [ -n "${BUN_INTEL:-}" ]; then
+            mkdir -p build/intel-next
+            COMPILE_BUN="$BUN_INTEL" OUT=build/intel-next/ad5m-emulator scripts/build-local.sh
+          fi
       - name: Signature
         if: ${{ !cancelled() && runner.os == 'macOS' }}
-        run: codesign --verify --verbose build/ad5m-emulator
+        run: codesign --verify --verbose build/ad5m-emulator build/intel/ad5m-emulator
+      - name: The files are for Intel
+        if: matrix.system == 'macos-arm64'
+        run: file build/intel/ad5m-emulator build/intel-next/ad5m-emulator | tee /dev/stderr | grep -c x86_64 | grep -qx 2
       - name: Install, start, update, end
-        if: ${{ !cancelled() && matrix.system != 'macos-x64' }}
+        if: ${{ !cancelled() }}
         run: bun tools/verify/try-program.ts "build/ad5m-emulator${{ matrix.exe }}" "build/next/ad5m-emulator${{ matrix.exe }}"
+      - name: The native machine, to the home screen and again
+        if: ${{ !cancelled() && (matrix.system == 'linux-x64' || steps.qemu.outcome == 'success') }}
+        timeout-minutes: 45
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: bun tools/verify/try-native.ts "build/ad5m-emulator${{ matrix.exe }}" build/native-parts
       - name: Tests of what differs by system
-        if: ${{ !cancelled() && matrix.system != 'macos-x64' }}
+        if: ${{ !cancelled() }}
         run: |
           bun test --timeout 60000 tools/lock.test.ts tools/places.test.ts tools/sparse.test.ts tools/install-ps1.test.ts 2>&1 | tee "$RUNNER_TEMP/tests.log"
           # In Windows a skipped test is an installer that nobody tried.
@@ -90,10 +156,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.system == 'macos-x64'
+        if: ${{ !cancelled() && matrix.system == 'macos-arm64' }}
+        with:
+          name: ad5m-emulator-macos-x64
+          path: build/intel/ad5m-emulator
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && matrix.system == 'macos-arm64' }}
         with:
           name: next-macos-x64
-          path: build/next/ad5m-emulator
+          path: build/intel-next/ad5m-emulator
           if-no-files-found: error
           retention-days: 1
 
@@ -104,7 +177,7 @@ jobs:
     if: ${{ !cancelled() }}
     name: macos-x64 on Intel
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,6 +193,18 @@ jobs:
         with:
           name: next-macos-x64
           path: build/next
+      - name: The QEMU for this system
+        id: qemu
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: qemu-macos-x64
+          path: build/qemu
+          run-id: ${{ env.QEMU_RUN }}
+          github-token: ${{ github.token }}
+      - name: Its files under their names in the release
+        if: steps.qemu.outcome == 'success'
+        run: bun tools/verify/pin-native.ts v1.1.0 build/native-parts macos-x64=build/qemu
       # An artifact does not keep the mark of a program.
       - run: chmod +x build/ad5m-emulator build/next/ad5m-emulator
       - run: codesign --verify --verbose build/ad5m-emulator
@@ -127,6 +212,14 @@ jobs:
       - name: Install, start, update, end
         if: ${{ !cancelled() }}
         run: bun tools/verify/try-program.ts build/ad5m-emulator build/next/ad5m-emulator
+      - name: The native machine, to the home screen and again
+        if: ${{ !cancelled() && steps.qemu.outcome == 'success' }}
+        timeout-minutes: 45
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: bun tools/verify/try-native.ts build/ad5m-emulator build/native-parts
       - name: Tests of what differs by system
         if: ${{ !cancelled() }}
         run: bun test --timeout 60000 tools/lock.test.ts tools/places.test.ts tools/sparse.test.ts

@@ -4,10 +4,11 @@
 Usage: licences.py U_BOOT_TREE READELF OUT.md
 
 The compile units come from the debug information of the linked U-Boot, the
-headers from the dependency files of those units. A file without a notice of
-its own is marked: Licenses/README puts it under GPL-2.0. Exits with 1 when a
-file must not be there (lib/openssl, or one of the files that build.sh leaves
-out), or has a notice that NOTICES does not know.
+headers, and other files that they include, from the dependency files of those
+units. A file without a notice of its own is marked: Licenses/README puts it
+under GPL-2.0. Exits with 1 when a file must not be there (lib/openssl, or one
+of the files that build.sh leaves out), or has a notice that NOTICES does not
+know.
 """
 
 import re
@@ -89,14 +90,14 @@ def units(tree: Path, readelf: str) -> list[str]:
     return sorted(found)
 
 
-def headers(tree: Path, sources: list[str]) -> list[str]:
+def included(tree: Path, sources: list[str]) -> list[str]:
     found: set[str] = set()
     for name in sources:
         src = Path(name)
         dep = tree / src.parent / f".{src.stem}.o.cmd"
         if not dep.is_file():
             raise SystemExit(f"licences.py: no {dep}")
-        for word in re.findall(r"[^\s()\\]+\.h\b", dep.read_text(errors="replace")):
+        for word in re.findall(r"[^\s()\\]+\.(?:h|c|S|inc)\b", dep.read_text(errors="replace")):
             path = Path(word.replace(f"{tree}/", ""))
             # Generated from the configuration, or from the compiler.
             made = "generated" in path.parts or "config" in word
@@ -105,7 +106,7 @@ def headers(tree: Path, sources: list[str]) -> list[str]:
             if (tree / path).is_file():
                 resolved = (tree / path).resolve()
                 found.add(str(resolved.relative_to(tree.resolve())))
-    return sorted(found)
+    return sorted(found - set(sources))
 
 
 def table(tree: Path, names: list[str]) -> list[str]:
@@ -119,12 +120,12 @@ def main() -> int:
         return 2
     tree, readelf, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
     sources = units(tree, readelf)
-    included = headers(tree, sources)
-    if bad := [n for n in sources + included if BANNED.match(n)]:
+    others = included(tree, sources)
+    if bad := [n for n in sources + others if BANNED.match(n)]:
         print(f"licences.py: must not be linked: {bad}", file=sys.stderr)
         return 1
     count: dict[str, Counter[str]] = defaultdict(Counter)
-    for kind, names in (("sources", sources), ("headers", included)):
+    for kind, names in (("sources", sources), ("others", others)):
         for name in names:
             count[licence(tree / name)][kind] += 1
     own = [p for p in sorted(HERE.iterdir()) if p.suffix in (".S", ".c", ".ld")]
@@ -136,10 +137,10 @@ def main() -> int:
         "files are links to the unchanged source at commit `fc662c13f3fd`; the",
         "changes are in `u-boot.patch`.",
         "",
-        "| Licence | Sources | Headers |",
+        "| Licence | Sources | Headers and other included files |",
         "|---|---|---|",
         *(
-            f"| {name} | {n['sources']} | {n['headers']} |"
+            f"| {name} | {n['sources']} | {n['others']} |"
             for name, n in sorted(count.items(), key=lambda i: -i[1].total())
         ),
         "",
@@ -162,9 +163,9 @@ def main() -> int:
         "",
         *table(tree, sources),
         "",
-        "## U-Boot headers",
+        "## U-Boot headers and other included files",
         "",
-        *table(tree, included),
+        *table(tree, others),
     ]
     out.write_text("\n".join(lines) + "\n")
     return 0

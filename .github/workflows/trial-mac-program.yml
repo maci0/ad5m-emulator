@@ -1,0 +1,58 @@
+# Trial of patch 0169 in the program itself, on macOS. Runs only for a push to
+# trial/mac-program. The program loads the official update and makes the factory
+# disk in the temporary directory: never add that to an artifact or a cache.
+name: Trial of the program on macOS
+on:
+  push:
+    branches: [trial/mac-program]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-mac-program
+  cancel-in-progress: true
+
+jobs:
+  program:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: |
+          brew install bash bison coreutils findutils flock gnu-sed gpatch grep meson ninja pkgconf
+          gnu=
+          for name in coreutils findutils gnu-sed grep; do gnu=$(brew --prefix "$name")/libexec/gnubin:$gnu; done
+          echo "GNU=$gnu" >>"$GITHUB_ENV"
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >>"$GITHUB_PATH"
+          echo "$(brew --prefix bison)/bin" >>"$GITHUB_PATH"
+      - name: Build for the trial, with counters and switches
+        run: |
+          cp scripts/port/0199-trial.patch qemu/patches/
+          out=build/trial/macos-arm64
+          BUILD_DIR=$PWD/$out scripts/build-port-qemu.sh macos-arm64 >"$RUNNER_TEMP/1.log" 2>&1 || { tail -n 80 "$RUNNER_TEMP/1.log"; exit 1; }
+          rm qemu/patches/0199-trial.patch
+          mkdir programs && cp "$out"/qemu-{system-arm,img} programs/
+      - name: Build the program
+        run: |
+          jq 'with_entries(select(.key == "macos-arm64"))' tools/native-parts.json >"$RUNNER_TEMP/parts.json"
+          cp "$RUNNER_TEMP/parts.json" tools/native-parts.json
+          sed -i.bak 's/"version": "[0-9.]*"/"version": "1.1.0"/' tools/package.json
+          bun tools/verify/pin-native.ts v1.1.0 build/native-parts macos-arm64=programs
+          PATH="$GNU$PATH" scripts/build-local.sh >"$RUNNER_TEMP/2.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/2.log"; exit 1; }
+          tail -n 2 "$RUNNER_TEMP/2.log"
+      - name: The program, from power on to the home screen
+        timeout-minutes: 65
+        run: |
+          sysctl machdep.cpu.brand_string hw.ncpu hw.memsize
+          TMPDIR=$RUNNER_TEMP scripts/port/trial-program.sh program build/ad5m-emulator build/native-parts
+      # Last, so that it cannot cost the times.
+      - name: A late main loop
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: scripts/port/trial-program.sh late programs "$RUNNER_TEMP/late"

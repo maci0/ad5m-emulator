@@ -131,7 +131,7 @@ void main(){
     gl_FragColor=vec4(mix(h,dot(h,vec3(.3,.6,.1))<.42?h*1.5+vec3(.3,.24,.34):h*.35,l),1.); return;
   }
   if(uDof>.5){ vec4 b=texture2D(tDof,vUv); c=mix(c,b.rgb,smoothstep(.02,.35,b.a)); }
-  if(uAo>0.){ float ao=texture2D(tAo,vUv).r; float l=dot(c,vec3(.2126,.7152,.0722)); c*=mix(1.,ao,uAo*hdr.a*smoothstep(4.,.6,l)); }
+  if(uAo>0.){ float ao=texture2D(tAo,vUv).r; float l=dot(c,vec3(.2126,.7152,.0722)); c*=mix(1.,ao,uAo*smoothstep(4.,.6,l)); }
   if(uBloom>0.) c+=texture2D(tBloom,vUv).rgb*uBloom;
   c*=uExposure;
   vec2 q=vUv-.5; c*=1.-uVig*dot(q,q)*1.5;

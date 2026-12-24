@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { type AddressInfo, createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC } from './layout.ts';
-import { type MachineOptions, startMachine, waitForSpace } from './machine.ts';
+import { type MachineOptions, seedDisk, startMachine, waitForSpace } from './machine.ts';
 import { announce, answers, pickPorts } from './net.ts';
 import { until } from './roundtrip.ts';
 import { checkStick, makeStick, NoRoomError, whyNothingStarts, writeImage } from './stick.ts';
@@ -341,3 +341,27 @@ test.skipIf(!Bun.which('setpriv'))('a machine that waits for disk space ends too
     if (twin.startsWith('/dev/shm/ad5m-twin-')) rmSync(dirname(twin), { recursive: true, force: true });
   }
 }, 60_000);
+
+test('a new kept disk gets a random seed of its own, and only when it is made', async () => {
+  // As base-pack.md says it, "Random seed".
+  const place = 37_744_640;
+  const sector = (file: string) => readFileSync(file).subarray(place, place + 512);
+  writeFileSync(at('qemu-img'), '#!/bin/sh\nfor last; do :; done\ncase $last in 8G) ;; *) truncate -s 40M "$last" ;; esac\n', { mode: 0o755 });
+  fake('cat header > "$twin"');
+  const [one, two, plain] = [at('one.img'), at('two.img'), at('plain.img')];
+  for (const [keep, seed] of [[one, true], [two, true], [plain, false]] as const) await (await start({ keep, seed })).stop();
+  const first = Buffer.from(sector(one));
+  expect(first.subarray(0, 16).toString('latin1')).toBe('AD5M-RANDOM-SEED');
+  expect(first.subarray(16, 48).equals(sector(two).subarray(16, 48))).toBe(false);
+  expect([...first.subarray(48)].every((b) => b === 0)).toBe(true);
+  expect([...sector(plain)].every((b) => b === 0)).toBe(true);
+  // The next start of the same printer.
+  await (await start({ keep: one, seed: true })).stop();
+  expect(sector(one).equals(first)).toBe(true);
+  // Something else is in that place.
+  const taken = readFileSync(plain);
+  taken[place + 511] = 1;
+  writeFileSync(plain, taken);
+  seedDisk(plain);
+  expect(sector(plain).equals(taken.subarray(place, place + 512))).toBe(true);
+});

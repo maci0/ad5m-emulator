@@ -38,8 +38,7 @@ test('a disk with a few files is not called a megabyte', () => {
 
 test('an installed Forge-X is named only when it was found', () => {
   expect(diskText(DISK)).toContain('Forge-X 1.4.2 was on it at its last start');
-  expect(resetText(DISK, false, true)).toEndWith('since it was new? Forge-X 1.4.2 goes with it. This cannot be undone.');
-  for (const text of [diskText, (d: typeof DISK) => resetText(d, false, false)]) expect(text({ ...DISK, forgeX: null } as unknown as typeof DISK)).not.toContain('Forge-X');
+  expect(diskText({ ...DISK, forgeX: null })).not.toContain('Forge-X');
 });
 
 test('a printer with an update has the name of what is installed, and is the delivered one again after a reset', () => {

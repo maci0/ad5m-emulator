@@ -478,55 +478,6 @@ describe('a ready-made stick', () => {
     control.wayNow(runs);
     expect(control.note).toBe('');
   });
-
-  test('a browser without room for Forge-X is told so before the restart, and only then', async () => {
-    for (const [name, room, asks] of [[FORGE_X, false, /too little room.*Restart it anyway\?$/], [FORGE_X, true, /5 to 6\. Restart it now\?$/], [FORGE_X, null, /5 to 6\. Restart it now\?$/], ['Adventurer5MPro-5.1.8-2.2.3-20241014-Factory.tgz', false, /starts\. Restart it now\?$/]] as const) {
-      const { control } = await page(new Quiet(), { startedOnce: true });
-      control.roomForForgeX = async () => room;
-      control.wayNow(runs);
-      void control.install(file(name));
-      await settled();
-      expect(control.question?.text).toMatch(asks);
-    }
-  });
-
-  test('the note leads through an install of Forge-X, until its first start is over', async () => {
-    const now: Partial<PrinterRules> = { startedOnce: true };
-    const store = new StickStore(null, '');
-    const control = new StickControl(() => ({ forgeX: true, startedOnce: null, printing: false, shows: null, home: false, comes: false, forgeXReads: true, forgeXRuns: false, forgeXStarts: false, ...now }), async () => store);
-    const port = new Quiet();
-    control.started(port);
-    control.use(port);
-    await settled();
-    control.wayNow(runs);
-    void control.install(file(FORGE_X));
-    await settled();
-    expect(control.question?.text).toBe('The printer installs the package when it starts. On a fast computer that takes about 5 minutes, and the first start of Forge-X after it 5 to 6. Restart it now?');
-    control.question!.answer(true);
-    await settled();
-    let drawn = 0;
-    control.onChange = () => { drawn++; };
-    const kernel = { ...runs, bootStage: Ad5mBootStage.AD5M_STAGE_KERNEL };
-    Object.assign(now, { installs: true, forgeXStarts: null });
-    control.wayNow(kernel);
-    expect(control.note).toContain(`The printer has found ${FORGE_X} and installs it`);
-    expect(drawn).toBe(1);
-    await control.toggle();
-    await settled();
-    expect(control.note).toContain('press REBOOT on it. Leave the stick out');
-    // REBOOT: Forge-X is on the disk now.
-    Object.assign(now, { installs: false, forgeXStarts: true, forgeXBegins: true });
-    control.wayNow(kernel);
-    expect(control.note).toContain('Let the first start of Forge-X finish');
-    // Its Klipper is up long before its first screen.
-    control.wayNow(runs);
-    control.wayNow(runs);
-    expect(control.note).toContain('Let the first start of Forge-X finish');
-    now.forgeXBegins = false;
-    control.wayNow(runs);
-    expect(control.note).toBe('');
-    expect(control.text).toContain('Forge-X is on the printer. Leave the stick out');
-  });
 });
 
 test('a stick that is in when a link is opened waits until the run is repeated', async () => {

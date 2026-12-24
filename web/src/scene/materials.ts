@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
-import { plain, UNDER_FLOOR, usePlain, whitePixel } from './plain';
+import { plain, usePlain, whitePixel } from './plain';
 import type { DetailKind } from './textures';
-import { WOUND, WOUND_FRAG, WOUND_VERT, WOUND_VERT_PARS } from './wound';
 
 /** Uniforms shared by every patched material. */
 export const shared = {
@@ -20,14 +19,7 @@ export const shared = {
   uBare: { value: 0 },
   /** 0 whole, 1 taken apart. */
   uApart: { value: 0 },
-  /** Outermost layer of the spool that shows at the flanges, and its picture from turns.ts. */
-  uFirst: { value: 1 },
-  tEnds: { value: null as THREE.Texture | null },
 };
-/** Part of a turn that one pixel covers, where single turns begin to fade and where only their mean is left; how much softer the grooves get by then. */
-const FADE = new THREE.Vector3(0.16, 0.5, 1.6);
-/** One sample per pixel shows steps and dots much earlier. */
-const FADE_PLAIN = new THREE.Vector3(0.1, 0.27, 8);
 
 /** Centre of the chamber cube map and the walls it is projected on, mm. */
 export const PROBE = { at: [0, 235, 30], min: [-174, 44, -135], max: [174, 428, 190] } as const;
@@ -107,8 +99,6 @@ export interface SurfaceSpec {
   opacity?: number;
   /** Trapezoidal screw thread along object y, right-handed: pitch in mm, four starts. */
   thread?: number;
-  /** Wound filament: a value of WOUND in wound.ts. Its meshes need the attribute `turn`. */
-  wound?: number;
 }
 
 const SPECS: Record<string, SurfaceSpec> = {
@@ -158,10 +148,7 @@ const SPECS: Record<string, SurfaceSpec> = {
   lcd: { color: 0x000000, rough: 0.1 },
   chain: { color: 0x232324, rough: 0.4, kind: 'grain', tile: 9, bump: 0.22, roughVar: 0.14, smudge: 0.08, dust: 0.5, inside: true },
   wire: { color: 0x17171a, rough: 0.46, kind: 'grain', tile: 9, bump: 0.12, roughVar: 0.12, dust: 0.3, inside: true },
-  // The table. Its colour is a photograph of the veneer.
-  oak: { color: 0xebebeb, rough: 0.5, kind: 'grain', tile: 31, bump: 0.12, roughVar: 0.12, smudge: 0.03, dust: 0.1 },
-  steel: { color: 0x2b2c2f, rough: 0.5, kind: 'powder', tile: 20, bump: 0.4, roughVar: 0.16 },
-  filament: { color: 0xe3d51c, rough: 0.22, inside: true },
+  filament: { color: 0xe3d51c, rough: 0.34, inside: true },
 };
 
 /** Material names the generator may use. */
@@ -180,14 +167,12 @@ const VERT_PARS = /* glsl */ `#include <common>
 varying vec3 vOP; varying vec3 vON; varying float vUpN; varying vec3 vWP;
 #ifdef HAS_AO
 attribute vec2 aoUv; varying vec2 vAO;
-#endif
-${WOUND_VERT_PARS}`;
+#endif`;
 const VERT_MAIN = /* glsl */ `#include <begin_vertex>
 vOP = position; vON = normal; vUpN = normalize( mat3( modelMatrix ) * normal ).y; vWP = ( modelMatrix * vec4( position, 1.0 ) ).xyz;
 #ifdef HAS_AO
 vAO = aoUv;
-#endif
-${WOUND_VERT}`;
+#endif`;
 const FRAG_PARS = /* glsl */ `#include <common>
 varying vec3 vOP; varying vec3 vON; varying float vUpN; varying vec3 vWP;
 uniform float uBoxed; uniform float uProbe; uniform float uThermal; uniform float uTempC; uniform float uTempGrad; uniform float uDust;
@@ -200,14 +185,10 @@ uniform sampler2D tDetail; uniform vec4 uDS; uniform float uThread;
 #endif
 #ifdef HAS_SMUDGE
 uniform sampler2D uSmudge; uniform vec2 uSM;
-#endif
-${WOUND_FRAG}`;
+#endif`;
 export const FRAG_ROUGH = /* glsl */ `
 float roughnessFactor = roughness;
 vec3 oN = normalize( vON );
-#ifdef WOUND
-float woundOpen = wound( oN, diffuseColor.rgb, roughnessFactor );
-#endif
 vec3 tw = abs( oN ); tw *= tw; tw *= tw; tw /= ( tw.x + tw.y + tw.z );
 vec3 dGrad = vec3( 0.0 );
 #ifdef HAS_DETAIL
@@ -256,10 +237,6 @@ const FRAG_NORMAL = /* glsl */ `
 #endif
 `;
 const FRAG_AO = /* glsl */ `
-#ifdef WOUND
-reflectedLight.indirectSpecular *= woundGloss;
-reflectedLight.directSpecular *= woundGloss;
-#endif
 #ifdef HAS_AO
 {
 	float aoS = texture2D( tAO, vAO ).r;
@@ -270,7 +247,6 @@ reflectedLight.directSpecular *= woundGloss;
 	aoS = mix( aoS, 0.5 + 0.5 * aoS, uApart );
 	float ao = aoS;
 	ao *= mix( 1.0, mix( 0.12, 1.0, max( max( texture2D( tSky, vAO ).r, bare ), 0.6 * uApart ) ), uOutside );
-	ao *= ${UNDER_FLOOR};
 	float dnv = saturate( dot( geometryNormal, geometryViewDir ) );
 	reflectedLight.indirectDiffuse *= ao;
 	reflectedLight.indirectSpecular *= computeSpecularOcclusion( dnv, ao, material.roughness );
@@ -287,13 +263,7 @@ const FRAG_OUT = /* glsl */ `
 totalSpecular *= 1.0 - smoothstep( 0.3, 1.0, length( fwidth( vNormal ) ) );
 gl_FragColor = vec4( totalDiffuse * diffuseColor.a + totalSpecular + totalEmissiveRadiance, clamp( diffuseColor.a + 0.6 * dot( totalSpecular, vec3( 0.3333 ) ), 0.0, 1.0 ) );
 #else
-// Alpha is how much occlusion post.ts adds. Wound filament has its own; a gap
-// thinner than a pixel of that pass would come out as black dashes.
-#ifdef WOUND
-gl_FragColor = vec4( outgoingLight, 0.25 );
-#else
 gl_FragColor = vec4( outgoingLight, 1.0 );
-#endif
 #endif
 if ( uThermal > 0.5 ) {
 	float facing = saturate( dot( normal, normalize( vViewPosition ) ) );
@@ -342,8 +312,6 @@ function keyInside(): string {
 
 export type Surface = THREE.MeshStandardMaterial & {
   temp: { value: number };
-  /** Wound filament: where the layer over this one ends, along the axis of the mesh, mm. */
-  edge: { value: number };
   grad: { value: number };
   spec: SurfaceSpec;
   /** Has baked shade, so its meshes need a place in that atlas (`aoUv`). */
@@ -363,7 +331,6 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
   }) as Surface;
   m.spec = s;
   m.temp = { value: 24 };
-  m.edge = { value: 1e4 };
   m.grad = { value: 0 };
   m.envMapIntensity = s.envGain ?? 1;
   if (s.glass) {
@@ -376,7 +343,7 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
   m.baked = aoTex !== undefined;
   // One program serves all opaque surfaces: unused features are set to zero
   // instead of compiled out, because linking costs more than the lookups.
-  const flags = ['HAS_AO', 'HAS_DETAIL', 'HAS_SMUDGE', s.glass ? 'GLASS' : '', s.wound ? 'WOUND' : '', s.wound === WOUND.ends ? 'WOUND_ENDS' : ''].filter(Boolean);
+  const flags = ['HAS_AO', 'HAS_DETAIL', 'HAS_SMUDGE', s.glass ? 'GLASS' : ''].filter(Boolean);
   m.defines = { ...m.defines };
   for (const f of flags) m.defines[f] = '';
   m.onBeforeCompile = (sh) => {
@@ -397,13 +364,6 @@ export function makeSurface(name: string, tex: SurfaceTextures, ao: string | nul
     sh.uniforms['uThread'] = { value: s.thread ?? 0 };
     sh.uniforms['uSmudge'] = shared.uSmudge;
     sh.uniforms['uSM'] = { value: new THREE.Vector2(s.smudge ?? 0, s.dust ?? 0) };
-    if (s.wound) {
-      sh.uniforms['uWound'] = { value: s.wound };
-      sh.uniforms['uEdge'] = m.edge;
-      sh.uniforms['uFirst'] = shared.uFirst;
-      sh.uniforms['tEnds'] = shared.tEnds;
-      sh.uniforms['uFade'] = { value: plain.on ? FADE_PLAIN : FADE };
-    }
     if (plain.on) return usePlain(sh);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', VERT_PARS).replace('#include <begin_vertex>', VERT_MAIN);
     sh.fragmentShader = sh.fragmentShader

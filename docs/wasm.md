@@ -52,6 +52,10 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0139 | With `catchup=on` the size of the TLB follows virtual time, not the clock of the host, which decided what a guest found in it |
 | 0140 | The bit of the N32G455 that says "FP registers in use" is saved. Without it the first interrupt after a load could change them |
 | 0141 | With `catchup=on` a save, a load and a pause leave no trace, see below |
+| 0142 | A flush of the translated code gives its functions back to the browser, see "Browser requirements" |
+| 0143 | The eMMC can offer HS200 (`card-type`) and then answers CMD21, for `-M emmc=hs200`. Without the property it is as before |
+| 0164 | Of the 20 ticks in a burst of TIM4 (`burst-us=200`) 18 are charged, not executed, on both controllers: `n32g455-tick.c` writes what the handler would leave and takes its instructions off the budget. Before each charge the vector and all code of the handler are compared with what was recognised. `-global n32g455-soc.tick-skip=off` switches it off |
+| 0169 | Only macOS compiles it: a late main loop does not empty the slices, see [native-qemu.md](native-qemu.md) |
 
 ## Browser requirements
 
@@ -91,6 +95,19 @@ storage. Safari was not tested, nor was a phone or a tablet.
   the page helps: the disk is kept, and the firmware offers to go on with a print
   that was cut off. `-accel tcg,tb-size=64` makes it worse, the pool is full after the start.
   Firefox and Chromium do not slow down.
+  WebKit keeps the first version of a function that it has optimized until its
+  collector has run in every thread of the page, also in one that only sleeps in
+  `Atomics.wait()`. Making every thread collect kept the pool at 200 to 320 MB,
+  but the disk worker then hung twice inside WebKit's collector in a second
+  print. The cause was not found, so the emulator does not do it.
+- A flush of the translated code did not free it in any browser before patch
+  0142: thunks between the blocks kept 73,480 functions of the first 20 s in the
+  function table for good, and a flush left the entries of the table as they
+  were. Firefox also has to be told to collect, since it does not see how large
+  the functions are: after a flush QEMU makes 8 buffers of 1 GB that nobody uses.
+  They take address space only, and 15 to 21 ms. Switched off and on several
+  times, `machine-4` against a build with the patch: process 1987 against
+  1406 MiB in Chromium, 3011 against 1101 MiB in Firefox.
 - Firefox warns on its console that the `try` instruction is deprecated in favour
   of `try_table`, and that it reordered microtasks. Neither has an effect today.
   If a browser drops `try`, QEMU has to be linked with

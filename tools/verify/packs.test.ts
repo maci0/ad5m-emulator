@@ -83,7 +83,7 @@ afterEach(async () => {
 });
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const named = (...names: string[]) => new Map(names.map((name) => [name, hash(name)]));
-const archives: Archives = { boot: named('u-boot.zip'), qemu: named('qemu-1.tar.xz', 'dtc-1.tar.gz'), pack: new Map([['busybox.tar.bz2', hash('source')]]), native: named('libslirp-1.tar.gz') };
+const archives: Archives = { boot: named('u-boot.zip'), qemu: named('qemu-1.tar.xz', 'dtc-1.tar.gz'), pack: new Map([['busybox.tar.bz2', hash('source')]]), native: named('libslirp-1.tar.gz'), windows: new Map(), macos: new Map() };
 const get = () => fetchPacks(list, at('site'), archives, `http://127.0.0.1:${server.port}/`);
 
 describe('packs', () => {
@@ -303,7 +303,7 @@ describe('packs', () => {
     const debian = [...from.matchAll(/libc6-dev\)" = (\S+)|gcc-14\)" = (\S+)/g)].map((m) => (m[1] ? `glibc_${m[1]}` : `gcc-14_${m[2]}`).replaceAll('+', '_'));
     expect(debian).toHaveLength(2);
     for (const version of debian) expect([...found.keys()]).toContain(`${version}.debian.tar.xz`);
-    expect([...found.keys()].map((n) => n.split(/[-_]/)[0]).sort()).toEqual(['dtc', 'gcc', 'gcc', 'glib', 'glibc', 'glibc', 'libslirp', 'pcre2', 'qemu', 'zlib']);
+    expect([...found.keys()].map((n) => n.split(/[-_]/)[0]).sort()).toEqual(['dtc', 'gcc', 'gcc', 'glib', 'glibc', 'glibc', 'libslirp', 'musl', 'pcre2', 'qemu', 'zlib']);
   });
 
   test('a recipe for local use, or of another pack, is neither staged nor fetched', () => {

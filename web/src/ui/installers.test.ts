@@ -28,7 +28,7 @@ function page(there: Blob | null = null, load: InstallersDeps['load'] = async ()
   const stick = { store: { content: () => there } as never, install: async (f: StickFile) => { put.push(f); } };
   const view = new Installers(stick, {
     load: (...a) => { loads++; return load(...a); }, check: async (_, f) => (f.size === 3 ? null : 'wrong'), save: (link) => { saved.push(link); },
-    store: async () => null, room: async () => true, online: () => true, ...more,
+    store: async () => null, room: async () => 2e9, online: () => true, ...more,
   });
   return { view, put, saved, loads: () => loads };
 }
@@ -131,7 +131,7 @@ test('a kept one that is damaged is deleted and loaded again', async () => {
 test('a browser without room, or that keeps nothing, still gets the stick', async () => {
   const { kept, store } = shelf();
   const refuses = () => Promise.reject(new DOMException('Quota exceeded.', 'QuotaExceededError'));
-  for (const more of [{ room: async () => false, store: async () => store }, { store: async () => ({ ...store, put: refuses }) }, { store: async () => ({ ...store, list: refuses, get: refuses }) , room: async () => null }, { store: async () => null }]) {
+  for (const more of [{ room: async () => 1e9, store: async () => store }, { store: async () => ({ ...store, put: refuses }) }, { store: async () => ({ ...store, list: refuses, get: refuses }) , room: async () => 0 }, { store: async () => null }]) {
     const { view: v, put } = page(null, undefined, more);
     await v.choose(site);
     await settled();

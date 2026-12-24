@@ -1,0 +1,35 @@
+Subject: icount: macOS: a late main loop does not empty the slices
+
+With align=on a slice of the vCPU thread also ended at the next timer of the
+realtime clock. The main loop runs those timers. When it was late, the slice
+was 0 instructions long, and the thread went round and round without running
+the guest, taking the locks that the main loop needed. scripts/port/late.ts
+shows it.
+
+On macOS a slice now ends at the next timer of the virtual clock only. The
+realtime timers still run in the main loop, which takes the lock between two
+slices. No instruction and no virtual deadline moves. No line of code
+moves, so other systems get the same program as before, build ID included.
+
+diff --git a/accel/tcg/tcg-accel-ops-icount.c b/accel/tcg/tcg-accel-ops-icount.c
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -47,15 +47,15 @@
+         deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
+                                               QEMU_TIMER_ATTR_ALL);
+         /*
+-         * Check realtime timers, because they help with input processing.
+-         * With catchup=on the main loop runs them on time by itself.
++         * Realtime timers help with input. macOS, catchup=on: main loop only.
+          */
++#ifndef CONFIG_DARWIN
+         if (!icount_catchup_enabled()) {
+             deadline = qemu_soonest_timeout(deadline,
+                     qemu_clock_deadline_ns_all(QEMU_CLOCK_REALTIME,
+                                                QEMU_TIMER_ATTR_ALL));
+         }
+-
++#endif
+         /*
+          * Maintain prior (possibly buggy) behaviour where if no deadline
+          * was set (as there is no QEMU_CLOCK_VIRTUAL timer) or it is more than

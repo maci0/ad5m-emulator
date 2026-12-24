@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Plugin } from "vite";
 import { type PublishedPacks, releaseName } from "../disk/published";
 
-export type Group = "pack" | "boot" | "qemu" | "native" | "page" | "local" | "forge-x";
+export type Group = "pack" | "boot" | "qemu" | "native" | "native-port" | "page" | "local" | "forge-x";
 
 export interface Component {
   group: Group;
@@ -28,6 +28,8 @@ export interface Component {
   changes?: { what: string; path: string }[];
   /** npm package whose code is in the site. */
   package?: string;
+  /** Of the group native-port: `windows`, `macos`. */
+  systems?: string[];
   /** Files of another package that belong to this component. */
   modules?: string[];
 }
@@ -41,12 +43,15 @@ const TITLES: Record<Group, string> = {
   page: "Parts of the page",
   qemu: "Emulator in the browser",
   native: "Emulator for Linux",
+  "native-port": "Emulator for Windows and macOS",
   boot: "Boot loader of the emulated printer",
   pack: "Base system of the emulated printer",
   local: "Program for Linux",
   "forge-x": "Forge-X for the USB stick",
 };
-const GROUPS: Group[] = ["page", "qemu", "boot", "pack", "forge-x", "local", "native"];
+const GROUPS: Group[] = ["page", "qemu", "boot", "pack", "forge-x", "local", "native", "native-port"];
+
+export const SYSTEMS: Record<string, string> = { windows: "Windows", macos: "macOS" };
 
 const HTML: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 const esc = (text: string): string => text.replace(/[&<>"]/g, (c) => HTML[c]!);
@@ -134,6 +139,7 @@ function section(c: Component, texts: Map<string, string>, packs: PublishedPacks
 <h3>${esc(c.name)} <span>${esc(c.version)}</span></h3>
 <dl>
 ${row("Licence", esc(c.licence))}
+${c.systems ? row("In the files for", c.systems.map((s) => esc(SYSTEMS[s] ?? s)).join(", ")) : ""}
 ${c.contains.length ? row("Contains", list(c.contains)) : ""}
 ${c.copyright.length ? row("Copyright", list(c.copyright)) : ""}
 ${row("Source", sourceLine(c, packs))}
@@ -165,6 +171,9 @@ function intro(group: Group, packs: PublishedPacks, forgeX: boolean): string {
   }
   if (group === "native") {
     return "Only for the program ad5m-emulator, which downloads it: QEMU with the emulated printer as programs of their own, with these libraries linked in.";
+  }
+  if (group === "native-port") {
+    return "The same programs for other systems, in the versions of ad5m-emulator that bring them.";
   }
   return packs.packs.length > 0
     ? "Open software on the emulated printer's storage. FlashForge's own software is not in it: it comes from the firmware package that you choose."

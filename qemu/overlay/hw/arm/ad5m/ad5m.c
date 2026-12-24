@@ -58,7 +58,7 @@
 OBJECT_DECLARE_SIMPLE_TYPE(Ad5mMachineState, AD5M_MACHINE)
 
 typedef enum { STR_SERIAL1, STR_SERIAL5, STR_TWIN, STR_MAIN_FW, STR_EBOARD_FW,
-               STR_EBOARD_BOOT, STR_COUNT } Ad5mString;
+               STR_EBOARD_BOOT, STR_EMMC, STR_COUNT } Ad5mString;
 
 static const struct {
     const char *name;
@@ -70,6 +70,7 @@ static const struct {
     [STR_MAIN_FW] = { "mainboard-fw", "mainboard application image" },
     [STR_EBOARD_FW] = { "eboard-fw", "eboard application image" },
     [STR_EBOARD_BOOT] = { "eboard-boot", "eboard bootloader image" },
+    [STR_EMMC] = { "emmc", "eMMC chip: hs200, else one without HS200" },
 };
 
 struct Ad5mMachineState {
@@ -113,16 +114,31 @@ static Chardev *ad5m_chardev(const char *id)
     return chr;
 }
 
-/* The soldered eMMC on SMHC0: -drive if=sd,index=0. */
+/*
+ * The soldered eMMC on SMHC0: -drive if=sd,index=0. With emmc=hs200 it offers
+ * what the 1.8 V kind of the two in these printers does, and the stock kernel
+ * runs it in HS200 at 25 MHz and 4 bits (ad5m-decomp, docs/board-notes/
+ * forge-x-overclock-and-ram-mods.md). Without, it stays in high speed.
+ */
 static void ad5m_create_emmc(Ad5mMachineState *m)
 {
+    /* 26 and 52 MHz, DDR52 at 1.8 or 3 V, HS200 at 1.8 V (EXT_CSD byte 196) */
+    const uint8_t hs200_type = 0x17;
+    const char *chip = m->str[STR_EMMC];
     DriveInfo *di = drive_get(IF_SD, 0, 0);
     DeviceState *card;
 
+    if (chip && strcmp(chip, "hs200")) {
+        error_report("ad5m: emmc can only be hs200");
+        exit(1);
+    }
     if (!di) {
         return;
     }
     card = qdev_new(TYPE_EMMC);
+    if (chip) {
+        qdev_prop_set_uint8(card, "card-type", hs200_type);
+    }
     qdev_prop_set_drive_err(card, "drive", blk_by_legacy_dinfo(di),
                             &error_fatal);
     qdev_realize_and_unref(card, qdev_get_child_bus(m->soc->smhc[0], "sd-bus"),
@@ -306,6 +322,7 @@ STR_ACCESSORS(twin, STR_TWIN)
 STR_ACCESSORS(main_fw, STR_MAIN_FW)
 STR_ACCESSORS(eboard_fw, STR_EBOARD_FW)
 STR_ACCESSORS(eboard_boot, STR_EBOARD_BOOT)
+STR_ACCESSORS(emmc, STR_EMMC)
 
 static bool ad5m_get_idle_skip(Object *obj, Error **errp)
 {
@@ -339,11 +356,11 @@ static void ad5m_machine_class_init(ObjectClass *oc, const void *data)
     };
     static char *(* const get[STR_COUNT])(Object *, Error **) = {
         get_serial1, get_serial5, get_twin, get_main_fw, get_eboard_fw,
-        get_eboard_boot,
+        get_eboard_boot, get_emmc,
     };
     static void (* const set[STR_COUNT])(Object *, const char *, Error **) = {
         set_serial1, set_serial5, set_twin, set_main_fw, set_eboard_fw,
-        set_eboard_boot,
+        set_eboard_boot, set_emmc,
     };
     MachineClass *mc = MACHINE_CLASS(oc);
     int i;

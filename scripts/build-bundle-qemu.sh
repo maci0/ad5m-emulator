@@ -18,10 +18,10 @@ jobs=${JOBS:-$((cores < 8 ? cores : 8))}
 cpus=${CPUS:-$((jobs < cores ? jobs : cores))}
 
 # A changed pin gives another tag, and so another image.
-tag=ad5m-bundle-qemu:$(sha256sum "$root/scripts/bundle/Dockerfile" | cut -c1-12)
+tag=ad5m-bundle-qemu:$(cat "$root/scripts/bundle/Dockerfile" "$root"/scripts/maths/* | sha256sum | cut -c1-12)
 docker image inspect "$tag" >/dev/null 2>&1 ||
     docker build --build-arg "JOBS=$jobs" --cpu-period 100000 --cpu-quota "${jobs}00000" \
-        -t "$tag" "$root/scripts/bundle" >&2
+        -t "$tag" -f "$root/scripts/bundle/Dockerfile" "$root/scripts" >&2
 
 obj=$out/obj
 mkdir -p "$obj"
@@ -35,13 +35,14 @@ docker run --rm --init --name "ad5m-bundle-build-$$" --user "$(id -u):$(id -g)" 
     --cpus "$cpus" -v "$src:/src" -v "$obj:/obj" -w /obj \
     -v "$root/qemu/overlay:$root/qemu/overlay:ro" \
     -e HOME=/tmp -e JOBS="$jobs" -e CFLAGS= \
-    -e FLAGS="-ffile-prefix-map=../src/= -ffile-prefix-map=/src/=" "$tag" nice -n 10 bash -euo pipefail -c '
+    -e FLAGS="-ffile-prefix-map=../src/= -ffile-prefix-map=/src/= $(<"$root/scripts/maths/flags")" "$tag" nice -n 10 bash -euo pipefail -c '
         if [[ ! -f build.ninja ]]; then
             ../src/configure --static --target-list=arm-softmmu \
                 --without-default-features --without-default-devices \
                 --with-devices-arm=ad5m-bundle --enable-system --enable-tcg \
                 --enable-slirp --enable-fdt=internal --enable-tools \
-                --disable-docs --disable-werror --extra-cflags="$FLAGS"
+                --disable-docs --disable-werror --extra-cflags="$FLAGS" \
+                --extra-ldflags="-Wl,--whole-archive $PREFIX/lib/libad5mmaths.a -Wl,--no-whole-archive -lm"
         fi
         ninja -j"$JOBS" qemu-system-arm qemu-img
         for f in qemu-system-arm qemu-img; do strip -o "$f.stripped" "$f"; done

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { version } from '../package.json' with { type: 'json' };
 import { serveRelease } from './serve-release.ts';
-import { pinned } from './stage-program.ts';
+import { addFiles, checkProgram, nativeOf, pinned } from './stage-program.ts';
+import { headerOf } from './programs.ts';
 
 let dir: string;
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'ad5m-stage-'))));
@@ -19,12 +19,41 @@ test('only a file with the pinned size and SHA-256 passes', () => {
   expect(() => pinned('q', new TextEncoder().encode('qemv'), want)).toThrow('q is not the file that is pinned');
 });
 
-test('a program of another version is not staged', () => {
-  const program = join(dir, 'p');
-  writeFileSync(program, '#!/bin/sh\necho ad5m-emulator 0.0.1\n', { mode: 0o755 });
-  const r = Bun.spawnSync(['bun', join(import.meta.dir, 'stage-program.ts'), join(dir, 'out'), '--program', program, '--public', dir, '--commit', 'a'.repeat(40)]);
-  expect(r.stderr.toString()).toBe(`[program] FAIL ${program} is ad5m-emulator 0.0.1, not ${version}\n`);
-  expect(r.exitCode).toBe(1);
+const LINUX = { release: 'v1.0.0', files: { 'qemu-system-arm': { size: 1, sha256: 'a'.repeat(64) }, 'qemu-img': { size: 2, sha256: 'b'.repeat(64) } } };
+const table = JSON.stringify({ 'linux-x64': LINUX, 'windows-x64': { ...LINUX, release: 'v1.1.0' } });
+
+test('a program for another system, of another version or with another table is not staged', () => {
+  const made = (system: string, text: string) => new Uint8Array(Buffer.concat([headerOf(system), Buffer.from(text)]));
+  const good = made('windows-x64', `ad5m-emulator 1.1.0\n${table}`);
+  expect(checkProgram('p', good, 'windows-x64', table, '1.1.0')).toBe(good);
+  expect(() => checkProgram('p', good, 'macos-x64', table, '1.1.0')).toThrow('p is no program for macos-x64');
+  expect(() => checkProgram('p', good, 'windows-x64', table, '1.1.1')).toThrow('p is not version 1.1.1');
+  expect(() => checkProgram('p', good, 'windows-x64', `${table} `, '1.1.0')).toThrow('another tools/native-parts.json');
+  expect(() => checkProgram('p', good, 'windows-x64', table, '1.1.0', '{"release":"v1.1.0"}')).toThrow('another published-packs.json');
+});
+
+test('the packs go into the same release, but no file replaces another one', () => {
+  const [packs, out] = [join(dir, 'packs'), join(dir, 'out')];
+  for (const d of [packs, out]) mkdirSync(d);
+  for (const [d, name, text] of [[packs, 'base.pack', 'b'], [packs, 'source', 's'], [out, 'source', 's']] as const) writeFileSync(join(d, name), text);
+  addFiles(packs, out);
+  expect(readFileSync(join(out, 'base.pack'), 'utf8')).toBe('b');
+  writeFileSync(join(out, 'source'), 't');
+  expect(() => addFiles(packs, out)).toThrow('source of');
+  expect(readFileSync(join(out, 'source'), 'utf8')).toBe('t');
+});
+
+test('a version brings only the native files that the table gives it, with the sources of their systems', () => {
+  const archives = { native: new Map([['glibc', 'c']]), windows: new Map([['musl', 'd']]), macos: new Map() };
+  const names = (version: string) => {
+    const { files, sources } = nativeOf(table, archives, version);
+    return [[...files.keys()], [...sources]];
+  };
+  expect(names('1.1.0')).toEqual([['qemu-system-arm-windows-x64.exe', 'qemu-img-windows-x64.exe'], [['musl', 'd']]]);
+  expect(names('1.0.0')).toEqual([['qemu-system-arm-linux-x64', 'qemu-img-linux-x64'], [['glibc', 'c']]]);
+  expect(names('1.1.1')).toEqual([[], []]);
+  // Nobody has listed its parts.
+  expect(() => nativeOf(JSON.stringify({ 'macos-x64': LINUX }), archives, '1.0.0')).toThrow('does not say what is linked into the native QEMU for macos-x64');
 });
 
 test('the server for the trial leads to the version and gives only files of the directory', async () => {
@@ -34,7 +63,10 @@ test('the server for the trial leads to the version and gives only files of the 
     const at = (path: string) => fetch(`http://127.0.0.1:${server.port}${path}`, { redirect: 'manual' });
     expect((await at('/latest')).headers.get('location')).toBe('/releases/tag/v1.2.3');
     expect(await (await at('/download/v1.2.3/a')).text()).toBe('x');
-    for (const path of ['/download/v1.2.2/a', '/download/v1.2.3/b', '/a']) expect((await at(path)).status).toBe(404);
+    // Published already.
+    expect((await at('/download/v1.2.2/a')).headers.get('location')).toBe('https://github.com/maci0/ad5m-emulator/releases/download/v1.2.2/a');
+    expect((await at('/download/machine-4/a')).headers.get('location')).toBe('https://github.com/maci0/ad5m-emulator/releases/download/machine-4/a');
+    for (const path of ['/download/v1.2.3/b', '/a']) expect((await at(path)).status).toBe(404);
   } finally {
     await server.stop(true);
   }

@@ -19,8 +19,7 @@ const materials = new Set(gltf.materials.map((m) => m.name));
 test('every surface survives merging and packing', () => {
   // Merged parts once lost all but their first material, and the packer
   // joined materials of equal preview colour.
-  // The filament is drawn by spool.ts, the table by table.ts.
-  expect([...materials, 'filament', 'oak', 'steel'].sort()).toEqual([...SURFACE_NAMES].sort());
+  expect([...materials].sort()).toEqual([...SURFACE_NAMES].sort());
 });
 
 test('every part of the exploded view exists', () => {

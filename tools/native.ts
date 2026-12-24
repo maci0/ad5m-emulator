@@ -24,9 +24,13 @@ export interface NativeParts {
 
 export const systemName = (platform: string = process.platform, arch: string = process.arch): string =>
   `${{ darwin: 'macos', win32: 'windows' }[platform] ?? platform}-${arch}`;
-const ending = (system: string): string => (system.startsWith('windows') ? '.exe' : '');
+export const ending = (system: string): string => (system.startsWith('windows') ? '.exe' : '');
 /** Name in the release. */
 export const nativeAsset = (name: string, system: string): string => `${name}-${system}${ending(system)}`;
+
+/** Systems whose files are announced in `text`, but not made yet: `files` is null. tools/verify/pin-native.ts fills them in, and no program is built before. */
+export const openSystems = (text: string): string[] =>
+  Object.entries(JSON.parse(text) as Record<string, { files: unknown }>).filter(([, { files }]) => files === null).map(([system]) => system);
 
 /** What `text`, a native-parts.json, has for `system`. */
 export function nativeParts(text: string, system: string): NativeParts | undefined {

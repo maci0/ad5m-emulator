@@ -106,7 +106,7 @@ export class BootView {
     this.title.textContent = p.ended !== null ? `Its start, until it stopped after ${clock(p.waited)}`
       : p.off ? 'The printer is switched off'
       : p.done ? (p.restored ? 'The saved printer goes on' : 'The printer has started')
-      : stands ? `The start waits for a file: ${clock(p.waited)}` : `The printer ${p.installs ? 'installs a package' : 'is starting'}: ${clock(p.waited)}`;
+      : stands ? `The start waits for a file: ${clock(p.waited)}` : `The printer is starting: ${clock(p.waited)}`;
     this.note.textContent = stands ? '' : p.off ? 'Its power button starts it again.' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : startingText(p);
     if (this.note.textContent === '') this.note.hidden = true;
     this.steps.replaceChildren(...p.steps.map(({ name, at }) => {

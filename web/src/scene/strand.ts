@@ -5,10 +5,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { DIMS } from './dims';
-import { EDGE, LAYER, layerOf, THICK, TURNS } from './turns';
 
+/** Filament, and the drop of one layer into the grooves of the next, mm. */
+export const THICK = 1.75;
+const LAYER = THICK * Math.sqrt(0.75);
+/** Turns side by side in one layer. */
+export const TURNS = 33;
 /** Radius of the outermost layer, to the middle of its strands. */
-export const OUTER = DIMS.spool.wind - THICK / 2;
+const OUTER = DIMS.spool.wind - THICK / 2;
 /** A core of about this size is left when nothing is wound on it. */
 const CORE = 32;
 
@@ -16,8 +20,6 @@ export interface Winding {
   /** Layers used up, and radius of the one in use, mm. */
   layer: number;
   radius: number;
-  /** Height of the strand over its layer where it leaves, mm. */
-  lift: number;
   /** Where the strand leaves, mm from the middle of the spool towards the viewer. */
   lay: number;
   /** Side to which it moves on: 1 towards the viewer. */
@@ -41,8 +43,7 @@ export function winding(out: number): Winding {
       left = Math.max(0, Math.min(TURNS, left - turns));
       angle += turns * 2 * Math.PI;
       const side = layer % 2 === 0 ? 1 : -1;
-      const { at, lift } = layerOf(layer).at(left);
-      return { layer, radius, lift, lay: side * (EDGE - at), side, left, angle };
+      return { layer, radius, lay: side * (TURNS / 2 - left) * THICK * (1 - 1 / TURNS), side, left, angle };
     }
     out -= left * 2 * Math.PI * radius;
     angle += left * 2 * Math.PI;
@@ -217,8 +218,8 @@ export class Unrolling {
 
   /** Free length without slack, less that of the start. */
   private need(): number {
-    const { radius, lift, lay } = winding(this.out);
-    return taut(radius + lift, lay) - taut(OUTER, 0);
+    const { radius, lay } = winding(this.out);
+    return taut(radius, lay) - taut(OUTER, 0);
   }
 
   get slack(): number {
@@ -231,20 +232,17 @@ export class Unrolling {
     this.fed = fed;
     if (other) {
       this.out = fed + REST;
-      // How much must hang free depends a little on where the strand leaves.
-      for (let i = 0; i < 4; i++) this.out -= this.slack - REST;
+      this.out -= this.slack - REST;
       this.drawn = present ? 0 : this.most;
     }
     const pull = REST - this.slack;
     if (pull > 0) this.out += pull * (1 - Math.exp(-dt / FOLLOW));
-    // From a new, smaller layer the way to the tube is longer at once.
-    for (let i = 0; i < 3; i++) this.out += Math.max(0, TAUT - this.slack);
-    this.out -= Math.max(0, this.slack - LOOSE);
+    this.out += Math.max(0, TAUT - this.slack) - Math.max(0, this.slack - LOOSE);
     const goal = present ? 0 : this.most;
     this.drawn += (goal - this.drawn) * (1 - Math.exp(-dt / CHANGE));
     if (Math.abs(goal - this.drawn) < 0.1) this.drawn = goal;
     this.wound = winding(this.out - this.drawn);
-    this.length = taut(this.wound.radius + this.wound.lift, this.wound.lay) + this.slack;
+    this.length = taut(this.wound.radius, this.wound.lay) + this.slack;
   }
 
   /** Length of the strand to be seen, from the winding to its end in the tube or outside. */
@@ -253,7 +251,7 @@ export class Unrolling {
   }
 
   private get most(): number {
-    const { radius, lift, lay } = winding(this.out);
-    return taut(radius + lift, lay) + REST - STUB + HIDDEN;
+    const { radius, lay } = winding(this.out);
+    return taut(radius, lay) + REST - STUB + HIDDEN;
   }
 }

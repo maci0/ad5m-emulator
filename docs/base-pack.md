@@ -94,8 +94,7 @@ of `p1`, and the header of a gzip member depends on the version of Python.
 7. The program `ad5m-emulator` contains the list, so new packs or a new browser
    QEMU need a new version of it. Put the version into `tools/package.json` before
    step 5, and make the program as in [Release of the program](#release-of-the-program),
-   steps 2 to 4, with the list of step 6 copied into the clone. Its files go into
-   the same release.
+   steps 2 to 5. Its files go into the same release.
 8. Check that `tools/native-parts.json` still names a release that has the native
    QEMU. A new one is made by `scripts/build-bundle-qemu.sh`.
 9. Upload as a draft, look at it, then publish it. The workflow cannot read a
@@ -271,35 +270,54 @@ tags `machine-1` to `machine-4`, which stay: the site, its workflows and program
 that people have use these addresses. No release is ever deleted, and no file in it
 replaced: programs of every version look for their parts there.
 
-1. Commit the snapshot in a clone of the public repository and push it as the tag
-   only, as in step 5 above. README, `scripts/install.sh` and the link "Run
-   locally" lead to the latest release: the public `main` gets them in step 6 and
-   not before.
-2. Make the program in a clean clone of that commit:
+For a release with packs, as v1.1.0, first go through steps 1 to 6 of the packs
+above, with the version as `TAG`. A release that
+brings only the program begins with step 1 here.
 
-       git clone https://github.com/maci0/ad5m-emulator LOCAL && git -C LOCAL checkout $COMMIT
-       LOCAL/scripts/build-local.sh          # LOCAL/build/ad5m-emulator
-       mkdir EXE && cp LOCAL/build/ad5m-emulator EXE/
-       bun tools/verify/scan-artifact.ts EXE # two notices for openssl, see tools/verify/README.md
+1. Put the version into `tools/package.json` and commit the snapshot in a clone of
+   the public repository. Push it as the tag only, as in step 5 of the packs. README,
+   `scripts/install.sh` and the link "Run locally" lead to the latest release: the
+   public `main` gets them in step 7 and not before.
+2. Make the programs of all systems from that commit. `bun compile` builds only for its
+   own system, so `.github/workflows/bundles.yml` does it. With packs, the
+   `published-packs.json` of `packs.ts stage` goes on top of `COMMIT` as a commit
+   that holds nothing else, because the programs contain it. `QEMU_RUN` in the
+   workflow has to be the run that built the pinned QEMU files. Push that to
+   `trial/bundles`, and go on only if every job is green, the one on Intel too, and
+   none has the warning that a QEMU is missing. All jobs have to print the same line
+   `content SHA256`. Load the artifacts, not `next-macos-x64`:
 
-3. Collect the files. `OUT` gets the program under its name for the system, the
-   source of the commit and `SHA256SUMS`; v1.0.0 also gets the native QEMU out of
-   the published archive of v0.4.0, its licences and its sources, 340 MB, all
-   compared with their SHA-256:
+       for s in linux-x64 macos-arm64 macos-x64 windows-x64; do gh run download RUN --repo maci0/ad5m-emulator -n ad5m-emulator-$s -D RUNS/$s; done
+       mkdir PROGRAMS
+       for s in linux-x64 macos-arm64 macos-x64; do cp RUNS/$s/ad5m-emulator PROGRAMS/ad5m-emulator-$s; done
+       cp RUNS/windows-x64/ad5m-emulator.exe PROGRAMS/ad5m-emulator-windows-x64.exe
+       bun tools/verify/scan-artifact.ts PROGRAMS    # two notices for openssl per file, see tools/verify/README.md
 
-       cd LOCAL && bun tools/verify/stage-program.ts OUT --program build/ad5m-emulator --public . --commit $COMMIT
+3. Collect the files, from a clone at `COMMIT`. `OUT` gets the programs under their
+   names, the source of the commit and `SHA256SUMS`. If `native-parts.json` pins
+   files for this version, it also gets them (`NATIVE` is what `pin-native.ts`
+   wrote), their licences and their sources (`SRC` of step 4 of the packs).
+   `PACKS` is what `packs.ts stage` wrote:
+
+       bun tools/verify/stage-program.ts OUT --programs PROGRAMS --public . --commit $COMMIT --native NATIVE --sources SRC --packs PACKS
 
 4. Try exactly these files, in a new home directory:
 
-       bun tools/verify/serve-release.ts OUT 1.0.0 18765 &
+       bun tools/verify/serve-release.ts OUT X.Y.Z 18765 &
        export AD5M_RELEASES=http://127.0.0.1:18765 HOME=$(mktemp -d)
        sed "s|releases=http.*|releases=$AD5M_RELEASES|" scripts/install.sh | sh
        ~/.local/bin/ad5m-emulator            # until the home screen
        ~/.local/bin/ad5m-emulator update --check
+       bun tools/verify/try-native.ts OUT/ad5m-emulator-linux-x64 OUT   # stick, saved disk, Ctrl-C, closed window, 4 minutes
 
-   `AD5M_RELEASES` leads the program to another place for its updates and the
-   native QEMU. It is only for this trial.
-5. Upload all of `OUT` as a draft, compare names and sizes, and publish it as the
+   `AD5M_RELEASES` leads the program to another place for its updates, the native QEMU and
+   the packs. It is only for this trial.
+5. For v1.1.0 only: the move of the printers that v1.0.0 kept, and back, 10 minutes.
+   `tools/verify/try-move.ts` comes with feat/move-printers:
+
+       bun tools/verify/try-move.ts OUT/ad5m-emulator-linux-x64 NEW_DIR   # delete NEW_DIR afterwards
+
+6. Upload all of `OUT` as a draft, compare names and sizes, and publish it as the
    latest release:
 
        gh release create vX.Y.Z OUT/* --repo maci0/ad5m-emulator --verify-tag --draft --title vX.Y.Z --notes-file NOTES
@@ -307,22 +325,76 @@ replaced: programs of every version look for their parts there.
        gh release edit vX.Y.Z --repo maci0/ad5m-emulator --draft=false --latest
 
    The notes begin with the line that installs it, one download per system and how
-   to start it. What the program and the page load by themselves comes below, under
-   "Parts that the program and the page load by themselves".
-6. Right after that push the commit to the public `main`, so that nobody meets a
-   line that does not work yet. Then run the line of the README in a new home
-   directory, without `AD5M_RELEASES`.
+   to start it, with one or two sentences about the warning at the first start in
+   Windows and macOS. What the program and the page load by themselves comes below,
+   under "Parts that the program and the page load by themselves".
+7. Right after that push the commit to the public `main`, with packs together with
+   the commit of the list (steps 10 to 12 of the packs), so that nobody meets a line
+   that does not work yet. Then run the line of the README for each system in a new
+   home directory, without `AD5M_RELEASES`.
+
+### The order for v1.1.0
+
+Scene, room and sound go into `main` when they are ready. These four wait until the
+release is prepared, and are merged in this order. The full gates run after each.
+Each publication of the site shows the guide of `main`, and `build-local.sh` stops
+while a QEMU is not pinned, so from the first of them on until the release nothing
+else is published. If v1.0.1 is needed in that time, it is made from the public
+`main`.
+
+1. **feat/qemu-v1.1-hold**, all of QEMU: the four native ones and the one for the browser
+   are built from one commit. Before it:
+   - It is decided whether the shared maths is in it. With it Linux gets new
+     files too; without it Linux keeps those of v1.0.0.
+   - The trial of the port is green on each system that v1.1.0 will have, with the
+     right digest. A system that fails is taken out of `native-parts.json` in 3; it then
+     has `--browser` only, and guide and notes say so.
+   - Runs of the program (`bundles.yml`) reach the home screen there
+     with the QEMU of a trial run.
+
+   After it: build all five from the merge commit and note their SHA-256. Files of
+   earlier runs are not used.
+2. **feat/rootfs-r11**, the start through U-Boot, with the new packs. Before it:
+   - The browser QEMU of 1 is final: the packs are staged with it.
+   - Saved machines and links of the earlier releases still open.
+
+   After it: steps 1 to 4 of the packs, for 5.2.0 and 5.1.9. `packs.ts stage` needs the
+   pushed tag, so the list `published-packs.json` is made after 4 and not here.
+3. **feat/native-parts**, with feat/try-native. Before it:
+   - `pin-native.ts v1.1.0` has written the final files of 1, and
+     `pin-native.ts --check` passes.
+   - `licence-sources.json` lists what is linked into the QEMU of every system that is
+     pinned, from its link map, macOS too, and Linux again if it is new.
+     `licence_data.py --check` finds no difference after the merge with 2.
+4. **feat/move-printers**, last, because its guide describes v1.1.0. Before it:
+   - It contains 3: both change `tools/local.ts`.
+   - `move-printers.test.ts` passes on Linux; the trial with the published v1.0.0
+     follows with the final file in step 5 above.
+
+Then set the version to 1.1.0, let README and guide name both lines of the
+installer, push the tag, and run `packs.ts stage v1.1.0`. Its list is final; note its
+SHA-256. It goes to `main` only after the release is published. The rest are the
+steps above, from 2 on.
 
 ### Windows and macOS
 
 Not released yet: `tools/` has what these systems need, and `native-parts.json` has
-no QEMU for them. A push to the branch `trial/bundles` runs
-`.github/workflows/bundles.yml`, which builds the program on Linux, macOS (arm64 and
-x64) and Windows, since `bun compile` builds only for its own system (the one for Intel
-Macs with the Bun for Intel on Apple silicon, then tried on an Intel Mac), and tries it
-with `tools/verify/try-program.ts`: install script, page of `--browser`, update and
-rollback while it runs, end. It publishes nothing and loads no file of FlashForge.
-The native machine is not part of it.
+no files for them. A push to the branch `trial/bundles` runs
+`.github/workflows/bundles.yml` on Linux, macOS (arm64 and x64) and Windows. The page
+is built with the Bun of the runner; for Intel Macs `bun compile` runs with the Bun for
+Intel on Apple silicon (`COMPILE_BUN`), and the file is tried on an Intel Mac.
+
+- `try-program.ts`: install script, page of `--browser`, update and rollback while
+  it runs, end.
+- `try-native.ts`, where the run `QEMU_RUN` has a QEMU for the system: the official
+  firmware reaches its home screen, mounts the stick, writes to its disk, ends at
+  Ctrl-C, starts again from that disk, ends when its window is closed, and starts a
+  third time. The program loads the firmware into the
+  temporary directory of the runner, which is deleted at the end.
+
+While `native-parts.json` has open systems, the workflow takes them out for the
+trial and calls the version 1.1.0. Once all are pinned it changes nothing. It
+publishes nothing.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -530,21 +602,6 @@ as `qemu-system-arm-linux-x64` and `qemu-img-linux-x64`. `tools/native-parts.jso
 names release, size and SHA-256 per system. `tools/parts-licences.ts` writes the
 notices and texts, from the data of the licence page, into `LICENCES.txt`.
 
-Files inside QEMU have licences of their own, mostly MIT and BSD, that ask for
-their notice beside the program. `tools/image/qemu-notices/` has one list per
-build, made from the records of the build itself, so it needs the directory
-`obj` of the build that made the published files, and its source tree:
-
-    python3 tools/image/qemu_notices.py files build/wasm/obj qemu-system-arm.js > .scratch/browser.list
-    python3 tools/image/qemu_notices.py text .scratch/qemu-11.2.0 .scratch/browser.list "Notices in the source files of the QEMU in the browser" build/wasm/qemu-system-arm.js build/wasm/qemu-system-arm.wasm > tools/image/qemu-notices/browser.txt
-    python3 tools/image/qemu_notices.py files build/bundle-qemu/obj qemu-system-arm qemu-img > .scratch/linux-x64.list
-    python3 tools/image/qemu_notices.py text .scratch/qemu-11.2.0 .scratch/linux-x64.list "Notices in the source files of qemu-system-arm and qemu-img for Linux" build/bundle-qemu/qemu-system-arm build/bundle-qemu/qemu-img > tools/image/qemu-notices/linux-x64.txt
-
-Then `licence_data.py` as in step 4. A notice that it does not know stops it. The
-lists name the SHA-256 of their program files, and a test of the licence page
-fails when others are published. `LICENCES.txt` of v1.0.0 was made before the
-list; the source archives of that release have all these files with their notices.
-
 The release needs the complete source of all that is linked in, the group `native`
 of `tools/image/licence-sources.json`. `licence_data.py --collect` copies it, and
 `stage` stops if one is missing. These come on top of the archives of the browser
@@ -552,14 +609,15 @@ build:
 
 | Part | Archive | Bytes |
 |---|---|---:|
-| pcre2 10.50 | `pcre2-10.50.tar.bz2` | 2,570,952 |
+| pcre2 10.50, only for the build of glib | `pcre2-10.50.tar.bz2` | 2,570,952 |
+| musl 1.2.5, for log, exp and pow, from v1.1.0 on | `musl_1.2.5.orig.tar.gz` | 1,080,786 |
 | libslirp 4.9.8 | `libslirp_4.9.8.orig.tar.bz2` | 139,255 |
 | glibc 2.41 | `glibc_2.41.orig.tar.xz` | 20,323,540 |
 | glibc, changes by Debian | `glibc_2.41-12_deb13u6.debian.tar.xz` | 538,464 |
-| GCC 14.2.0, for libgcc and libatomic | `gcc-14_14.2.0.orig.tar.gz` | 94,299,633 |
+| GCC 14.2.0, for libgcc | `gcc-14_14.2.0.orig.tar.gz` | 94,299,633 |
 | GCC, changes by Debian | `gcc-14_14.2.0-19.debian.tar.xz` | 2,577,016 |
 
-120 MB together. The licences of pcre2 and libslirp do not ask for the source, nor
+121 MB together. The licences of pcre2 and libslirp do not ask for the source, nor
 does the exception of GCC; they go along so that the build can be repeated. QEMU's
 own licence and the LGPL of glib and glibc do ask.
 
@@ -569,6 +627,28 @@ the versions of `libc6-dev` and `gcc-14`, and the archives. When one changes, ch
 Debian's snapshot archive: GitLab sent the same address once as gzip and once as
 bzip2. Version 4.9.9 is not there yet. It fixes a double free when a connection of
 the guest is refused, which `restrict=on` does not let the guest open.
+
+### The native QEMU for Windows and macOS
+
+For v1.1.0, not published yet. `scripts/build-port-qemu.sh` builds it, see
+[native-qemu.md](native-qemu.md). In `tools/native-parts.json` a system whose
+files are not made yet has `"files": null`: `scripts/build-local.sh` and
+`stage-program.ts` then stop. `tools/verify/pin-native.ts` puts in size and SHA-256
+from the files themselves, after a look at the header of each.
+
+What is linked in is the group `native-port` of `licence-sources.json`, with the
+systems of each part in `systems`. The lists come from the link maps of both
+programs; everything else that the files for macOS use belongs to macOS. `stage-program.ts`
+stops for a system without a list. These archives come on top of those above:
+
+| Part | Archive | Bytes |
+|---|---|---:|
+| proxy-libintl `33934de0` | `proxy-libintl-33934de09af6.tar.gz` | 13,064 |
+| Windows only: mingw-w64 12.0.0, with winpthreads | `mingw-w64_12.0.0.orig.tar.bz2` | 10,474,283 |
+| Windows only: mingw-w64, changes by Debian | `mingw-w64_12.0.0-5.debian.tar.xz` | 162,596 |
+| Windows only: GCC for Windows, changes by Debian | `gcc-mingw-w64_27.tar.xz` | 36,248 |
+
+pcre2 and the changes by Debian to glibc are not in these files.
 
 ### Files from `ad5m-decomp`
 

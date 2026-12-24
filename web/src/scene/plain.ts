@@ -5,51 +5,30 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import * as THREE from 'three';
-import type { Place, RoomLight } from './env';
-import { WOUND_FRAG, WOUND_VERT, WOUND_VERT_PARS } from './wound';
+import type { RoomLight } from './env';
 
 /** Set once, before the first material is compiled or by Stage.simplify(). */
 export const plain = { on: false };
 
-/** GLSL factor: feet and frame below the floor of the chamber get next to nothing of its light. */
-export const UNDER_FLOOR = 'mix( 1.0, mix( 0.15, 1.0, smoothstep( 38.0, 44.0, vWP.y ) ), uBoxed * uProbe )';
-
 /**
  * Light on a white surface that faces +x, +y, +z, -x, -y, -z. Rendered from
- * the environment maps of env.ts and room.ts and from the chamber probe of the full
+ * the environment maps of env.ts and from the chamber probe of the full
  * picture, times the intensity stage.ts gives them. `lamp` is what the
  * chamber gains when its lamp is on.
  */
-const AMBIENT: Record<Place, Record<RoomLight, Record<'room' | 'chamber' | 'lamp', readonly number[]>>> = {
-  room: {
-    studio: {
-      room: [0.235, 1.08, 0.863, 1.4, 0.28, 0.26],
-      chamber: [0.134, 0.188, 0.185, 0.093, 0.094, 0.083],
-      lamp: [0.025, 0.091, 0.124, 0.024, 0.009, 0],
-    },
-    dark: {
-      room: [0.0145, 0.0244, 0.0239, 0.0312, 0.0111, 0.0141],
-      chamber: [0.014, 0.022, 0.013, 0.013, 0.017, 0.017],
-      lamp: [0.015, 0.078, 0.113, 0.014, 0, 0],
-    },
+const AMBIENT: Record<RoomLight, Record<'room' | 'chamber' | 'lamp', readonly number[]>> = {
+  studio: {
+    room: [0.323, 0.66, 0.469, 0.441, 0.252, 0.278],
+    chamber: [0.107, 0.263, 0.295, 0.099, 0.085, 0.06],
+    lamp: [0.025, 0.091, 0.124, 0.024, 0.009, 0],
   },
-  paper: {
-    studio: {
-      room: [0.323, 0.66, 0.469, 0.441, 0.252, 0.278],
-      chamber: [0.107, 0.263, 0.295, 0.099, 0.085, 0.06],
-      lamp: [0.025, 0.091, 0.124, 0.024, 0.009, 0],
-    },
-    dark: {
-      room: [0.015, 0.023, 0.013, 0.032, 0.006, 0.017],
-      chamber: [0.014, 0.022, 0.013, 0.013, 0.017, 0.017],
-      lamp: [0.015, 0.078, 0.113, 0.014, 0, 0],
-    },
+  dark: {
+    room: [0.015, 0.023, 0.013, 0.032, 0.006, 0.017],
+    chamber: [0.014, 0.022, 0.013, 0.013, 0.017, 0.017],
+    lamp: [0.015, 0.078, 0.113, 0.014, 0, 0],
   },
 };
-const TINT: Record<Place, Record<RoomLight, THREE.Color>> = {
-  room: { studio: new THREE.Color(1.02, 1, 0.97), dark: new THREE.Color(0.9, 0.98, 1.2) },
-  paper: { studio: new THREE.Color(0.99, 1, 1.01), dark: new THREE.Color(0.86, 0.97, 1.2) },
-};
+const TINT: Record<RoomLight, THREE.Color> = { studio: new THREE.Color(0.99, 1, 1.01), dark: new THREE.Color(0.86, 0.97, 1.2) };
 const LAMP_TINT = new THREE.Color(1.03, 1, 0.95);
 
 const pair = () => ({ value: [new THREE.Vector3(), new THREE.Vector3()] });
@@ -67,7 +46,6 @@ const uniforms = {
 };
 
 export interface PlainLight {
-  place: Place;
   room: RoomLight;
   key: THREE.DirectionalLight;
   rim: THREE.DirectionalLight;
@@ -83,13 +61,13 @@ export interface PlainLight {
 }
 
 export function setPlainLight(l: PlainLight): void {
-  const a = AMBIENT[l.place][l.room];
+  const a = AMBIENT[l.room];
   const box = a.chamber.map((v, i) => (v + l.level * a.lamp[i]!) * l.gain);
   for (const i of [0, 1]) {
     uniforms.uRoomAmb.value[i]!.fromArray(a.room, i * 3);
     uniforms.uBoxAmb.value[i]!.fromArray(box, i * 3);
   }
-  uniforms.uTint.value.copy(TINT[l.place][l.room]);
+  uniforms.uTint.value.copy(TINT[l.room]);
   // In the dark the chamber lamp is the only light that matters.
   if (l.room === 'dark') uniforms.uTint.value.lerp(LAMP_TINT, l.level);
   [l.key, l.rim].forEach((d, i) => {
@@ -140,10 +118,8 @@ const VERT = /* glsl */ `
 #include <uv_pars_vertex>
 attribute vec2 aoUv;
 varying vec3 vN; varying vec3 vWP; varying vec2 vAO;
-${WOUND_VERT_PARS}
 void main() {
 	#include <uv_vertex>
-	${WOUND_VERT}
 	vec3 p = position, n = normal;
 	#ifdef USE_INSTANCING
 	p = ( instanceMatrix * vec4( p, 1. ) ).xyz; n = mat3( instanceMatrix ) * n;
@@ -159,11 +135,7 @@ const FRAG = /* glsl */ `
 #include <emissivemap_pars_fragment>
 uniform vec3 diffuse, emissive; uniform float roughness, metalness, opacity, uBoxed, uThermal, uTempC, uTempGrad, uOutside, uBare, uApart; uniform vec2 uSM; uniform sampler2D tAO, tSky;
 varying vec3 vN; varying vec3 vWP; varying vec2 vAO;
-#ifdef WOUND
-uniform mat4 modelMatrix;
-#endif
 ${LIGHT}
-${WOUND_FRAG}
 void main() {
 	vec3 N = normalize( vN ), V = normalize( cameraPosition - vWP );
 	#ifdef DOUBLE_SIDED
@@ -182,28 +154,14 @@ void main() {
 	float bare = 0.6 * uBare * smoothstep( 0.2, 0.6, - N.z ) * smoothstep( 130., 140., - vWP.z );
 	float a = max( texture2D( tAO, vAO ).r, bare );
 	a = mix( a, 0.5 + 0.5 * a, uApart );
-	float ao = a, rough = roughness;
-	#ifdef WOUND
-	vec3 own = normalize( vSpoolN );
-	// The colour has most of the shade already.
-	ao *= mix( 1., wound( own, diffuseColor.rgb, rough ), 0.3 );
-	// This light lacks what the floor and the flanges throw onto upright faces.
-	#ifdef WOUND_ENDS
-	diffuseColor.rgb *= 1.25;
-	#endif
-	N = normalize( mat3( modelMatrix ) * own );
-	// Without samples the bright rim of a thin strand would be a row of dots, and so would a narrow reflection.
-	N = normalize( N + V * max( 0., 0.4 + 0.45 * woundMean - dot( N, V ) ) );
-	rough = max( rough, 0.5 );
-	#endif
+	float ao = a;
 	if ( uOutside > 0.5 ) ao *= mix( 0.12, 1., max( max( texture2D( tSky, vAO ).r, bare ), 0.6 * uApart ) );
-	ao *= ${UNDER_FLOOR};
 	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.42, 0.40, 0.37 ), uSM.y * ( 0.012 + 0.055 * smoothstep( 0.5, 1., N.y ) ) );
 	#ifdef GLASS
 	vec3 s = lit( N, V, vWP, vec3( 0. ), roughness, 0., 0., 1., 1. );
 	gl_FragColor = vec4( diffuseColor.rgb * diffuseColor.a * 0.4 + s, saturate( diffuseColor.a + 0.6 * s.g ) );
 	#else
-	gl_FragColor = vec4( lit( N, V, vWP, diffuseColor.rgb, rough, metalness, uBoxed, ao, mix( 0.45, 1., a ) ) + totalEmissiveRadiance, diffuseColor.a );
+	gl_FragColor = vec4( lit( N, V, vWP, diffuseColor.rgb, roughness, metalness, uBoxed, ao, mix( 0.45, 1., a ) ) + totalEmissiveRadiance, diffuseColor.a );
 	#endif
 }`;
 

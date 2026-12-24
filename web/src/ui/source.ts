@@ -58,11 +58,10 @@ export const inactive = (s: OpeningState): string | null => (s.ended ? 'The prin
 
 const SWITCHED_OFF = 'The printer is switched off. Its power button starts it.';
 
-/** What a touch on the display does. `finger`: the visitor has no mouse. `dim`: the printer has turned the light down. */
-export const touchHint = (s: OpeningState, finger = false, off = false, dim = false): string => {
+/** What a touch on the display does. `finger`: the visitor has no mouse. */
+export const touchHint = (s: OpeningState, finger = false, off = false): string => {
   if (off) return SWITCHED_OFF;
   if (s.ended) return 'The printer has stopped. It does not react to touch.';
-  if (s.source === 'live' && dim) return `The printer has dimmed its display. ${finger ? 'Touch' : 'Click'} it to light it up.`;
   return finger && s.source === 'live' ? 'Touch the display.' : TOUCH[s.source];
 };
 
@@ -90,7 +89,7 @@ export interface Told {
 const stuck = (t: Trouble | null | undefined | false): boolean => !!t && t.state !== 'again';
 
 /** `rate`: speed and clock of the machine that is shown. `load`: the state of the firmware picker. */
-export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> & Partial<Pick<Progress, 'trouble' | 'off' | 'installs'>>) | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
+export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> & Partial<Pick<Progress, 'trouble' | 'off'>>) | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
   const [x, at] = rate ? [`${rate.x.toFixed(2)}×`, `, ${clock(seconds(rate.atNs))}`] : ['', ''];
   const share = p && p.steps.filter((q) => q.at !== null).length / p.steps.length;
   const live = s.source === 'live';
@@ -100,7 +99,7 @@ export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progres
   if (stuck(p?.ended === null ? !p.done && p.trouble : load && 'trouble' in load ? load.trouble : null)) return { brief: ['waiting', ' for a file', ''], act: 'Progress', share };
   if (live) {
     // By the visitor's clock, as before the picture showed it and as in the panel.
-    if (p && !p.done) return { brief: [p.installs ? 'installing' : 'starting', x && `, ${x}`, `, ${clock(p.waited)}`], act: 'Progress', share };
+    if (p && !p.done) return { brief: ['starting', x && `, ${x}`, `, ${clock(p.waited)}`], act: 'Progress', share };
     return { brief: [x, x && ' speed', at], act: 'Save or stop', share: null };
   }
   if (p && p.ended === null) return { brief: [`starting, ${clock(p.waited)}`, '', ''], act: 'Progress', share };
@@ -480,8 +479,6 @@ export class SourceBar {
     // The way to a saved state or a link may still be loading. This was chosen after it.
     if (this.saved) this.saved.wanted = false;
     this.share?.leave();
-    // Nor does a start that still waits for the list come after this one.
-    this.next = null;
     void picker.download(pack.offered ? pack.version : pack, picker.stored()?.version === pack.version);
   }
 

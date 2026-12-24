@@ -1,35 +1,36 @@
 #!/usr/bin/env bun
 // Collects the files of a version of ad5m-emulator for its release, uploads nothing.
 //
-// Usage: bun tools/verify/stage-program.ts OUT --program FILE --public CLONE
-//          --commit COMMIT
+// Usage: bun tools/verify/stage-program.ts OUT --programs DIR --public CLONE
+//          --commit COMMIT [--native DIR --sources DIR]
+//          [--packs DIR]
 //
-//   OUT       a new directory
-//   --program FILE  build/ad5m-emulator, made in a clean clone of COMMIT
+//   OUT             a new directory
+//   --programs DIR  the program for each system of native-parts.json, named as in
+//                   the release: ad5m-emulator-linux-x64, -windows-x64.exe and so
+//                   on, all made from COMMIT
 //   --public CLONE  a clone of the public repository that has COMMIT
+//   --native DIR    what pin-native.ts wrote, if this version brings a native QEMU
+//   --sources DIR   its source archives, from licence_data.py --collect
+//   --packs DIR     what packs.ts stage wrote, if this version brings packs: the
+//                   programs must have its list inside, and its files go into OUT
 //
-// OUT gets the program under its name for each system, the source of COMMIT and
-// SHA256SUMS. If native-parts.json says that this version holds the native
-// QEMU, it also gets that, out of the archive that release machine-4 has,
-// with its licences and its source archives, all compared with their SHA-256.
+// OUT gets the programs, the source of COMMIT and SHA256SUMS, and the native QEMU
+// that native-parts.json pins for this version, with its licences and sources.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { PinnedFile } from '../../web/src/disk/published.ts';
-import { NATIVE_FILES, nativeAsset, nativeParts, systemName } from '../native.ts';
+import { ending, NATIVE_FILES, nativeAsset, nativeParts, openSystems, systemName } from '../native.ts';
 import { version } from '../package.json' with { type: 'json' };
-import { download, ownSource, parsePacks, readArchives, RELEASES, writeOwnSource } from './packs.ts';
+import { type Archives, readArchives, writeOwnSource } from './packs.ts';
+import { systemOf, TABLE } from './pin-native.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
-/** The only release with the native QEMU for Linux before v1.0.0. */
-const FROM = 'machine-4';
-const ARCHIVE = 'ad5m-emulator-native-linux-x64';
-const DOWNLOAD_MS = 10 * 60_000;
 const RUN_MS = 120_000;
-const SYSTEM = 'linux-x64';
 
 const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 function run(cmd: string[]): string {
@@ -44,48 +45,75 @@ export function pinned(name: string, data: Uint8Array, want: PinnedFile): Uint8A
   return data;
 }
 
-async function stageNative(out: string): Promise<void> {
-  const parts = nativeParts(readFileSync(join(ROOT, 'tools/native-parts.json'), 'utf8'), SYSTEM)!;
-  if (parts.release !== `v${version}`) return console.log(`[program] the native QEMU stays in ${parts.release}`);
-  const work = mkdtempSync(join(out, '.work-'));
-  try {
-    const answer = await fetch(`${RELEASES}${FROM}/${ARCHIVE}.tar.gz`, { signal: AbortSignal.timeout(DOWNLOAD_MS) });
-    if (!answer.ok) throw new Error(`${ARCHIVE}.tar.gz of ${FROM}: HTTP ${answer.status}`);
-    await Bun.write(join(work, 'archive'), await answer.bytes());
-    run(['tar', '-xzf', join(work, 'archive'), '-C', work]);
-    for (const name of NATIVE_FILES) writeFileSync(join(out, nativeAsset(name, SYSTEM)), pinned(name, readFileSync(join(work, ARCHIVE, name)), parts.files[name]), { mode: 0o755 });
-  } finally {
-    rmSync(work, { recursive: true });
-  }
-  run([process.execPath, join(ROOT, 'tools/parts-licences.ts'), join(out, 'LICENCES.txt')]);
-  const list = parsePacks(readFileSync(join(ROOT, 'web/src/disk/published-packs.json'), 'utf8'));
-  const release = [list, ...(list.earlier ?? [])].find((r) => r.release === FROM);
-  if (!release) throw new Error(`published-packs.json does not have ${FROM}`);
-  const wanted = readArchives(readFileSync(join(ROOT, 'web/src/licences/data.json'), 'utf8')).native;
-  // Our patches, devices and build scripts, as they were for these two files.
-  for (const name of [...wanted.keys(), ownSource(release.commit!)]) {
-    const want = release.sources.find((s) => s.name === name);
-    if (!want || (wanted.get(name) ?? want.sha256) !== want.sha256) throw new Error(`${FROM} does not have ${name} as the licence page names it`);
-    writeFileSync(join(out, name), await download(`${RELEASES}${FROM}/${name}`, want, DOWNLOAD_MS));
-    console.log(`[program] ${name}`);
+/** Throws unless `data` is the program for `system`, of this version and with this table and this list of packs inside. */
+export function checkProgram(name: string, data: Uint8Array, system: string, table: string, own = version, list = ''): Uint8Array {
+  if (systemOf(data) !== system) throw new Error(`${name} is no program for ${system}`);
+  const text = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  if (!text.includes(`ad5m-emulator ${own}\n`)) throw new Error(`${name} is not version ${own}`);
+  if (!text.includes(table)) throw new Error(`${name} was made with another tools/native-parts.json`);
+  if (!text.includes(list)) throw new Error(`${name} was made with another published-packs.json`);
+  return data;
+}
+
+/** Copies the files of `dir` to `out`. One that is in both must be the same. */
+export function addFiles(dir: string, out: string): void {
+  for (const name of readdirSync(dir)) {
+    const [data, path] = [readFileSync(join(dir, name)), join(out, name)];
+    if (existsSync(path) && !data.equals(readFileSync(path))) throw new Error(`${name} of ${dir} is another one than that of the program`);
+    writeFileSync(path, data);
   }
 }
 
-async function main(): Promise<void> {
+/** The native files that come with this version, for the systems of the table, then the archives that their licences ask for. */
+export function nativeOf(table: string, archives: Pick<Archives, 'native' | 'windows' | 'macos'>, own = version): { files: Map<string, PinnedFile>; sources: Map<string, string> } {
+  const files = new Map<string, PinnedFile>();
+  const sources = new Map<string, string>();
+  for (const system of Object.keys(JSON.parse(table) as object)) {
+    const parts = nativeParts(table, system)!;
+    if (parts.release !== `v${own}`) continue;
+    for (const name of NATIVE_FILES) files.set(nativeAsset(name, system), parts.files[name]);
+    const needed = archives[({ linux: 'native', windows: 'windows', macos: 'macos' } as const)[system.split('-')[0] as 'linux' | 'windows' | 'macos']];
+    if (needed.size === 0) throw new Error(`licence-sources.json does not say what is linked into the native QEMU for ${system}`);
+    for (const [name, sum] of needed) sources.set(name, sum);
+  }
+  return { files, sources };
+}
+
+function main(): void {
   const text = { type: 'string' } as const;
-  const { values: v, positionals: [out, ...more] } = parseArgs({ allowPositionals: true, options: { program: text, public: text, commit: text } });
-  if (!out || more.length > 0 || !v.program || !v.public || !/^[0-9a-f]{40}$/.test(v.commit ?? '')) throw new Error('usage: stage-program.ts OUT --program FILE --public CLONE --commit COMMIT (40 digits)');
+  const { values: v, positionals: [out, ...more] } = parseArgs({ allowPositionals: true, options: { programs: text, public: text, commit: text, native: text, sources: text, packs: text } });
+  if (!out || more.length > 0 || !v.programs || !v.public || !/^[0-9a-f]{40}$/.test(v.commit ?? '')) throw new Error('usage: stage-program.ts OUT --programs DIR --public CLONE --commit COMMIT (40 digits) [--native DIR --sources DIR] [--packs DIR]');
   if (existsSync(out)) throw new Error(`${out} is there already`);
-  const said = run([resolve(v.program), '--version']).trim();
-  if (said !== `ad5m-emulator ${version}`) throw new Error(`${v.program} is ${said}, not ${version}`);
-  const theirs = (JSON.parse(run(['git', '-C', v.public, 'show', `${v.commit}:tools/package.json`])) as { version: string }).version;
-  if (theirs !== version) throw new Error(`${v.commit} is version ${theirs}, not ${version}`);
+  const table = readFileSync(TABLE, 'utf8');
+  const open = openSystems(table);
+  if (open.length > 0) throw new Error(`the native QEMU for ${open.join(', ')} is not pinned`);
+  for (const [path, mine] of [['tools/package.json', readFileSync(join(ROOT, 'tools/package.json'), 'utf8')], ['tools/native-parts.json', table]] as const) {
+    if (run(['git', '-C', v.public, 'show', `${v.commit}:${path}`]) !== mine) throw new Error(`${path} of ${v.commit} is another one than here`);
+  }
+  const { files, sources } = nativeOf(table, readArchives(readFileSync(join(ROOT, 'web/src/licences/data.json'), 'utf8')));
+  if (files.size > 0 && (!v.native || !v.sources)) throw new Error(`v${version} brings a native QEMU: --native and --sources are needed`);
+  const programs = Object.keys(JSON.parse(table) as object).map((system) => [`ad5m-emulator-${system}${ending(system)}`, system] as const);
+  const extra = readdirSync(v.programs).filter((name) => !programs.some(([known]) => known === name));
+  if (extra.length > 0) throw new Error(`${v.programs} has other files: ${extra.join(', ')}`);
+
+  const list = v.packs ? readFileSync(join(v.packs, 'published-packs.json'), 'utf8') : '';
   mkdirSync(out, { recursive: true });
-  const program = join(out, `ad5m-emulator-${systemName()}`);
-  copyFileSync(v.program, program);
-  chmodSync(program, 0o755);
+  for (const [name, system] of programs) {
+    const path = join(out, name);
+    writeFileSync(path, checkProgram(name, readFileSync(join(v.programs, name)), system, table, version, list), { mode: 0o755 });
+    if (system !== systemName()) continue;
+    const said = run([resolve(path), '--version']).trim();
+    if (said !== `ad5m-emulator ${version}`) throw new Error(`${name} is ${said}, not ${version}`);
+  }
   writeOwnSource(v.public, v.commit!, out);
-  await stageNative(out);
+  for (const [name, want] of files) writeFileSync(join(out, name), pinned(name, readFileSync(join(v.native!, name)), want), { mode: 0o755 });
+  for (const [name, sum] of sources) {
+    const data = readFileSync(join(v.sources!, name));
+    if (sha256(data) !== sum) throw new Error(`${name} is not the archive that the licence page names`);
+    writeFileSync(join(out, name), data, { flag: 'wx' });
+  }
+  if (files.size > 0) run([process.execPath, join(ROOT, 'tools/parts-licences.ts'), join(out, 'LICENCES.txt')]);
+  if (v.packs) addFiles(v.packs, out);
   const sums = readdirSync(out).sort().map((name) => `${sha256(readFileSync(join(out, name)))}  ${name}\n`).join('');
   writeFileSync(join(out, 'SHA256SUMS'), sums);
   process.stdout.write(sums);
@@ -93,7 +121,7 @@ async function main(): Promise<void> {
 
 if (import.meta.main) {
   try {
-    await main();
+    main();
   } catch (e) {
     console.error(`[program] FAIL ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);

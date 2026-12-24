@@ -1,0 +1,107 @@
+# Trials of the QEMU port on systems that we do not have. Runs only for a push
+# to trial/port. The job for the speed makes the factory disk from the public
+# archive in its temporary directory: never add that to an artifact or a cache.
+# The saved machines ran the guest of scripts/port/guest.S, not a firmware.
+name: Trial of the port
+on:
+  push:
+    branches: [trial/port]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-port
+  cancel-in-progress: true
+
+jobs:
+  speed:
+    # One job, since runners with macOS are few.
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: |
+          brew install bash bison coreutils findutils flock gnu-sed gpatch grep meson ninja pkgconf
+          gnu=
+          for name in coreutils findutils gnu-sed grep; do gnu=$(brew --prefix "$name")/libexec/gnubin:$gnu; done
+          echo "GNU=$gnu" >>"$GITHUB_ENV"
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >>"$GITHUB_PATH"
+          echo "$(brew --prefix bison)/bin" >>"$GITHUB_PATH"
+      - name: What single events cost
+        run: |
+          clang -O2 -pthread scripts/port/probe/costs.c -o "$RUNNER_TEMP/costs"
+          sysctl machdep.cpu.brand_string hw.ncpu hw.memsize
+          "$RUNNER_TEMP/costs"; "$RUNNER_TEMP/costs" interactive
+      - name: Build for the trial, with counters and switches
+        run: |
+          cp scripts/port/0199-trial.patch qemu/patches/
+          out=build/trial/macos-arm64
+          BUILD_DIR=$PWD/$out scripts/build-port-qemu.sh macos-arm64 >"$RUNNER_TEMP/1.log" 2>&1 || { tail -n 80 "$RUNNER_TEMP/1.log"; exit 1; }
+          rm qemu/patches/0199-trial.patch
+          mkdir programs && cp "$out"/qemu-{system-arm,img} programs/
+          bun install --frozen-lockfile --cwd web >/dev/null 2>&1
+          bun install --frozen-lockfile --cwd tools >/dev/null 2>&1
+      - name: A late main loop
+        run: |
+          AD5M_ON= bun scripts/port/late.ts --qemu programs --work "$RUNNER_TEMP/late"
+          AD5M_ON=bound bun scripts/port/late.ts --qemu programs --work "$RUNNER_TEMP/late" --fails
+      # The work directories hold files of FlashForge: no artifact, no cache.
+      - name: The program, from power on to the home screen
+        if: ${{ !cancelled() }}
+        timeout-minutes: 50
+        run: |
+          jq 'with_entries(select(.key == "macos-arm64"))' tools/native-parts.json >"$RUNNER_TEMP/parts.json"
+          cp "$RUNNER_TEMP/parts.json" tools/native-parts.json
+          sed -i.bak 's/"version": "[0-9.]*"/"version": "1.1.0"/' tools/package.json
+          bun tools/verify/pin-native.ts v1.1.0 build/native-parts macos-arm64=programs
+          PATH="$GNU$PATH" scripts/build-local.sh >"$RUNNER_TEMP/2.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/2.log"; exit 1; }
+          export TMPDIR=$RUNNER_TEMP AD5M_TRIAL_FIRST=1
+          for on in bound "" "" bound; do
+            echo "=== the program, ${on:-repaired}"
+            AD5M_ON=$on bun tools/verify/try-native.ts build/ad5m-emulator build/native-parts || true
+          done
+      - name: The final files, each built twice and compared
+        id: final
+        if: ${{ !cancelled() }}
+        timeout-minutes: 110
+        run: |
+          rm -f qemu/patches/0199-trial.patch
+          git diff --exit-code HEAD -- qemu scripts wasm
+          test -z "$(git status --short qemu scripts wasm)"
+          for t in macos-arm64 macos-x64; do
+            for n in 1 2; do
+              rm -rf .scratch/qemu-*
+              BUILD_DIR=$PWD/build/final$n/$t scripts/build-port-qemu.sh $t >"$RUNNER_TEMP/$t-$n.log" 2>&1 || { tail -n 80 "$RUNNER_TEMP/$t-$n.log"; exit 1; }
+            done
+            for f in qemu-system-arm qemu-img; do cmp "build/final1/$t/$f" "build/final2/$t/$f" && echo "$t $f: two builds, equal"; done
+            (cd "build/final1/$t" && ls -l qemu-system-arm qemu-img && shasum -a 256 qemu-system-arm qemu-img)
+            mkdir -p "artifact/$t"
+            cp "build/final1/$t"/{qemu-system-arm,qemu-img,qemu-system-arm.parts,qemu-img.parts,tools.txt} "artifact/$t/"
+            cp "build/final1/$t/obj/qemu-system-arm" "artifact/$t/unstripped-qemu-system-arm"
+            python3 tools/image/qemu_notices.py files "build/final1/$t/obj" qemu-system-arm qemu-img >"artifact/$t/qemu-files-$t.list" || echo "::warning::no list for $t"
+            wc -l "artifact/$t/qemu-files-$t.list"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.final.outcome == 'success' }}
+        with:
+          name: qemu-macos-arm64
+          path: artifact/macos-arm64
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.final.outcome == 'success' }}
+        with:
+          name: qemu-macos-x64
+          path: artifact/macos-x64
+          if-no-files-found: error
+          retention-days: 30
+      - name: Runs
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        run: scripts/port/trial-late.sh "$PWD/programs" "$RUNNER_TEMP/firmware"

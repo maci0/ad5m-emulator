@@ -150,8 +150,6 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
   let task: AbortController | null = null;
   let image: LocalImage | null = null;
   let waiting: Blob | null = null;
-  /** While the recipes and the stored parts are read. Until it settles the page does not know what it can offer. */
-  let listing: Promise<void> | null = null;
   let packs: PackState = "none";
   let packsError: PacksError | null = null;
   let goOn: (() => void) | null = null;
@@ -162,9 +160,6 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
     state = next;
     for (const listener of listeners) listener(state);
   }
-
-  /** The choice, once there is a list for it. */
-  const choose = () => set(listing ? { phase: "loading", trouble: null } : { phase: "choose", error: null });
 
   /** Runs one attempt. A later action aborts it, and its late results are dropped. */
   async function attempt(run: (signal: AbortSignal, show: (next: PickerState) => void) => Promise<void>): Promise<void> {
@@ -261,27 +256,6 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
     for (const one of all) if (one.status === "rejected") throw one.reason;
   }
 
-  /** What the page can offer, and what is stored of it. */
-  async function readList(): Promise<void> {
-    set({ phase: "loading", trouble: null });
-    // Copies of an earlier visit. Without private storage there are none.
-    void deps.removeStale().catch(() => undefined);
-    if (!options.machineAvailable) return set({ phase: "unavailable" });
-    const found = await Promise.allSettled(options.firmware.map((ref) => loadOne(ref, (text) => {
-      if (state.phase === "loading") set({ phase: "loading", trouble: text === null ? null : { text, state: "again" } });
-    })));
-    firmware = found.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []));
-    const failed = options.firmware.flatMap((ref, i) => (found[i]!.status === "rejected" ? [ref.version] : []));
-    const errors = found.flatMap((r) => (r.status === "rejected" ? [r.reason as unknown] : []));
-    const gone = errors.find((e) => e instanceof DownloadError && e.gone);
-    packs = firmware.length > 0 ? "ready" : failed.length > 0 ? "failed" : "none";
-    packsError = failed.length > 0 ? { versions: failed, why: describe(gone ?? errors[0]), gone: gone !== undefined } : null;
-    store = firmware.length > 0 ? await deps.openStore().catch(() => null) : null;
-    await readHeld();
-    // Chunks of versions that are no longer offered could not be shown or deleted.
-    if (failed.length === 0) await prune(new Set(firmware.flatMap((f) => f.recipe.ota.chunks)));
-  }
-
   /** A stored chunk, or null. Deletes one whose content is not what it should be. */
   async function readStored(sha: string): Promise<Uint8Array<ArrayBuffer> | null> {
     const data = await store?.get(sha).catch(() => null);
@@ -313,26 +287,34 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
       return () => listeners.delete(listener);
     },
 
-    load() {
-      const mine: Promise<void> = readList().finally(() => {
-        if (listing !== mine) return;
-        listing = null;
-        // A start that waits for the list goes on by itself.
-        if (state.phase === "loading" && task === null) choose();
-      });
-      return listing = mine;
+    async load() {
+      set({ phase: "loading", trouble: null });
+      // Copies of an earlier visit. Without private storage there are none.
+      void deps.removeStale().catch(() => undefined);
+      if (!options.machineAvailable) return set({ phase: "unavailable" });
+      const found = await Promise.allSettled(options.firmware.map((ref) => loadOne(ref, (text) => {
+        if (state.phase === "loading") set({ phase: "loading", trouble: text === null ? null : { text, state: "again" } });
+      })));
+      firmware = found.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []));
+      const failed = options.firmware.flatMap((ref, i) => (found[i]!.status === "rejected" ? [ref.version] : []));
+      const errors = found.flatMap((r) => (r.status === "rejected" ? [r.reason as unknown] : []));
+      const gone = errors.find((e) => e instanceof DownloadError && e.gone);
+      packs = firmware.length > 0 ? "ready" : failed.length > 0 ? "failed" : "none";
+      packsError = failed.length > 0 ? { versions: failed, why: describe(gone ?? errors[0]), gone: gone !== undefined } : null;
+      store = firmware.length > 0 ? await deps.openStore().catch(() => null) : null;
+      await readHeld();
+      // Chunks of versions that are no longer offered could not be shown or deleted.
+      if (failed.length === 0) await prune(new Set(firmware.flatMap((f) => f.recipe.ota.chunks)));
+      set({ phase: "choose", error: null });
     },
 
     download: (which, keep) =>
       attempt(async (signal, show) => {
-        await listing;
-        signal.throwIfAborted();
         // Its recipe comes over the network first.
         const connect = (text: string | null) => show({ phase: "connect", version: typeof which === "string" ? which : which.version, trouble: text === null ? null : { text, state: "again" } });
         if (typeof which !== "string") connect(null);
         const chosen = typeof which === "string" ? firmware.find((f) => f.version === which) : await loadOne(which, connect, signal);
         signal.throwIfAborted();
-        if (!chosen && packsError?.versions.some((v) => v === which)) throw new Refusal(packsError.why);
         if (!chosen) throw new Refusal(`This page does not offer firmware ${typeof which === "string" ? which : which.version}. Choose another one.`);
         const { version } = chosen;
         const { ota } = chosen.recipe;
@@ -494,7 +476,7 @@ export function createPicker(options: PickerOptions, replaced: Partial<PickerDep
       task?.abort();
       task = null;
       waiting = null;
-      choose();
+      set({ phase: "choose", error: null });
     },
 
     async change() {

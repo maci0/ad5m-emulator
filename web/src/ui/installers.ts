@@ -5,7 +5,6 @@
 
 import { type Installer, INSTALLERS, loadInstaller, notInstaller } from '../disk/installers';
 import { openPackageStore, type PackageStore, WHOLE } from '../disk/package-store';
-import { takes } from '../disk/room';
 import { button } from './controls';
 import { asStickFile, type StickControl } from './stick';
 
@@ -23,16 +22,25 @@ export interface InstallersDeps {
   save(link: string): void;
   /** Where whole packages are kept, or null if this browser keeps nothing. */
   store(): Promise<PackageStore | null>;
-  /** Whether this browser takes that many bytes more. null if it does not say. */
-  room(bytes: number): Promise<boolean | null>;
+  /** Bytes that this browser still takes. 0 if it does not say. */
+  room(): Promise<number>;
   online(): boolean;
 }
 
 /** In a tab of its own, which closes when the download starts: leaving this one would end a printer. */
 const save = (link: string) => Object.assign(document.createElement('a'), { href: link, target: '_blank', rel: 'noreferrer' }).click();
 
+async function room(): Promise<number> {
+  try {
+    const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+    return quota - usage;
+  } catch {
+    return 0;
+  }
+}
+
 const BROWSER: InstallersDeps = {
-  load: loadInstaller, check: notInstaller, save, store: () => openPackageStore(WHOLE), room: takes, online: () => navigator.onLine,
+  load: loadInstaller, check: notInstaller, save, store: () => openPackageStore(WHOLE), room, online: () => navigator.onLine,
 };
 
 /**
@@ -50,7 +58,7 @@ function about({ label, by, size, url, keep }: Installer): HTMLElement {
   p.className = 'installers-text';
   const project = 'https://github.com/DrA1ex/ff5m';
   p.append(
-    `${label}, ${mega(size)} MB, is another firmware for this printer, with screens of its own. It is by ${by}, not by us. `,
+    `${label}, ${mega(size)} MB, is by ${by}, not by us. `,
     // Not if the program on this computer loads it from the release.
     keep && url !== null ? 'This site has an unchanged copy of its release, by permission of its author. ' : '',
     'It is under GPL-3.0, but some programs in it are closed source (', anchor('LICENSE-BINARIES.md', `${project}/blob/1.4.2/LICENSE-BINARIES.md`),
@@ -143,7 +151,7 @@ export class Installers {
   /** For the next time. Without it the package is only loaded again. */
   private async keep(of: Installer, data: Blob): Promise<void> {
     const store = of.keep && !this.kept.has(of) ? await this.store : null;
-    if (!store || !await this.deps.room(ROOM)) return;
+    if (!store || await this.deps.room() < ROOM) return;
     try {
       await store.put(of.sha256, new Uint8Array(await data.arrayBuffer()));
     } catch {

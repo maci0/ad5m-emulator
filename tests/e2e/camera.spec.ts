@@ -194,34 +194,3 @@ test('the view "Print" shows the part when the bed has gone down with it, but no
   await page.waitForTimeout(1500);
   expect(await where(page)).toBe(own);
 });
-
-test('in the room the free camera stays over the table, and the plain background is a choice', async ({ page }) => {
-  await open(page);
-  // Turn, height, distance; target x, y, z.
-  const at = async () => (await where(page))!.split(',').map(Number) as [number, number, number, number, number, number];
-  const height = async () => {
-    const [, el, far, , y] = await at();
-    return y + far * Math.sin((el * Math.PI) / 180);
-  };
-  await page.locator('#stage').focus();
-  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown');
-  await standsStill(page);
-  expect(await height()).toBeGreaterThan(39);
-  for (let i = 0; i < 20; i++) await page.keyboard.press('-');
-  await standsStill(page);
-  const [az, el, far, x, , z] = await at();
-  const flat = far * Math.cos((el * Math.PI) / 180);
-  const out = Math.hypot(x + flat * Math.sin((az * Math.PI) / 180), z + flat * Math.cos((az * Math.PI) / 180));
-  expect(out).toBeGreaterThan(2000);
-  expect(out).toBeLessThan(2710);
-  await page.getByRole('button', { name: 'Controls' }).click();
-  const room = page.getByRole('button', { name: 'Room', exact: true });
-  await expect(room).toHaveAttribute('aria-pressed', 'true');
-  const place = () => page.evaluate(() => (window as unknown as { stage: { surroundings: string } }).stage.surroundings);
-  expect(await place()).toBe('room');
-  await room.click();
-  await expect(room).toHaveAttribute('aria-pressed', 'false');
-  expect(await place()).toBe('paper');
-  await room.click();
-  expect(await place()).toBe('room');
-});

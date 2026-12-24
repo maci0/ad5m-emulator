@@ -6,7 +6,6 @@ import * as THREE from 'three';
 import { Sound } from './audio/sound';
 import { shownBy } from './disk/gcode-file';
 import { keepFiles } from './disk/private-window';
-import { FORGE_X_DISK, takes } from './disk/room';
 import { BEAD_VIEWS, PrintGrowth } from './scene/beads';
 import { cameraHint, PICTURE } from './scene/chamber';
 import { DEMO } from './scene/demo-gcode';
@@ -291,9 +290,6 @@ async function run(): Promise<void> {
     SHOTS.forEach((s, i) => shotButtons[i]!.setAttribute('aria-pressed', String(s.id === rig.current?.id)));
     sayHint();
   };
-  /** Forge-X turns the backlight from 0.80 down to 0.30 after a minute without a touch. */
-  const DIM = 0.5;
-  let dim = false;
   const sayHint = () => {
     // Of a printer that is switched off the note at the top tells it.
     hint.hidden = !eye && (rig.current?.id !== 'screen' || !S.power);
@@ -301,7 +297,7 @@ async function run(): Promise<void> {
     const s = twin.state();
     // Only the machine on this page tells when it wants a picture.
     const reads = s.source === 'live' && !s.ended && line.now - pictureAsked < READS;
-    const words = eye ? cameraHint(reads) : touchHint(s, matchMedia('(pointer: coarse)').matches, false, dim);
+    const words = eye ? cameraHint(reads) : touchHint(s, matchMedia('(pointer: coarse)').matches);
     if (hint.textContent !== words) hint.textContent = words;
   };
   rig.onFree = mark;
@@ -324,12 +320,10 @@ async function run(): Promise<void> {
     warm: shown === 'live' && line.latest !== null && isWarm(line.latest),
     moves: shown === 'live' && line.latest !== null && line.latest.motorStepHz.some((hz) => hz !== 0),
     installs: machine?.progress()?.installs === true,
-    forgeXBegins: ((p) => p?.forgeX === true && !p.done && p.ended === null)(machine?.progress()),
     restored: machine?.progress()?.restored === true,
     touched: shown === 'live' && line.latest !== null && touchedLately(line.latest.vtimeNs, touchedNs),
     ...display(),
   }), undefined, readLeftStick);
-  stick.roomForForgeX = async () => machine?.disk?.stores ? takes(Math.max(0, FORGE_X_DISK - machine.disk.bytes)) : null;
   /** The page has seen the home screen of the official firmware since this start of the printer. */
   let stockHome = false;
   function display(): Pick<PrinterRules, 'shows' | 'home' | 'comes' | 'forgeXRuns' | 'forgeXStarts' | 'forgeXReads' | 'off'> {
@@ -383,13 +377,6 @@ async function run(): Promise<void> {
     room.setAttribute('aria-pressed', String(lit));
     dock.refresh();
   };
-  const around = button('Room', () => {
-    const on = stage.surroundings === 'paper';
-    stage.setSurroundings(on ? 'room' : 'paper');
-    rig.indoors = on;
-    around.setAttribute('aria-pressed', String(on));
-  }, true);
-  around.title = 'Off: a plain background';
   let heat = '';
   const updateLegend = () => {
     const v = growth.getView();
@@ -458,7 +445,7 @@ async function run(): Promise<void> {
   tools.append(pictured(powerSwitch(), 'power'), speed, pictured(room, 'lit', 'unlit'), pictured(loud, 'loud', 'mute'), more);
   const switches = document.createElement('div');
   switches.className = 'switches';
-  switches.append(door, lid, thermal, around);
+  switches.append(door, lid, thermal);
   const usb = document.createElement('div');
   usb.className = 'usb';
   const [inside, open, restart, contents, asked, print] = stick.tools;
@@ -686,8 +673,6 @@ async function run(): Promise<void> {
     S.temp = s.temp;
     S.led = s.ledChamber;
     S.backlight = s.lcdBacklight;
-    // Before Klipper is up nobody has dimmed it: it is not lit yet.
-    dim = s.bootStage >= Ad5mBootStage.AD5M_STAGE_KLIPPER && s.lcdBacklight < DIM;
     S.servoDeg = s.servoDeg;
     S.doorClosed = (s.inputs & Ad5mInput.AD5M_IN_DOOR_CLOSED) !== 0;
     S.lidClosed = (s.inputs & Ad5mInput.AD5M_IN_LID_CLOSED) !== 0;
@@ -769,7 +754,7 @@ async function run(): Promise<void> {
         const text = [layers ?? stageOf(s.bootStage), `${s.temp.hotend.toFixed(0)} °C`, `${s.temp.bed.toFixed(0)} °C`, `${fmtFixed(s.pos[2], 2)} mm`];
         if (stage.thermal && stage.post.range.join() !== heat) updateLegend();
         sayHint();
-        panelScreen.tell(S.power ? S.backlight : 0, touchHint(twin.state(), matchMedia('(pointer: coarse)').matches, !S.power, dim));
+        panelScreen.tell(S.power ? S.backlight : 0, touchHint(twin.state(), matchMedia('(pointer: coarse)').matches, !S.power));
         source.move();
         rows.forEach((r, i) => (r.textContent = text[i]!));
         door.setAttribute('aria-pressed', String(!S.doorClosed));
@@ -817,11 +802,7 @@ async function run(): Promise<void> {
     const took = pacer.took() ?? (draw && drew ? ms : null);
     drew = draw;
     if (took !== null && frames > 40 && (demo?.progress ?? 1) === 1 && quality.frame(took)) applyQuality();
-    if (frames >= 20 && free && document.body.dataset['ready'] !== '1') {
-      document.body.dataset['ready'] = '1';
-      // Its first pixels stand there already. Without it they stay.
-      void stage.sharpen().catch((e: unknown) => console.warn('The photograph of the room did not load:', e));
-    }
+    if (frames >= 20 && free) document.body.dataset['ready'] = '1';
   };
   /** For the emulated USB camera, once a machine asks for pictures. */
   const chamberPicture = () => {

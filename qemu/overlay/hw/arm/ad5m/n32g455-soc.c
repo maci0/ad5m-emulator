@@ -144,6 +144,7 @@ static void n32g455_reset_work(CPUState *cs, run_on_cpu_data data)
     if (s->idle_skip) {
         n32g455_find_idle_loop(s);
     }
+    n32_tick_find(s);
 }
 
 static void n32g455_reset_chip(N32G455State *s, N32ResetCause cause)
@@ -420,6 +421,7 @@ static void n32g455_flash_relocked(void *opaque)
     if (s->idle_skip) {
         n32g455_find_idle_loop(s);
     }
+    n32_tick_find(s);
 }
 
 /* ---- construction ---- */
@@ -618,6 +620,9 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
     object_property_add_uint64_ptr(OBJECT(dev), "idle-skipped-insns",
                                    &s->armv7m.cpu->idle_loop_skipped,
                                    OBJ_PROP_FLAG_READ);
+    object_property_add_uint64_ptr(OBJECT(dev), "ticks-skipped",
+                                   &s->tick.skipped, OBJ_PROP_FLAG_READ);
+    n32_tick_find(s);
     s->flash.relocked = n32g455_flash_relocked;
     s->flash.relocked_opaque = s;
     if (s->idle_skip) {
@@ -688,6 +693,7 @@ static int n32g455_post_load(void *opaque, int version_id)
     if (s->idle_skip) {
         n32g455_find_idle_loop(s);
     }
+    n32_tick_find(s);
     return 0;
 }
 
@@ -708,6 +714,7 @@ static const Property n32g455_properties[] = {
     DEFINE_PROP_STRING("app", N32G455State, app),
     DEFINE_PROP_UINT32("app-base", N32G455State, app_base, N32_FLASH_BASE),
     DEFINE_PROP_BOOL("idle-skip", N32G455State, idle_skip, false),
+    DEFINE_PROP_BOOL("tick-skip", N32G455State, tick_skip, true),
     DEFINE_PROP_UINT32("sram-size", N32G455State, sram_size, N32_SRAM_SIZE),
 };
 

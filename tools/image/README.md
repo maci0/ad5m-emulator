@@ -11,7 +11,6 @@ Builds the emulated AD5M Pro eMMC image (`disk.img`) and the recipe (`recipe.jso
 | `assemble.ts` | writes the disk as the page assembles it, with the code of `web/src/disk` |
 | `component_list.py` | licence, source and size of every component in a pack, and its source archives |
 | `licence_data.py` | data and texts of the licence page (`web/src/licences`), from the root file system, the source archives and `licence-sources.json` |
-| `qemu_notices.py` | notices of the files that are compiled into one build of QEMU, for `qemu-notices/`, which `licence_data.py` puts on the licence page |
 | `geometry.py` | partition table, GPT and U-Boot environment |
 | `open-source.tsv` | publishing evidence for files in `base.pack` |
 | `boot-area.tsv` | publishing evidence for the boot area, by SHA-256 |

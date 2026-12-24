@@ -3,7 +3,8 @@
 // until powerOn(), so that nothing it prints is lost.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
@@ -20,6 +21,8 @@ const P1_OFFSET = 73728 * 512;
 const BOOT0_OFFSETS = [8 * 1024, 128 * 1024];
 const BOOT0_MAGIC = 'eGON.BT0';
 const QCOW2_MAGIC = Buffer.from('QFI\xfb', 'latin1');
+/** Random numbers for the first start, see "Random seed" in docs/base-pack.md. */
+const SEED = { offset: 73720 * 512, size: 512, name: 'AD5M-RANDOM-SEED', bytes: 32 };
 const SYNC_MS = 5000;
 /** Free space below which the machine waits. It writes less than this between two looks. */
 export const LEAST_FREE = 300_000_000;
@@ -56,6 +59,8 @@ export interface MachineOptions {
    * from the image if it is missing. Default: the changes are discarded.
    */
   keep?: string | undefined;
+  /** Give `keep` random numbers of its own when it is made. Not for an image of the user. */
+  seed?: boolean;
   /** What is on the USB stick that is in the port at power on (stick.ts). */
   usb?: readonly string[] | undefined;
   /** Write the console to console.log in `dir` too. QEMU writes it from the thread of the processors, which then waits for a busy disk. */
@@ -132,12 +137,26 @@ export function hasTwinHeader(path: string): boolean {
   }
 }
 
+/** Writes the seed, which no two disks may share. A disk that has something in that place stays as it is. */
+export function seedDisk(disk: string): void {
+  const fd = openSync(disk, 'r+');
+  try {
+    const sector = Buffer.alloc(SEED.size);
+    if (readSync(fd, sector, 0, SEED.size, SEED.offset) !== SEED.size || sector.some((b) => b !== 0)) return;
+    sector.write(SEED.name, 'latin1');
+    randomBytes(SEED.bytes).copy(sector, SEED.name.length);
+    writeSync(fd, sector, 0, SEED.size, SEED.offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Makes the kept disk if it is missing. It is raw because the printer never
  * flushes its card: qcow2 holds its tables in memory until QEMU ends, and an
  * abort left a file with mixed up contents. In a raw file every write is in place.
  */
-function makeKept(disk: string, image: string, qemuImg: string, create: (file: string) => void): void {
+function makeKept(disk: string, image: string, qemuImg: string, seed: boolean, create: (file: string) => void): void {
   if (existsSync(disk)) {
     // The printer would stay dark, without a word.
     if (statSync(disk).size < statSync(image).size) throw new Error(`${disk} is cut off: it is smaller than the factory disk. Put a whole copy there, or start from the factory state with --reset.`);
@@ -157,6 +176,7 @@ function makeKept(disk: string, image: string, qemuImg: string, create: (file: s
     for (const f of [overlay, part]) rmSync(f, { force: true });
     create(overlay);
     tool([qemuImg, 'convert', '-O', 'raw', overlay, part]);
+    if (seed) seedDisk(part);
     renameSync(part, disk);
   } finally {
     for (const f of [overlay, part]) rmSync(f, { force: true });
@@ -216,7 +236,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
   const [qemuImg, qemuIo] = ['qemu-img', 'qemu-io'].map((n) => join(dirname(o.qemu), n + extname(o.qemu))) as [string, string];
   const args: string[] = [];
   const make = (create: (file: string) => void) => {
-    if (o.keep) makeKept(resolve(o.keep), image, qemuImg, create);
+    if (o.keep) makeKept(resolve(o.keep), image, qemuImg, o.seed ?? false, create);
     else create(at('disk.qcow2'));
   };
   if (typeof o.boot === 'object' && 'area' in o.boot) {
@@ -275,8 +295,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
     for await (const part of qemu.stderr) text = (text + new TextDecoder().decode(part)).slice(-ERROR_BYTES);
   })();
   let control: Control | null = byQmp ? null : bySignals(qemu);
-  // QEMU for Windows lets nobody else write to its disk, not even flush it.
-  const synced = o.keep && SYSTEM !== 'windows' ? syncOften(resolve(o.keep), qemu.exited) : null;
+  const synced = o.keep ? syncOften(resolve(o.keep), qemu.exited) : null;
   const disk = dirname(o.keep ? resolve(o.keep) : o.dir);
   const freed = waitForSpace(() => {
     const { bavail, bsize } = statfsSync(disk);

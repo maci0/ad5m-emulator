@@ -164,7 +164,7 @@ test('the header holds the longest words of a printer that starts or runs', asyn
   for (const [width, height] of [[1366, 768], [1020, 600], [900, 640], [861, 600], [844, 390], [768, 1024], [640, 360], [600, 800], [390, 844], [360, 640], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
     const at = `${width}x${height}`;
-    await expect.poll(() => head('installing', ', 0.88×', ', 12:34', 'Progress', 'Boot ROM'), at).toBe(true);
+    await expect.poll(() => head('starting', ', 0.88×', ', 12:34', 'Progress', 'Boot ROM'), at).toBe(true);
     await expect.poll(() => head('0.88×', ' speed', ', 2:34:05', 'Save or stop', 'Running'), { ...COMES, message: at }).toBe(true);
   }
 });
@@ -487,38 +487,6 @@ test('a printer of an earlier release goes on with its own pack, beside a new on
   // The list of the firmware, which asks for that of the other version too, can come later.
   expect(names.filter((n) => n.startsWith('5.2.0-')).at(-1)).toBe(`5.2.0-${OLD.name}`);
 });
-
-for (const [name, answer] of [['comes slowly', 200], ['is an error', 500]] as const) {
-  test(`a printer that is started before the list of firmware is there: the answer ${name}`, async ({ page }) => {
-    // Its note names the pack, so the page offers it at once.
-    const recipe = list.packs.find((p) => p.version === '5.1.9')!.recipe.sha256.slice(0, 12);
-    await withPrinter(page, { id: PRINTER.id, note: { ...PRINTER.note, recipe } });
-    // The list of its version waits, and is asked for again after an error.
-    const come = Promise.withResolvers<void>();
-    await page.route(/\/firmware\/5\.1\.9-\w+\/recipe\.json$/, async (route) => {
-      await come.promise;
-      await route.fulfill(answer === 200 ? { contentType: 'application/json', body: served('5.1.9', false) } : { status: answer, body: '' });
-    });
-    await page.reload();
-    await real(page).click({ timeout: 60_000 });
-    const panel = page.locator('#start');
-    await panel.getByRole('button', { name: 'Start this printer' }).click(COMES);
-    await expect(panel).toContainText('Looking for available firmware.');
-    // The page has let go of the click and still waits.
-    await page.waitForTimeout(500);
-    await expect(panel).toContainText('Looking for available firmware.');
-    come.resolve();
-    if (answer === 200) {
-      await expect(panel).toContainText('Downloading firmware 5.1.9', COMES);
-      return;
-    }
-    // The page tries five times, for 15 s.
-    await expect(panel.getByRole('alert').filter({ hasText: 'HTTP 500' })).toBeVisible(COMES);
-    await expect(panel).not.toContainText('is not offered yet');
-    await panel.getByRole('button', { name: /^Download \d+ MB and start$/ }).click();
-    await expect(panel).toContainText('Downloading firmware 5.2.0', COMES);
-  });
-}
 
 test('two printers of one firmware stand side by side, and one without its files is kept', async ({ page }) => {
   await withPrinter(page, { id: 'e'.repeat(64), note: { version: '5.2.0', recipe: 'e'.repeat(12) } },

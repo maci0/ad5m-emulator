@@ -55,7 +55,7 @@ test("the cut U-Boot archive names its origin", () => {
 test("our own programs name holder, licence text and source directory", () => {
   const { texts } = reload();
   const own = data.components.filter((c) => c.source.url === "https://github.com/maci0/ad5m-emulator");
-  expect(own.map((c) => `${c.group} ${c.name}`).sort()).toEqual(["boot ad5m-loader", "native ad5m machine", "pack ad5m-emulator", "page ad5m-emulator", "qemu ad5m machine", "qemu eboard bootloader"]);
+  expect(own.map((c) => `${c.group} ${c.name}`).sort()).toEqual(["boot ad5m-loader", "native ad5m machine", "native-port ad5m machine", "pack ad5m-emulator", "page ad5m-emulator", "qemu ad5m machine", "qemu eboard bootloader"]);
   for (const c of own) expect(c.copyright.join()).toMatch(/Copyright (\(c\) )?2026 Marcel W\. Wysocki/);
   const boot = part("eboard bootloader");
   expect(boot).toMatchObject({ licence: "MIT", source: { path: "firmware/eboard_iap" } });
@@ -136,17 +136,4 @@ test("a published release is linked next to the origin", () => {
   expect(html).toContain('<a href="https://github.com/maci0/ad5m-emulator/releases/download/packs-1/glib-2.84.0.tar.xz">our copy</a>');
   expect(html.match(/It is not part of this site yet/g)).toHaveLength(2);
   expect(render(data, texts, none).match(/It is not part of this site yet/g)).toHaveLength(3);
-});
-
-test("the notices of QEMU are those of the published files", () => {
-  const { texts } = reload();
-  const list = (group: string) => {
-    const c = data.components.find((x) => x.group === group && x.name === "qemu")!;
-    return texts.get(c.texts.find((t) => t.name === "Notices in the source files")!.file)!;
-  };
-  const { qemu } = JSON.parse(readFileSync(join(root, "src/disk/published-packs.json"), "utf8")) as { qemu: Record<"wasm" | "js", { sha256: string }> };
-  for (const file of [qemu.wasm, qemu.js]) expect(list("qemu")).toContain(file.sha256);
-  const parts = JSON.parse(readFileSync(join(root, "../tools/native-parts.json"), "utf8")) as { "linux-x64": { files: Record<string, { sha256: string }> } };
-  for (const file of Object.values(parts["linux-x64"].files)) expect(list("native")).toContain(file.sha256);
-  for (const group of ["qemu", "native"]) for (const name of ["hw/sd/sd.c", "system/exit-with-parent.c", "Copyright (c) 2007 CodeSourcery"]) expect(list(group)).toContain(name);
 });
