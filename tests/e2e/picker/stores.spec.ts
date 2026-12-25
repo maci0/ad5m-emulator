@@ -141,7 +141,7 @@ const KEY = 'ad5m-emulator-saved';
 /** The view of the saved state on a page whose printer runs, or has not been started yet. */
 const view = (page: Page, runs: boolean) => page.evaluate(([on, words]) => {
   const machine = {
-    shown: on, earlier: false, progress: () => (on ? { done: true, stands: null, ended: null } : null), build: async () => 'b', disk: null,
+    shown: on, earlier: false, progress: () => (on ? { done: true, stands: null, ended: null } : null), build: async () => 'b', disk: null, unopened: null,
     dropSaved: () => { document.body.dataset.dropped = '1'; },
     save: async (what: object) => {
       const about = { ...words, ...what, at: Date.now() };
@@ -212,6 +212,53 @@ test('a state that an earlier version of the page saved is offered with the word
   await view(page, false);
   await expect(offer(page)).toContainText('Saved here on 23\u00a0December 2026 at 23:06: a printer with firmware 5.2.0, 1:30 after its power came on.');
   await expect(offer(page).getByRole('button', { name: 'Continue' })).toBeVisible();
+});
+
+test('a saved printer goes on in the declared successor of its emulator, and in its own if that cannot open it', async ({ context }) => {
+  const page = await tab(context);
+  const seen = await page.evaluate(async ([words]) => {
+    const { state, SavedView, published, machineDirs, machineIn } = window.stores;
+    const [present, before, first] = await machineDirs() as [string, string, string];
+    const build = (dir: string) => state.stateKey(`${dir}qemu-system-arm.js`, []);
+    const about = { ...words, build: await build(before) };
+    await state.storeState('k', new Uint8Array(9), { startTime: 5, disk: null, history: [], about });
+    const kept = async () => JSON.stringify(await state.keptState());
+    const was = await kept();
+    const names = [present, before, first].map((d) => machineIn(d)!) as [string, string, string];
+    const all: unknown[] = [];
+    const look = async (successors: { from: string; to: string }[], own: string) => {
+      published.successors = successors;
+      const machine = { shown: false, earlier: false, progress: () => null, build: async () => await build(own), disk: null, unopened: null as string | null, dropSaved: () => {} };
+      const v = new SavedView(machine as unknown as ConstructorParameters<Stores['SavedView']>[0]);
+      v.attach({ state: () => ({ phase: 'choose' }), subscribe: () => {}, stored: () => null } as unknown as Parameters<typeof v.attach>[0]);
+      await v.refresh();
+      const told = () => {
+        const text = v.offer.textContent;
+        return [v.emulator && [present, before, first].indexOf(v.emulator), v.savedBy && [present, before, first].indexOf(v.savedBy),
+          text.includes('release that saved it'), text.includes('which replaces the one that saved it'), text.includes('could not open it'), v.unopened];
+      };
+      all.push(told());
+      return { v, machine, told };
+    };
+    await look([], present);
+    // The present emulator is the successor, then one of an earlier release is.
+    const { v, machine, told } = await look([{ from: names[1], to: names[0] }], present);
+    await look([{ from: names[1], to: names[2] }], present);
+    machine.unopened = before;
+    v.update();
+    all.push(told());
+    published.successors = [{ from: names[1], to: names[0] }];
+    await v.refresh();
+    all.push(told());
+    return { all, same: await kept() === was };
+  }, [{ ...WORDS, version: null }] as const);
+  expect(seen).toEqual({ same: true, all: [
+    [1, null, true, false, false, false],
+    [null, 1, false, false, false, false],
+    [2, 1, false, true, false, false],
+    [1, null, true, false, true, true],
+    [1, null, true, false, true, true],
+  ] });
 });
 
 test('a save and a look that waited while another tab deleted the state go through', async ({ context }) => {

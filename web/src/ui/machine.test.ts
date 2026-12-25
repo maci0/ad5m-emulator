@@ -634,6 +634,41 @@ test('a printer that waits for its disk is not saved, and says why', async () =>
   expect((await m.save(WHAT)).bytes).toBe(61);
 });
 
+test('a saved machine that the successor of its emulator cannot open is told apart from other failures', async () => {
+  const from = 'machine-000000000001/';
+  const run = async (savedBy: string | null, restored: boolean, ran: boolean) => {
+    const f = fake();
+    f.made.restored = restored;
+    const asked: (string | null)[] = [];
+    const { m, look } = page(async (...a) => { asked.push(a[5], a[6]); return f.made; });
+    void m.start(DISK, true, '5.2.0', null, null, savedBy);
+    await settle();
+    if (ran) f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
+    look();
+    f.fail('The saved state does not fit this version of the emulator.');
+    look();
+    expect(asked).toEqual([null, savedBy]);
+    return m.unopened;
+  };
+  expect(await run(from, true, false)).toBe(from);
+  expect(await run(null, true, false)).toBeNull();
+  // It was gone, so the printer started from power on.
+  expect(await run(from, false, false)).toBeNull();
+  expect(await run(from, true, true)).toBeNull();
+});
+
+test('that the successor could not open a saved machine is known until another one starts', async () => {
+  const { m } = page(async () => fake().made);
+  m.unopened = 'machine-a063fe61d2bc/';
+  // In its own emulator, which a new start has to find again if that stands.
+  void m.start(DISK, true, '5.2.0', null, 'machine-a063fe61d2bc/', null);
+  await settle();
+  expect(m.unopened).toBe('machine-a063fe61d2bc/');
+  void m.start(DISK, false, '5.2.0');
+  await settle();
+  expect(m.unopened).toBeNull();
+});
+
 test('an emulator that stands is told in each phase, goes away by itself, and cannot be saved', async () => {
   const f = fake();
   const { m, look } = page(async () => f.made);

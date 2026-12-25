@@ -83,7 +83,7 @@ test('a link with the mode opens only where its emulator has it', async () => {
   const has = emmcOf(await pinsOf(dir)) !== undefined;
   expect('refused' in await findRun({ ...fast, machine }, 'other', dir, all)).toBe(!has);
   // An emulator that no release lists.
-  expect(await findRun(fast, 'other', '/', all)).toHaveProperty('refused', expect.stringContaining('eMMC'));
+  expect(await findRun(fast, 'other', '/', all)).toHaveProperty('refused', expect.stringContaining('newer version of the page'));
   expect(await findRun({ ...plain, machine }, 'other', dir, all)).toHaveProperty('run');
 });
 

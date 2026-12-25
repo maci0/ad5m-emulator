@@ -59,6 +59,14 @@ export function machineBytes({ qemu }: PublishedRelease = list): number | undefi
 export interface PublishedPacks extends PublishedRelease {
   /** The site serves their directories too, for links to a state and for the printers that visitors keep in their browser. */
   earlier?: PublishedRelease[];
+  /** Emulators that others replace. Only tools/verify/packs.ts writes them, for one that goes on exactly where the other was. */
+  successors?: Successor[];
+}
+
+/** Names of two emulators as their directories and links have them: 12 hex digits, made of the hashes of their files. */
+export interface Successor {
+  from: string;
+  to: string;
 }
 
 /**
@@ -120,6 +128,28 @@ async function machineDirOf(qemu: PublishedQemu): Promise<string> {
 /** The directories of all emulators that this site has, the present one first. */
 export const machineDirs = (from: PublishedPacks = list): Promise<string[]> =>
   Promise.all([from, ...(from.earlier ?? [])].flatMap(({ qemu }) => (qemu ? [machineDirOf(qemu)] : [])));
+
+/** The name of an emulator in its directory, which can have more in front of it. */
+export const machineIn = (dir: string): string | null => /(?:^|\/)machine-([0-9a-f]{12})\/$/.exec(dir)?.[1] ?? null;
+
+/**
+ * Directory of the emulator that replaces the one in `dir`, or null. Only the list tells one, and only one that this
+ * site has. Of several in a row it is the last one; a row without an end tells none.
+ */
+export async function successorOf(dir: string, from: PublishedPacks = list): Promise<string | null> {
+  const first = machineIn(dir);
+  if (first === null || !from.successors?.length) return null;
+  const here = new Set(await machineDirs(from));
+  const passed = new Set([first]);
+  let last = first;
+  for (;;) {
+    const next = from.successors.find((s) => s.from === last)?.to;
+    if (next === undefined || !here.has(`machine-${next}/`)) return last === first ? null : `machine-${last}/`;
+    if (passed.has(next)) return null;
+    passed.add(next);
+    last = next;
+  }
+}
 
 /** The pins of the emulator in this directory of the site, or null for a build that is not published. */
 export async function pinsOf(dir: string, from: PublishedPacks = list): Promise<PublishedQemu | null> {

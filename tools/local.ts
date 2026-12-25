@@ -503,6 +503,16 @@ export function startAnew(dirs: readonly string[], pack: PublishedPack, printer:
   return choosePrinter(dirs, pack, {});
 }
 
+/** Every emulator of the list but the present one, and where its files come from. Its packs can all be those of the present release. */
+export function olderEmulators({ list, releases = RELEASES, retryAfterMs }: Source, dir: string): { source: Source; dir: string }[] {
+  const seen = new Set(list.qemu && [machineDir(list.qemu)]);
+  return (list.earlier ?? []).flatMap((one) => {
+    if (!one.qemu || seen.has(machineDir(one.qemu))) return [];
+    seen.add(machineDir(one.qemu));
+    return [{ source: { list: one, base: `${releases}${one.release}/`, releases, retryAfterMs }, dir: join(dir, String(one.release)) }];
+  });
+}
+
 /** A pack that the program can still get, and where from. */
 export interface Older {
   source: Source;
@@ -621,9 +631,10 @@ function localRecipe(pack: PublishedPack, recipe: DiskRecipe): { text: Blob; ent
 /**
  * The files that the page finds beside it, by path. local.js is for tools/local-site.config.ts. `older` with their
  * recipes are for printers that the browser keeps: the page does not offer them, and the rest is loaded when it asks.
+ * So are the emulators of `before`, for saved printers and links.
  */
 export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Record<string, string>, list: PublishedPacks,
-  older: readonly { from: Older; recipe: DiskRecipe }[] = [], newer: UpdateCheck | null = null): Map<string, SiteFile> {
+  older: readonly { from: Older; recipe: DiskRecipe }[] = [], newer: UpdateCheck | null = null, before: ReturnType<typeof olderEmulators> = []): Map<string, SiteFile> {
   const dir = machineDir(list.qemu!);
   const own = localRecipe(pack, recipe);
   const files = new Map<string, SiteFile>([
@@ -634,6 +645,11 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
     ...Object.entries(machine).map(([name, path]): [string, Blob] => [dir + name, Bun.file(path)]),
   ]);
   const earlier = new Map<string | null, PublishedRelease>();
+  const releaseOf = ({ release, qemu }: PublishedRelease): PublishedRelease => {
+    const one = earlier.get(release) ?? { release, packs: [], sources: [], ...(qemu && { qemu }) };
+    earlier.set(release, one);
+    return one;
+  };
   for (const { from, recipe: old } of older) {
     const { source, pack: p } = from;
     const local = localRecipe(p, old);
@@ -644,13 +660,15 @@ export function siteFiles({ pack, recipe, basePack, ota }: Files, machine: Recor
     files.set(`${packDir(p)}recipe.json`, local.text);
     files.set(`${packDir(p)}base.pack`, async () => Bun.file((await get()).basePack));
     if (!files.has(local.otaPath)) files.set(local.otaPath, async () => Bun.file((await get()).ota));
-    const { release, qemu } = source.list;
-    const one = earlier.get(release) ?? { release, packs: [], sources: [], ...(qemu && { qemu }) };
-    one.packs.push(local.entry);
-    earlier.set(release, one);
-    if (!qemu || machineDir(qemu) === dir) continue;
-    const parts = once(() => alone(from.dir, () => getMachine(source, ['js', 'wasm', 'bootloader'], from.dir)));
-    for (const name of Object.values(QEMU_FILES)) files.set(machineDir(qemu) + name, async () => Bun.file((await parts())[name]!));
+    releaseOf(source.list).packs.push(local.entry);
+  }
+  for (const { source, dir: to } of before) {
+    const { qemu } = releaseOf(source.list);
+    const parts = once(() => {
+      mkdirSync(to, { recursive: true });
+      return alone(to, () => getMachine(source, ['js', 'wasm', 'bootloader'], to));
+    });
+    for (const name of Object.values(QEMU_FILES)) files.set(machineDir(qemu!) + name, async () => Bun.file((await parts())[name]!));
   }
   const release = { list: { ...list, packs: [own.entry], earlier: [...earlier.values()] }, machine: dir, updates: newer !== null,
     installers: { [`Adventurer5MPro-${pack.version}.tgz`]: own.otaPath, [FORGE_X.name]: FORGE_X_PATH } };
@@ -694,7 +712,7 @@ async function browser(source: Source, version: string, { dir, site }: Place, po
     await plan(source, version, { dir, ota, parts: ['js', 'wasm', 'bootloader'] });
     const files = await getFiles(source, version, dir, ota);
     const machine = await getMachine(source, ['js', 'wasm', 'bootloader'], dir);
-    return siteFiles(files, machine, source.list, await recipesOf(others(source, files.pack, dir)), newer);
+    return siteFiles(files, machine, source.list, await recipesOf(others(source, files.pack, dir)), newer, olderEmulators(source, dir));
   }).finally(() => progress.end());
   const built = site ?? buildSite(dir, join(import.meta.dir, 'local-site.config.ts'));
   let page: ReturnType<typeof servePage>;

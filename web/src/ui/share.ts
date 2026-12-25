@@ -3,7 +3,7 @@
 // from power on; the digest tells whether it ended in the same state.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { offeredRecipe, packDirOf, pinsOf, PUBLIC_PAGE } from '../disk/published';
+import { machineIn, offeredRecipe, packDirOf, pinsOf, PUBLIC_PAGE, type PublishedPacks, successorOf } from '../disk/published';
 import type { FirmwareRef, Picker } from '../disk/source-state';
 import { isComing } from '../fetch-bytes';
 import { isLoopback } from '../twin/native-page';
@@ -39,7 +39,7 @@ export function noLink(machine: Pick<BrowserMachine, 'own' | 'run' | 'repeat' | 
 
 /** Name of the emulator in a link: that of its directory on the site, or of its content where that has none. */
 export async function machineName(dir: string, machine: Pick<BrowserMachine, 'build'>): Promise<string> {
-  return /machine-([0-9a-f]{12})\/$/.exec(dir)?.[1] ?? (await machine.build()).slice(0, 12);
+  return machineIn(dir) ?? (await machine.build()).slice(0, 12);
 }
 
 /** Whether this site has the file. The answer for a missing one can be a page. */
@@ -76,16 +76,24 @@ const REACH = {
   unknown: ' It works only on this computer: the public page could not be reached to see whether it has the emulator and the firmware that it needs.',
 };
 
-/** The machine and the disk of a link on this site, or why they cannot be had. `own` is the name of the page's emulator in `dir`. */
-export async function findRun(m: SharedMachine, own: string, dir: string, there: (url: string) => Promise<boolean> = has):
+/**
+ * The machine and the disk of a link on this site, or why they cannot be had. `own` is the name of the page's emulator
+ * in `dir`. An emulator that the list declares as the successor of the link's one takes its place, if the site has it.
+ */
+export async function findRun(m: SharedMachine, own: string, dir: string, there: (url: string) => Promise<boolean> = has, list?: PublishedPacks):
 Promise<{ run: SharedRun; firmware: FirmwareRef } | { refused: string }> {
-  const mine = m.machine === own;
-  // Both names are hex digits and numbers, see share-link.ts.
-  const run = { ...m, dir: mine ? dir : `machine-${m.machine}/`, current: mine && offeredRecipe(m.version) === m.recipe };
+  // The names are hex digits and numbers, see share-link.ts.
+  const next = await successorOf(`machine-${m.machine}/`, list);
+  const name = next !== null && (machineIn(next) === own || await there(`${next}qemu-system-arm.js`)) ? machineIn(next)! : m.machine;
+  const mine = name === own;
+  const run = { ...m, dir: mine ? dir : `machine-${name}/`, current: mine && offeredRecipe(m.version) === m.recipe };
   const recipeUrl = `${packDirOf(m.version, m.recipe)}recipe.json`;
-  if (!mine && !await there(`${run.dir}qemu-system-arm.js`)) return { refused: 'This link belongs to a version of the emulator that is no longer here. Only that one reaches the same state.' };
+  if (!mine && !await there(`${run.dir}qemu-system-arm.js`)) return { refused: 'This link belongs to a version of the emulator that is not here. Only that one reaches the same state.' };
+  const pins = await pinsOf(run.dir, list);
   // Its QEMU would refuse to start, or this page would start it in another way than the link says.
-  if (m.emmc !== undefined && (await pinsOf(run.dir))?.emmc !== m.emmc) return { refused: 'This link asks for an eMMC chip that its emulator does not have. The link is damaged.' };
+  if (m.emmc !== undefined && pins?.emmc !== m.emmc) return { refused: !mine && pins === null
+    ? 'This page does not know the emulator of this link, so the link was made with a newer version of the page. Reload the page to open it.'
+    : 'This link asks for an eMMC chip that its emulator does not have. The link is damaged.' };
   if (!await there(recipeUrl)) return { refused: `This link belongs to a printer disk with firmware ${m.version} that is no longer here.` };
   return { run, firmware: { version: m.version, recipeUrl } };
 }
@@ -249,7 +257,7 @@ export class ShareView {
       const history = run.history();
       if (typeof history === 'string') throw new Error(`There is no link to this printer: ${WHY[history]}.`);
       const shared: SharedMachine = {
-        machine: this.running?.machine ?? await machineName(machine.emulator ?? this.place.dir, machine), recipe, version, startTime: Math.floor(run.startTime / 1000) * 1000,
+        machine: await machineName(machine.emulator ?? this.place.dir, machine), recipe, version, startTime: Math.floor(run.startTime / 1000) * 1000,
         ...powerOnOf(run),
         // What came in while the digest was sent back belongs to the time after it.
         inputs: history.filter((i) => i.at <= until), until, digest, filament: this.place.filament.get(),

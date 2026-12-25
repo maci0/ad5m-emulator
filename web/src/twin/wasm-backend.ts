@@ -234,10 +234,13 @@ export class WasmBackend implements TwinBackend {
   private watchOver(bridge: VmBridge): void {
     this.endWatch();
     const standstill = new Standstill();
+    let begun = false;
     this.watch = setInterval(() => {
       // A worker can wait for the network, for the visitor or for a slow disk.
       const asked = [bridge.diskAddress, bridge.usbAddress].some((ring) => ring !== 0 && diskAsked(bridge.memory, ring));
-      const due = (this.st.phase === 'loading' || bridge.running || bridge.orderWaits) && !asked;
+      // The repeated run of a link is no longer `loading` before its machine runs, and is not paused then.
+      begun ||= bridge.running || bridge.vtimeNs > 0n;
+      const due = (!begun || this.st.phase === 'loading' || bridge.running || bridge.orderWaits) && !asked;
       this.still = standstill.look({ now: performance.now(), visible: globalThis.document?.visibilityState !== 'hidden', due, signs: `${bridge.signs},${this.heard}` });
     }, LOOK_MS);
   }

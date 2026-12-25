@@ -115,7 +115,7 @@ export const leaveText = (kept: boolean, savable: boolean, link = false): string
   `${link ? 'The address now holds a link to another printer. Opening it switches this one off.' : 'This switches the printer off.'} ${kept ? 'Its disk stays in this browser. What it does at the moment, for example a print, is lost' : 'Nothing of it is kept'}${savable ? ', unless you save it first' : ''}.`;
 
 /** State of the page's history entry: open the start panel after a reload, and go on with the saved printer or start this firmware with the pack of this recipe; or show the recording without asking. */
-interface Choose { choose?: true; resume?: true; start?: string; recipe?: string | null; watch?: true }
+interface Choose { choose?: true; resume?: true; unopened?: string; start?: string; recipe?: string | null; watch?: true }
 
 /** Beside the button that starts firmware from the offered pack: what that means for the printers here that have it. */
 export function aboutStart(version: string, printers: readonly Printer[]): string | null {
@@ -407,7 +407,7 @@ export class SourceBar {
     const after = history.state as Choose | null;
     if (after?.choose || after?.watch) history.replaceState(null, '');
     this.asked = after?.watch === true;
-    if (after?.resume) this.resume();
+    if (after?.resume) this.resume(after.unopened);
     else if (after?.start !== undefined) this.run(after.start, after.recipe ?? null);
     else if (after?.choose || this.share?.opened) this.show(true);
     // A reload, another address or a closed tab ends the printer. The browser asks in its own words.
@@ -475,7 +475,9 @@ export class SourceBar {
   }
 
   /** Goes on with the saved printer, which the visitor has asked for before this page was loaded again. */
-  private resume(): void {
+  private resume(unopened?: string): void {
+    // The page before this one tried the emulator that replaces this one.
+    if (unopened !== undefined && this.machine) this.machine.unopened = unopened;
     this.next = () => void (async () => {
       await this.saved?.refresh();
       // If another tab ran the printer since, the panel says what that would cost, and waits.
@@ -596,7 +598,7 @@ export class SourceBar {
         const s = mounted.picker.state();
         const version = s.phase === 'ready' ? s.version : null;
         this.recipe = disk.kind === 'recipe' ? recipeAt(disk.packUrl) : null;
-        void machine.start(disk, saved.wanted, version, this.share?.take(version) ?? null, saved.wanted ? saved.emulator : null);
+        void machine.start(disk, saved.wanted, version, this.share?.take(version) ?? null, saved.wanted ? saved.emulator : null, saved.wanted ? saved.savedBy : null);
       },
       about: (version) => aboutStart(version, this.disks?.of(version) ?? []),
       onRelease: () => machine.stop(),
@@ -614,7 +616,14 @@ export class SourceBar {
   private again(): Again | null {
     if (this.share?.opening) return { text: 'Open the link again', go: () => location.reload() };
     const s = this.sources?.picker.state();
+    if (s?.phase === 'ready' && s.way === 'official' && this.saved?.unopened) return { text: 'Continue in the emulator that saved it', go: () => this.reload(this.savedState()) };
     return s?.phase === 'ready' && s.way === 'official' ? { text: `Start firmware ${s.version} again`, go: () => this.reload({ choose: true, ...(s.version !== null && { start: s.version, recipe: this.recipe }) }) } : null;
+  }
+
+  /** On a new page: the saved printer, in its own emulator if the one that replaces that could not open it here. */
+  private savedState(): Choose {
+    const unopened = this.machine?.unopened;
+    return { choose: true, resume: true, ...(unopened && { unopened }) };
   }
 
   /** For an emulator that stands: ends it, which gives its disk back, and starts the same on a new page. */
@@ -626,7 +635,7 @@ export class SourceBar {
     const s = this.sources?.picker.state();
     const official = s?.phase === 'ready' && s.way === 'official';
     const next: Choose = !official ? { choose: true }
-      : p.stands === 'start' && p.restored ? { choose: true, resume: true }
+      : p.stands === 'start' && p.restored ? this.savedState()
       : { choose: true, ...(s.version !== null && { start: s.version, recipe: this.recipe }) };
     this.going = true;
     // The new page ends what is left after that.

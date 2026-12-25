@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { describe, expect, test } from 'bun:test';
-import { offeredRecipe, PUBLIC_PAGE } from '../disk/published';
+import { machineDirs, machineIn, offeredRecipe, PUBLIC_PAGE, type PublishedPacks } from '../disk/published';
 import list from '../disk/published-packs.json';
 import type { Input } from '../twin/command-ring';
 import { commandInput } from '../twin/command-ring';
@@ -45,6 +45,25 @@ describe('share', () => {
     expect(await findRun(shared, '000000000000', '/qemu/', all)).toEqual({ run: { ...shared, dir: 'machine-9012946498d2/', current: false }, firmware });
     const old = await findRun({ ...shared, recipe: '000000000000' }, '9012946498d2', '/qemu/', all);
     expect(old).toMatchObject({ run: { dir: '/qemu/', current: false }, firmware: { recipeUrl: `firmware/${version}-000000000000/recipe.json` } });
+  });
+
+  test('opens a link in the declared successor of its emulator, and in its own where there is none', async () => {
+    const [now, before] = [list, ...list.earlier] as [PublishedPacks, PublishedPacks];
+    const [to, from] = (await machineDirs()).map((d) => machineIn(d)!) as [string, string];
+    const { version } = list.packs[0]!;
+    const shared = { machine: from, recipe: offeredRecipe(version)!, version } as SharedMachine;
+    const declared = { ...now, earlier: [before], successors: [{ from, to }] } as PublishedPacks;
+    const all = async () => true;
+    const dirOf = async (own: string, there: (url: string) => Promise<boolean>, by: PublishedPacks) => {
+      const found = await findRun(shared, own, '/qemu/', there, by);
+      return 'run' in found ? [found.run.dir, found.run.current, found.run.machine] : found.refused;
+    };
+    // The link is the same as before: its name and with it its digest.
+    expect(await dirOf(to, all, declared)).toEqual(['/qemu/', true, from]);
+    expect(await dirOf('000000000000', all, declared)).toEqual([`machine-${to}/`, false, from]);
+    // Not declared, not on the site by the list, or not there after all.
+    for (const by of [{ ...declared, successors: [] }, { ...before, successors: declared.successors! }]) expect(await dirOf('000000000000', all, by)).toEqual([`machine-${from}/`, false, from]);
+    expect(await dirOf('000000000000', async (url) => !url.includes(to), declared)).toEqual([`machine-${from}/`, false, from]);
   });
 
   test('says how far the run of a link is and how it ended', () => {

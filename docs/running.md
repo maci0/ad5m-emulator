@@ -330,6 +330,10 @@ from the first line.
   ends the emulator and starts the same once more on a new page: a saved printer
   from its saved state, a link from its beginning, any other printer from power on
   with its kept disk. An image of your own has to be chosen again.
+- A later release can replace an emulator that has a fault. A printer that was saved
+  in the old one, or a link that was made there, then goes on in the new one, and the
+  saved state stays as it is. If the new one cannot open it, the page offers
+  "Continue in the emulator that saved it".
 
 ### Display and power button
 

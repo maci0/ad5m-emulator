@@ -10,9 +10,16 @@ The page starts it through `WasmBackend` (`web/src/twin/wasm-backend.ts`).
 
 Needs docker. `JOBS=N` caps the compiler jobs. `wasm/image.sh` makes the
 toolchain image from QEMU's own dockerfile, with the base image pinned by digest
-and the zlib and glib archives by SHA-256. The source is that of the native
-build (`scripts/qemu-prepare.sh`). The `.js` and `.wasm` of one build belong
-together.
+and the zlib and glib archives by SHA-256, and takes one repair of Emscripten
+5.0.5 over (pull request 26582), without which a file call of QEMU could wait
+for ever. The source is that of the native build (`scripts/qemu-prepare.sh`).
+The `.js` and `.wasm` of one build belong together.
+
+One rare fault of Emscripten 5.0.2 is still in this version, as in v1.1.0: a
+thread that ends can leave a waiter behind on its freed memory (repaired in
+Emscripten 6.0.7, pull request 27501). If a coroutine of QEMU gets just that
+memory and its thread is quicker than the one that made it, its wake-up is lost
+and QEMU stands still. It was never seen except where both were forced.
 
 The build is repeatable: with the same toolchain image, the same commit gives
 the same bytes, whatever the directory and `JOBS`. To check:

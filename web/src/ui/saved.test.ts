@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { expect, test } from 'bun:test';
-import { knownPacks, machineDirs } from '../disk/published';
+import { knownPacks, machineDirs, machineIn, type PublishedPacks, type Successor, successorOf } from '../disk/published';
+import list from '../disk/published-packs.json';
 import { type About, noteText, readNote, StateFull, stateKey, StorageRefused } from '../vm/state-store';
 import { StickIn } from '../vm/machine';
 import { emulatorOf, notSaved, pageStore, readSaved, replacesText } from './saved';
@@ -76,4 +77,22 @@ test('a browser that does not hand out its storage has no saved machine', () => 
     if (before) Object.defineProperty(globalThis, 'localStorage', before);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   }
+});
+
+test('an emulator has a successor only if the list declares one that the site has, and the last of a row counts', async () => {
+  const dirs = await machineDirs();
+  const [a, b, c] = dirs.map((d) => machineIn(d)!) as [string, string, string];
+  const next = async (dir: string, ...successors: Successor[]) => await successorOf(dir, { ...list, successors } as PublishedPacks);
+  expect(await next(dirs[1]!)).toBeNull();
+  expect(await next(dirs[1]!, { from: b, to: a })).toBe(dirs[0]!);
+  expect(await next(`https://x.example/p/${dirs[1]!}`, { from: b, to: a })).toBe(dirs[0]!);
+  expect(await next(dirs[2]!, { from: b, to: a })).toBeNull();
+  expect(await next(dirs[2]!, { from: c, to: b }, { from: b, to: a })).toBe(dirs[0]!);
+  // One that is not here ends the row before it.
+  expect(await next(dirs[2]!, { from: c, to: b }, { from: b, to: '0'.repeat(12) })).toBe(dirs[1]!);
+  expect(await next(dirs[2]!, { from: c, to: '0'.repeat(12) })).toBeNull();
+  // Without an end it tells none.
+  expect(await next(dirs[2]!, { from: c, to: b }, { from: b, to: c })).toBeNull();
+  expect(await next(dirs[2]!, { from: c, to: c })).toBeNull();
+  expect(await next('/qemu/', { from: b, to: a })).toBeNull();
 });

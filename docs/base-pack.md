@@ -99,6 +99,8 @@ replaced by a fixed one.
    `--previous` is the list that is live. Its release goes into `earlier`, see "Earlier
    releases". The second release did without: v0.1.0 made no links. `stage`
    stops if the new list lacks the release that the public `main` lists.
+   `--replaces RELEASE` declares that the new emulator takes the place of that
+   release's, see "Successors".
 7. The program `ad5m-emulator` contains the list, so new packs or a new browser
    QEMU need a new version of it. Put the version into `tools/package.json` before
    step 5. Check that `tools/native-parts.json` names a release that has the native
@@ -196,16 +198,16 @@ decision, and a change of `installers.ts`, `FORGE_X_DIR`, `ACCEPTED`, the entry 
 
 ### Earlier releases
 
-A link to a saved state only works with the QEMU build, bootloader and base pack
-it was made with. `earlier` in `published-packs.json` lists the releases that the
+A link to a state only works with the QEMU build, bootloader and base pack
+it was made with, or with a declared successor of that build. `earlier` in `published-packs.json` lists the releases that the
 site keeps, newest first, each with the fields of the top level. More than links
 depends on them:
 
 | What a visitor has | Needs of its release |
 |---|---|
-| A link to a state | QEMU build, bootloader and pack |
+| A link to a state | QEMU build or a declared successor of it, bootloader and pack |
 | A printer kept in the browser | the pack; it runs in the present QEMU build |
-| A saved machine | the pack and the QEMU build |
+| A saved machine | the pack and the QEMU build, or a declared successor of that |
 | A printer kept by `tools/local.ts` | only the recipe, for `add_ons`; its disk is whole |
 
 The changes of a kept printer are blocks over one base. On any other they would
@@ -240,6 +242,52 @@ count those, so prefer to raise the limit as long as Pages allows it.
 
 `publishedFirmware()` in `web/src/disk/published.ts` gives the source picker its
 `firmware` option.
+
+### Successors
+
+A release can replace the emulator of an earlier one, for example to repair a fault
+that stops it. The list then says so at its top level, by the names of the machine
+directories, which are made of the hashes of the three files:
+
+    "successors": [{ "from": "a063fe61d2bc", "to": "c969052c8b19" }]
+
+The page takes `to` wherever it looks for the emulator of a saved printer or of a
+link that names `from`. It follows the declared rows and nothing else: no version and
+no equal `.js` counts. Without the row, or if the site lacks the directory, the old
+emulator runs as before. Nothing of the earlier release changes: its entry and its
+directory stay, because older pages look for them, and the page falls back to them.
+
+- `stage --replaces RELEASE` writes the row, beside `--previous`. It can be given more
+  than once, and later releases carry the rows over. For v1.1.1 the command of step 6
+  has `--previous web/src/disk/published-packs.json --replaces v1.1.0`, and the same
+  two packs as v1.1.0.
+- A row is never taken back. Printers and links go on in the successor from the day it
+  is public. If it turns out to be wrong, a further release replaces it in turn.
+- `packs.ts` refuses a row whose emulators are not both in the list, one from the
+  present emulator, a second one for the same emulator, a circle, and a successor with
+  another bootloader or eMMC mode.
+- A saved state is not written again when it is opened. The next save is one of the
+  successor. If the successor cannot open it, the page offers the emulator that saved
+  it.
+- A link keeps the name of its emulator and the check for the exact state. A link made
+  in the successor names the successor.
+- A page of before the successor cannot use its saved printers and links. It says so,
+  starts nothing and leaves the state as it is.
+
+Before `--replaces` may be used, the new emulator has to go on exactly from what the
+old one left. Show for each firmware, with states and links that the published
+page of the old release made:
+
+- the same saved state, loaded in both emulators, has the same digest at the same
+  later times of the printer's clock, for one from the start and one from the home
+  screen;
+- a link of the old page, with touches, door and lid, ends in the new one with
+  "This is exactly the state of the link";
+- in a trial site with the row, a printer saved by the old page goes on in the new
+  emulator, in Chromium and in Firefox, and its stored files have the same SHA-256 as
+  before.
+
+A successor adds the 6 MB of its directory to the site.
 
 ### Files of a machine
 

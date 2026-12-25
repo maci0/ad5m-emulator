@@ -2,7 +2,7 @@
 // vm/state-store.ts keeps, and the two parts of the start panel that use it.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { machineDirs, offeredRecipe } from '../disk/published';
+import { machineDirs, offeredRecipe, successorOf } from '../disk/published';
 import type { Picker } from '../disk/source-state';
 import { DiskInUse, diskInUse, storedDisks, writtenAfter } from '../vm/disk-store';
 import { type About, dropState, keptState, onStateChange, readAbout, StateFull, stateKey, type StateNote, StorageRefused } from '../vm/state-store';
@@ -82,6 +82,8 @@ const GONE = 'The saved state is no longer here. It was deleted in another tab, 
 const AGAIN = 'Reload the page to try again.';
 const LATER = ' The printer has run since and changed its disk. To continue here takes the disk back to the moment of the save: what was written or installed after it is lost. To keep that, start the printer below instead.';
 const EARLIER = ' The saved state goes on in the emulator of the earlier release that saved it. A new start of the printer takes the present one.';
+const REPLACED = ' The saved state goes on in the emulator of an earlier release, which replaces the one that saved it. A new start of the printer takes the present one.';
+const UNOPENED = ' The emulator that replaces the one that saved it could not open it. It was not changed.';
 
 export class SavedView {
   /** Above the picker: the way back into the saved machine. */
@@ -104,8 +106,10 @@ export class SavedView {
   private outdated = false;
   /** Because the page is older than the site. */
   private updated = false;
-  /** Directory of that emulator if it is not the one of the page. */
+  /** Directory of the emulator that it goes on in, if that is not the one of the page. */
   emulator: string | null = null;
+  /** Directory of the emulator that saved it, if it goes on in one that replaces that. */
+  savedBy: string | null = null;
   /** What its disk was made from. */
   private base: Base = 'unread';
   /** Hash of that disk, if it is a stored one. */
@@ -162,6 +166,11 @@ export class SavedView {
     // After each save and deletion, those of this page too.
     onStateChange(() => void this.refresh());
     this.update();
+  }
+
+  /** An emulator that replaces the one of the saved machine could not open it on this page, so it goes on in its own. */
+  get unopened(): boolean {
+    return this.machine.unopened !== null && this.savedBy === null && this.saved !== null && this.offered(this.saved);
   }
 
   /** The saved machine, if it can go on here as far as is known and nothing that was written later is lost by it. */
@@ -234,17 +243,25 @@ export class SavedView {
   private async compare(): Promise<void> {
     const { saved } = this;
     if (!saved || await this.machine.build() === saved.build) return;
-    const dir = await emulatorOf(saved.build);
+    const own = await emulatorOf(saved.build);
+    const next = own === null || own === this.machine.unopened ? null : await successorOf(own);
+    const dir = next ?? own;
+    const present = next !== null && await stateKey(`${next}qemu-system-arm.js`, []) === await this.machine.build();
     const updated = dir === null && await this.packs.updated();
     if (this.saved !== saved) return;
     this.updated = updated;
-    this.emulator = dir;
+    this.emulator = present ? null : dir;
+    this.savedBy = next === null ? null : own;
     this.outdated = dir === null;
     this.update();
   }
 
   update(): void {
     const s = this.saved;
+    if (this.savedBy !== null && this.savedBy === this.machine.unopened) {
+      this.emulator = this.savedBy;
+      this.savedBy = null;
+    }
     this.offer.hidden = (s === null && !this.unread && !this.nameless && this.held === '') || this.picker?.state().phase !== 'choose';
     if (!s) {
       this.about.textContent = this.nameless
@@ -260,7 +277,7 @@ export class SavedView {
         ? ' It cannot go on: a saved state only runs in the emulator that saved it, and that one is no longer here. The disk of the printer does not need it, see below.'
         : this.base === 'gone' ? ' It cannot go on: the files that its disk was made with are no longer here. It stays in this browser until you delete it.'
         : offered ? '' : ' The page is still looking for the files that it was made with. If this stays, reload the page.';
-      this.about.textContent = `Saved here on ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.${why}${offered && this.emulator !== null ? EARLIER : ''}${offered && this.later ? LATER : ''}${this.held}`;
+      this.about.textContent = `Saved here on ${dateText(s.at)}: ${what(s)}, ${clock(s.own)} after its power came on.${why}${offered && this.unopened ? UNOPENED : ''}${!offered || this.emulator === null ? '' : this.savedBy === null ? EARLIER : REPLACED}${offered && this.later ? LATER : ''}${this.held}`;
       this.go.hidden = s.version === null || !offered;
       this.again.hidden = s.version !== null || !offered;
     }
@@ -314,7 +331,7 @@ export class SavedView {
     this.saved = s;
     this.held = '';
     this.unread = this.nameless = this.outdated = this.updated = this.later = false;
-    this.emulator = null;
+    this.emulator = this.savedBy = null;
     this.base = 'unread';
     this.update();
   }

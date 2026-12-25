@@ -4,7 +4,7 @@
 //
 //   packs.ts stage TAG OUT --sources DIR --public CLONE --commit COMMIT
 //                  --built COMMIT [--qemu WASM [--emmc hs200]] [--previous LIST]
-//                  VERSION=DIR...
+//                  [--replaces RELEASE]... VERSION=DIR...
 //       copies the recipe and pack of every VERSION and the source archives in
 //       --sources to OUT, under the names the release needs, and writes
 //       OUT/published-packs.json. Uploads nothing. --qemu names the WebAssembly
@@ -15,6 +15,9 @@
 //       this repository that boot area, root file system and QEMU were built
 //       from. --previous is the published-packs.json before this release: its
 //       release and those in its "earlier" go into the "earlier" of the new one.
+//       --replaces names one of these: printers saved and links made in its
+//       emulator go on in that of --qemu from then on. Only for one that was
+//       shown to reach the same states, see docs/base-pack.md, "Successors".
 //       stage stops if --sources lacks an archive that the licence page names
 //       for the boot area, either QEMU or a part of the packs whose licence asks
 //       for its source, if the two commits differ in BUILT_FROM, if the new list
@@ -47,7 +50,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { FORGE_X } from '../../web/src/disk/installers.ts';
-import { packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../../web/src/disk/published.ts';
+import { machineIn, packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../../web/src/disk/published.ts';
 import { emmcOf } from '../../web/src/vm/power-on.ts';
 
 const LIST = join(import.meta.dir, '../../web/src/disk/published-packs.json');
@@ -165,18 +168,42 @@ function checkRelease(list: PublishedRelease): void {
 export function parsePacks(text: string): PublishedPacks {
   const list = JSON.parse(text) as PublishedPacks;
   checkRelease(list);
-  if (list.earlier === undefined) return list;
-  if (!Array.isArray(list.earlier)) throw new Error('earlier is not a list of releases');
-  for (const old of list.earlier) {
+  if (!Array.isArray(list.earlier ?? [])) throw new Error('earlier is not a list of releases');
+  for (const old of list.earlier ?? []) {
     checkRelease(old);
-    if ('earlier' in old) throw new Error(`earlier release ${old.release} has a list of its own`);
+    if ('earlier' in old || 'successors' in old) throw new Error(`earlier release ${old.release} has a list of its own`);
     if (old.packs.length === 0 && !old.qemu) throw new Error(`earlier release ${old.release} has no files for the site`);
     const gaps = ownGaps(old);
     if (gaps.length > 0) throw new Error(`earlier release ${old.release}: ${gaps.join('; ')}`);
   }
-  const names = [list, ...list.earlier].map((r) => r.release);
+  const names = [list, ...(list.earlier ?? [])].map((r) => r.release);
   if (new Set(names).size !== names.length) throw new Error('a release is listed twice');
+  checkSuccessors(list);
   return list;
+}
+
+/** Throws unless each successor stands in for an earlier emulator of the site, is on the site itself and starts a printer in the same way. */
+function checkSuccessors({ successors, ...list }: PublishedPacks): void {
+  if (successors === undefined) return;
+  if (!Array.isArray(successors)) throw new Error('successors is not a list');
+  const here = new Map([list, ...(list.earlier ?? [])].flatMap(({ qemu }) => (qemu ? [[machineIn(machineDir(qemu))!, qemu] as const] : [])));
+  const next = new Map<string, string>();
+  for (const s of successors) {
+    const { from, to } = s ?? {};
+    const [old, now] = [here.get(from), here.get(to)];
+    if (!old || !now) throw new Error(`no listed release has the emulator ${old ? to : from} of the successor ${JSON.stringify(s)}`);
+    if (next.has(from)) throw new Error(`the emulator ${from} has two successors`);
+    if (list.qemu && machineIn(machineDir(list.qemu)) === from) throw new Error(`the emulator ${from} of the present release has a successor`);
+    if (old.bootloader.sha256 !== now.bootloader.sha256 || old.emmc !== now.emmc) throw new Error(`the emulator ${to} has another bootloader or eMMC than ${from}, which it replaces`);
+    next.set(from, to);
+  }
+  for (const from of next.keys()) {
+    const passed = new Set<string>();
+    for (let at: string | undefined = from; at !== undefined; at = next.get(at)) {
+      if (passed.has(at)) throw new Error(`the successors of the emulator ${from} have no end`);
+      passed.add(at);
+    }
+  }
 }
 
 /** Throws unless the recipe may be published, is for this firmware and describes this pack. */
@@ -383,6 +410,8 @@ export interface Build {
   emmc?: string;
   /** The list before this release. Its releases stay on the site. */
   previous?: PublishedPacks;
+  /** Releases of `previous` whose emulators this one replaces. */
+  replaces?: readonly string[];
 }
 
 function git(repo: string, ...args: string[]): { ok: boolean; out: string; err: string } {
@@ -475,9 +504,14 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   const { commit } = build;
   writeOwnSource(build.publicRepo, commit, out);
   sources.push({ name: ownSource(commit), ...pin(readFileSync(join(out, ownSource(commit)))) });
-  const { earlier: older = [], ...last } = build.previous ?? { release: null, packs: [], sources: [] };
+  const { earlier: older = [], successors: declared = [], ...last } = build.previous ?? { release: null, packs: [], sources: [] };
   const earlier = build.previous && [last, ...older];
-  const text = `${JSON.stringify({ release, commit, packs, sources, ...(qemu && { qemu }), ...(earlier && { earlier }) }, null, 2)}\n`;
+  const successors = [...declared, ...(build.replaces ?? []).map((name) => {
+    const old = earlier?.find((r) => r.release === name)?.qemu;
+    if (!old || !qemu) throw new Error(`--replaces ${name}: ${qemu ? 'the list of --previous has no such release with an emulator' : 'needs --qemu'}`);
+    return { from: machineIn(machineDir(old))!, to: machineIn(machineDir(qemu))! };
+  })];
+  const text = `${JSON.stringify({ release, commit, packs, sources, ...(qemu && { qemu }), ...(earlier && { earlier }), ...(successors.length > 0 && { successors }) }, null, 2)}\n`;
   const list = parsePacks(text);
   const { boot, qemu: emulator, pack, native } = build.archives;
   const gaps = sourceGaps(list, { boot: new Map([...boot, ...pack, ...native]), qemu: emulator });
@@ -487,12 +521,12 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   return list;
 }
 
-const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM [--emmc hs200]] [--previous LIST] VERSION=DIR...';
+const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM [--emmc hs200]] [--previous LIST] [--replaces RELEASE]... VERSION=DIR...';
 
 async function main(args: string[]): Promise<void> {
   const text = { type: 'string' } as const;
   const { values: v, positionals } = parseArgs({
-    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, emmc: text, previous: text, 'forge-x': text },
+    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, emmc: text, previous: text, replaces: { ...text, multiple: true }, 'forge-x': text },
   });
   const [cmd, a, b, ...dirs] = positionals;
   const archives = readArchives(readFileSync(LICENCES, 'utf8'));
@@ -517,7 +551,7 @@ async function main(args: string[]): Promise<void> {
     const list = stagePacks(a, b, v.sources, dirs.map((d) => {
       const i = d.indexOf('=');
       return [d.slice(0, i), d.slice(i + 1)];
-    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, emmc: v.emmc, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
+    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, emmc: v.emmc, replaces: v.replaces, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
     console.log(`[packs] ${list.packs.length} packs and ${list.sources.length} source files in ${b}`);
     console.log(`[packs] earlier releases: ${list.earlier?.map((r) => r.release).join(', ') ?? 'none: links to their states and the printers that visitors have from them stop working'}`);
   } else {

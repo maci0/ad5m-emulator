@@ -521,6 +521,16 @@ test('an emulator that stands before its machine runs is told, one that is only 
   expect(backend.stands).toBe(false);
 }));
 
+test('the run of a link whose machine never begins is told', () => held(async (step) => {
+  const { backend, machine } = await start({ replay: { inputs: [], until: 1_000_000_000n } });
+  machine.running = false;
+  await step(STANDS_MS + 2 * SECOND);
+  expect(backend.stands).toBe(true);
+  machine.running = true;
+  await step(SECOND);
+  expect(backend.stands).toBe(false);
+}));
+
 test('a running machine whose clock stands is told; a paused one, and one that waits for its disk, is not', () => held(async (step) => {
   const { backend, machine } = await start({});
   const { words, clocks } = machine;

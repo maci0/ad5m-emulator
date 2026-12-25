@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { packDir, publishedFirmware, type PublishedPacks, publishedWasm } from '../../web/src/disk/published.ts';
+import { machineIn, packDir, publishedFirmware, type PublishedPacks, publishedWasm, successorOf } from '../../web/src/disk/published.ts';
 import { type Archives, type Build, checkPublicCommit, download, fetchPacks, MAX_SITE, machineDir, machineEnv, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
 
 let dir = '';
@@ -394,6 +394,48 @@ describe('packs', () => {
     const third = stagePacks('packs-3', at('packs-3'), at('src'), [['5.2.0', at('a')]], { ...build, previous: list });
     expect(third.earlier?.map((r) => r.release)).toEqual(['packs-2', 'packs-1']);
     expect(third.earlier?.some((r) => 'earlier' in r)).toBe(false);
+  });
+
+  test('an emulator is replaced only by a declaration, which later releases keep', async () => {
+    releaseQemu();
+    const old = list;
+    writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'repaired');
+    const stage = (out: string, more: Partial<Build>) => stagePacks(out, at(out), at('src'), [['5.2.0', at('a')], ['5.1.9', at('b')]], { ...build, previous: old, ...more });
+    expect(stage('packs-2', {}).successors).toBeUndefined();
+    const next = stage('packs-3', { replaces: ['packs-1'] });
+    const [from, to] = [old, next].map((l) => machineIn(machineDir(l.qemu!))!) as [string, string];
+    expect(next.successors).toEqual([{ from, to }]);
+    // The entry of the release before is the same but for its place, and the site has both emulators and one of each pack.
+    expect(next.earlier).toEqual([old]);
+    expect(await successorOf(machineDir(old.qemu!), next)).toBe(machineDir(next.qemu!));
+    writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'a later one');
+    const third = stage('packs-4', { previous: next });
+    expect(third.successors).toEqual([{ from, to }]);
+    expect(third.earlier!.map((r) => [r.release, 'successors' in r])).toEqual([['packs-3', false], ['packs-1', false]]);
+    // The same release cannot replace itself, one that is not listed or without an emulator of its own.
+    expect(() => stage('packs-5', { replaces: ['packs-9'] })).toThrow('--replaces packs-9: the list of --previous has no such release');
+    expect(() => stage('packs-6', { replaces: ['packs-1'], wasm: undefined })).toThrow('--replaces packs-1: needs --qemu');
+    for (const out of ['packs-5', 'packs-6']) expect(existsSync(at(out, 'published-packs.json'))).toBe(false);
+    writeFileSync(at('vm', 'eboard_iap_64k.bin'), 'boot 2');
+    expect(() => stage('packs-7', { replaces: ['packs-1'] })).toThrow('has another bootloader or eMMC than');
+  });
+
+  test('a declaration whose emulators are not listed, or whose row has no end, stops everything', () => {
+    releaseQemu();
+    const entry = (release: string, wasm: string) => ({ ...list, release, qemu: { ...list.qemu!, wasm: { size: 1, sha256: hash(wasm) } } });
+    const [a, b, c] = [entry('r-3', '3'), entry('r-2', '2'), entry('r-1', '1')] as const;
+    const name = (r: PublishedPacks) => machineIn(machineDir(r.qemu!))!;
+    const text = (...successors: unknown[]) => () => parsePacks(JSON.stringify({ ...a, earlier: [b, c], successors }));
+    expect(text({ from: name(c), to: name(b) }, { from: name(b), to: name(a) })().successors).toHaveLength(2);
+    expect(text({ from: name(c), to: '0'.repeat(12) })).toThrow(`no listed release has the emulator ${'0'.repeat(12)}`);
+    expect(text({ from: '0'.repeat(12), to: name(a) })).toThrow('no listed release has');
+    expect(text(null)).toThrow('no listed release has');
+    expect(text({ from: name(c), to: name(b) }, { from: name(b), to: name(c) })).toThrow('have no end');
+    expect(text({ from: name(c), to: name(c) })).toThrow('have no end');
+    expect(text({ from: name(c), to: name(b) }, { from: name(c), to: name(a) })).toThrow('has two successors');
+    expect(text({ from: name(a), to: name(b) })).toThrow('of the present release has a successor');
+    expect(() => parsePacks(JSON.stringify({ ...a, earlier: [b, c], successors: {} }))).toThrow('successors is not a list');
+    expect(() => parsePacks(JSON.stringify({ ...a, earlier: [{ ...b, successors: [] }] }))).toThrow('has a list of its own');
   });
 
   test('stage stops if the new list lacks the release that is live', () => {

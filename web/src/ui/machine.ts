@@ -145,9 +145,10 @@ export interface Loading {
 export interface Maker {
   /**
    * With `shared`, repeats that run. With `restore`, from the saved state if that belongs to this disk. `version` is null
-   * for an own image. `emulator`: directory of another emulator than that of the page.
+   * for an own image. `emulator`: directory of another emulator than that of the page. `savedBy`: that of the one
+   * that saved the machine, if this one replaces it.
    */
-  make(disk: PickedDisk, restore: boolean, version: string | null, shared: SharedRun | null, on: Loading, emulator: string | null): Promise<Made>;
+  make(disk: PickedDisk, restore: boolean, version: string | null, shared: SharedRun | null, on: Loading, emulator: string | null, savedBy: string | null): Promise<Made>;
   /** Names the build of the emulator; a saved state only fits its own. */
   build(emulator: string | null): Promise<string>;
 }
@@ -175,6 +176,8 @@ interface Attempt {
   shared: SharedRun | null;
   /** Directory of its emulator, or null for that of the page. */
   emulator: string | null;
+  /** As in Maker.make(). */
+  savedBy: string | null;
   same: boolean | null;
   /** Whether its run could be repeated when that was last looked at. */
   repeats: boolean;
@@ -234,6 +237,8 @@ export class BrowserMachine {
   packaged: () => boolean = () => false;
   /** Why the last start failed, or null. */
   failure: string | null = null;
+  /** The emulator that saved the machine, after the one that replaces it could not open it. It stays while the machine goes on in its own. */
+  unopened: string | null = null;
   /** The emulator ended while it repeated the run of a link: what the visitor sees then, or null. */
   cut: string | null = null;
   /** A machine was shown on this page. OpeningView cannot leave it: another one needs a new page. */
@@ -320,12 +325,13 @@ export class BrowserMachine {
     }
   }
 
-  /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. `emulator` as in Maker.make(). */
-  async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null, emulator: string | null = null): Promise<void> {
+  /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. `emulator`, `savedBy` as in Maker.make(). */
+  async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null, emulator: string | null = null, savedBy: string | null = null): Promise<void> {
     await this.stop();
-    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, installs: false, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, off: false, ran: false, stands: null, ended: null };
+    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, installs: false, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, savedBy, same: null, repeats: true, off: false, ran: false, stands: null, ended: null };
     this.attempt = mine;
     this.failure = this.cut = null;
+    if (!restore || savedBy !== null) this.unopened = null;
     this.own = disk.kind === 'blob';
     this.addOns = disk.kind === 'blob' || disk.recipe.add_ons === true;
     this.forgeXReads = disk.kind === 'blob' || disk.recipe.forge_x_usb === true;
@@ -346,7 +352,7 @@ export class BrowserMachine {
           mine.trouble = is && { is, again };
           this.changed(mine);
         },
-      }, emulator);
+      }, emulator, savedBy);
       mine.making = making.catch(() => {});
       const made = await making;
       const { machine } = made;
@@ -512,6 +518,7 @@ export class BrowserMachine {
   private fail(mine: Attempt, why: string): void {
     if (this.attempt !== mine) return;
     this.failure = why;
+    if (mine.made?.restored && !mine.ran) this.unopened = mine.savedBy;
     void this.stop();
     this.view.report(why);
   }
@@ -574,7 +581,7 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
   const moduleIn = (dir: string) => `${dir}qemu-system-arm.js`;
   return {
     build: (emulator) => stateKey(moduleIn(emulator ?? own), [], impatient()),
-    async make(disk, restore, version, shared, on, emulator) {
+    async make(disk, restore, version, shared, on, emulator, savedBy) {
       const dir = shared?.dir ?? emulator ?? own;
       const net: Patience = new Patience((t) => on.onTrouble(t, () => net.again()), on.signal);
       const eboardBoot = await loadEmulator(dir, net, (done, total) => on.onBytes('emulator', done, total));
@@ -583,7 +590,7 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
       on.onBytes('disk', 0, 0);
       const id = await diskName(disk, (await openDisk(disk)).read);
       const recipe = disk.kind === 'recipe' ? recipeAt(disk.packUrl) : null;
-      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), disk, id, version, recipe, eboardBoot, restore, earlier: emulator !== null, emmc: emmcOf(await pinsOf(dir)),
+      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), savedBy: savedBy === null ? undefined : moduleIn(savedBy), disk, id, version, recipe, eboardBoot, restore, earlier: emulator !== null, emmc: emmcOf(await pinsOf(dir)),
         on: { signal: on.signal, onDiskLoaded, onTrouble: on.onTrouble.bind(on) },
         ...(shared && { repeat: { startTime: shared.startTime, ...powerOnOf(shared), replay: { inputs: shared.inputs, until: shared.until } } }) });
       const use: DiskUse = {

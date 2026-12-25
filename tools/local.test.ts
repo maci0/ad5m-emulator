@@ -7,14 +7,15 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
-import { knownPacks, type PinnedFile, type PublishedPacks } from '../web/src/disk/published.ts';
+import { knownPacks, machineIn, type PinnedFile, type PublishedPacks, successorOf } from '../web/src/disk/published.ts';
 import { fetchBytes } from '../web/src/fetch-bytes.ts';
 import { servePage } from './bridge/live.ts';
 import { madeWith } from './bridge/machine.ts';
 import { nativeAsset, systemName } from './native.ts';
 import { version } from './package.json' with { type: 'json' };
 import { INSTALLERS } from '../web/src/disk/installers.ts';
-import { alone, BROWSER_PORT, choosePrinter, controllerWarning, keptDisk, describe as describeFile, forgeX, getDisk, getFiles, getMachine, hold, keptDisks, needPort, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
+import { machineDir } from './verify/packs.ts';
+import { alone, BROWSER_PORT, choosePrinter, controllerWarning, keptDisk, describe as describeFile, forgeX, getDisk, getFiles, getMachine, hold, keptDisks, needPort, olderEmulators, openSource, others, recipeOf, reset, siteFiles, type Source } from './local.ts';
 
 const VERSION = '5.2.0';
 /** As in the archive: the end of the address names the version. */
@@ -715,6 +716,27 @@ test('the page of the browser way has the packs and emulators of earlier release
     await offline.stop(true);
     told.mockRestore();
   }
+});
+
+test('the page of the browser way has the emulator of a release whose packs are those of the present one', async () => {
+  const { files, machine } = await start();
+  const { earlier: _, ...before } = source.list;
+  const [from, to] = [before.qemu!, { ...before.qemu!, wasm: { size: 1, sha256: 'e'.repeat(64) } }].map((q) => machineIn(machineDir(q))!) as [string, string];
+  const list: PublishedPacks = { ...before, release: 'next', qemu: { ...before.qemu!, wasm: { size: 1, sha256: 'e'.repeat(64) } }, earlier: [{ ...before, release: 'before' }], successors: [{ from, to }] };
+  const now = { ...source, list };
+  expect(others(now, files.pack, out)).toEqual([]);
+  const all = olderEmulators(now, out);
+  expect(all.map((o) => [o.source.list.release, o.source.base, o.dir])).toEqual([['before', `${now.releases ?? 'https://github.com/maci0/ad5m-emulator/releases/download/'}before/`, join(out, 'before')]]);
+  const here = all.map((o) => ({ ...o, source: { ...o.source, base: source.base } }));
+  const more = siteFiles(files, machine, list, [], null, here);
+  const script = await (more.get('local.js') as Blob).text();
+  const told = (JSON.parse(script.slice(script.indexOf('{'), script.lastIndexOf('}') + 1)) as { list: PublishedPacks }).list;
+  expect(told.earlier!.map((r) => [r.release, r.packs.length, r.qemu])).toEqual([['before', 0, before.qemu]]);
+  expect(await successorOf(`machine-${from}/`, told)).toBe(`machine-${to}/`);
+  // Loaded only when the page asks.
+  expect(existsSync(join(out, 'before'))).toBe(false);
+  const wasm = await (more.get(`machine-${from}/qemu-system-arm.wasm`) as () => Promise<Blob>)();
+  expect(sha(new Uint8Array(await wasm.arrayBuffer()))).toBe(before.qemu!.wasm.sha256);
 });
 
 test('warns when the kept disk brings other controller firmware, or none that can be read', async () => {

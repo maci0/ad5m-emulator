@@ -20,9 +20,12 @@ class Dir {
     this.entries.set(name, file);
     return {
       getFile: async () => new File([file.bytes], name),
-      createWritable: async () => ({ write: async (text: string) => { writes.push(name); file.bytes = new TextEncoder().encode(text); }, close: async () => {} }),
+      createWritable: async () => Object.assign(new WritableStream<Uint8Array<ArrayBuffer>>({ write: (more) => { file.bytes = Buffer.concat([file.bytes, more]); } }), {
+        write: async (text: string) => { writes.push(name); file.bytes = new TextEncoder().encode(text); }, close: async () => {},
+      }),
     };
   }
+  async removeEntry(name: string) { this.entries.delete(name); }
   async *keys() { yield* this.entries.keys(); }
 }
 
@@ -96,4 +99,36 @@ test('its saved state with such a mode does not go on or start the printer eithe
   expect(seen.after).toBe(seen.before);
   expect([writes, opened]).toEqual([[], 0]);
   expect(await (await file.getFile()).text()).toBe(text);
+});
+
+test('a machine saved by a replaced emulator goes on in the one that is told of it, and only its next save changes it', async () => {
+  root.entries.delete('ad5m-vm');
+  const [OLD, NEW] = ['http://x.example/old/qemu-system-arm.js', 'http://x.example/new/qemu-system-arm.js'];
+  set({ fetch: async (url: string) => new Response(String(url).includes('/old/') ? 'old' : 'new') });
+  try {
+    const id = 'replaced';
+    const open = async (moduleUrl: string, savedBy?: string) => {
+      const m = await storedMachine({ moduleUrl, savedBy, disk: { kind: 'blob', blob: new Blob() }, id, version: '5.2.0', restore: true, emmc: 'hs200' });
+      m.free();
+      return m;
+    };
+    const about = { version: '5.2.0', at: 1, own: 1, build: 'b', recipe: null };
+    const states = await root.getDirectoryHandle('ad5m-vm', { create: true });
+    const disk = await (await root.getDirectoryHandle('ad5m-disks', { create: true })).getDirectoryHandle(id, { create: true });
+    for (const name of ['data', 'index']) await (await (await disk.getFileHandle(name, { create: true })).createWritable()).write('x');
+    await (await (await disk.getFileHandle('note.json', { create: true })).createWritable()).write(JSON.stringify({ ...NOTE, emmc: 'hs200' }));
+    const save = async (m: Awaited<ReturnType<typeof open>>) => await m.keep({ data: new Uint8Array(3), moment: { at: 0, sum: 0 } }, about, [], null, () => {});
+    await save(await open(OLD));
+    const kept = [...states.entries.keys()].sort();
+    // Not by itself: the other emulator has to be named.
+    expect((await open(NEW)).restored).toBe(false);
+    const on = await open(NEW, OLD);
+    expect([on.restored, on.emmc, on.direct, on.options.moduleUrl]).toEqual([true, 'hs200', false, NEW]);
+    expect([...states.entries.keys()].sort()).toEqual(kept);
+    expect((await open(OLD)).restored).toBe(true);
+    await save(on);
+    expect([(await open(OLD)).restored, (await open(NEW)).restored]).toEqual([false, true]);
+  } finally {
+    set({ fetch: async () => new Response(part) });
+  }
 });

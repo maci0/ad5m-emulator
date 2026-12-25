@@ -16,6 +16,8 @@ import { type About, dropState, keptState, loadState, stateKey, type StateNote, 
 
 export interface StoredMachineOptions {
   moduleUrl: string;
+  /** The module that saved the machine to go on with, if that is another one, which this one replaces. */
+  savedBy?: string | undefined;
   disk: DiskSource;
   /** Hash of the base disk: names its changes. */
   id: string;
@@ -117,9 +119,9 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     ...(o.extraArgs && { extraArgs: o.extraArgs }),
   };
   // The time and the content of the disk are not part of the name: the note has the one, the moment stands for the other.
-  const keyOf = async ({ direct, emmc }: PowerOn) => await stateKey(o.moduleUrl, [o.id, ...(await ad5mMachine({ ...plain, direct, emmc, startTime: new Date(0), boot: NO_BOOT })).args]);
+  const keyOf = async ({ direct, emmc }: PowerOn, module = o.moduleUrl) => await stateKey(module, [o.id, ...(await ad5mMachine({ ...plain, direct, emmc, startTime: new Date(0), boot: NO_BOOT })).args]);
   const last = o.restore && !o.repeat ? await keptState().catch(() => null) : null;
-  let saved = last && await loadState(await keyOf(powerOnOf(last)));
+  let saved = last && await loadState(await keyOf(powerOnOf(last), o.savedBy));
   // It needs the stored disk that belongs to it.
   if (saved?.note.disk && (!canStore || !momentOf(saved.note, o.id))) saved = null;
   if (saved) startTime = saved.note.startTime;
