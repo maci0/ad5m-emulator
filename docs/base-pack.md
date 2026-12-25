@@ -17,19 +17,19 @@ root file system `rootfs.tar` `7096f3ae` and the boot area of
 
 ## Release, step by step
 
-Only step 11 changes the public site. Until then the Pages workflow goes on with
+Only step 11 publishes anything. Until then the Pages workflow goes on with
 the release of the present list.
 
 `D` is `~/.cache/ad5m-emulator`, `WORK` a new directory outside the repository,
 `R` is `$WORK/rootfs`, `TAG` the next version, for example `v1.2.0`. Names in capitals are yours
 to choose, output directories have to be new. The commands are for bash.
 
-Steps 1 to 4, 7, 9 and 11 need no file that is only on one computer, and no
+Steps 1 to 4 and 7 need no file that is only on one computer, and no
 account: sources, toolchains and the official packages have public addresses. The
 two packages are at the addresses in `tools/image/make_recipe.py`, and
 `KNOWN_OTA_SHA256` in `tools/image/geometry.py` has their hashes. Step 6 needs a
-public commit with the same sources; steps 5, 8 and 10 need the right to write to
-the public repository. Besides git, curl, Docker, Bun 1.5.0 and
+commit with the same sources in a clone of the public repository; steps 8 to 11 need the right to write to
+that repository. Besides git, curl, Docker, Bun 1.5.0 and
 [uv](https://docs.astral.sh/uv/):
 
 - `tools/bootchain/own/build.sh`: a C compiler, bzip2, dtc, make, patch, python3,
@@ -84,7 +84,7 @@ replaced by a fixed one.
 5. Commit the snapshot of the repository in a clone of the public one, with the old
    list, and push neither `main` nor a tag. `main` follows in step 11: a site built in
    between would have the new page with the machine of the previous release, and
-   a link made there could name a build that leaves the site. The tag follows in step 9:
+   a link made there could name a build that leaves the site. The tag follows there too:
    if a trial fails, a public tag would have to move. CI does not run for
    it, so go through the steps of `.github/workflows/ci.yml` in a fresh clone first.
    `stage` looks for the tag among those fetched from the public repository, so tell the clone where it will be:
@@ -101,24 +101,22 @@ replaced by a fixed one.
    stops if the new list lacks the release that the public `main` lists.
 7. The program `ad5m-emulator` contains the list, so new packs or a new browser
    QEMU need a new version of it. Put the version into `tools/package.json` before
-   step 5, and make the program as in [Release of the program](#release-of-the-program),
-   steps 2 to 5. Its files go into the same release.
-8. Check that `tools/native-parts.json` still names a release that has the native
-   QEMU. A new one is made by `scripts/build-bundle-qemu.sh`.
-9. Upload as a draft and look at it. The Pages workflow cannot read a
-   draft:
+   step 5. Check that `tools/native-parts.json` names a release that has the native
+   QEMU, or this one, see "The native QEMU".
+8. Commit the list in CLONE on top of `COMMIT`:
 
-       gh release create TAG OUT/* --repo maci0/ad5m-emulator --draft --title TAG --notes-file NOTES
-       gh release view TAG --repo maci0/ad5m-emulator --json assets --jq '.assets[] | "\(.size) \(.name)"'
+       cp OUT/published-packs.json CLONE/web/src/disk/
 
-   When the site of step 10 and the programs are tried, push the tag, and only then
-   publish. Without the tag GitHub makes one from the public `main`:
+   With a new browser QEMU its `tools/image/qemu-notices/browser.txt` and
+   `web/src/licences` belong to the same commit: a test compares the hashes, and the
+   programs contain all of that. Else only texts go with it.
+9. Make a draft with the files, which the trial of the programs needs, and go through
+   [Release of the program](#release-of-the-program), steps 2 to 4. `NATIVE` is what
+   `pin-native.ts` wrote, if this version brings a native QEMU:
 
-       git -C CLONE push origin $COMMIT:refs/tags/TAG
-       git ls-remote https://github.com/maci0/ad5m-emulator refs/tags/TAG   # has to be $COMMIT
-       gh release edit TAG --repo maci0/ad5m-emulator --draft=false
+       gh release create TAG OUT/* NATIVE/* --repo maci0/ad5m-emulator --draft --title TAG --notes-file NOTES
 
-10. Try the site before the release is published. `staged.ts` answers for the release from `OUT`:
+10. Try the site before the release is published, in CLONE. `staged.ts` answers for the release from `OUT`:
 
         cat >staged.ts <<'END'
         const real = fetch;
@@ -131,7 +129,6 @@ replaced by a fixed one.
         }) as typeof fetch;
         END
 
-        cp OUT/published-packs.json web/src/disk/
         bun tools/verify/packs.ts machine     # VITE_MACHINE=machine-.../
         bun tools/verify/packs.ts forge-x KEEP  # VITE_FORGE_X=forge-x-.../
         env $(bun tools/verify/packs.ts machine) $(bun tools/verify/packs.ts forge-x KEEP) VITE_OPENING=opening/ bun run --cwd web build
@@ -141,12 +138,8 @@ replaced by a fixed one.
         bun tools/verify/site-files.ts write dist
         bun tools/verify/scan-artifact.ts dist
 
-    Start the real firmware from this site in a browser. After the release is published, the same
-    `fetch` without `TAG`, `OUT` and `--preload` tries the real addresses.
-
-11. Commit `web/src/disk/published-packs.json` on top of `COMMIT`, with a new browser QEMU
-    also its `tools/image/qemu-notices/browser.txt` and `web/src/licences`, else only texts, and push both to the public `main`. The Pages workflow does
-    the rest.
+    Start the real firmware from this site in a browser.
+11. Publish as in "Release of the program", step 5. The Pages workflow then builds the site.
 12. Check the live page:
 
         bun tools/verify/site-files.ts fetch https://maci0.github.io/ad5m-emulator/ LIVE
@@ -316,22 +309,27 @@ tags `machine-1` to `machine-4`, which stay: the site, its workflows and program
 that people have use these addresses. No release is ever deleted, and no file in it
 replaced: programs of every version look for their parts there.
 
-For a release with packs, as v1.1.0, first go through steps 1 to 6 of the packs
-above, with the version as `TAG`. A release that
-brings only the program begins with step 1 here.
+For a release with packs first go through steps 1 to 8 of the packs above, with the
+version as `TAG`. A release that brings only the program begins with step 1 here.
+README, `scripts/install.sh` and the link "Run locally" lead to the latest release, so the public `main`
+gets the commits in step 5 and not before.
 
 1. Put the version into `tools/package.json` and commit the snapshot in a clone of
-   the public repository. Push neither `main` nor the tag, as in step 5 of the packs. README,
-   `scripts/install.sh` and the link "Run locally" lead to the latest release: the
-   public `main` gets them in step 7 and not before.
-2. Make the programs of all systems from that commit. `bun compile` builds only for its
-   own system, so `.github/workflows/bundles.yml` does it. With packs, a commit on top
-   of `COMMIT`, here `LIST`, holds the `published-packs.json` of `packs.ts stage` and, with a new browser
-   QEMU, its `browser.txt` and the licence data. The programs contain all of that.
-   Before the release is published, the trials of the workflow stop with 404 for its
-   packs, since they have only the native files; the jobs then need the packs of the draft. Push `LIST` to
-   `trial/bundles`, which also makes its parent `COMMIT` public, and go on only if every job is green, the one on Intel too. All jobs have to print the same line
-   `content SHA256`. Load the artifacts, not `next-macos-x64`:
+   the public repository, on top of its `main`. This is `COMMIT`. Push neither `main` nor a
+   tag. Make a draft, which can be without files:
+
+       gh release create vX.Y.Z --repo maci0/ad5m-emulator --draft --title vX.Y.Z --notes-file NOTES
+
+   If `native-parts.json` pins a QEMU for this version, the draft needs its files too:
+   those that `pin-native.ts` wrote to `NATIVE`.
+2. Make and try the programs of all systems. `bun compile` builds only for its
+   own system, so `.github/workflows/bundles.yml` does it, from the `main` of the clone. `ID` is the draft:
+
+       gh api repos/maci0/ad5m-emulator/releases --jq '.[] | select(.draft) | "\(.id) \(.tag_name)"'
+       git -C CLONE push origin main:refs/heads/trial/vX.Y.Z
+       gh workflow run bundles.yml --repo maci0/ad5m-emulator --ref trial/vX.Y.Z -f draft=ID
+
+   Go on only if every job is green, the one on Intel too. Then load the programs. `RUN` is the id of the run:
 
        for s in linux-x64 macos-arm64 macos-x64 windows-x64; do gh run download RUN --repo maci0/ad5m-emulator -n ad5m-emulator-$s -D RUNS/$s; done
        mkdir PROGRAMS
@@ -339,122 +337,62 @@ brings only the program begins with step 1 here.
        cp RUNS/windows-x64/ad5m-emulator.exe PROGRAMS/ad5m-emulator-windows-x64.exe
        bun tools/verify/scan-artifact.ts PROGRAMS    # two notices for openssl per file, see tools/verify/README.md
 
-3. Collect the files, from a clone at `COMMIT`, with packs at `LIST`: `LICENCES.txt` names the
-   release of the list that is there. `OUT` gets the programs under their
-   names, the source of the commit and `SHA256SUMS`. If `native-parts.json` pins
-   files for this version, it also gets them (`NATIVE` is what `pin-native.ts`
-   wrote), their licences and their sources (`SRC` of step 4 of the packs).
-   `PACKS` is what `packs.ts stage` wrote:
+3. Collect the files, from the `main` of the clone: `LICENCES.txt` names the
+   release of the list that is there. `ALL` gets the programs under their
+   names, the source of `COMMIT` and `SHA256SUMS`. If `native-parts.json` pins
+   files for this version, it also gets them, their licences and their sources
+   (`SRC` of step 4 of the packs). `--packs` names what `packs.ts stage` wrote:
 
-       bun tools/verify/stage-program.ts OUT --programs PROGRAMS --public . --commit $COMMIT --native NATIVE --sources SRC --packs PACKS
+       bun tools/verify/stage-program.ts ALL --programs PROGRAMS --public . --commit $COMMIT --native NATIVE --sources SRC --packs OUT
 
-4. Try exactly these files, in a new home directory:
+4. Add to the draft what it lacks. `gh` refuses a name that is there already:
 
-       bun tools/verify/serve-release.ts OUT X.Y.Z 18765 &
-       export AD5M_RELEASES=http://127.0.0.1:18765 HOME=$(mktemp -d)
-       sed "s|releases=http.*|releases=$AD5M_RELEASES|" scripts/install.sh | sh
-       ~/.local/bin/ad5m-emulator            # until the home screen
-       ~/.local/bin/ad5m-emulator update --check
-       bun tools/verify/try-native.ts OUT/ad5m-emulator-linux-x64 OUT   # stick, saved disk, Ctrl-C, closed window, 4 minutes
-
-   `AD5M_RELEASES` leads the program to another place for its updates, the native QEMU and
-   the packs. It is only for this trial.
-5. For v1.1.0 only: v1.0.0 and the new program take turns, first with a printer that
-   v1.0.0 made, then with one that the new program made in HS200. 10 minutes together:
-
-       bun tools/verify/try-move.ts OUT/ad5m-emulator-linux-x64 NEW_DIR   # delete NEW_DIR afterwards
-       bun tools/verify/try-move.ts OUT/ad5m-emulator-linux-x64 NEW_DIR --new-first
-
-6. Upload all of `OUT` as a draft, compare names and sizes, try the site with packs (step 10 there), push the tag, and
-   publish it as the latest release:
-
-       gh release create vX.Y.Z OUT/* --repo maci0/ad5m-emulator --draft --title vX.Y.Z --notes-file NOTES
-       gh release view vX.Y.Z --repo maci0/ad5m-emulator --json assets --jq '.assets[] | "\(.size) \(.name)"'
-       git -C CLONE push origin $COMMIT:refs/tags/vX.Y.Z
-       gh release edit vX.Y.Z --repo maci0/ad5m-emulator --draft=false --latest
+       gh release view vX.Y.Z --repo maci0/ad5m-emulator --json assets --jq '.assets[].name' | LC_ALL=C sort >there
+       ls ALL | LC_ALL=C sort | comm -23 - there | sed 's|^|ALL/|' | xargs gh release upload vX.Y.Z --repo maci0/ad5m-emulator
 
    The notes begin with the line that installs it, one download per system and how
    to start it, with one or two sentences about the warning at the first start in
    Windows and macOS. What the program and the page load by themselves comes below,
    under "Parts that the program and the page load by themselves".
-7. Right after that push the commit to the public `main`, with packs together with
-   the commit of the list (steps 10 to 12 of the packs), so that nobody meets a line
-   that does not work yet. Then run the line of the README for each system in a new
-   home directory, without `AD5M_RELEASES`, and `try-native.ts` with only the installed
-   program: it then loads everything from the public release.
+5. With packs, first try the site (step 10 there). Then look, and publish with the same line and `--go`:
 
-### The order for v1.1.0
+       bun tools/verify/publish-release.ts vX.Y.Z ALL --clone CLONE --commit $COMMIT --run RUN
 
-Scene, room and sound go into `main` when they are ready. These eleven wait until the
-release is prepared, and are merged in this order. The full gates run once, after the
-last of them.
-Each publication of the site shows the guide of `main`, and `build-local.sh` stops
-while a QEMU is not pinned, so from the first of them on until the release nothing
-else is published. If v1.0.1 is needed in that time, it is made from the public
-`main`.
+   It compares the draft with `ALL`, the run with draft and commit, and the clone with the public
+   repository, and stops at the first difference. `--go` then pushes the tag, publishes the draft as the
+   latest release and pushes `main`. The tag comes first, because GitHub would make one from the public `main`. If a
+   step fails, it says what is done and what is left.
+6. Try the public release as a user gets it, on all four systems:
 
-1. **feat/qemu-v1.1-hold**, all of QEMU: the four native ones and the one for the browser
-   are built from one commit. Before it:
-   - It is decided whether the shared maths is in it. With it Linux gets new
-     files too; without it Linux keeps those of v1.0.0.
-   - The trial of the port is green on each system that v1.1.0 will have, with the
-     right digest. A system that fails is taken out of `native-parts.json` in 2; it then
-     has `--browser` only, and guide and notes say so.
-   - Runs of the program (`bundles.yml`) reach the home screen there
-     with the QEMU of a trial run.
+       gh workflow run released.yml --repo maci0/ad5m-emulator
 
-   After it: build all five from the merge commit and note their SHA-256. Files of
-   earlier runs are not used.
-2. **feat/licences-r11**, which contains feat/native-parts, feat/try-native and
-   fix/qemu-notices. Before it:
-   - `pin-native.ts v1.1.0` has written the final files of 1, and
-     `pin-native.ts --check` passes.
-   - `licence-sources.json` lists what is linked into the QEMU of every system that is
-     pinned, from its link map, macOS too, and Linux again if it is new.
-     `licence_data.py --check` finds no difference after the merge with 3.
-   - `tools/image/qemu-notices/` has a new list for each pinned system, made from the
-     build directories of the final files (below, "The native QEMU"). The list of macOS is made where its QEMU is built.
-3. **fix/link-cut-hold**, which contains feat/page-seed-hold and feat/rootfs-r11: the
-   start through U-Boot with the new packs, the random seed and the mode of the eMMC. It
-   comes after 2: without the change of `tools/local.ts` there the type check of `tools/`
-   fails. Before it:
-   - The browser QEMU of 1 is final: the packs are staged with it.
-   - Saved machines and links of the earlier releases still open.
+   It runs the line of the README and then `try-native.ts` with only the installed
+   program, which loads everything from the public release.
 
-   After it: steps 1 to 4 of the packs, for 5.2.0 and 5.1.9. `packs.ts stage` needs the
-   final commit, so the list `published-packs.json` is made after 11 and not here.
-4. **feat/emmc-program**, which contains feat/move-printers, after 2 and 3, because its
-   guide describes v1.1.0. Before it:
-   - `native-parts.json` of 2 names the new QEMU: that of v1.0.0 refuses to start a new
-     printer with it.
-   - `move-printers.test.ts` passes on Linux; the trial with the published v1.0.0
-     follows with the final file in step 5 above.
-5. **fix/test-tools-hold**: `build-iap.sh` when two builds fetch the compiler at once, and
-   `cut.py` without `screendump`. It changes no file of QEMU, so the files of 1 stay.
-6. **fix/share-test-hold**, after 3: only `wasm/test/share-page.mjs`, a test with the real
-   firmware. Before it: the lanes of the browser pass with it.
-7. **docs/page-names-hold**: only documents, the right names of the pages in old
-   measurements.
-8. **feat/port-v1.1-hold**: patch 0169 for macOS and `build-port-qemu.sh`. Before it: the
-   files for Linux, Windows and the browser built from it have the bytes that are pinned.
-9. **feat/rootfs-r11** again: the pack no longer depends on the version of mtools, and
-   `packs.ts` knows the source of OP-TEE. Up to `1646a81`: MIT-CMU in its licences.
-10. **docs/known-limit-hold**: only documents, a known limit of saved machines.
-11. **docs/tick-booking-hold**: only documents, the proofs and the speed of patch 0164.
+To try programs by hand before the release, for example with a Mac of your own:
 
-Then set the version to 1.1.0, let README and guide name both lines of the
-installer, and run `packs.ts stage v1.1.0`. The tag is pushed last, see step 9 of the packs. Its list is final; note its
-SHA-256. It goes to `main` only after the release is published, in one commit with the new
-`tools/image/qemu-notices/browser.txt` and its licence data: a test compares the hashes of
-the two. The rest are the steps above, from 2 on.
+       bun tools/verify/serve-release.ts ALL X.Y.Z 18765 &
+       export AD5M_RELEASES=http://127.0.0.1:18765 HOME=$(mktemp -d)
+       sed "s|releases=http.*|releases=$AD5M_RELEASES|" scripts/install.sh | sh
+       ~/.local/bin/ad5m-emulator            # until the home screen
+
+`AD5M_RELEASES` leads the program to another place for its updates, the native QEMU and
+the packs.
 
 ### Windows and macOS
 
-A push to the branch `trial/bundles` runs `.github/workflows/bundles.yml` on Linux,
-Windows and macOS (arm64 and x64). It builds the QEMU for each system and stops for one
-whose bytes are not those of `native-parts.json`. The page is built with the Bun of the
-runner. The files for Intel Macs are made on Apple silicon, the program with the Bun for
-Intel (`COMPILE_BUN`), and tried on an Intel Mac. The workflow names the version of Xcode
+`.github/workflows/bundles.yml` runs on Linux, Windows and macOS (arm64 and x64). It is
+started by hand, and GitHub offers that only if the file is on the public `main`. The commit that it
+builds can be on any branch. `release-files.ts` gets the files that the version itself
+brings, as the lists of that commit pin them:
+
+- With `-f draft=ID` from the draft. Only the step that loads them has the token.
+- Without it from the public release. The QEMU for each system is then built in the workflow, which
+  stops for one whose bytes are not those of `native-parts.json`. So a new QEMU can be tried before there
+  is a draft, but not new packs.
+
+The files for Intel Macs are made on Apple silicon, the program with the Bun for
+Intel (`COMPILE_BUN`), and tried on an Intel Mac. A job compares the content of the four programs. The workflow names the version of Xcode
 for the QEMU of macOS, but Homebrew's tools have none, and after a change there the files
 can have other bytes. `.github/tools-macos-*.txt` has the versions that made the pinned
 files; the log shows the difference.
@@ -468,8 +406,7 @@ files; the log shows the difference.
   printer that each of them made.
 
 The program loads the firmware into the temporary directory of the runner; it is in no
-artifact, cache or log. Until `tools/package.json` has the version 1.1.0, the workflow
-puts it in for the trial. It publishes nothing.
+artifact, cache or log, and neither is a file of the draft. It publishes nothing.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|

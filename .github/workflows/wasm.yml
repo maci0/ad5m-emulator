@@ -1,0 +1,87 @@
+# Builds the browser QEMU from a public commit and prints the SHA-256 of both
+# files, to compare with a build made elsewhere. Started by hand, it keeps and
+# publishes no file:
+#
+#   gh workflow run wasm.yml -f commit=SHA [-f profile=ADDRESS]
+#
+# The profile is an input of the compiler. It has to be the one that the commit
+# pins in wasm/profile.sha256. Without an address the build takes none.
+# The toolchain image is made anew here, and its Debian packages are not pinned:
+# if the hashes differ, compare the versions in the log first.
+name: Browser QEMU for comparison
+run-name: Browser QEMU of ${{ inputs.commit }}
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Public commit, all 40 digits
+        type: string
+        required: true
+      profile:
+        description: https address of the profile, if the build takes one
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  JOBS: 4
+
+# With pipefail, which the default shell lacks.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: The inputs
+        env:
+          COMMIT: ${{ inputs.commit }}
+          PROFILE_URL: ${{ inputs.profile }}
+        run: |
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "commit is not a full SHA" >&2; exit 1; }
+          [[ -z $PROFILE_URL || $PROFILE_URL =~ ^https://[^[:space:]]+$ ]] || { echo "profile is not an https address" >&2; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Profile
+        if: ${{ inputs.profile }}
+        env:
+          PROFILE_URL: ${{ inputs.profile }}
+        run: |
+          [[ -f wasm/profile.sha256 ]] || { echo "this commit pins no profile" >&2; exit 1; }
+          curl -fsSL --proto '=https' --max-filesize 100000000 -o "$RUNNER_TEMP/profile" "$PROFILE_URL"
+          read -r pin _ <wasm/profile.sha256
+          echo "$pin  $RUNNER_TEMP/profile" | sha256sum -c -
+          echo "PROFILE=$RUNNER_TEMP/profile" >>"$GITHUB_ENV"
+      - name: Source of QEMU
+        run: |
+          src=$(scripts/qemu-prepare.sh)
+          echo "SRC=$src" >>"$GITHUB_ENV"
+      - name: Toolchain image
+        run: |
+          tag=$(wasm/image.sh "$SRC")
+          echo "TAG=$tag" >>"$GITHUB_ENV"
+      - name: Versions in the image
+        run: |
+          docker image inspect --format '{{.Id}}' "$TAG"
+          docker run --rm "$TAG" emcc --version
+          docker run --rm "$TAG" dpkg-query -W | tee "$RUNNER_TEMP/packages"
+          sha256sum <"$RUNNER_TEMP/packages"
+      - name: Build
+        run: wasm/build.sh
+      - name: SHA-256
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          profile=none
+          if [[ -n ${PROFILE:-} ]]; then profile=$(sha256sum <"$PROFILE" | cut -d' ' -f1); fi
+          {
+            echo "Commit $COMMIT, profile $profile"
+            echo
+            (cd build/wasm && sha256sum qemu-system-arm.js qemu-system-arm.wasm) | sed 's/^/    /'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

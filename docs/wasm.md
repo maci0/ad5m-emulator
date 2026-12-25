@@ -21,11 +21,15 @@ the same bytes, whatever the directory and `JOBS`. To check:
     cmp build/wasm/qemu-system-arm.wasm /some/other/path/build/wasm/qemu-system-arm.wasm
     cmp build/wasm/qemu-system-arm.js /some/other/path/build/wasm/qemu-system-arm.js
 
+On GitHub's runners the same is `gh workflow run wasm.yml -f commit=SHA`, for a
+public commit. The log has the SHA-256 of both files and the versions in the image.
+
 The container sees the source as `/src` and the objects as `/obj`, file names
 lose that prefix, and Python hashes with a fixed seed because `decodetree.py`
 writes sets in hash order. `wasm/check-paths.sh` ends the build if a path of the
-build computer is in either file. A toolchain image built anew was not compared:
-its Debian packages are not pinned. Two paths of that image stay in the
+build computer is in either file. A toolchain image built anew gave the same
+bytes on 2026-12-25, with the same Debian packages as the one before. They are not
+pinned, so a later image can differ. Two paths of that image stay in the
 `.wasm`, `/builddeps/target/lib` and `/builddeps/target/share/locale`, next to
 QEMU's own defaults below `/usr/local`.
 

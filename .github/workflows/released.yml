@@ -1,0 +1,62 @@
+# After a release: runs the README's line on each system, then starts what it installed up to the home screen.
+# Started by hand from main: gh workflow run released.yml
+# Everything comes from the public addresses. The firmware stays in the temporary directory of the runner.
+name: The public release as a user gets it
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: released
+  cancel-in-progress: true
+
+jobs:
+  readme:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, system: linux-x64 }
+          - { os: windows-2025, system: windows-x64 }
+          - { os: macos-15, system: macos-arm64 }
+          - { os: macos-15-intel, system: macos-x64 }
+    name: README on ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - name: The version that has to come
+        shell: bash
+        run: echo "WANT=$(bun -p '"ad5m-emulator " + require("./tools/package.json").version')" >>"$GITHUB_ENV"
+      - name: The line for Linux and macOS
+        if: runner.os != 'Windows'
+        run: |
+          grep -qxF '   curl -fsSL https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.sh | sh' README.md
+          curl -fsSL https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.sh | sh
+          ~/.local/bin/ad5m-emulator --version | grep -xF "$WANT"
+          ~/.local/bin/ad5m-emulator update --check
+      - name: The line for Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          if (-not (Select-String -Quiet -SimpleMatch 'irm https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.ps1 | iex' README.md)) { exit 1 }
+          irm https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.ps1 | iex
+          $said = & "$env:LOCALAPPDATA\Programs\ad5m-emulator\ad5m-emulator.exe" --version
+          if ("$said".Trim() -ne $env:WANT) { "$said"; exit 1 }
+          & "$env:LOCALAPPDATA\Programs\ad5m-emulator\ad5m-emulator.exe" update --check
+      - name: A new printer to the home screen, then twice the kept one
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath "$LOCALAPPDATA")/Programs/ad5m-emulator/ad5m-emulator.exe"; else program=~/.local/bin/ad5m-emulator; fi
+          bun tools/verify/try-native.ts "$program"

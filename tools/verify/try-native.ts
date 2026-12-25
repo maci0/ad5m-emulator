@@ -5,7 +5,7 @@
 // when its window is closed, and starts a third time.
 // All in a new directory whose name has a space and an umlaut, which is deleted
 // at the end, also after a failure: it holds the firmware. Prints no content of
-// it. Used by .github/workflows/bundles.yml.
+// it. Used by bundles.yml and released.yml in .github/workflows.
 //
 // Usage: bun tools/verify/try-native.ts PROGRAM [DIR]
 //
