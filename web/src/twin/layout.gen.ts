@@ -16,9 +16,18 @@ export const AD5M_DRAM_PAGES = 4096;
 export const AD5M_DRAM_PAGE_SIZE = 32768;
 export const AD5M_TWIN_PERIOD_NS = 5000000;
 
+export const Ad5mEmmcMode = {
+  AD5M_EMMC_LEGACY: 0,
+  AD5M_EMMC_HS52: 1,
+  AD5M_EMMC_DDR52: 2,
+  AD5M_EMMC_HS200: 3,
+} as const;
+export type Ad5mEmmcModeValue = (typeof Ad5mEmmcMode)[keyof typeof Ad5mEmmcMode];
+
 export const Ad5mFeature = {
   AD5M_FEATURE_RESTART: 1,
   AD5M_FEATURE_POWER: 2,
+  AD5M_FEATURE_HARDWARE: 4,
 } as const;
 export type Ad5mFeatureValue = (typeof Ad5mFeature)[keyof typeof Ad5mFeature];
 
@@ -101,7 +110,7 @@ export const Ad5mTwinHeaderLayout = {
   off_fb: 44,
 } as const;
 
-export const AD5M_TWIN_STATE_SIZE = 256;
+export const AD5M_TWIN_STATE_SIZE = 272;
 export const AD5M_TWIN_STATE_ALIGN = 8;
 export const Ad5mTwinStateLayout = {
   seq: 0,
@@ -147,6 +156,10 @@ export const Ad5mTwinStateLayout = {
   cmd_head: 244,
   cmd_tail: 248,
   features: 252,
+  cpu_khz: 256,
+  emmc_khz: 260,
+  emmc_mode: 264,
+  temp_soc: 268,
 } as const;
 
 export const AD5M_MMIO_COUNT_SIZE = 8;

@@ -73,6 +73,10 @@
   color: var(--danger);
   font-weight: 600;
 }
+/* The third value is clock and mode of the eMMC. */
+.inst-board {
+  grid-template-columns: 1fr 1fr 2fr;
+}
 /* One line that may wrap: name in front, value after it. */
 .inst-fans div {
   display: flex;

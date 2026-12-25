@@ -1,7 +1,9 @@
-"""The guests of test_repeat.py, assembled from tlb.S, save.S and pause.S.
+"""The guests of test_repeat.py, assembled from tlb.S, save.S, pause.S and lead.S.
 
 SPDX-License-Identifier: GPL-2.0-or-later
 """
+
+import struct
 
 TLB = bytes.fromhex(
     """
@@ -41,3 +43,21 @@ PAUSE = bytes.fromhex(
     fdffffea 08108fe2 010080e2 000081e5 fcffffea 00000000 000c5002
     """
 )
+LEAD = bytes.fromhex(
+    """
+    00200020 55000008 00000000 00000000 00000000 00000000 00000000 00000000
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 95000008
+    00000000 00000000 00000000 00000000 00000000 1c481d4d 4ff00054 1c4f0121
+    01605ff8 24106960 5ff82810 0139fdd1 a9602160 07212960 04f58076 ff233372
+    00f004f8 96f90830 002bf9d1 62b600bf 72b67047 aa682168 5ff84c30 99420fd2
+    0c4b43f8 21200131 21605ff8 64100139 fdd14268 5ff86c10 0139fdd1 00f0a0b9
+    00212960 70470000 001000e0 10e000e0 08080140 00020020
+    """
+)
+
+
+def lead(period: int, before: int, after: int, rounds: int, work: bytes) -> bytes:
+    """lead.S for one board; `work` runs at the end of each tick."""
+    numbers = struct.pack("<5I", period, 4000, before, after, rounds)
+    code = LEAD[:0x40] + numbers + LEAD[0x54:]
+    return code.ljust(0x400, b"\0") + work + b"\x70\x47"

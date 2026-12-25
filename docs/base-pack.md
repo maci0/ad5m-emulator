@@ -94,7 +94,7 @@ replaced by a fixed one.
 
 6. Collect and check the release. This uploads nothing:
 
-       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm --emmc hs200 --previous web/src/disk/published-packs.json 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
+       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm --emmc hs200 --timed --previous web/src/disk/published-packs.json 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
 
    `--previous` is the list that is live. Its release goes into `earlier`, see "Earlier
    releases". The second release did without: v0.1.0 made no links. `stage`

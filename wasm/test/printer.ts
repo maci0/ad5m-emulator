@@ -11,7 +11,8 @@
 //   EXTRA=cost measures host seconds per virtual second on the home screen;
 //   EXTRA=cost,print also starts the first file of the printer and measures
 //   while it prints. EXTRA=camera reads three pictures of the chamber camera.
-//   KEEP=FILE writes the last state for wasm/test/cost.ts and ends. PERF=1 records both with perf into .scratch/printer; it
+//   KEEP=FILE writes the last state for wasm/test/cost.ts and ends: after the
+//   touch, so on another page. EXTRA=home leaves the touch out. PERF=1 records both with perf into .scratch/printer; it
 //   runs our own page without the sandbox.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { createHash } from 'node:crypto';
@@ -192,11 +193,13 @@ const steps: Step[] = [
   } }]),
   shot('home'),
   ...(extra.includes('cost') ? [cost('idle')] : []),
-  { name: 'touch', send: () => ({ do: 'touch', x, y, down: true }), until: () => true },
-  wait('touch held', 0.3),
-  { name: 'release', send: () => ({ do: 'touch', x, y, down: false }), until: () => true },
-  wait('page opened', 5),
-  shot('touched'),
+  ...(extra.includes('home') ? [] : [
+    { name: 'touch', send: () => ({ do: 'touch', x, y, down: true }), until: () => true },
+    wait('touch held', 0.3),
+    { name: 'release', send: () => ({ do: 'touch', x, y, down: false }), until: () => true },
+    wait('page opened', 5),
+    shot('touched'),
+  ] satisfies Step[]),
   ...(extra.includes('print') ? printSteps : []),
   ...(extra.includes('print') && extra.includes('cost') ? [cost('print')] : []),
   ...(extra.includes('camera') ? cameraSteps : []),
@@ -279,8 +282,8 @@ if (from?.clocks && c) {
 const [home, touched] = [screens.get('home'), screens.get('touched')];
 let changed = 0;
 if (home && touched) for (let i = 0; i < home.length; i += 4) if (home[i] !== touched[i] || home[i + 1] !== touched[i + 1]) changed++;
-console.log(`pixels changed by the touch: ${changed}`);
-if (step < steps.length || changed < 800 * 480 / 10) {
+if (!extra.includes('home')) console.log(`pixels changed by the touch: ${changed}`);
+if (step < steps.length || (!extra.includes('home') && changed < 800 * 480 / 10)) {
   console.log(`FAIL ${steps[step]?.name || 'touch'}: ${failure}\n${everything.slice(-1000)}\n${log.slice(-1000)}`);
   process.exit(1);
 }

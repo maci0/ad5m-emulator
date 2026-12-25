@@ -1,0 +1,26 @@
+Subject: accel/tcg: four times the jump cache in the browser build
+
+A block that ends in a computed jump looks for the next one in this cache
+first and in the hash table of all blocks after that. The hash table costs
+more under WebAssembly than on a native host. 2^14 entries instead of 2^12 take
+256 KiB per CPU instead of 64. The cache only holds what the hash table would
+find, so the guest does not see its size. The native build was not measured and
+keeps its 2^12.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/accel/tcg/tb-jmp-cache.h
++++ b/accel/tcg/tb-jmp-cache.h
+@@ -12,7 +12,12 @@
+ #include "qemu/rcu.h"
+ #include "exec/cpu-common.h"
+ 
++#ifdef EMSCRIPTEN
++/* A miss costs a walk of the hash table, which is slow in WebAssembly. */
++#define TB_JMP_CACHE_BITS 14
++#else
+ #define TB_JMP_CACHE_BITS 12
++#endif
+ #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
+ 
+ /*

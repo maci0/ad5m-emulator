@@ -150,12 +150,9 @@ static void soc_stub(T113SocState *s, const char *name, hwaddr base,
 }
 
 /* One region, at most one interrupt (spi < 0: none). */
-static DeviceState *soc_simple(T113SocState *s, const char *type,
-                               const char *name, hwaddr base, int spi,
-                               bool stub)
+static void soc_place(T113SocState *s, DeviceState *dev, const char *name,
+                      hwaddr base, int spi, bool stub)
 {
-    DeviceState *dev = soc_new(s, type, name);
-
     if (object_property_find(OBJECT(dev), "dma-memory")) {
         soc_set_dma(dev, get_system_memory());
     }
@@ -164,6 +161,15 @@ static DeviceState *soc_simple(T113SocState *s, const char *type,
     if (spi >= 0) {
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, soc_spi(s, spi));
     }
+}
+
+static DeviceState *soc_simple(T113SocState *s, const char *type,
+                               const char *name, hwaddr base, int spi,
+                               bool stub)
+{
+    DeviceState *dev = soc_new(s, type, name);
+
+    soc_place(s, dev, name, base, spi, stub);
     return dev;
 }
 
@@ -490,11 +496,21 @@ static void soc_create_blocks(T113SocState *s)
                      soc_blocks[i].size);
             continue;
         }
-        dev = soc_simple(s, soc_blocks[i].type, soc_blocks[i].name,
-                         soc_blocks[i].base, soc_blocks[i].spi,
-                         soc_blocks[i].stub);
+        dev = soc_new(s, soc_blocks[i].type, soc_blocks[i].name);
         if (!strncmp(soc_blocks[i].name, "smhc", 4)) {
-            s->smhc[soc_blocks[i].name[4] - '0'] = dev;
+            int index = soc_blocks[i].name[4] - '0';
+
+            qdev_prop_set_uint32(dev, "index", index);
+            s->smhc[index] = dev;
+        }
+        if (object_property_find(OBJECT(dev), "ccu")) {
+            object_property_set_link(OBJECT(dev), "ccu", OBJECT(s->ccu),
+                                     &error_fatal);
+        }
+        soc_place(s, dev, soc_blocks[i].name, soc_blocks[i].base,
+                  soc_blocks[i].spi, soc_blocks[i].stub);
+        if (!strcmp(soc_blocks[i].name, "ccu")) {
+            s->ccu = dev;
         } else if (!strcmp(soc_blocks[i].name, "dmac")) {
             s->dmac = dev;
         }

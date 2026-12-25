@@ -13,13 +13,13 @@ import type {
   TwinSnapshot,
   UartEvent,
 } from './backend.ts';
+import { OLD_STATE_SIZE, readHardware } from './hardware';
 import { Ad5mFeature, Ad5mInput, Ad5mTwinStateLayout as State } from './layout.gen';
 
 const BRIDGE_PROTO_VERSION = 1;
 const FRAME_HEADER_SIZE = 8;
 const FB_WIDTH = 800;
 const FB_HEIGHT = 480;
-const STATE_SIZE = 256;
 const CMD_RECORD_SIZE = 32;
 /** The bridge closes with this code when the machine has ended (tools/bridge/protocol.ts). */
 const ENDED = 4000;
@@ -66,14 +66,15 @@ function encodeFrame(type: number, payload: Uint8Array): Uint8Array<ArrayBuffer>
   return out;
 }
 
-/** Decode a SNAPSHOT frame payload: Ad5mTwinState, then the time ratio. */
+/** Decode a SNAPSHOT frame payload: Ad5mTwinState, which an older bridge sends without its last fields, then the time ratio. */
 export function parseSnapshot(payload: Uint8Array): TwinSnapshot | null {
-  if (payload.byteLength < STATE_SIZE + 4) return null;
+  const size = payload.byteLength - 4;
+  if (size < OLD_STATE_SIZE) return null;
   const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
   return {
     bootStage: dv.getUint32(4, true),
     vtimeNs: dv.getBigUint64(8, true),
-    timeRatio: dv.getFloat32(STATE_SIZE, true),
+    timeRatio: dv.getFloat32(size, true),
     motorSteps: [
       Number(dv.getBigInt64(24, true)),
       Number(dv.getBigInt64(32, true)),
@@ -126,6 +127,7 @@ export function parseSnapshot(payload: Uint8Array): TwinSnapshot | null {
     faults: dv.getUint32(220, true),
     fbSeq: dv.getUint32(224, true),
     depDropped: dv.getUint32(232, true),
+    hardware: readHardware(dv, 0, size),
   };
 }
 

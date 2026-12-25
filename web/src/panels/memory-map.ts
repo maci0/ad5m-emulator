@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { TwinBackend } from '../twin/backend';
+import { HARDWARE_TEXT } from '../twin/hardware';
 import { Ad5mFault } from '../twin/layout.gen';
 import { type BlockId, link } from '../ui/link';
 import { AddressMap, type Block, type Colours } from '../ui/map/address-map';
@@ -262,6 +263,8 @@ export const memoryMapPanel: Panel = {
         const hit = seen.get(b.region.core, r.addr);
         lines.unshift(`${r.name} at ${fmtHex(r.addr)}${hit ? `: ${hit.isWrite ? 'written' : 'read'} ${fmtHex(hit.value)}` : ''}`);
       }
+      const says = b.region.core === 0 ? HARDWARE_TEXT[b.base] : undefined;
+      if (says) lines.push(says(twin.snapshot()?.hardware ?? null));
       const t = lines.join('\n');
       if (numbers.textContent !== t) numbers.textContent = t;
     };
@@ -376,7 +379,7 @@ export const memoryMapPanel: Panel = {
         return b && (rates.reads[b.index] ?? 0) + (rates.writes[b.index] ?? 0);
       };
       const mmc = map.find(SMHC0);
-      emmc.update(rates.known && mmc ? { read: rates.reads[mmc.index]!, write: rates.writes[mmc.index]! } : null);
+      emmc.update(rates.known && mmc ? { read: rates.reads[mmc.index]!, write: rates.writes[mmc.index]! } : null, s?.hardware ?? null);
       path.update((base) => rate({ core: 0, base }), rates.known, fps === null ? null : Math.max(0, fps), seen.get(0, IOMMU_TTB)?.value ?? null);
       // The simulated run fills its grid at random.
       if (due && frames++ % 2 === 0) dram.update(twin.kind === 'synthetic' ? null : twin.dramHeat());

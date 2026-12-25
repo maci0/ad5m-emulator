@@ -1,0 +1,26 @@
+Subject: tcg/wasm64: tell Chromium to collect after a flush too
+
+Patch 0142 lets go of the functions of a flushed code buffer and tells Firefox
+to collect them. Chromium was thought to do that by itself. It does so in some
+starts and not in others: with the old code still there, a printer 25 s after
+power on has about 190 MB of machine code instead of 95 MB, and keeps it.
+
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -865,12 +865,13 @@
+ 
+ /*
+  * Firefox does not see how large the dropped functions are, so its collector
+- * would come late. Buffers that nobody uses count as memory too. They take
+- * address space only, and it does not matter if there is none.
++ * would come late. In Chromium it often does not come at all after a flush in
++ * the start. Buffers that nobody uses count as memory too. They take address
++ * space only, and it does not matter if there is none.
+  */
+ EM_JS(void, tcg_wasm_collect, (void), {
+     var ua = globalThis.navigator ? navigator.userAgent : "";
+-    if (!ua.includes("Firefox")) {
++    if (!ua.includes("Firefox") && !ua.includes("Chrom")) {
+         return;
+     }
+     try {

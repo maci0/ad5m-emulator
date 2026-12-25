@@ -22,8 +22,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs as parseCli } from 'node:util';
 import { gzipSync } from 'node:zlib';
-import { AD5M_FB_HEIGHT, AD5M_FB_WIDTH, AD5M_TWIN_STATE_SIZE } from '../../web/src/twin/layout.gen.ts';
+import { AD5M_FB_HEIGHT, AD5M_FB_WIDTH } from '../../web/src/twin/layout.gen.ts';
 import type { MmioRegion } from '../../web/src/twin/backend.ts';
+import { OLD_STATE_SIZE } from '../../web/src/twin/hardware.ts';
 import { changedRects, type FbRect } from '../../web/src/twin/screen-codec.ts';
 import { encodeRecord, encodeRect, TRACE_TAG, type TraceChunkIndex, type TraceManifest, type TraceTag } from '../../web/src/twin/trace-records.ts';
 import { indexTrace } from './index-trace.ts';
@@ -246,7 +247,9 @@ ws.onmessage = (ev) => {
       break;
     }
     case FrameType.SNAPSHOT: {
-      if (payload.byteLength < AD5M_TWIN_STATE_SIZE) break;
+      // The time ratio stands behind the state.
+      const size = payload.byteLength - 4;
+      if (size < OLD_STATE_SIZE) break;
       const pdv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
       const vtimeNs = pdv.getBigUint64(8, true);
       // A machine is switched on only after this line: say it for a paused one too.
@@ -254,7 +257,7 @@ ws.onmessage = (ev) => {
       announced = true;
       // Until its first period the machine has published nothing but zeros.
       if (vtimeNs === 0n) break;
-      lastState = payload.slice(0, AD5M_TWIN_STATE_SIZE);
+      lastState = payload.slice(0, size);
       lastStateNs = vtimeNs;
       if (vtimeNs < nextSnapshotNs) break;
       nextSnapshotNs = vtimeNs - (vtimeNs % snapshotNs) + snapshotNs;
