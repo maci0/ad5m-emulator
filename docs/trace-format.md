@@ -92,7 +92,7 @@ unknown tag, a wrong length, or bytes that belong to no record.
 
 | Tag | Name | Payload |
 |---|---|---|
-| `1` | `SNAPSHOT` | Raw `Ad5mTwinState` struct bytes (little-endian, ABI from `twin_state.h`) |
+| `1` | `SNAPSHOT` | Raw `Ad5mTwinState` struct bytes (little-endian, ABI from `twin_state.h`): 272, or the first 256 of them in recordings before the clocks and the processor temperature came in |
 | `2` | `DEPOSITION` | `count: uint32`, followed by `count` raw `Ad5mDepRecord` structs |
 | `3` | `UART` | `count: uint32`, followed by `count` raw `Ad5mUartRecord` structs |
 | `4` | `MMIO` | `count: uint32`, followed by `count` raw `Ad5mMmioRecord` structs |

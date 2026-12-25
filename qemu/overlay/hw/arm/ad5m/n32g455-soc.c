@@ -386,6 +386,16 @@ static bool n32g455_is_idle_loop(const uint8_t *flash, uint32_t at)
     return true;
 }
 
+/* ARMCPU::idle_loop_same: whoever changed the flash, it is compared here. */
+static bool n32g455_idle_loop_same(void *opaque)
+{
+    N32G455State *s = opaque;
+
+    return n32g455_is_idle_loop(memory_region_get_ram_ptr(&s->flash.array),
+                                s->armv7m.cpu->idle_loop_pc - 4 -
+                                N32_FLASH_BASE);
+}
+
 /* Returns the number of matches; the CPU gets the loop only if it is one. */
 static int n32g455_find_idle_loop(N32G455State *s)
 {
@@ -402,6 +412,8 @@ static int n32g455_find_idle_loop(N32G455State *s)
     }
     s->armv7m.cpu->idle_loop_insns = IDLE_LOOP_INSNS;
     s->armv7m.cpu->idle_loop_pc = found == 1 ? head : 0;
+    s->armv7m.cpu->idle_loop_same = n32g455_idle_loop_same;
+    s->armv7m.cpu->idle_loop_opaque = s;
     return found;
 }
 

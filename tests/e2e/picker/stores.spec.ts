@@ -401,15 +401,15 @@ test('a machine stored by the page of v1.0.0 goes on, and one with a note that s
     await write(`${key}-1.part`, await new Response(new Blob(['state']).stream().pipeThrough(new CompressionStream('gzip'))).blob());
     const open = async (more: object) => {
       await write(`${key}-1.ok`, new Blob([JSON.stringify({ startTime: 7000, disk: { id, moment: { at: 0, sum: 0 } }, history: [], ...more })]));
-      const m = await window.stores.machine.storedMachine({ moduleUrl, disk: { kind: 'blob', blob: new Blob() }, id, version: '5.2.0', restore: true, emmc: 'hs200' });
+      const m = await window.stores.machine.storedMachine({ moduleUrl, disk: { kind: 'blob', blob: new Blob() }, id, version: '5.2.0', restore: true, emmc: 'hs200', timed: true });
       m.free();
-      return [m.restored, m.direct, m.seed ?? null, m.emmc ?? null, m.startTime === 7000, m.options.args.includes('-kernel'), m.options.args[1], (await window.stores.state.keptState())?.disk?.id === id];
+      return [m.restored, m.direct, m.seed ?? null, m.emmc ?? null, m.timed ?? null, m.options.args.includes('t113-smhc.timing=on'), m.startTime === 7000, m.options.args.includes('-kernel'), m.options.args[1], (await window.stores.state.keptState())?.disk?.id === id];
     };
     return [await open({}), await open({ cpu: 'fast' })];
   }, [DISK, FIRST_ARGS] as const);
   expect(seen).toEqual([
-    [true, true, null, null, true, true, 'ad5m', true],
-    [false, false, null, 'hs200', false, false, 'ad5m,emmc=hs200', true],
+    [true, true, null, null, null, false, true, true, 'ad5m', true],
+    [false, false, null, 'hs200', true, true, false, false, 'ad5m,emmc=hs200', true],
   ]);
 });
 

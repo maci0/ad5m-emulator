@@ -3,11 +3,15 @@
 # Usage: wasm/build.sh [jit|tci]   default jit
 # Output: build/wasm/ (jit) or build/wasm-tci/ (interpreter only).
 # JOBS caps parallelism (default 8). QEMU_SRC skips the source preparation.
+# CHECKS=1 keeps the checks at each cast of a QEMU object and the trace points,
+# which this build leaves out. The native build has them.
 # The container sees the source as /src and the objects as /obj, and file names
 # lose that prefix, so the output does not depend on where the build ran.
 set -euo pipefail
 
 variant=${1:-jit}
+checks=${CHECKS:-0}
+[[ $checks = [01] ]] || { echo "CHECKS is 0 or 1, not $checks" >&2; exit 2; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 src=${QEMU_SRC:-$("$root/scripts/qemu-prepare.sh")}
 tag=$("$root/wasm/image.sh" "$src")
@@ -18,10 +22,17 @@ tci) out=${BUILD_DIR:-$root/build/wasm-tci}; args=(--enable-tcg-interpreter) ;;
 *) echo "unknown variant: $variant" >&2; exit 2 ;;
 esac
 
+[[ $checks = 1 ]] || args+=(--disable-qom-cast-debug --enable-trace-backends=nop)
+
 obj=$out/obj
 # Objects configured for other paths cannot be used again.
 if [[ -f $obj/build.ninja ]] && ! grep -q ' \.\./src/' "$obj/build.ninja"; then
     rm -rf "$obj"
+fi
+# Nor those of the other choice of CHECKS: configure does not run again.
+if [[ -f $obj/build.ninja ]] &&
+    [[ $checks != "$(grep -c '^#define CONFIG_QOM_CAST_DEBUG' "$obj/config-host.h")" ]]; then
+    rm -rf "${obj:?}"
 fi
 mkdir -p "$obj"
 mak=$src/configs/devices/arm-softmmu/ad5m-wasm.mak

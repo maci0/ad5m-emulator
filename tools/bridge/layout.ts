@@ -18,7 +18,7 @@ export const AD5M_MMIO_REGIONS = 256;
 export const AD5M_DRAM_PAGES = 4096;
 
 export const HEADER_SIZE = 48;
-export const STATE_SIZE = 256;
+export const STATE_SIZE = 272;
 export const MMIO_COUNT_SIZE = 8;
 export const MMIO_DESC_SIZE = 40;
 export const DEP_RECORD_SIZE = 32;

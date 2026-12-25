@@ -147,15 +147,45 @@ test('a new machine offers HS200 if asked, and a kept one stays as it was made',
   rmSync(made);
   expect(await machineOf({ keep: made })).toBe('ad5m,twin');
   truncateSync(made, 200 * 1024);
-  for (const text of ['{"emmc":"hs400"}\n', '{"emmc"', 'null', '']) {
+  for (const text of ['{"emmc":"hs400"}\n', '{"emmc"', 'null', '', '{}', '[]', '"hs200"', '{"emmc":"hs200","timed":"on"}', '{"timed":false}', '{"emmc":"hs200","cpu":"fast"}']) {
     writeFileSync(madeWith(made), text);
     await expect(start({ keep: made })).rejects.toThrow('that this version does not know');
   }
 }, 60_000);
 
-test('a QEMU from before v1.1.0 is named, with what to do', async () => {
+test('a new machine has the transfer times if asked, and a kept one stays as it was made', async () => {
+  const machineOf = async (more: Partial<MachineOptions>) => {
+    await (await start(more)).stop();
+    const args = readFileSync(at('args'), 'utf8');
+    const both = args.includes('-global\nt113-smhc.timing=on\n-global\nt113-ths.heat=on\n');
+    expect(args.includes('t113-')).toBe(both);
+    return [args.includes(',emmc=hs200'), both];
+  };
+  expect(await machineOf({ emmc: 'hs200', timed: true })).toEqual([true, true]);
+  expect(await machineOf({ emmc: 'hs200', timed: false })).toEqual([true, false]);
+  // As v1.1.0 has left it.
+  const [old, made] = [at('kept-old.img'), at('kept-new.img')];
+  writeFileSync(old, Buffer.alloc(200 * 1024));
+  writeFileSync(madeWith(old), '{"emmc":"hs200"}\n');
+  expect(await machineOf({ keep: old, emmc: 'hs200', timed: true })).toEqual([true, false]);
+  expect(await machineOf({ keep: made, emmc: 'hs200', timed: true })).toEqual([true, true]);
+  expect(readFileSync(madeWith(made), 'utf8')).toBe('{"emmc":"hs200","timed":true}\n');
+  truncateSync(made, 200 * 1024);
+  expect(await machineOf({ keep: made })).toEqual([true, true]);
+  // Made anew without the mode of the eMMC, then without both.
+  rmSync(made);
+  expect(await machineOf({ keep: made, timed: true })).toEqual([false, true]);
+  expect(readFileSync(madeWith(made), 'utf8')).toBe('{"timed":true}\n');
+  rmSync(made);
+  expect(await machineOf({ keep: made, timed: false })).toEqual([false, false]);
+  expect(existsSync(madeWith(made))).toBe(false);
+}, 60_000);
+
+test('a QEMU from before v1.1.0 or v1.2.0 is named, with what to do', async () => {
   fake('echo "qemu-system-arm: Property \'ad5m-machine.emmc\' not found" >&2; exit 1');
   await expect(start({ emmc: 'hs200' })).rejects.toThrow(`${at('qemu-system-arm')} is older than v1.1.0 and cannot run this printer. Leave --qemu out, or build the present one with scripts/build-native.sh.`);
+  fake('echo "qemu-system-arm: can\'t apply global t113-ths.heat=on: Property \'t113-ths.heat\' not found" >&2; exit 1');
+  await expect(start({ emmc: 'hs200', timed: true })).rejects.toThrow('is older than v1.2.0 and cannot run this printer.');
   // Any other end of QEMU keeps its own words.
   fake('echo "qemu-system-arm: no memory" >&2; exit 1');
   await expect(start({ emmc: 'hs200' })).rejects.toThrow('QEMU exited with 1: qemu-system-arm: no memory');

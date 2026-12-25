@@ -1,0 +1,284 @@
+Subject: icount: a rate of its own for each CPU
+
+With -icount every CPU takes 2^shift ns per instruction. The clock of the
+Cortex-A7 cores of a T113 can be changed while they run, by ratios such as
+1392 / 1008, and the controllers beside them keep theirs.
+
+icount_set_cpu_rate(cpu, num, den) makes each instruction of a CPU num / den
+counts. What a division leaves over is kept, so the virtual clock is exact over
+any number of instructions, and budgets are rounded up to whole instructions, as
+the shift does. While num == den nothing is different, the saved machine
+included: the rest and the difference between counts and instructions are a
+subsection of their own.
+
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -80,7 +80,8 @@
+     }
+ 
+     cpu_icount = cpu->icount_extra + cpu->neg.icount_decr.u16.low;
+-    sc->diff_clk += icount_to_ns(sc->last_cpu_icount - cpu_icount);
++    sc->diff_clk += icount_to_ns(
++        icount_from_insns(cpu, sc->last_cpu_icount - cpu_icount));
+     sc->last_cpu_icount = cpu_icount;
+ 
+     if (sc->diff_clk > VM_CLOCK_ADVANCE) {
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -66,6 +66,29 @@
+     use_icount = ICOUNT_ADAPTATIVE;
+ }
+ 
++static bool icount_has_rate(CPUState *cpu)
++{
++    return cpu->icount_num != cpu->icount_den;
++}
++
++int64_t icount_from_insns(CPUState *cpu, int64_t insns)
++{
++    if (!icount_has_rate(cpu)) {
++        return insns;
++    }
++    return (insns * cpu->icount_num + timers_state.icount_rest) /
++           cpu->icount_den;
++}
++
++int64_t icount_to_insns(CPUState *cpu, int64_t count)
++{
++    if (!icount_has_rate(cpu) || !count) {
++        return count;
++    }
++    return DIV_ROUND_UP(count * cpu->icount_den - timers_state.icount_rest,
++                        cpu->icount_num);
++}
++
+ /*
+  * The current number of executed instructions is based on what we
+  * originally budgeted minus the current state of the decrementing
+@@ -85,14 +108,24 @@
+ static void icount_update_locked(CPUState *cpu)
+ {
+     int64_t executed = icount_get_executed(cpu);
++    int64_t count = executed;
++
+     cpu->icount_budget -= executed;
+     cpu->icount_total += executed;
+     if (cpu->icount_lead > 0) {
+         cpu->icount_lead -= executed;
+     }
+ 
++    if (icount_has_rate(cpu)) {
++        uint64_t parts = executed * cpu->icount_num + timers_state.icount_rest;
++
++        count = parts / cpu->icount_den;
++        timers_state.icount_rest = parts % cpu->icount_den;
++        qatomic_set(&timers_state.icount_gain,
++                    timers_state.icount_gain + executed - count);
++    }
+     qatomic_set(&timers_state.qemu_icount,
+-                timers_state.qemu_icount + executed);
++                timers_state.qemu_icount + count);
+ }
+ 
+ /*
+@@ -144,6 +177,35 @@
+     return icount;
+ }
+ 
++int64_t icount_get_insns(void)
++{
++    return icount_get_raw() + qatomic_read(&timers_state.icount_gain);
++}
++
++void icount_set_cpu_rate(CPUState *cpu, uint32_t num, uint32_t den)
++{
++    if (cpu->icount_num == num && cpu->icount_den == den) {
++        return;
++    }
++    if (icount_enabled()) {
++        /* What has run counts at the old rate. */
++        icount_get_raw();
++    }
++    seqlock_write_lock(&timers_state.vm_clock_seqlock,
++                       &timers_state.vm_clock_lock);
++    cpu->icount_num = num;
++    cpu->icount_den = den;
++    if (timers_state.icount_rest >= den) {
++        timers_state.icount_rest = 0;
++    }
++    seqlock_write_unlock(&timers_state.vm_clock_seqlock,
++                         &timers_state.vm_clock_lock);
++    if (icount_enabled() && cpu->running) {
++        /* The slice was measured for the old rate. */
++        cpu_exit(cpu);
++    }
++}
++
+ /* Return the virtual CPU time, based on the instruction counter.  */
+ int64_t icount_get(void)
+ {
+@@ -258,7 +320,7 @@
+ {
+     return qatomic_read(&timers_state.qemu_icount_bias) +
+            icount_to_ns(qatomic_read(&timers_state.qemu_icount) +
+-                        icount_get_executed(cpu));
++                        icount_from_insns(cpu, icount_get_executed(cpu)));
+ }
+ 
+ /* Real time minus virtual time, after dropping what is not made up for */
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -133,7 +133,8 @@
+ 
+     replay_mutex_lock();
+ 
+-    cpu->icount_budget = MIN(icount_get_limit(), cpu_budget);
++    cpu->icount_budget = icount_to_insns(cpu, MIN(icount_get_limit(),
++                                                  cpu_budget));
+     insns_left = MIN(0xffff, cpu->icount_budget);
+     cpu->neg.icount_decr.u16.low = insns_left;
+     cpu->icount_extra = cpu->icount_budget - insns_left;
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -558,6 +558,8 @@
+                 if (icount_enabled()) {
+                     left = cpu->icount_extra + cpu->neg.icount_decr.u16.low;
+                     icount_process_data(cpu);
++                    /* After it: the rest is that of what has run. */
++                    left = icount_from_insns(cpu, left);
+                 }
+                 bql_lock();
+ 
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -46,6 +46,26 @@
+ /* get raw icount value */
+ int64_t icount_get_raw(void);
+ 
++/*
++ * A CPU with a clock of its own: each instruction of @cpu is @num / @den
++ * counts, so its speed is @den / @num of what the shift option gives. The rest
++ * of a division is kept, so the clock is exact over any number of
++ * instructions. @num == @den is the behaviour without this call.
++ * Called with the BQL. If @cpu runs, the rate changes at the instruction that
++ * made the call, or at the end of its TB where that is not an I/O access.
++ *
++ * Not for a CPU whose budget is changed by other means: CPUState.icount_lead
++ * and code that charges instructions count those of one CPU and turn them into
++ * time with the shift alone.
++ */
++void icount_set_cpu_rate(CPUState *cpu, uint32_t num, uint32_t den);
++/* The instructions executed by all CPUs: the raw value without a rate */
++int64_t icount_get_insns(void);
++/* Counts that @insns more instructions of @cpu make, rounded down */
++int64_t icount_from_insns(CPUState *cpu, int64_t insns);
++/* The least number of instructions of @cpu that makes @count counts */
++int64_t icount_to_insns(CPUState *cpu, int64_t count);
++
+ /* return the virtual CPU time in ns, based on the instruction counter. */
+ int64_t icount_get(void);
+ /*
+--- a/include/hw/core/cpu.h
++++ b/include/hw/core/cpu.h
+@@ -454,6 +454,8 @@
+  * @icount_extra: Instructions until next timer event.
+  * @icount_total: Instructions executed or charged so far.
+  * @icount_lead: Instructions this CPU may still execute ahead of its turn.
++ * @icount_num: see icount_set_cpu_rate(), 0 for one count per instruction.
++ * @icount_den: likewise.
+  * @icount_idle_loop: Halted in a loop that could as well be charged.
+  * @cpu_ases: Pointer to array of CPUAddressSpaces (which define the
+  *            AddressSpaces this CPU has)
+@@ -523,6 +525,8 @@
+     int64_t icount_extra;
+     uint64_t icount_total;
+     int64_t icount_lead;
++    uint32_t icount_num;
++    uint32_t icount_den;
+     bool icount_idle_loop;
+     uint64_t random_seed;
+     sigjmp_buf jmp_env;
+--- a/include/system/cpu-timers-internal.h
++++ b/include/system/cpu-timers-internal.h
+@@ -54,6 +54,12 @@
+ 
+     /* Only written by TCG thread */
+     int64_t qemu_icount;
++    /*
++     * With icount_set_cpu_rate(): the part of a count that is left over, in
++     * units of 1/icount_den, and the instructions beyond qemu_icount.
++     */
++    uint32_t icount_rest;
++    int64_t icount_gain;
+ 
+     /* for adjusting icount */
+     QEMUTimer *icount_rt_timer;
+--- a/stubs/icount.c
++++ b/stubs/icount.c
+@@ -18,6 +18,14 @@
+     abort();
+     return 0;
+ }
++int64_t icount_get_insns(void)
++{
++    abort();
++    return 0;
++}
++void icount_set_cpu_rate(CPUState *cpu, uint32_t num, uint32_t den)
++{
++}
+ void icount_start_warp_timer(void)
+ {
+     abort();
+--- a/system/cpu-timers.c
++++ b/system/cpu-timers.c
+@@ -196,6 +196,33 @@
+     }
+ };
+ 
++static bool icount_rate_state_needed(void *opaque)
++{
++    TimersState *s = opaque;
++    return s->icount_rest || s->icount_gain;
++}
++
++static const VMStateDescription icount_vmstate_rate = {
++    .name = "timer/icount/rate",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = icount_rate_state_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(icount_rest, TimersState),
++        VMSTATE_INT64(icount_gain, TimersState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static int icount_pre_load(void *opaque)
++{
++    TimersState *s = opaque;
++
++    s->icount_rest = 0;
++    s->icount_gain = 0;
++    return 0;
++}
++
+ /*
+  * This is a subsection for icount migration.
+  */
+@@ -204,6 +231,7 @@
+     .version_id = 1,
+     .minimum_version_id = 1,
+     .needed = icount_state_needed,
++    .pre_load = icount_pre_load,
+     .fields = (const VMStateField[]) {
+         VMSTATE_INT64(qemu_icount_bias, TimersState),
+         VMSTATE_INT64(qemu_icount, TimersState),
+@@ -213,6 +241,7 @@
+         &icount_vmstate_warp_timer,
+         &icount_vmstate_adjust_timers,
+         &icount_vmstate_shift,
++        &icount_vmstate_rate,
+         NULL
+     }
+ };

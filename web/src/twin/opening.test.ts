@@ -62,7 +62,7 @@ class Machine implements TwinBackend {
       motorCurrentA: [0, 0, 0, 0], motorEnabled: 0, motorStalled: 0, pos: [x, 0, 0], filamentMm: 0,
       temp: { hotend: 20, bed: 20, chamber: 20, ambient: 20 }, duty: { hotend: 0, bed: 0 }, powerW: 0,
       fan: { part: 0, heatbreak: 0, chamber: 0, internal: 0, external: 0, pcb: 0 }, ledChamber: 0, lcdBacklight: 0, servoDeg: 0,
-      weightG: 0, tvocPpm: 0, accelG: [0, 0, 0], buzzerHz: 0, inputs: 0, faults: 0, fbSeq: 0, depDropped: 0,
+      weightG: 0, tvocPpm: 0, accelG: [0, 0, 0], buzzerHz: 0, inputs: 0, faults: 0, fbSeq: 0, depDropped: 0, hardware: null,
     };
   }
   deposit(x: number) {

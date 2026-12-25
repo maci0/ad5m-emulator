@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { TwinBackend } from '../twin/backend';
+import { cpuText, emmcCalculated, emmcText, socText } from '../twin/hardware';
 import { facts, machineSpeed, machineTime, make, section, tellSource } from './dom';
 import type { Panel } from './panel';
 import { STAGES } from './stages';
@@ -17,7 +18,10 @@ export const vitalsPanel: Panel = {
     const { root: numbers, values } = facts(['Printer time'], ['Speed'], ['Display frames'], ['Beads missing']);
     const [time, speed, frames, lost] = values as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
     const stages = STAGES.map((s) => make('li', '', s));
-    root.append(numbers, make('ol', 'inst-stages', ...stages));
+    const { root: board, values: [cpu, soc, emmc] } = facts(['Processor clock'], ['Processor temperature'], ['eMMC']);
+    board.classList.add('inst-board');
+    const note = make('p', 'inst-small', 'Transfer times of the eMMC above 25 MHz are calculated from the clock, not measured on a printer.');
+    root.append(numbers, board, note, make('ol', 'inst-stages', ...stages));
     host.append(root);
 
     const update = () => {
@@ -30,6 +34,10 @@ export const vitalsPanel: Panel = {
       frames.textContent = String(snap.fbSeq);
       lost.textContent = String(snap.depDropped);
       lost.toggleAttribute('data-bad', snap.depDropped > 0);
+      cpu!.textContent = cpuText(snap.hardware);
+      soc!.textContent = socText(snap.hardware);
+      emmc!.textContent = emmcText(snap.hardware);
+      note.hidden = !emmcCalculated(snap.hardware);
       stages.forEach((li, i) => {
         li.toggleAttribute('data-done', i < snap.bootStage);
         if (i === snap.bootStage) li.setAttribute('aria-current', 'step');
