@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { VERSION } from './boot-files';
+import { type EmmcMode, isEmmcMode } from './power-on';
 import { DiskChanges, MARK_BYTES, type Moment, StorageFull, type SyncFile } from '../disk/changes';
 
 const DIRECTORY = 'ad5m-disks';
@@ -34,6 +35,10 @@ export interface StoredDisk {
   forgeX: string | null;
   /** Version of the official software that was on it at its last start. null: not known, or not noted by an earlier version of this page. */
   software: string | null;
+  /** Mode of the eMMC of its printer, noted when the disk was new. Missing: none, as in v1.0.0. */
+  emmc?: EmmcMode;
+  /** The note names another mode, so a newer version of this page wrote it. Such a printer does not start here, and its note stays as it is. */
+  newer?: true;
   /** Wall time of the last write, ms. */
   used: number;
   bytes: number;
@@ -119,7 +124,7 @@ export async function clearSticks(): Promise<void> {
 }
 
 /** Called when a machine starts on this disk. */
-export async function noteDisk(id: string, note: Pick<StoredDisk, 'version' | 'recipe' | 'forgeX' | 'software'>): Promise<void> {
+export async function noteDisk(id: string, note: Pick<StoredDisk, 'version' | 'recipe' | 'forgeX' | 'software' | 'emmc'>): Promise<void> {
   try {
     const dir = await (await root(true)).getDirectoryHandle(id, { create: true });
     const out = await (await dir.getFileHandle(NOTE, { create: true })).createWritable();
@@ -153,18 +158,27 @@ async function look(dir: FileSystemDirectoryHandle, id: string): Promise<StoredD
   let recipe: string | null = null;
   let forgeX: string | null = null;
   let software: string | null = null;
+  let emmc: EmmcMode | undefined;
+  let newer = false;
   let noted = false;
   try {
-    const note = JSON.parse(await (await (await dir.getFileHandle(NOTE)).getFile()).text()) as Partial<Record<'version' | 'recipe' | 'forgeX' | 'software', unknown>> | null;
+    const note = JSON.parse(await (await (await dir.getFileHandle(NOTE)).getFile()).text()) as Partial<Record<'version' | 'recipe' | 'forgeX' | 'software' | 'emmc', unknown>> | null;
     noted = note !== null && (typeof note.version === 'string' || note.version === null);
     if (typeof note?.version === 'string') version = note.version;
     if (typeof note?.recipe === 'string' && /^[0-9a-f]{12}$/.test(note.recipe)) recipe = note.recipe;
     if (typeof note?.forgeX === 'string' && VERSION.test(note.forgeX)) forgeX = note.forgeX;
     if (typeof note?.software === 'string' && VERSION.test(note.software)) software = note.software;
+    if (isEmmcMode(note?.emmc)) emmc = note.emmc;
+    else newer = note?.emmc !== undefined;
   } catch {
     // Damaged.
   }
-  return { id, version, recipe, forgeX, software, ...(!noted && { unnoted: true }), used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
+  return { id, version, recipe, forgeX, software, ...(emmc && { emmc }), ...(newer && { newer }), ...(!noted && { unnoted: true }), used: Math.max(data.lastModified, index.lastModified), bytes: data.size + index.size, length: index.size };
+}
+
+/** See StoredDisk.newer. */
+export class NewerDisk extends Error {
+  constructor() { super('This printer was made with a newer version of this page and cannot start here. Its disk stays as it is. Reload the page to get that version.'); }
 }
 
 /** Someone deleted the data of this site while a page had the disk. No write succeeds any more, and no visit finds it again. */

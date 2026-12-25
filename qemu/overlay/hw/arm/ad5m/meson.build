@@ -15,7 +15,7 @@ foreach f : [
   # N32G455 microcontrollers
   'n32g455-soc.c', 'n32g455-rcc.c', 'n32g455-gpio.c', 'n32g455-usart.c',
   'n32g455-adc.c', 'n32g455-tim.c', 'n32g455-dma.c', 'n32g455-misc.c',
-  'n32g455-rom.c',
+  'n32g455-rom.c', 'n32g455-tick.c',
   # printer plant
   'twin.c', 'plant.c', 'plant-motion.c', 'plant-thermal.c',
   'plant-sensors.c', 'tmc2209.c', 'adxl345.c',

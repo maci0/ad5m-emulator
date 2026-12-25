@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import type { Moment } from '../disk/changes';
-import { recipeAt } from '../disk/published';
+import { pinsOf, recipeAt } from '../disk/published';
 import { type PickedDisk, recipeId } from '../disk/recipe-disk';
+import { emmcOf, type PowerOn, powerOnOf } from '../vm/power-on';
 import { impatient, Patience, type Trouble } from '../fetch-bytes';
 import { STAGES } from '../panels/stages';
 import type { TimedRecords } from '../scene/timeline';
@@ -33,11 +34,14 @@ const LET_GO_MS = 1000;
 
 /** Boot stages that the twin takes from the guest. READY comes after them. */
 const STEPS: readonly (readonly [stage: number, name: string])[] = [
+  [Stage.AD5M_STAGE_UBOOT, 'U-Boot loads the kernel'],
   [Stage.AD5M_STAGE_KERNEL, 'The kernel runs'],
   [Stage.AD5M_STAGE_USERSPACE, 'The system starts its programs'],
   [Stage.AD5M_STAGE_UI, 'The printer\'s program draws on the display'],
   [Stage.AD5M_STAGE_KLIPPER, 'Klipper has set up both boards'],
 ];
+/** Of a machine whose kernel is started directly. */
+const DIRECT_STEPS = STEPS.slice(1);
 /** No event tells this: it is read from the display, see poll(). */
 const READY = 'The printer is ready';
 /**
@@ -95,7 +99,7 @@ export interface Made {
 }
 
 /** What makes the run of a machine repeatable. */
-export interface Run {
+export interface Run extends PowerOn {
   /** The printer's clock at power on, ms. */
   startTime: number;
   /** See WasmBackend.history() and digest(). */
@@ -112,6 +116,10 @@ export interface SharedRun extends SharedMachine {
   /** Both the emulator and the disk are those that the page offers. */
   current: boolean;
 }
+
+/** What the end of the emulator means while it repeats the run of a link: over its last picture, and where it had none yet. */
+const CUT = 'The run of the link did not reach its end, so this is not the state that was shared.';
+const CUT_UNSEEN = 'The run of the link did not reach its end, so the state that was shared cannot be shown.';
 
 /** The run of a link that is being repeated. */
 export interface Repeat {
@@ -188,6 +196,8 @@ export interface Progress {
   still: number | null;
   /** A package was on the stick when this start came to look for one: the printer installs it. */
   installs: boolean;
+  /** Its kernel is started without boot0 and U-Boot; null: not known yet. */
+  direct: boolean | null;
   /** Forge-X was on the disk when the printer started. */
   forgeX: boolean;
   /** The printer is ready. */
@@ -217,6 +227,8 @@ export class BrowserMachine {
   packaged: () => boolean = () => false;
   /** Why the last start failed, or null. */
   failure: string | null = null;
+  /** The emulator ended while it repeated the run of a link: what the visitor sees then, or null. */
+  cut: string | null = null;
   /** A machine was shown on this page. OpeningView cannot leave it: another one needs a new page. */
   spent = false;
   private attempt: Attempt | null = null;
@@ -239,10 +251,11 @@ export class BrowserMachine {
       doing: a.doing,
       trouble: a.trouble?.is ?? null,
       waited: ((a.ended?.at ?? this.now()) - a.since) / 1000,
-      steps: [...STEPS.map(([, name]) => name), READY].map((name, i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
+      steps: [...stepsOf(a).map(([, name]) => name), READY].map((name, i) => ({ name, at: a.seen[i] === undefined ? null : (a.seen[i] - a.since) / 1000 })),
       own: told && { time: Number(told.atNs / 1_000_000n) / 1000, speed: told.x },
       still: s && !finished(a) && !a.off ? Number((s.vtimeNs - a.boards) / 1_000_000n) / 1000 : null,
       installs: a.installs,
+      direct: a.made?.run.direct ?? null,
       forgeX: typeof this.disk?.forgeX === 'string',
       shown: a.shown,
       done: finished(a) || a.off,
@@ -303,7 +316,7 @@ export class BrowserMachine {
     await this.stop();
     const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, installs: false, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, off: false, ended: null };
     this.attempt = mine;
-    this.failure = null;
+    this.failure = this.cut = null;
     this.own = disk.kind === 'blob';
     this.addOns = disk.kind === 'blob' || disk.recipe.add_ons === true;
     this.forgeXReads = disk.kind === 'blob' || disk.recipe.forge_x_usb === true;
@@ -433,7 +446,9 @@ export class BrowserMachine {
     if (!machine || this.attempt !== mine) return;
     const st = machine.status();
     if (st.phase === 'error') {
-      if (!mine.shown) return this.fail(mine, st.message);
+      const cut = mine.shared !== null && mine.same === null;
+      if (cut) this.cut = mine.shown ? CUT : CUT_UNSEEN;
+      if (!mine.shown) return this.fail(mine, cut ? `${st.message.replace(/\.?$/, '.')} ${CUT_UNSEEN}` : st.message);
       if (mine.timer !== null) clearInterval(mine.timer);
       mine.ended ??= { at: this.now(), why: st.message };
       this.onChange?.();
@@ -450,8 +465,9 @@ export class BrowserMachine {
       if (news) this.onChange?.();
       return;
     }
+    const steps = stepsOf(mine);
     // The printer restarted: its start is followed from the beginning.
-    if (mine.off || (mine.seen.length > 0 && stage < STEPS[Math.min(mine.seen.length, STEPS.length) - 1]![0])) Object.assign(mine, { off: false, seen: [], installs: false, since: this.now(), wanted: false, boards: s!.vtimeNs });
+    if (mine.off || (mine.seen.length > 0 && stage < steps[Math.min(mine.seen.length, steps.length) - 1]![0])) Object.assign(mine, { off: false, seen: [], installs: false, since: this.now(), wanted: false, boards: s!.vtimeNs });
     if (finished(mine)) {
       const { repeats } = mine;
       mine.repeats = typeof mine.made?.run.history() !== 'string';
@@ -460,13 +476,13 @@ export class BrowserMachine {
       return;
     }
     // A stage can pass between two looks.
-    for (let i = mine.seen.length; i < STEPS.length && STEPS[i]![0] <= stage; i++) {
+    for (let i = mine.seen.length; i < steps.length && steps[i]![0] <= stage; i++) {
       mine.seen.push(this.now());
       mine.boards = s!.vtimeNs;
       // The system looks at the stick before it draws anything.
-      if (STEPS[i]![0] < Stage.AD5M_STAGE_UI) mine.installs ||= this.packaged();
+      if (steps[i]![0] >= Stage.AD5M_STAGE_KERNEL && steps[i]![0] < Stage.AD5M_STAGE_UI) mine.installs ||= this.packaged();
     }
-    if (mine.seen.length === STEPS.length) {
+    if (mine.seen.length === steps.length) {
       const goesOn = mine.wanted && mine.made?.restored === true;
       if (goesOn || s!.vtimeNs - mine.boards >= READY_NS || isHome(machine.framebuffer() ?? new Uint8ClampedArray())) mine.seen.push(this.now());
     }
@@ -485,7 +501,9 @@ export class BrowserMachine {
   }
 }
 
-const finished = (a: Attempt): boolean => a.seen.length > STEPS.length;
+/** As long as the disk is not read, that of a published one, unless a link says otherwise. */
+const stepsOf = (a: Attempt) => ((a.made?.run.direct ?? a.shared?.direct) ? DIRECT_STEPS : STEPS);
+const finished = (a: Attempt): boolean => a.seen.length > stepsOf(a).length;
 
 /** The server may send the file compressed; then only what has arrived is known, and `total` equals `done`. */
 function amount(done: number, total: number): string {
@@ -549,9 +567,9 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
       on.onBytes('disk', 0, 0);
       const id = await diskName(disk, (await openDisk(disk)).read);
       const recipe = disk.kind === 'recipe' ? recipeAt(disk.packUrl) : null;
-      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), disk, id, version, recipe, eboardBoot, restore,
+      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), disk, id, version, recipe, eboardBoot, restore, earlier: emulator !== null, emmc: emmcOf(await pinsOf(dir)),
         on: { signal: on.signal, onDiskLoaded, onTrouble: on.onTrouble.bind(on) },
-        ...(shared && { repeat: { startTime: shared.startTime, replay: { inputs: shared.inputs, until: shared.until } } }) });
+        ...(shared && { repeat: { startTime: shared.startTime, ...powerOnOf(shared), replay: { inputs: shared.inputs, until: shared.until } } }) });
       const use: DiskUse = {
         id, recipe, stores: lasting.stores, shared: shared !== null || lasting.apart, startedOnce: lasting.startedOnce,
         get forgeX() { return lasting.forgeX; }, get software() { return lasting.software; }, bytes: 0, full: false, onChange: null,
@@ -590,7 +608,7 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
         },
         disk: use,
         run: {
-          startTime: lasting.startTime, history: () => machine.history(), digest: () => machine.digest(), repeated: shared && machine.replayed(),
+          startTime: lasting.startTime, ...powerOnOf(lasting), history: () => machine.history(), digest: () => machine.digest(), repeated: shared && machine.replayed(),
         },
       };
     },

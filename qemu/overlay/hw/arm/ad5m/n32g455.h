@@ -251,6 +251,7 @@ struct N32TimState {
     uint32_t regs[27];
     int64_t start_ns;           /* counter was zero at this time */
     uint64_t updates;           /* update events seen since start_ns */
+    int64_t next_ns;            /* of the next update event, 0 = unknown */
     uint32_t burst_us;
     uint32_t owed;              /* update events not yet flagged */
     uint32_t stopped_cnt;
@@ -266,6 +267,12 @@ void n32_tim_refresh_pwm(N32TimState *s);
  * report, the sink loads its own copy.
  */
 void n32_tim_loaded(N32TimState *s);
+/*
+ * Virtual time before which each clear of the update flag only takes the next
+ * event of the burst: no new event comes, SysTick is neither due nor pending.
+ * INT64_MIN if that is not known.
+ */
+int64_t n32_tim_burst_end(N32TimState *s);
 
 /* ---- SysTick and DWT ---- */
 #define TYPE_N32_CORETIM "n32g455-coretim"
@@ -362,6 +369,18 @@ struct N32SpiState {
 #define TYPE_N32G455_SOC "n32g455-soc"
 OBJECT_DECLARE_SIMPLE_TYPE(N32G455State, N32G455_SOC)
 
+/* The tick handler of the image, see n32g455-tick.c. */
+typedef struct N32TickSkip {
+    uint32_t count[3];
+    uint32_t limit[3];
+    uint32_t flag;
+    struct {
+        uint32_t at, len;       /* place in the flash */
+        uint8_t bytes[88];
+    } code[4];                  /* what was found, to compare */
+    uint64_t skipped;           /* runs charged but not executed */
+} N32TickSkip;
+
 struct N32G455State {
     SysBusDevice parent_obj;
     ARMv7MState armv7m;
@@ -395,6 +414,10 @@ struct N32G455State {
     uint32_t app_base;
     uint32_t sram_size;
     bool idle_skip;
+    bool tick_skip;
+    N32TickSkip tick;
 };
+
+void n32_tick_find(N32G455State *s);
 
 #endif

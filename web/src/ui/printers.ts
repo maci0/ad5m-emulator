@@ -13,16 +13,16 @@ import type { StoredDisk } from '../vm/disk-store';
  * null: the visitor has to choose the own image again. `gone`: this site no
  * longer has the pack. `later`: this page does not know it, and the site has
  * another version of the page by now. `unread`: not known yet, or the recipes
- * did not come.
+ * did not come. `newer`: see StoredDisk; whatever its pack is.
  */
-export type Base = KnownPack | 'gone' | 'later' | 'unread' | null;
+export type Base = KnownPack | 'gone' | 'later' | 'unread' | 'newer' | null;
 
 export interface Printer extends StoredDisk { base: Base }
 
 export const isPack = (b: Base): b is KnownPack => typeof b === 'object' && b !== null;
 
 /** The pack tells the version that a damaged note does not. */
-export const withBase = (d: StoredDisk, base: Base): Printer => ({ ...d, version: d.version ?? (isPack(base) ? base.version : null), base });
+export const withBase = (d: StoredDisk, base: Base): Printer => ({ ...d, version: d.version ?? (isPack(base) ? base.version : null), base: d.newer ? 'newer' : base });
 
 async function loadId(p: KnownPack): Promise<string> {
   const data = await fetchBytes(new URL(p.recipeUrl, document.baseURI).href, { what: "The list of the firmware's parts", ...p.recipe });

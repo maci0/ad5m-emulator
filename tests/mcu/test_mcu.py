@@ -67,6 +67,7 @@ ICOUNT = ["-icount", "shift=3,sleep=on"]
 EXTRA_ARGS: list[str] = []  # for every QEMU started
 CLOCK_HZ = 144_000_000
 FLASH = 0x08000000
+FLASH_SIZE = 512 * 1024
 SRAM = 0x20000000
 # periodic_event() in Klipper's sched.c wakes all tasks at multiples of this.
 WAKE_CLOCKS = CLOCK_HZ // 10
@@ -371,6 +372,12 @@ class Machine:
             s.sendall(f"readl {addr:#x}\n".encode())
             s.settimeout(self.left(10))
             return int(s.recv(64).split()[1], 16)
+
+    def write(self, addr: int, data: bytes) -> None:
+        with self.connect(self.qtest_path) as s:
+            s.sendall(f"write {addr:#x} {len(data):#x} 0x{data.hex()}\n".encode())
+            s.settimeout(self.left(10))
+            check(s.recv(64).startswith(b"OK"), "qtest write")
 
     def configure(self, oids: int, *config: tuple[str, Params]) -> None:
         self.send("allocate_oids", count=oids)
@@ -747,6 +754,50 @@ def case_eboard_tick_burst(tmp: Path, m: Machine) -> str:
     spread = max(lags) - min(lags)
     check(2 < spread <= 21, f"no bursts, or ticks lost: {lags}")
     return f"{count} interrupts, up to {spread} together"
+
+
+def tick_skip(tmp: Path, on: bool) -> list[str]:
+    return [
+        *tim_burst(200),
+        *("-global", f"n32g455-soc.tick-skip={'on' if on else 'off'}"),
+        *("-qmp", f"unix:{tmp / 'qmp'},server=on,wait=off"),
+    ]
+
+
+def qmp(tmp: Path, m: Machine, *commands: tuple[str, dict[str, str]]) -> object:
+    """What the last command returns."""
+    with m.connect(tmp / "qmp") as s, s.makefile("rw") as f:
+        s.settimeout(m.left(10))
+        f.readline()
+        got = {}
+        for name, args in (("qmp_capabilities", {}), *commands):
+            f.write(json.dumps({"execute": name, "arguments": args}) + "\n")
+            f.flush()
+            while "return" not in (got := json.loads(f.readline())):
+                check("error" not in got, f"{name}: {got}")
+        return got["return"]
+
+
+def ticks_skipped(tmp: Path, m: Machine) -> int:
+    path = {"path": f"/machine/{m.soc}", "property": "ticks-skipped"}
+    skipped = qmp(tmp, m, ("qom-get", path))
+    assert isinstance(skipped, int)
+    return skipped
+
+
+def case_tick_skip(tmp: Path, m: Machine, on: bool) -> str:
+    """Of the 20 ticks of a burst 18 are charged, not executed.
+
+    SysTick counts all the time: a clock read there that the insn may not do
+    ends QEMU with "Bad icount read".
+    """
+    m.identify()
+    began, first = uptime(m), ticks_skipped(tmp, m)
+    while (now := uptime(m)) - began < 3 * CLOCK_HZ:
+        time.sleep(0.01)
+    share = (ticks_skipped(tmp, m) - first) / ((now - began) / (CLOCK_HZ / 100_000))
+    check(0.8 < share < 1 if on else share == 0, f"skipped {share:.3f} of the ticks")
+    return f"{share:.2f} of the ticks skipped"
 
 
 def case_tick_one_shot(tmp: Path, m: Machine) -> str:
@@ -1256,19 +1307,31 @@ def enter_rom(m: Machine) -> None:
     m.set_input("boot0", 0, 0)
 
 
+def rom_info(m: Machine) -> bytes:
+    """The first reply of the ROM loader after enter_rom()."""
+    # The reset runs after the pin change; until then the request is lost. The
+    # application may send its stats message before it, every 5 s.
+    info = bytes.fromhex("aa551000000000000000ef")
+    r = b""
+    while (at := r.find(info[:4])) < 0:
+        m.socks[0].sendall(info)
+        while r.find(info[:4]) < 0 and select.select(
+                [m.socks[0]], [], [], m.left(0.5))[0]:
+            r += m.recv()
+    if at:
+        print(f"note: {at} bytes of the application before the reply")
+    r = r[at:]
+    while len(r) < 40:
+        r += m.recv()
+    return r
+
+
 def case_mainboard_rom(tmp: Path, m: Machine) -> str:
     """BOOT0 and NRST start the ROM loader, which programs an empty chip."""
     image = MAINBOARD.read_bytes()
     image = image.ljust(-(-len(image) // 16) * 16, b"\xff")
     enter_rom(m)
-    # The reset runs after the pin change; until then the request is lost.
-    info = bytes.fromhex("aa551000000000000000ef")
-    m.socks[0].sendall(info)
-    while not select.select([m.socks[0]], [], [], m.left(0.5))[0]:
-        m.socks[0].sendall(info)
-    r = b""
-    while len(r) < 40:
-        r += m.recv()
+    r = rom_info(m)
     check(r[37:39] == b"\xa0\x00", f"chip information: {r.hex()}")
     check(rom_call(m, 0x30, 256 << 16) == 0xA000, "erase")
     zeros = bytes(16)
@@ -1288,6 +1351,14 @@ def case_mainboard_rom(tmp: Path, m: Machine) -> str:
     return f"{len(image)} bytes programmed, application answers after the reset"
 
 
+def rom_write_page(m: Machine, page: int, new: bytes) -> None:
+    check(rom_call(m, 0x30, 1 << 16 | page // 2048) == 0xA000, "erase")
+    for i in range(0, 2048, 128):
+        data = new[i : i + 128]
+        block = bytes(16) + data + struct.pack("<I", crc_words(data))
+        check(rom_call(m, 0x31, FLASH + page + i, block) == 0xA000, "program")
+
+
 def case_rom_new_code(tmp: Path, m: Machine) -> str:
     """After the ROM loader the core runs the new flash, not translated old code.
 
@@ -1300,19 +1371,10 @@ def case_rom_new_code(tmp: Path, m: Machine) -> str:
     entry = struct.unpack_from("<I", old, 4)[0] - 1 - FLASH
     page = entry // 2048 * 2048
     enter_rom(m)
-    info = bytes.fromhex("aa551000000000000000ef")
-    while not select.select([m.socks[0]], [], [], m.left(0.5))[0]:
-        m.socks[0].sendall(info)
-    r = b""
-    while len(r) < 40:
-        r += m.recv()
+    rom_info(m)
     new = bytearray(old[page : page + 2048].ljust(2048, b"\xff"))
     struct.pack_into("<H", new, entry - page, 0xE7FE)
-    check(rom_call(m, 0x30, 1 << 16 | page // 2048) == 0xA000, "erase")
-    for i in range(0, 2048, 128):
-        data = bytes(new[i : i + 128])
-        block = bytes(16) + data + struct.pack("<I", crc_words(data))
-        check(rom_call(m, 0x31, FLASH + page + i, block) == 0xA000, "program")
+    rom_write_page(m, page, bytes(new))
     check(rom_call(m, 0x50) == 0xA000, "reset")
     m.link, m.seq = b"", 0
     try:
@@ -1321,6 +1383,236 @@ def case_rom_new_code(tmp: Path, m: Machine) -> str:
     except TimeoutError:
         return f"entry at {FLASH + entry:#x} replaced, the core stays in the loop"
     raise AssertionError("the application answers although its entry is a loop")
+
+
+# In the stock mainboard image: the handler of TIM4 (see n32g455-tick.c), which
+# calls TIM_ClrIntPendingBit() on another page of the flash.
+TICK_HANDLER = 0x58E8
+TICK_CLEAR = 0x7608
+# At the end of the image, reached from there: does what it did and counts the
+# tick once more.
+#   ldr r3, [r0, #16]; bic.w r1, r3, r1; str r1, [r0, #16]; ldr r3, [pc, #8]
+#   ldr r1, [r3]; adds r1, #1; str r1, [r3]; bx lr; .word TICK_SUBSEC
+TICK_TWICE = struct.pack(
+    "<10HI", 0x6903, 0xEA23, 0x0101, 0x6101, 0x4B02, 0x6819, 0x3101, 0x6019,
+    0x4770, 0xBF00, TICK_SUBSEC)
+
+
+def branch(at: int, to: int) -> bytes:
+    """b.w, less than 1 MB forward."""
+    off = to - at - 4
+    return struct.pack("<HH", 0xF000 | off >> 12, 0xB800 | off >> 1 & 0x7FF)
+
+
+def tick_rate(tmp: Path, m: Machine) -> tuple[float, int]:
+    """What a tick adds to the counter of the handler, and the ticks skipped."""
+    m.identify()
+    before = ticks_skipped(tmp, m)
+    samples = []
+    for _ in range(2):
+        g = GdbRemote(tmp / "gdb", m.left(10))
+        cyc, sec, sub = (g.word(a) for a in (0xE0001004, *MAIN_TICKS))
+        samples.append((cyc, (sec & 0xFF) * 100_000 + sub))
+        g.call("D")
+        g.close()
+        end = uptime(m) + CLOCK_HZ
+        while len(samples) == 1 and uptime(m) < end:
+            time.sleep(0.01)
+    (c0, t0), (c1, t1) = samples
+    ticks = ((c1 - c0) & 0xFFFFFFFF) / TICK_CLOCKS
+    return (t1 - t0) % 6_000_000 / ticks, ticks_skipped(tmp, m) - before
+
+
+def case_tick_new_code(tmp: Path, m: Machine) -> str:
+    """No tick is charged for code that is not the known one any more.
+
+    The ROM loader changes one page at a time, so what was translated from the
+    other pages stays, over the reset too.
+    """
+    old = MAINBOARD.read_bytes().ljust(FLASH_SIZE, b"\xff")
+    end = -(-len(MAINBOARD.read_bytes()) // 2048) * 2048
+    called = bytearray(old)
+    called[TICK_CLEAR : TICK_CLEAR + 4] = branch(TICK_CLEAR, end)
+    called[end : end + len(TICK_TWICE)] = TICK_TWICE
+    handler = bytearray(old)
+    # adds r3, #1 of the counter becomes adds r3, #2
+    check(handler[TICK_HANDLER + 28 : TICK_HANDLER + 30] == b"\x01\x33", "handler")
+    handler[TICK_HANDLER + 28] = 2
+    steps = (("as it was", old, 1), ("called function", called, 2),
+             ("written back", old, 1), ("handler", handler, 2),
+             ("written back again", old, 1))
+    now, told = old, []
+    for name, new, per_tick in steps:
+        if new is not now:
+            enter_rom(m)
+            rom_info(m)
+            for page in range(0, FLASH_SIZE, 2048):
+                data = bytes(new[page : page + 2048])
+                if data != now[page : page + 2048]:
+                    rom_write_page(m, page, data)
+            check(rom_call(m, 0x50) == 0xA000, "reset")
+            m.link, m.seq, now = b"", 0, new
+        rate, skipped = tick_rate(tmp, m)
+        told.append(f"{name} {rate:.2f}")
+        check(abs(rate - per_tick) < 0.05, f"{name}: a tick counts {rate:.2f}")
+        check((skipped > 0) == (per_tick == 1), f"{name}: {skipped} skipped")
+    return ", ".join(told)
+
+
+def case_tick_debugger(tmp: Path, m: Machine) -> str:
+    """A debugger writes the flash past its registers, in the running board."""
+    check(abs(tick_rate(tmp, m)[0] - 1) < 0.05, "a tick does not count once")
+    end = -(-len(MAINBOARD.read_bytes()) // 2048) * 2048
+    g = GdbRemote(tmp / "gdb", m.left(10))
+    for at, data in ((end, TICK_TWICE), (TICK_CLEAR, branch(TICK_CLEAR, end))):
+        check(g.call(f"M{FLASH + at:x},{len(data):x}:{data.hex()}") == "OK", "write")
+    g.call("D")
+    g.close()
+    rate, skipped = tick_rate(tmp, m)
+    check(abs(rate - 2) < 0.05 and not skipped, f"counts {rate:.2f}, {skipped} skipped")
+    return f"a tick counts {rate:.2f} with the new function"
+
+
+def flash_unlocked(m: Machine, page: int, new: bytes) -> None:
+    """Erase and program a page as the guest does, without the lock after it."""
+    regs = 0x40022000
+    for reg, val in ((0x04, 0x45670123), (0x04, 0xCDEF89AB), (0x10, 2),
+                     (0x14, FLASH + page), (0x10, 0x42), (0x10, 1)):
+        m.write(regs + reg, struct.pack("<I", val))
+    m.write(FLASH + page, new)
+
+
+def migrated(tmp: Path, m: Machine) -> None:
+    while True:
+        got = qmp(tmp, m, ("query-migrate", {}))
+        assert isinstance(got, dict)
+        if got.get("status") == "completed":
+            return
+        check(got.get("status") != "failed", f"{got}")
+        m.left()
+        time.sleep(0.02)
+
+
+def case_tick_saved(tmp: Path, m: Machine) -> str:
+    """A save between a flash write and its lock, loaded by another QEMU.
+
+    What the write has changed is not in the state. Until the lock and after it
+    a tick counts what the code in the flash says.
+    """
+    check(abs(tick_rate(tmp, m)[0] - 1) < 0.05, "a tick does not count once")
+    old = MAINBOARD.read_bytes()
+    end = -(-len(old) // 2048) * 2048
+    page = TICK_CLEAR // 2048 * 2048
+    was = old[page : page + 2048].ljust(2048, b"\xff")
+    new = bytearray(was)
+    struct.pack_into("<4s", new, TICK_CLEAR - page, branch(TICK_CLEAR, end))
+    qmp(tmp, m, ("stop", {}))
+    flash_unlocked(m, end, TICK_TWICE)
+    flash_unlocked(m, page, bytes(new))
+    qmp(tmp, m, ("migrate", {"uri": f"file:{tmp / 'state'}"}))
+    migrated(tmp, m)
+    other = tmp / "b"
+    other.mkdir()
+    b = gdb_mainboard(
+        other, [*tick_skip(other, on=True), "-incoming", f"file:{tmp / 'state'}"]
+    )
+    try:
+        migrated(other, b)
+        b.seq = m.seq
+        qmp(other, b, ("cont", {}))
+        rate, skipped = tick_rate(other, b)
+        check(abs(rate - 2) < 0.05 and not skipped, f"{rate:.2f}, {skipped} skipped")
+        qmp(other, b, ("stop", {}))
+        flash_unlocked(b, page, was)
+        qmp(other, b, ("cont", {}))
+        rate = tick_rate(other, b)[0]
+        check(abs(rate - 1) < 0.05, f"written back: {rate:.2f}")
+        # The handler may be translated without the hook now: then all ticks run.
+        b.write(0x40022010, struct.pack("<I", 0x80))
+        rate = tick_rate(other, b)[0]
+        check(abs(rate - 1) < 0.05, f"locked: {rate:.2f}")
+    finally:
+        b.close()
+    return "a tick counts 2 after the load, 1 when written back"
+
+
+# charge.S beside this file, assembled.
+CHARGE = bytes.fromhex(
+    "00200020bf000008bd000008bd000008bd000008bd000008bd000008"
+    "bd000008bd000008bd000008bd000008bd000008bd000008bd000008"
+    "bd0000082b010008bd000008bd000008bd000008bd000008bd000008"
+    "bd000008bd000008bd000008bd000008bd000008bd000008bd000008"
+    "bd000008bd000008bd000008bd000008bd000008bd000008bd000008"
+    "bd000008bd000008bd000008bd000008bd000008bd000008bd000008"
+    "bd000008bd000008bd000008bd0000085d010008fee772b61e4d0020"
+    "a86028616861a8611c49042008601c491c4808601c494ff000400860"
+    "1b494ff0804008601a494f20c8620120c860194a40f23f6353600023"
+    "93600723136040f6c413013bfdd1086062b649f640400138fdd172b6"
+    "ff232b7200f009f895f90830002bf9d1f0e7044800210172704762b6"
+    "00bf72b670470000000200201c10024008ed00e00000000820ed00e0"
+    "00e100e00008004010e000e008b51248012100f027f800b908bd0121"
+    "0e4800f02df80e4a0e49136801338b4204d81360bde8084000f028b8"
+    "00000000000000000000000000000000000000000000000000000000"
+    "000000000008004010020020ffffff7f0369828913ea010092b203d0"
+    "0a4214bf01200020704700bf036923ea01010161704700bf0a4b1b78"
+    "3bb10a4a0a49136801338b4288bf094b1360094b09491a6801321a60"
+    "1a688a4284bf00221a6070470c02002014020020ffffff7f00000000"
+    "18020020ffffff7f"
+)
+
+
+def booking_board(tmp: Path, on: bool = True) -> Machine:
+    """charge.S on both boards. Without input from the host each run is the same."""
+    tmp.mkdir(exist_ok=True)
+    code, none = tmp / "charge", tmp / "none"
+    code.write_bytes(CHARGE.ljust(len(CHARGE) + 256, b"\0"))
+    none.write_bytes(bytes(16))  # the eboard has no application
+    args = ["-bios", str(code), "-kernel", str(code), *IDLE_SKIP, *tick_skip(tmp, on)]
+    clock = ["-icount", "shift=0,sleep=on,catchup=on"]
+    board = f"ad5m-mcus,eboard-app={none}"
+    return Machine(tmp, board, *args, *clock, ports=8, log=False, soc="mainboard")
+
+
+def usual_leads(tmp: Path, m: Machine) -> tuple[int, ...]:
+    """The leads of the CPUs of both boards, as most saves have them."""
+    seen = []
+    for i in range(15):
+        state = tmp / f"state{i}"
+        qmp(tmp, m, ("stop", {}), ("migrate", {"uri": f"file:{state}"}))
+        migrated(tmp, m)
+        # Name, instance, version, index of the next CPU, leads of the CPUs
+        name, data = b"tcg-rr-position", state.read_bytes()
+        seen.append(struct.unpack_from(">12x2q", data, data.index(name) + len(name)))
+        state.unlink()
+        qmp(tmp, m, ("cont", {}))
+        time.sleep(0.01)
+    return max(seen, key=lambda x: sum(near(x, y) for y in seen))
+
+
+def near(a: tuple[int, ...], b: tuple[int, ...]) -> bool:
+    """Less than the 45 insns of a tick apart: that much depends on the stop."""
+    return all(abs(x - y) < 45 for x, y in zip(a, b, strict=True))
+
+
+def case_tick_booking(tmp: Path, m: Machine) -> str:
+    """Charged ticks do not move the place where QEMU books what has run.
+
+    After a burst charge.S runs more than 65535 insns, so that the counter is
+    refilled before the idle loop. The lead that a CPU gets there decides which
+    board runs first later, and tells where the refill was.
+    """
+    leads = usual_leads(tmp, m)
+    skipped = ticks_skipped(tmp, m)
+    check(skipped > 1000, f"{skipped} ticks charged")
+    other = tmp / "off"
+    off = booking_board(other, on=False)
+    try:
+        want = usual_leads(other, off)
+        check(ticks_skipped(other, off) == 0, "ticks charged with tick-skip=off")
+    finally:
+        off.close()
+    check(near(leads, want), f"leads {leads}, {want} with every tick executed")
+    return f"{skipped} ticks charged, leads {leads}, {want} without"
 
 
 def discard(s: socket.socket) -> None:
@@ -1335,8 +1627,8 @@ def case_rom_idle(tmp: Path, m: Machine) -> str:
     # Its banners would fill a socket that nobody reads.
     threading.Thread(target=discard, args=(m.socks[7],), daemon=True).start()
     check_dict(m.identify())
-    while select.select([m.socks[0]], [], [], m.left(0.3))[0]:
-        m.recv()  # the last acknowledgement of the application
+    # It gets to the loop. A fast one never falls silent: stats every 5 s.
+    time.sleep(0.3)
     # With both loaders running no core may run. A mainboard that does so
     # stops QEMU when it finds the eboard awake in its idle loop. That needs a
     # reset right after the halt: about one run in three catches the fault.
@@ -1501,6 +1793,31 @@ CASES: dict[str, Case] = {
     "tick_burst": (
         lambda tmp: gdb_mainboard(tmp, tim_burst(200)),
         lambda tmp, m: case_tick(tmp, m, 200),
+    ),
+    "tick_skip": (
+        lambda tmp: mainboard(tmp, tick_skip(tmp, on=True)),
+        lambda tmp, m: case_tick_skip(tmp, m, on=True),
+    ),
+    "eboard_tick_skip": (
+        lambda tmp: eboard(tmp, tick_skip(tmp, on=True)),
+        lambda tmp, m: (eboard_boot(m), case_tick_skip(tmp, m, on=True))[1],
+    ),
+    "tick_new_code": (
+        lambda tmp: gdb_mainboard(tmp, tick_skip(tmp, on=True)),
+        case_tick_new_code,
+    ),
+    "tick_debugger": (
+        lambda tmp: gdb_mainboard(tmp, tick_skip(tmp, on=True)),
+        case_tick_debugger,
+    ),
+    "tick_booking": (booking_board, case_tick_booking),
+    "tick_saved": (
+        lambda tmp: gdb_mainboard(tmp, tick_skip(tmp, on=True)),
+        case_tick_saved,
+    ),
+    "tick_skip_off": (
+        lambda tmp: mainboard(tmp, tick_skip(tmp, on=False)),
+        lambda tmp, m: case_tick_skip(tmp, m, on=False),
     ),
     "eboard_stepper_burst": (
         lambda tmp: eboard(tmp, tim_burst(0)),

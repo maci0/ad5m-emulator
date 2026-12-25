@@ -7,7 +7,8 @@
  * tools/sunxi_egon.c). bootarea.py fills in the length and the checksum.
  * The text at 0x30 is ours. It asks the ROM model
  * (qemu/overlay/hw/arm/ad5m/t113-brom.c) to do the work of the secure
- * firmware: non-secure SVC from here on, and QEMU answers PSCI.
+ * firmware: non-secure SVC from here on, and QEMU answers PSCI. With OPTEE it
+ * is left out: the CPU stays secure, and OP-TEE does that work.
  */
 	.arch	armv7ve
 	.section .start, "ax"
@@ -19,7 +20,9 @@ _start:
 	.word	0x5f0a6c39		@ 0x0c checksum
 	.word	0			@ 0x10 length
 	.org	0x30
+#ifndef OPTEE
 	.ascii	"ad5m-qemu-fw\0\0\0\0"
+#endif
 	.org	0x60
 reset:
 	cpsid	if
@@ -30,6 +33,8 @@ reset:
 1:	cmp	r0, r1
 	strlo	r2, [r0], #4
 	blo	1b
-	bl	load
+	bl	load			@ r0: first program, r1: U-Boot
+	mov	lr, r1			@ where OP-TEE goes on, non-secure
+	mov	r2, #0			@ no device tree for OP-TEE
 	bx	r0
 	.ltorg

@@ -281,7 +281,7 @@ test('what an installation from a stick changed is known after the restart, alth
   const page = await tab(context);
   const seen = await page.evaluate(async (id) => {
     const part = new Uint8Array(1);
-    const boot = { kernel: part, dtb: part, logo: part, controllers: null, forgeX: null as string | null, software: '5.1.9', startedOnce: true };
+    const boot = { kernel: part, dtb: part, logo: part, controllers: null, forgeX: null as string | null, software: '5.1.9', startedOnce: true, boot0: false };
     // Reads the boot files of the stored disk.
     globalThis.Worker = class extends EventTarget {
       postMessage() { setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { type: 'boot', files: { ...boot } } }))); }
@@ -300,6 +300,117 @@ test('what an installation from a stick changed is known after the restart, alth
   }, DISK);
   const at = (software: string, forgeX: string | null) => ({ software, forgeX, note: { version: '5.1.9', recipe: null, software, forgeX } });
   expect(seen).toEqual([at('5.1.9', null), { next: false, ...at('5.2.0', null) }, { next: false, ...at('5.2.0', '1.4.2') }, { next: true, ...at('5.2.0', null) }]);
+});
+
+test('a machine that a page of before saved goes on with its direct start, and a new start takes the boot loader', async ({ context }) => {
+  const page = await tab(context);
+  const seen = await page.evaluate(async (id) => {
+    const part = new Uint8Array(1);
+    const boot = { kernel: part, dtb: part, logo: part, controllers: null, forgeX: null, software: '5.2.0', startedOnce: true, boot0: false };
+    let read = boot;
+    globalThis.Worker = class extends EventTarget {
+      postMessage() { setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { type: 'boot', files: read } }))); }
+      terminate() {}
+    } as unknown as typeof Worker;
+    const open = async (restore: boolean) => {
+      const m = await window.stores.machine.storedMachine({ moduleUrl: 'machine/qemu-system-arm.js', disk: { kind: 'blob', blob: new Blob() }, id, version: '5.2.0', restore });
+      m.free();
+      return m;
+    };
+    const how = (m: Awaited<ReturnType<typeof open>>) => [m.restored, m.direct, m.options.args.includes('-kernel'), m.options.files?.length];
+    const keep = (m: Awaited<ReturnType<typeof open>>) => m.keep({ data: new Uint8Array(9), moment: { at: 0, sum: 0 } }, { version: '5.2.0', at: 1, own: 1, build: 'b', recipe: null }, [], null, () => {});
+    // The arguments of the direct start are those of before, see share-link.test.ts.
+    await keep(await open(false));
+    read = { ...boot, boot0: true };
+    const old = await open(true);
+    const kernel = async (m: typeof old) => await m.options.again!({ readBoot: async () => ({ ...read, kernel: new Uint8Array(2) }) } as unknown as Parameters<NonNullable<typeof m.options.again>>[0], 5) !== null;
+    const all = [how(old), await kernel(old)];
+    const fresh = await open(false);
+    // U-Boot takes a new kernel from the disk itself.
+    all.push(how(fresh), await kernel(fresh));
+    await keep(fresh);
+    return [...all, how(await open(true))];
+  }, DISK);
+  expect(seen).toEqual([[true, true, true, 3], true, [false, false, false, 0], false, [true, false, false, 0]]);
+});
+
+test('a kept printer keeps the eMMC that it had, and a new one gets that of the emulator', async ({ context }) => {
+  const page = await tab(context);
+  const seen = await page.evaluate(async () => {
+    const part = new Uint8Array(1);
+    const files = { kernel: part, dtb: part, logo: part, controllers: null, forgeX: null, software: '5.2.0', startedOnce: true, boot0: true };
+    globalThis.Worker = class extends EventTarget {
+      postMessage() { setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { type: 'boot', files } }))); }
+      terminate() {}
+    } as unknown as typeof Worker;
+    const all = await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks', { create: true });
+    const file = async (id: string, name: string, text: string) => {
+      const out = await (await (await all.getDirectoryHandle(id, { create: true })).getFileHandle(name, { create: true })).createWritable();
+      await out.write(text);
+      await out.close();
+    };
+    const written = async (id: string) => { for (const name of ['data', 'index']) await file(id, name, 'x'); };
+    const open = async (id: string, emmc?: 'hs200', version: string | null = '5.2.0') => {
+      const m = await window.stores.machine.storedMachine({ moduleUrl: 'machine/qemu-system-arm.js', disk: { kind: 'blob', blob: new Blob() }, id, version, restore: false, ...(emmc && { emmc }) });
+      m.free();
+      return m.options.args[1];
+    };
+    const [old, fresh] = ['c'.repeat(64), 'd'.repeat(64)];
+    await written(old);
+    await file(old, 'note.json', '{"version":"5.2.0","recipe":null,"forgeX":null}');
+    const seen = [await open(old, 'hs200'), await open(old, 'hs200'), await open(fresh, 'hs200')];
+    await written(fresh);
+    // In an emulator without the mode, and back.
+    seen.push(await open(fresh), await open(fresh, 'hs200'));
+    // Reset, it is a new one.
+    await window.stores.machine.resetToBase(old);
+    seen.push(await open(old, 'hs200'));
+    const own = ['e'.repeat(64), 'f'.repeat(64)] as const;
+    await written(own[0]);
+    await file(own[0], 'note.json', '{"version":null,"recipe":null,"forgeX":null}');
+    seen.push(await open(own[0], 'hs200', null), await open(own[1], 'hs200', null));
+    await written(own[1]);
+    seen.push(await open(own[1], 'hs200', null));
+    const damaged = '9'.repeat(64);
+    await written(damaged);
+    await file(damaged, 'note.json', '{"version":"5.');
+    return [...seen, await open(damaged, 'hs200')];
+  });
+  const [none, fast] = ['ad5m', 'ad5m,emmc=hs200'];
+  expect(seen).toEqual([none, none, fast, none, fast, fast, none, fast, fast, none]);
+});
+
+/** Arguments that the page of v1.0.0 gave QEMU for a disk without controllers' boot program. */
+const FIRST_ARGS = ['-M', 'ad5m', '-kernel', '/uImage', '-dtb', '/sunxi.dtb', '-global', 't113-de.boot-logo=/bootlogo.bmp', '-seed', '1', '-rtc', 'base=1970-01-01T00:00:00,clock=vm',
+  '-display', 'none', '-monitor', 'none', '-nic', 'none', '-chardev', 'wasm,id=con', '-serial', 'chardev:con', '-icount', 'shift=0,sleep=on,catchup=on',
+  '-global', 'ad5m-usb-stick.image=json:{"driver":"ad5m-chunk","slot":"usb"}', '-drive', 'if=sd,index=0,driver=ad5m-chunk,size=8589934592'];
+
+test('a machine stored by the page of v1.0.0 goes on, and one with a note that says more stays without going on', async ({ context }) => {
+  const page = await tab(context);
+  const seen = await page.evaluate(async ([id, args]) => {
+    const part = new Uint8Array(1);
+    const files = { kernel: part, dtb: part, logo: part, controllers: null, forgeX: null, software: '5.2.0', startedOnce: true, boot0: true };
+    globalThis.Worker = class extends EventTarget {
+      postMessage() { setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { type: 'boot', files } }))); }
+      terminate() {}
+    } as unknown as typeof Worker;
+    const moduleUrl = 'machine/qemu-system-arm.js';
+    const key = await window.stores.state.stateKey(moduleUrl, [id, ...args]);
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-vm', { create: true });
+    const write = async (name: string, data: Blob) => await data.stream().pipeTo(await (await dir.getFileHandle(name, { create: true })).createWritable());
+    await write(`${key}-1.part`, await new Response(new Blob(['state']).stream().pipeThrough(new CompressionStream('gzip'))).blob());
+    const open = async (more: object) => {
+      await write(`${key}-1.ok`, new Blob([JSON.stringify({ startTime: 7000, disk: { id, moment: { at: 0, sum: 0 } }, history: [], ...more })]));
+      const m = await window.stores.machine.storedMachine({ moduleUrl, disk: { kind: 'blob', blob: new Blob() }, id, version: '5.2.0', restore: true, emmc: 'hs200' });
+      m.free();
+      return [m.restored, m.direct, m.seed ?? null, m.emmc ?? null, m.startTime === 7000, m.options.args.includes('-kernel'), m.options.args[1], (await window.stores.state.keptState())?.disk?.id === id];
+    };
+    return [await open({}), await open({ cpu: 'fast' })];
+  }, [DISK, FIRST_ARGS] as const);
+  expect(seen).toEqual([
+    [true, true, null, null, true, true, 'ad5m', true],
+    [false, false, null, 'hs200', false, false, 'ad5m,emmc=hs200', true],
+  ]);
 });
 
 test('a reset takes the print on the bed along with the saved state', async ({ context }) => {

@@ -35,7 +35,10 @@ GLOBS: list[tuple[str, str]] = [
     ("etc/adb_conf.sh", "ad5m-emulator"),
     ("etc/rtl_hostapd_2G.conf", "ad5m-emulator"),
     ("opt/config/Adventurer5M.json", "ad5m-emulator"),
+    ("etc/init.d/S00seed", "ad5m-emulator"),
     ("etc/init.d/S05devdirs", "ad5m-emulator"),
+    ("etc/fw_env.config", "ad5m-emulator"),
+    ("opt/uboot/fw_env.config", "ad5m-emulator"),
     ("opt/klipper/start.sh", "ad5m-emulator"),
     ("opt/klipper/usb_map.sh", "ad5m-emulator"),
     ("opt/tslib-1.12/etc/*", "ad5m-emulator"),
@@ -128,6 +131,9 @@ SPDX_FIX: dict[str, str] = {
     "GPL-2.0+": "GPL-2.0-or-later",
     "LGPL-2.1+": "LGPL-2.1-or-later",
 }
+# Buildroot gives the licence of the package. fw_printenv also has
+# lib/linux_string.c, from Linux without "or later", and lib/crc32.c of zlib.
+SPDX_FILES = {"uboot-tools": "GPL-2.0-only AND Zlib"}
 BUSYBOX = {"bin/busybox", "usr/share/udhcpc/default.script"}
 COLUMNS = ("path", "component", "version", "licence", "source")
 # Changes to upstream code, all in public places.
@@ -204,7 +210,7 @@ def buildroot_components(work: Path) -> dict[str, dict[str, object]]:
             )
             found[name] = {
                 "version": version,
-                "spdx": spdx,
+                "spdx": SPDX_FILES.get(name, spdx),
                 "source": {
                     "url": row["SOURCE SITE"].rstrip("/") + "/" + archive,
                     "sha256": digest,

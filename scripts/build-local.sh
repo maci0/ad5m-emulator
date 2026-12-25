@@ -4,15 +4,21 @@
 # grep first on PATH.
 # It contains the built page, web/src/disk/published-packs.json as it is now,
 # and the licences. Needs the Bun version below; the bytes depend on it.
-# bun compile builds only for the system it runs on.
+# bun compile builds only for the system it runs on. COMPILE_BUN is another Bun
+# for that step alone: the one for Intel on a Mac with Apple silicon. The page is
+# the same for all systems and is built with the Bun on PATH.
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 want=1.5.0
-[[ $(bun --version) == "$want" ]] || { echo "needs Bun $want, found $(bun --version)" >&2; exit 1; }
+compiler=${COMPILE_BUN:-bun}
+for bun in bun "$compiler"; do
+    [[ $("$bun" --version) == "$want" ]] || { echo "needs Bun $want, found $("$bun" --version)" >&2; exit 1; }
+done
 
 cd "$root"
+bun tools/verify/pin-native.ts --check
 app=build/local-app
 case $(uname -s) in
 MINGW* | MSYS*) exe=.exe native=$(cygpath -m "$root") ;;
@@ -29,6 +35,8 @@ mkdir -p "$app"
 cp web/src/disk/published-packs.json "$app/"
 cp tools/local-licences.txt "$app/licences.txt"
 cp tools/native-parts.json "$app/"
+# For tools/verify/stage-program.ts, which cannot start the program of another system.
+bun -p '"ad5m-emulator " + require("./tools/package.json").version' >"$app/version.txt"
 bun tools/parts-licences.ts "$app/licences-parts.txt"
 # QEMU is GPL-2.0-only as a whole and Bun has parts under Apache-2.0: they must
 # not be in one file. The program downloads QEMU. The page has no other .wasm.
@@ -37,6 +45,9 @@ if find "$app" \( -iname '*.wasm' -o -iname 'qemu-system*' \) | grep . >&2 ||
     echo "QEMU must not be in this file" >&2
     exit 1
 fi
+# To compare the content of the programs for different systems. sha256sum of
+# Windows puts a star before the name.
+echo "content $(cd "$app" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sed 's/ \*/  /' | sha256sum | cut -d ' ' -f 1)"
 # The executable keeps the times of the files inside, and their order. With both
 # fixed, the same input gives the same bytes.
 find "$app" -exec touch -d @0 {} +
@@ -44,7 +55,7 @@ assets=()
 while IFS= read -r file; do assets+=(--asset "$file"); done < <(find "$app" -type f | LC_ALL=C sort)
 
 # The warnings about files that are not inside belong to starts from a clone.
-bun compile --trim --minify "${assets[@]}" \
+"$compiler" compile --trim --minify "${assets[@]}" \
     tools/local-executable.ts --outfile "$out"
 
 # /$bunfs/root/ is the directory inside the executable, B:/~BUN/root/ in Windows. Bun compares with it in

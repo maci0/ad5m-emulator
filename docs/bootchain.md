@@ -120,8 +120,9 @@ Checked in the source files, not legal advice.
 | `boot0`, DRAM code | `lib-dram/` in the reconstruction patch | Rewritten from the stock binary. `mctl_hal.c` says GPL-2.0+, but who added that is not known. `auto_set_timing_para.S`, `mctl_channel_init.S`, `dqs_gate_detect.S`, `dramc_simple_wr_test.S`, `chip_id_sd.c` and `drivers/sid.c` have no licence | **no** |
 | `boot0`, runtime | `lib1funcs.S` of GCC 7.2.0 | GPL-3.0+ with the runtime library exception | yes, with source |
 | U-Boot | `CamelShoko/longan-t113-u-boot-2018` at `fc662c13` and patch | GPL-2.0 per `Licenses/README`. `lib/openssl` is old OpenSSL code with its notices removed; that licence and the GPL conflict. `drivers/smc/smc_helps.S` and `cmd/sunxi_dma.c` have no notice | **no** as built; yes with source after `lib/openssl` is taken out |
-| OP-TEE, base | `OP-TEE/optee_os` 3.7.0 | BSD-2-Clause | yes, with notice |
-| OP-TEE, vendor parts | `vendor-ce-sid/`, `standby-host-src/`, `sunxi_utils.c` | Rewritten from the stock binary. BSD-2-Clause was added by the reconstruction, not by Allwinner; `standby-host-src/` has none | **no** |
+| OP-TEE, base | `OP-TEE/optee_os` 3.7.0 | BSD-2-Clause, some files BSD-3-Clause, Apache-2.0 and ISC | yes, with notices |
+| OP-TEE, vendor parts | `vendor/optee` of `ad5m-decomp` | Rewritten from the stock binary. Allwinner gave no licence. The owner of the reconstruction puts their files under BSD-2-Clause and allows publication (ledger, 2026-12-25) | yes, by that decision, with source |
+| OP-TEE, division routines | `standby-src/runtime`, from U-Boot 2018.05 | GPL-2.0-or-later | yes, with source |
 | Device trees | `kernel.dts`, `toc.dts`, `toc-backup.dts` | Decompiled from the vendor's DTB, no licence | **no**; `sunxi.dtb` comes from the update package |
 | Environment | `environment.txt` | Vendor settings as text, no licence | write our own with the same commands |
 | Logo, kernel | p1 | Vendor files | **no**; from the update package |
@@ -129,9 +130,10 @@ Checked in the source files, not legal advice.
 ### What the page can use
 
 1. The published image has no stock `boot0`, TOC1 or environment.
-2. Our own loader starts a U-Boot built without the files above, and QEMU
-   answers PSCI: [bootchain-own.md](bootchain-own.md). Logo, kernel and device
-   tree come from p1.
+2. Our own loader starts OP-TEE, built from public sources, and that a U-Boot built
+   without the files above: [bootchain-own.md](bootchain-own.md). Logo, kernel and
+   device tree come from p1. On disks of v0.4.0 and earlier QEMU answers PSCI
+   instead of OP-TEE.
 3. A visitor's own full image runs its original `boot0`, OP-TEE and U-Boot. The
    file stays in the browser.
 

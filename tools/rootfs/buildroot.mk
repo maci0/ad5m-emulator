@@ -2,7 +2,7 @@
 # Copyright 2026 Marcel W. Wysocki
 #
 # Read by Buildroot before its packages (BR2_PACKAGE_OVERRIDE_FILE). Limits
-# three packages to the one program that is needed of each.
+# four packages to the one program that is needed of each.
 
 # Buildroot offers lsblk only in a set with 40 other programs, which would
 # replace BusyBox applets, and with udev. With udev it reports the file system
@@ -30,4 +30,10 @@ SQLITE_POST_PATCH_HOOKS += SQLITE_QUOTED_STRINGS
 # ss only: ip and tc would replace BusyBox applets.
 override define IPROUTE2_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/misc/ss $(TARGET_DIR)/sbin/ss
+endef
+
+# fw_printenv only: the other tools need a newer compiler and are not installed.
+override define UBOOT_TOOLS_BUILD_CMDS
+	$(TARGET_MAKE_ENV) $(BR2_MAKE) -C $(@D) $(UBOOT_TOOLS_MAKE_OPTS) \
+		envtools no-dot-config-targets=envtools
 endef

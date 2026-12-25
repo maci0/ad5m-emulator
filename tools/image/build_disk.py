@@ -493,6 +493,23 @@ def _apply_ota(ota_path: Path, st: Staging, p1_staging: Path, udisk: Staging) ->
     return versions
 
 
+# What mformat of mtools 4.0.48 writes; every version writes its own number.
+FAT_OEM_NAME = b"MTOO4048"
+
+
+def _set_oem_name(image: Path) -> None:
+    """Give the boot sector of a FAT32 image, and its copy, the same name with every version of mtools."""
+    with image.open("r+b") as fh:
+        copy = int.from_bytes(fh.read(52)[50:52], "little")
+        for sector in (0, copy):
+            fh.seek(sector * 512)
+            head = fh.read(11)
+            if head[:1] != b"\xeb" or head[3:7] != b"MTOO":
+                raise RuntimeError(f"mformat: sector {sector} is not its boot sector")
+            fh.seek(sector * 512 + 3)
+            fh.write(FAT_OEM_NAME)
+
+
 def _build_fat_p1(p1_staging: Path, out_img: Path, size_bytes: int) -> None:
     """Create deterministic FAT image for p1 using mformat + mcopy."""
     with out_img.open("wb") as fh:
@@ -507,6 +524,7 @@ def _build_fat_p1(p1_staging: Path, out_img: Path, size_bytes: int) -> None:
         check=True,
         capture_output=True,
     )
+    _set_oem_name(out_img)
     for item in sorted(p1_staging.iterdir()):
         if item.is_file():
             os.utime(item, (geo.SOURCE_DATE_EPOCH, geo.SOURCE_DATE_EPOCH))

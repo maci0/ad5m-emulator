@@ -4,10 +4,12 @@
 // Everything read here comes from strangers.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import { isSeed, SEED_BYTES } from '../disk/seed';
+import type { PowerOn } from '../vm/power-on';
 import { CONSOLE_OP, type Input } from './command-ring';
 import { Ad5mCmdOp as Op } from './layout.gen';
 
-export interface SharedMachine {
+export interface SharedMachine extends PowerOn {
   /** 12 hex digits each: of the emulator's directory and of the recipe of the disk. */
   machine: string;
   recipe: string;
@@ -34,7 +36,16 @@ const PREFIX = '#state=';
  * whoever changes one of these keeps the earlier way for them, or raises this
  * number, and earlier links are refused. share-link.test.ts watches them.
  */
-const FORMAT = 1;
+const FORMAT = 2;
+/** The link of v1.0.0, which has no flags: for a machine without any of them. Those pages know this one alone. */
+const FORMAT_FIRST = 1;
+/** The byte after the format, and what a run needs of it: PowerOn. A page refuses a flag that it does not know, so a later one needs no new number. */
+const FLAG_BOOT0 = 1;
+/** The seed follows after the head. Only together with FLAG_BOOT0. */
+const FLAG_SEED = 2;
+const FLAG_HS200 = 4;
+// 8 is reserved for the transfer times of the eMMC (feat/tuning, v1.2.0).
+const FLAGS = FLAG_BOOT0 | FLAG_SEED | FLAG_HS200;
 const TICK_NS = 5_000_000n;
 /** A day of virtual time. */
 const MAX_TICKS = 24 * 3600 * 200;
@@ -77,10 +88,13 @@ function ticks(ns: bigint): number {
 }
 
 export function pack(m: SharedMachine): Uint8Array {
-  const out: number[] = [FORMAT, ...bytesOf(m.machine, 6), ...bytesOf(m.recipe, 6), ...versionBytes(m.version)];
+  if (m.seed !== undefined && (!isSeed(m.seed) || m.direct)) throw new Error('No seed for a link');
+  const flags = (m.direct ? 0 : FLAG_BOOT0) | (m.seed === undefined ? 0 : FLAG_SEED) | (m.emmc === undefined ? 0 : FLAG_HS200);
+  const out: number[] = [...(flags === 0 ? [FORMAT_FIRST] : [FORMAT, flags]), ...bytesOf(m.machine, 6), ...bytesOf(m.recipe, 6), ...versionBytes(m.version)];
   const seconds = m.startTime / 1000;
   for (let i = 4; i >= 0; i--) out.push(Math.floor(seconds / 256 ** i) % 256);
   out.push(...bytesOf(m.filament.slice(1), 3), ...bytesOf(m.digest, 32));
+  if (m.seed !== undefined) out.push(...bytesOf(m.seed, SEED_BYTES));
   const number = (v: number) => {
     for (; v > 127; v = Math.floor(v / 128)) out.push((v % 128) | 128);
     out.push(v);
@@ -100,11 +114,19 @@ export function pack(m: SharedMachine): Uint8Array {
   return Uint8Array.from(out);
 }
 
-export function unpack(b: Uint8Array): SharedMachine {
-  if (b[0] !== FORMAT) throw new BadLink('This link is from another version of this page.');
+export function unpack(whole: Uint8Array): SharedMachine {
+  const foreign = () => new BadLink('This link is from another version of this page.');
+  if (whole[0] !== FORMAT && whole[0] !== FORMAT_FIRST) throw foreign();
   const broken = () => new BadLink('This link is incomplete or damaged.');
-  if (b.length < HEAD) throw broken();
-  let at = HEAD;
+  const flags = whole[0] === FORMAT ? whole[1] : 0;
+  if (flags === undefined) throw broken();
+  if ((flags & ~FLAGS) !== 0) throw foreign();
+  const seeded = (flags & FLAG_SEED) !== 0;
+  if (seeded && (flags & FLAG_BOOT0) === 0) throw broken();
+  // The places are those of the first format.
+  const b = whole[0] === FORMAT ? whole.subarray(1) : whole;
+  let at = seeded ? HEAD + SEED_BYTES : HEAD;
+  if (b.length < at) throw broken();
   const number = (limit: number): number => {
     let v = 0;
     for (let scale = 1; ; scale *= 128) {
@@ -135,6 +157,7 @@ export function unpack(b: Uint8Array): SharedMachine {
   if (at !== b.length) throw broken();
   return {
     machine: hex(b.subarray(1, 7)), recipe: hex(b.subarray(7, 13)), version: b.subarray(13, 16).join('.'), startTime: seconds * 1000,
+    direct: (flags & FLAG_BOOT0) === 0, ...(seeded && { seed: hex(b.subarray(HEAD, HEAD + SEED_BYTES)) }), ...((flags & FLAG_HS200) !== 0 && { emmc: 'hs200' as const }),
     filament: `#${hex(b.subarray(21, 24))}`, digest: hex(b.subarray(24, 56)), until: BigInt(until) * TICK_NS, inputs,
   };
 }

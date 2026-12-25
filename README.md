@@ -7,14 +7,21 @@ An emulated FlashForge Adventurer 5M Pro: QEMU 11.2.0 models of the Allwinner T1
 ## Run it
 
 1. **Public page:** <https://maci0.github.io/ad5m-emulator/>. Needs a browser. It plays a recording, the official firmware in the native build from power on to a finished print, and asks whether to watch that or to run the real firmware in your browser, with a download of about 120 MB. <https://maci0.github.io/ad5m-emulator/#run> starts it at once, `#run=5.1.9` that version.
-2. **On your own computer:** faster than in the browser, and slicers can reach it. One program for Linux on x86-64, no root, nothing else to install:
+2. **On your own computer:** faster than in the browser, and slicers can reach it. One program for Linux on x86-64, macOS on Apple silicon and Intel, and Windows, no root, nothing else to install. Linux and macOS:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.sh | sh
    ad5m-emulator
    ```
 
-   It goes to `~/.local/bin`. It tells when a newer version is out, and `ad5m-emulator update` installs that. The first start downloads about 130 MB, [the details](docs/running.md#the-program).
+   Windows, in PowerShell:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.ps1 | iex
+   & "$env:LOCALAPPDATA\Programs\ad5m-emulator\ad5m-emulator.exe"
+   ```
+
+   It tells when a newer version is out, and `ad5m-emulator update` installs that. The first start downloads about 130 MB, [the details](docs/running.md#the-program).
 
 3. **From a clone, in your browser:** QEMU as WebAssembly, as on the public page; needs Linux, git and [Bun](https://bun.sh) 1.5, no build.
 

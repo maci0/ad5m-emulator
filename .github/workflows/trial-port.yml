@@ -1,0 +1,242 @@
+# Trials of the QEMU port on systems that we do not have. Runs only for a push
+# to trial/port. The job for the speed makes the factory disk from the public
+# archive in its temporary directory: never add that to an artifact or a cache.
+# The saved machines ran the guest of scripts/port/guest.S, not a firmware.
+name: Trial of the port
+on:
+  push:
+    branches: [trial/port]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-port
+  cancel-in-progress: true
+
+env:
+  # scripts/port/start.ts --until 2 with the static QEMU for Linux.
+  SERIAL: 28ea591667364d81137217461c2a733764bf644815bdcea24f7458ec6b8e0a2c
+  # The same from 2 to 3 s, for a machine that ran through and for a loaded one.
+  SERIAL_LOADED: 347d895955a6df6daad84cdd6ab176ea1f5b99fbf48563c1c7e155f23b3b162d
+  # The firmware 5.2.0 until 6 s, with the QEMU of v1.0.0 for Linux.
+  SERIAL_FIRMWARE: c052b79cedb5c33b749535a8f84ec6475e837ecb4e6f2e6bc4ba33e80379ee59
+
+jobs:
+  # The published QEMU for Linux: a machine for the others to load, and the speed
+  # that theirs is compared with.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: |
+          mkdir "$RUNNER_TEMP/qemu" && cd "$RUNNER_TEMP"
+          for f in qemu-system-arm qemu-img; do
+            curl -fsSL -o "qemu/$f" "https://github.com/maci0/ad5m-emulator/releases/download/v1.0.0/$f-linux-x64"
+          done
+          sha256sum -c <<'SUMS'
+          6e34f142869495280f00e80f5b0c193c9b41509602648e2d9fa58419de628495  qemu/qemu-system-arm
+          fef90b7ffe83176b4ef2e13aa25aec498d9ee0ac60fd356e0927456687a7c5c8  qemu/qemu-img
+          SUMS
+          chmod +x qemu/*
+      - name: Save a machine
+        run: |
+          bun scripts/port/start.ts --qemu "$RUNNER_TEMP/qemu" --work "$RUNNER_TEMP/m" --until 1 --save "$RUNNER_TEMP/m/state.bin"
+          mkdir saved && cp "$RUNNER_TEMP"/m/{state.bin,disk.qcow2,guest.img} saved/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: saved-linux
+          path: saved
+          retention-days: 7
+      - name: Speed with the firmware
+        run: scripts/port/firmware-speed.sh "$RUNNER_TEMP/qemu" "$RUNNER_TEMP/firmware" "$SERIAL_FIRMWARE"
+
+  qemu-macos:
+    # One job, since runners with macOS are few.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: |
+          brew install bash bison coreutils flock gpatch meson ninja pkgconf
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >>"$GITHUB_PATH"
+          echo "$(brew --prefix bison)/bin" >>"$GITHUB_PATH"
+      - run: scripts/build-port-qemu.sh macos-arm64
+      - run: scripts/build-port-qemu.sh macos-x64
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: qemu-macos-arm64
+          path: |
+            build/port-qemu/macos-arm64/qemu-system-arm
+            build/port-qemu/macos-arm64/qemu-img
+            build/port-qemu/macos-arm64/*.parts
+            build/port-qemu/macos-arm64/maths
+            build/port-qemu/macos-arm64/tools.txt
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: qemu-macos-x64
+          path: |
+            build/port-qemu/macos-x64/qemu-system-arm
+            build/port-qemu/macos-x64/qemu-img
+            build/port-qemu/macos-x64/*.parts
+            build/port-qemu/macos-x64/maths
+            build/port-qemu/macos-x64/tools.txt
+          retention-days: 7
+      - name: Build both again in another directory and compare
+        run: |
+          for t in macos-arm64 macos-x64; do
+            BUILD_DIR=$PWD/build/again/$t scripts/build-port-qemu.sh "$t" >"$RUNNER_TEMP/again-$t.log" 2>&1 ||
+              { tail -n 60 "$RUNNER_TEMP/again-$t.log"; exit 1; }
+          done
+          for t in macos-arm64 macos-x64; do
+            for f in qemu-system-arm qemu-img; do
+              if cmp "build/port-qemu/$t/$f" "build/again/$t/$f"; then
+                echo "$t $f: equal"
+              else
+                echo "$t $f: $(cmp -l "build/port-qemu/$t/$f" "build/again/$t/$f" | wc -l) bytes differ"
+                diff <(otool -l "build/port-qemu/$t/$f") <(otool -l "build/again/$t/$f") || true
+              fi
+            done
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: again-macos-arm64
+          path: |
+            build/again/macos-arm64/qemu-system-arm
+            build/again/macos-arm64/qemu-img
+            build/again/macos-arm64/*.parts
+            build/again/macos-arm64/maths
+            build/again/macos-arm64/tools.txt
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: again-macos-x64
+          path: |
+            build/again/macos-x64/qemu-system-arm
+            build/again/macos-x64/qemu-img
+            build/again/macos-x64/*.parts
+            build/again/macos-x64/maths
+            build/again/macos-x64/tools.txt
+          retention-days: 7
+      - name: What went wrong
+        if: failure()
+        run: |
+          tail -n 80 build/*/*/obj/meson-logs/meson-log.txt || true
+          tail -n 40 build/*/*/libs-work/*/_b/meson-logs/meson-log.txt || true
+
+  macos:
+    needs: [linux, qemu-macos]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: macos-arm64 }
+          - { os: macos-15-intel, target: macos-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qemu-${{ matrix.target }}
+          path: programs
+      - run: |
+          chmod +x programs/qemu-* programs/maths
+          codesign --verify --strict programs/qemu-system-arm
+      - name: Starts, pauses and ends
+        if: ${{ !cancelled() }}
+        run: |
+          bun scripts/port/start.ts --qemu programs \
+            --work "$RUNNER_TEMP/a directory, ä" --until 2 --expect "$SERIAL"
+      - name: Maths
+        if: ${{ !cancelled() }}
+        run: programs/maths | diff scripts/port/probe/expected.txt -
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: saved-linux
+          path: saved
+      - name: Loads the machine that was saved on Linux
+        if: ${{ !cancelled() }}
+        run: |
+          bun scripts/port/start.ts --qemu programs --work saved \
+            --load saved/state.bin --until 3 --from 2 --expect "$SERIAL_LOADED"
+      - name: Speed with the firmware
+        if: ${{ !cancelled() }}
+        run: scripts/port/firmware-speed.sh programs "$RUNNER_TEMP/firmware" "$SERIAL_FIRMWARE"
+
+  qemu-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/build-port-qemu.sh windows-x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: qemu-windows-x64
+          path: build/port-qemu/windows-x64/*.exe
+          retention-days: 7
+
+  windows:
+    needs: [linux, qemu-windows]
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qemu-windows-x64
+          path: qemu ä
+      - run: |
+          bun scripts/port/start.ts --qemu "qemu ä" --work "$RUNNER_TEMP/a directory, ä" \
+            --until 2 --expect "$SERIAL"
+      - if: ${{ !cancelled() }}
+        run: '"./qemu ä/maths.exe" | tr -d "\r" | diff scripts/port/probe/expected.txt -'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: saved-linux
+          path: saved
+      - name: Loads the machine that was saved on Linux
+        if: ${{ !cancelled() }}
+        run: |
+          bun scripts/port/start.ts --qemu "qemu ä" --work saved \
+            --load saved/state.bin --until 3 --from 2 --expect "$SERIAL_LOADED"
+      - name: Speed with the firmware
+        if: ${{ !cancelled() }}
+        run: scripts/port/firmware-speed.sh "qemu ä" "$RUNNER_TEMP/firmware" "$SERIAL_FIRMWARE"

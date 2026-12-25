@@ -58,7 +58,8 @@ def ad5m_args(tmp: str) -> list[str]:
     stick = Path(tmp, "stick")
     if not stick.exists():
         stick.write_bytes(bytes(1 << 20))
-    return ["-drive", "if=sd,index=0,driver=null-co,read-zeroes=on,size=4294967296",
+    return ["-M", "emmc=hs200",
+            "-drive", "if=sd,index=0,driver=null-co,read-zeroes=on,size=4294967296",
             "-global", f"ad5m-usb-stick.image={stick}",
             "-global", "ad5m-usb-stick.plugged=on",
             "-global", "ad5m-usb-camera.max-rate=30"]
@@ -144,15 +145,18 @@ def smhc_job(rng: random.Random, win: int) -> Iterator[tuple[int, int]]:
         yield from cmd(2, 0, 0xC0)
         yield from cmd(3, 1 << 16, 0x40)
         yield from cmd(7, 1 << 16, 0x40)
+        if rng.random() < 0.5:  # 4 lines, HS200: CMD21 is legal
+            yield from cmd(6, 3 << 24 | 183 << 16 | 1 << 8, 0x40)
+            yield from cmd(6, 3 << 24 | 185 << 16 | 2 << 8, 0x40)
     count = rng.choice((512, 1024, 4096, 0x10000))
     for i, v in enumerate((1 << 31 | 0x8, 512, win + 0x2000 >> 2, win + 16 >> 2,
                            1 << 31 | 0x4, 0x1000, win + 0x3000 >> 2, win >> 2)):
         yield win - 0x04020000 + 4 * i, v
     yield from ((0x84, win >> 2), (0x10, 512), (0x14, count), (0x58, 0xFFFF),
                 (0x80, rng.choice((0x82, 0))))
-    n = rng.choice((17, 18, 24, 25, 8, 6, 35, 36, 38, 23, 12, 13, 56))
+    n = rng.choice((17, 18, 24, 25, 8, 6, 21, 35, 36, 38, 23, 12, 13, 56))
     write = 1 << 10 if n in (24, 25, 56) else 0
-    data = 1 << 9 if n in (17, 18, 24, 25, 8, 56) else 0
+    data = 1 << 9 if n in (17, 18, 24, 25, 8, 21, 56) else 0
     yield from cmd(n, rng.choice((0, 8, 0x7FFFFF, 0x3AF0100)),
                    0x40 | write | data | rng.choice((0, 1 << 12)))
     for _ in range(4):

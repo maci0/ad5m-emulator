@@ -10,6 +10,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Self
@@ -39,6 +40,7 @@ class Machine:
         extra: tuple[str, ...] = (),
         drive_format: str = "qcow2",
         snapshot: bool = False,
+        keys: bool = False,
     ) -> None:
         out.mkdir(parents=True, exist_ok=True)
         self.out = out
@@ -48,6 +50,14 @@ class Machine:
         self._qmp_path.unlink(missing_ok=True)
         self._gdb_path = out / "gdb"
         self._gdb_path.unlink(missing_ok=True)
+        serial = ["-serial", f"file:{self.console}"]
+        if keys:
+            # wait=on: no instruction runs before type() has connected.
+            self._con_path = out / "con"
+            self._con_path.unlink(missing_ok=True)
+            con = f"path={self._con_path},server=on,wait=on,logfile={self.console}"
+            serial = ["-chardev", f"socket,id=con,{con}", "-serial", "chardev:con"]
+        self._con: socket.socket | None = None
         cmd = [
             str(QEMU),
             "-M",
@@ -56,8 +66,7 @@ class Machine:
             "none",
             "-nic",
             "none",
-            "-serial",
-            f"file:{self.console}",
+            *serial,
             "-qmp",
             f"unix:{self._qmp_path},server=on,wait=off",
             "-gdb",
@@ -88,6 +97,8 @@ class Machine:
     def __exit__(self, *_: object) -> None:
         if self._sock:
             self._sock.close()
+        if self._con:
+            self._con.close()
         child.stop(self.proc)
         self._stderr.close()
 
@@ -114,6 +125,31 @@ class Machine:
                     "ends with:\n" + self.text()[-1500:]
                 )
             time.sleep(0.1)
+
+    @staticmethod
+    def _drain(con: socket.socket) -> None:
+        try:
+            while con.recv(65536):
+                pass
+        except OSError:
+            pass
+
+    def type(self, text: str) -> None:
+        """Send keys to the console; needs keys=True."""
+        end = time.monotonic() + 20
+        while not self._con:
+            con = socket.socket(socket.AF_UNIX)
+            try:
+                con.connect(str(self._con_path))
+                self._con = con
+                # Unread output fills the socket, and QEMU then holds the port.
+                threading.Thread(target=self._drain, args=(con,), daemon=True).start()
+            except OSError:
+                con.close()
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.1)
+        self._con.sendall(text.encode())
 
     def qmp(self, command: str, **args: object) -> object:
         if not self._sock:

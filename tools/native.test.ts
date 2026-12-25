@@ -26,7 +26,7 @@ test('the table names what Linux gets, and a damaged one is refused', () => {
   const text = readFileSync(join(import.meta.dir, 'native-parts.json'), 'utf8');
   expect(nativeParts(text, SYSTEM)!.release).toMatch(/^v\d+\.\d+\.\d+$/);
   expect(nativeParts(text, 'plan9-mips')).toBeUndefined();
-  expect(() => nativeParts(text.replace('"v1.0.0"', '"../x"'), SYSTEM)).toThrow('native-parts.json is damaged');
+  expect(() => nativeParts(text.replace(/"v\d+\.\d+\.\d+"/, '"../x"'), SYSTEM)).toThrow('native-parts.json is damaged');
   expect(() => nativeParts(text.replace(/"sha256": "../, '"sha256": "zz'), SYSTEM)).toThrow('native-parts.json is damaged');
 });
 

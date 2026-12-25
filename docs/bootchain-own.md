@@ -4,17 +4,19 @@
 licence is unclear: our own loader and environment, and U-Boot from the GPL
 source the stock one was built from. No vendor file is read. `OUT` has the
 layout of `tools/bootchain/build.sh` (`boot-area.bin`, `env.bin`,
-`layout.json`), so `tools/image/build_disk.py --boot-area OUT` takes both. It
+`layout.json`), so `tools/image/build_disk.py --boot-area OUT` takes both. With
+`--optee FILE` it has OP-TEE too, see below. It
 also gets `licences.md`; the committed copy is
 [bootchain-own-licences.md](bootchain-own-licences.md).
 
-The page can use it for the image it builds. A full image that a visitor brings
+The published disks have it, and the page starts them from it. A full image that a visitor brings
 keeps its own `boot0`, OP-TEE and U-Boot, and the machine treats it as before.
 
 | Stage | Read from | Console text |
 |---|---|---|
 | boot ROM model | sector 16, else 256 | none |
 | loader | package at sector 32800, else 24576 | `ad5m-emulator loader` |
+| OP-TEE | in the package | its own messages, `OP-TEE version: 53fe17e2-dirty` |
 | U-Boot | in the package; environment p2 or p3 | `U-Boot 2018.05` |
 | logo | stock `bootlogo.bmp` in p1 | `LCD open finish` |
 | kernel | stock `uImage` and `sunxi.dtb` in p1 | `Starting kernel` |
@@ -30,25 +32,38 @@ licence.
 **It works only in the emulator.** It programs no DRAM timing. A real board
 would not get past it.
 
-## PSCI
+## OP-TEE
 
-Linux needs PSCI to start CPU 1 and to reboot. QEMU answers it. The other
-choice was upstream OP-TEE with a T113 platform.
+The published boot area has OP-TEE, because Forge-X's Extra RAM needs it: its
+tool looks for the program on the disk, changes the split of the memory in it and
+checks its MD5. `tools/bootchain/own/optee.sh OUT` builds it:
 
-- QEMU has the PSCI code and direct boot uses it already. The change is one
-  file, `t113-brom.c`, 78 lines added.
-- OP-TEE has no T113 platform. It would need one for the GIC, CPU power, the
-  watchdog and the memory split, and one more binary to publish. The stock
-  kernel uses nothing else of it.
+- optee_os 3.7.0 from its public archive, with the patches and files in
+  `vendor/optee` of `ad5m-decomp` at `ae6640a3`, and Linaro GCC 5.3.1. No file of
+  the printer is read.
+- The result is equal to the OP-TEE in the printer, 300,248 bytes, SHA-256
+  `7ccd7a54`. That was the aim of the reconstruction: its files were rewritten from
+  that program until the result was the same. It is not a clean-room work.
+- The owner of the project and of `ad5m-decomp` decided on 2026-12-25 that it may
+  be published with its sources, and that files there without a licence line are
+  under BSD-2-Clause. Allwinner gave no licence. See the ledger,
+  [provenance.md](provenance.md).
+- The script also writes the licence list and the source archive.
 
-The loader carries the text `ad5m-qemu-fw` at offset 0x30 of its header, which
-the eGON format leaves unused. For an image with that text the boot ROM model
-acts as the secure firmware: non-secure start, interrupts non-secure, PSCI by
-SMC. Without it the start stays secure and QEMU answers no PSCI call. The choice
-is made again at every reset.
+The loader starts it in the secure state with the chip's data in its header, as
+`boot0` does. OP-TEE then starts U-Boot in the non-secure state and answers PSCI:
+it starts CPU 1 and resets through the watchdog. `poweroff` in Linux ends in
+`SYSTEM_OFF`, which this OP-TEE does not carry out, so Linux halts and the machine
+stays on, as on the printer. The power button of the printer switches the supply
+off through a pin and works with and without OP-TEE.
 
-What this path does not show: OP-TEE's messages, its watchdog reset, and the
-secure state.
+An area built without `--optee` has QEMU answer PSCI, as the disks of v0.4.0 and
+earlier do. Its loader carries the text `ad5m-qemu-fw` at offset 0x30 of its
+header, which the eGON format leaves unused. For an image with that text the boot
+ROM model acts as the secure firmware: non-secure start, interrupts non-secure,
+PSCI by SMC. Without it the start stays secure and QEMU answers no PSCI call. The
+choice is made again at every reset. Disks, links and saved machines of before
+have the text and stay as they are.
 
 ## U-Boot
 
@@ -58,7 +73,7 @@ secure state.
 | Left out | Used by | Instead |
 |---|---|---|
 | `lib/openssl` | signature checks of secure boot (`sunxi_verify_os`, `sunxi_verify_embed_signature`, `sunxi_verify_rotpk_hash`, `sunxi_certif_verify_itself`) | nothing; `CONFIG_SUNXI_SECURE_BOOT` is off. With the emulator's fuse value (`secure enable bit: 0`) the stock U-Boot skips the kernel check too; a printer's fuse was not read |
-| `drivers/smc/smc_helps.S` | calls into OP-TEE (`sunxi_smc_call_optee`, `smc_tee_*`), secure storage, key box | nothing; there is no OP-TEE. `arm_smccc_smc` for the rest is U-Boot's own `smccc-call.S` |
+| `drivers/smc/smc_helps.S` | calls into OP-TEE (`sunxi_smc_call_optee`, `smc_tee_*`), secure storage, key box | nothing: U-Boot asks OP-TEE for nothing. `arm_smccc_smc` for the rest is U-Boot's own `smccc-call.S` |
 | `cmd/sunxi_dma.c` | the test command `sunxi_dma` | nothing |
 | `board/sunxi/sunxi_challenge.c` | a pointer in the U-Boot header | the field is zero; the loader does not read it |
 
@@ -75,21 +90,65 @@ The patch also:
   after it took over the logo, and with the wrong address it reports
   `Bad page state`.
 
-Commands that disappear, compared with the U-Boot of April 2025: `bootr`,
+Commands that disappear, compared with the U-Boot of April 2025: `bootr` (see
+below),
 `chpart`, `efex`, `fastboot`, `memtester`, `mtdparts`, `pbread`, `pst`,
 `screen_char`, `set_working_fdt`, `sprite_test`, `sunxi_dma`, `sunxi_so`,
 `timer_test`, `timer_test1`, `ubi`, `ubifsload`, `ubifsls`, `ubifsmount`,
 `ubifsumount`, `uburn`, and `sunxi_flash write`. 53 of 74 remain. So there is
 no flashing over USB and no NAND.
 
-`env.txt` is ours. It has the kernel arguments that the stock kernel and root
-file system need, and loads kernel and tree from p1 by name.
+### Environment
+
+`env.txt` is ours, apart from `setargs_mmc`, `boot_dsp0` and `boot_uImage`. The
+hardware tuning of Forge-X compares those three with the lines that Forge-X
+publishes in `.bin/tools/overclocking/profiles/source/stock-uboot.env`, and refuses
+any other text. They are an interface, taken from there. `bootcmd` runs them in this
+order; the tool saves its own start in its place. `bootr` starts the DSP on the
+printer. Here the line ends there without a message, since the partition is empty.
+`fw_printenv` and `fw_setenv` in the base system reach the same environment at p2
+and p3.
+
+`bootdelay` is 0, on the printer 3: the wait is only for a key, and in a browser it
+took about half a minute. Any key sent since power on stops U-Boot at its prompt,
+so none is lost. While it waits for the panel it sleeps (WFI) between the ticks of
+its timer.
+
+### Console
+
+The vendor's U-Boot waits for an empty transmitter before each character, by
+reading the UART's status about 7,000 times. An emulator pays for each of these
+reads. Ours fills the 256 bytes of the FIFO and then sleeps until the UART's own
+interrupt says that it is empty. The interrupt is masked in the CPU at that moment;
+on ARM that delays the handler and not the wake-up, so it works on a real processor
+too. Where interrupts are off, and in the loader, a short loop runs between the
+reads. The FIFO is drained before the kernel starts.
+
+| 5.2.0, native | before | now |
+|---|---:|---:|
+| Device reads before the kernel | 26.2 million | 1.75 million |
+| Real time to the kernel, `shift=0,sleep=on,align=on` | 8.5 to 8.8 s | 1.8 s |
+| Real time to login, same options | 23.7 to 24.1 s | 16.9 to 18.0 s |
+| Clock of U-Boot at "Starting kernel" | 0.366 s | 0.328 s |
+
+Three starts each in turns on a rented computer. 1.1 of the 1.75 million reads are
+OP-TEE's own messages, whose bytes are fixed. The text on the console is the same
+except for the durations in two lines "bytes read in".
+
+### Reserved memory
+
+U-Boot adds two entries to the device tree that Linux gets: the tree itself and the
+picture on the display. The regions of the secure firmware are in `sunxi.dtb`. The
+tuning tool refuses a tree with another entry in that range, with "The live RAM
+reservations differ". The picture has the same size as on the printer; its address
+is that of our U-Boot, because it follows from the size of the program.
 
 ## Licences
 
 `licences.py` runs at the end of each build. It takes the source files from the
-debug information of the linked U-Boot and the headers from the compiler's
-dependency files, and ends the build when one of the files above is among them.
+debug information of the linked U-Boot, and the headers and other files that they
+include from the compiler's dependency files. It ends the build when one of the
+files above is among them, or when a file has a notice that the script does not know.
 
 - Files without a notice of their own are under GPL-2.0 by
   `Licenses/README`. In a separate comparison, 82 of the 84 such files had
@@ -98,6 +157,11 @@ dependency files, and ends the build when one of the files above is among them.
 - No prebuilt object is linked, libgcc neither.
 - Publishing the binary needs its source next to it: the cut archive below and
   `tools/bootchain/own/`.
+- `optee_licences.py` does the same for OP-TEE. Its files are under BSD-2-Clause,
+  BSD-3-Clause, Apache-2.0, ISC, MIT-CMU, in the public domain (`bget.c`) and, for the division routines in the standby
+  program, GPL-2.0-or-later. Each keeps its own.
+- OP-TEE has the public half of the test key `keys/default_ta.pem` of optee_os in
+  it, as the printer's has. The private half is public too.
 
 Checked in the source files, not legal advice.
 
@@ -147,8 +211,14 @@ another form can be missed.
 `source.py --find ARCHIVE` lists the matches. `hdmi2/hdmi_core/api/hdcp.c` has
 number constants under a GPL-2.0 notice and stays.
 
+`optee_source.py` makes `optee-3.7.0-ad5m-decomp-ae6640a3.tar.bz2` (`74ab4d36`,
+4,610,345 bytes): optee_os as released and unpacked, and the 122 files of
+`ad5m-decomp` that the build uses. It runs the same searches for binaries and
+notices. The build works from this archive alone, plus the compiler.
+
 ## Checks
 
 `tests/bootchain/test_bootchain.py OwnBoot` with `AD5M_DISK` and `AD5M_OWN_AREA`
-compares the logo on the screen with `bootlogo.bmp`, boots to login, and reboots
-to a second login.
+compares the logo on the screen with `bootlogo.bmp`, boots to login, reboots to a
+second login, stops U-Boot with an early key, lets the watchdog bite and powers off.
+It takes areas with and without OP-TEE.

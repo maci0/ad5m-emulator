@@ -5,7 +5,7 @@
 #
 # It is one file, ~/.local/bin/ad5m-emulator. An update keeps the version
 # before as ad5m-emulator.previous. No root. Printers are kept elsewhere, in
-# ${XDG_CACHE_HOME:-~/.cache}/ad5m-emulator, on a Mac in
+# ${XDG_DATA_HOME:-~/.local/share}/ad5m-emulator, on a Mac in
 # ~/Library/Application Support/ad5m-emulator; this script does not touch them.
 #
 # The checksum finds a download that is broken. It does not help against

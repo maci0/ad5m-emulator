@@ -4,9 +4,11 @@ with uboot-src.zip adds the checks on the real archive."""
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -20,6 +22,8 @@ source = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(source)
 CACHE = Path(os.environ.get("AD5M_BOOT_CACHE", Path.home() / ".cache/ad5m-emulator/bootchain"))
 ORIGINAL = CACHE / "downloads" / source.ORIGIN
+OPTEE = CACHE / "downloads/optee-src.tar.gz"
+DECOMP = CACHE / "ad5m-decomp-ae6640a3bdf45433b723dfb6fa3a4b0652950b20"
 TABLE = "# note\npath\treason\nlib/x/\tdirectory\na.bin\tone file\n"
 
 
@@ -120,6 +124,19 @@ class Source(unittest.TestCase):
                 names = {m.name.partition("/")[2] for m in tar}
         self.assertEqual(names - set(files), {"REMOVED.tsv"})
         self.assertFalse(names & (set(found) - set(source.REVIEWED)))
+
+    @unittest.skipUnless(OPTEE.is_file() and DECOMP.is_dir(), "no source of OP-TEE in the cache")
+    def test_optee_archive(self) -> None:
+        """The licence page names the archive that optee_source.py makes."""
+        listed = json.loads((ROOT / "tools/image/licence-sources.json").read_text())["boot"]["optee"]["source"]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / listed["file"]
+            command = [sys.executable, ROOT / "tools/bootchain/own/optee_source.py", OPTEE, DECOMP, out]
+            subprocess.run(command, check=True, timeout=60)
+            self.assertEqual(hashlib.sha256(out.read_bytes()).hexdigest(), listed["sha256"])
+            names = set(source.read(out))
+        self.assertIn("optee_os/LICENSE", names)
+        self.assertIn("ad5m-decomp/vendor/optee/standby-src/runtime/COPYING", names)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1 @@
+-ffp-contract=off -fno-builtin-log -fno-builtin-exp -fno-builtin-pow -fno-builtin-cbrt

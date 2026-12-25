@@ -91,7 +91,7 @@ export const consolePanel: Panel = {
     const root = section('Serial Console UART3', 'Console (ttyS3, UART3)');
     let screen = screens.get(twin);
     if (!screen) screens.set(twin, (screen = new Screen(twin)));
-    root.append(make('p', 'inst-small', live(twin) ? 'Click it and type. Tab and Escape go to the printer, Shift+Tab leaves. The login of the official firmware has a password that FlashForge set; it is not known here. With Forge-X it is root, with the password root.' : 'What the printer writes. Only the real firmware takes input.'), screen.host);
+    root.append(make('p', 'inst-small', 'The serial console of the printer, 115200 baud: boot loader, U-Boot and Linux share it. The two controller boards have none. Their SWD pins are for a debugger and print no text.'), make('p', 'inst-small', live(twin) ? 'Click it and type. Tab and Escape go to the printer, Shift+Tab leaves. The login of the official firmware has a password that FlashForge set; it is not known here. With Forge-X it is root, with the password root.' : 'What the printer writes. Only the real firmware takes input.'), screen.host);
     host.append(root);
     screen.show();
     return () => {

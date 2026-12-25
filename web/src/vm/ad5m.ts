@@ -3,12 +3,18 @@
 
 import { type BootFiles, readBootFiles } from './boot-files';
 import { type DiskSource, openDisk } from './disk-source';
+import type { NotedPowerOn } from './power-on';
 import type { VmOptions } from './machine';
 
-export interface Ad5mOptions {
+export interface Ad5mOptions extends Pick<NotedPowerOn, 'emmc'> {
   disk: DiskSource;
   /** Read from the disk if absent. Needed when the disk has stored changes: see readStoredBoot(). */
   boot?: BootFiles;
+  /**
+   * See PowerOn. Not given: as the disk can. The arguments of a direct start have to stay as they are, for the saved
+   * machines and links of every page before 2026-12-25.
+   */
+  direct?: boolean;
   /** Output of scripts/build-iap.sh. Without it the controller boards are absent. */
   eboardBoot?: Uint8Array;
   /** JPEG, 640x480: what the chamber camera sends unless the page supplies pictures. */
@@ -30,10 +36,11 @@ export const DEFAULT_ICOUNT = 'shift=0,sleep=on,catchup=on';
 export const CARD_BYTES = 8 * 2 ** 30;
 
 export async function ad5mMachine(
-  { disk, boot: known, eboardBoot, still, startTime, icount = DEFAULT_ICOUNT, extraArgs = [] }: Ad5mOptions,
+  { disk, boot: known, direct: wanted, eboardBoot, still, startTime, emmc, icount = DEFAULT_ICOUNT, extraArgs = [] }: Ad5mOptions,
 ): Promise<Pick<VmOptions, 'args' | 'files' | 'disk'>> {
   const boot = known ?? await readBootFiles(await openDisk(disk));
-  const files = [{ path: '/uImage', data: boot.kernel }, { path: '/sunxi.dtb', data: boot.dtb }];
+  const direct = wanted ?? !boot.boot0;
+  const files = direct ? [{ path: '/uImage', data: boot.kernel }, { path: '/sunxi.dtb', data: boot.dtb }] : [];
   const options: string[] = [];
   let machine = 'ad5m';
   if (boot.controllers && eboardBoot) {
@@ -45,7 +52,9 @@ export async function ad5mMachine(
     options.push('-global', 'n32g455-tim.burst-us=200');
     machine += ',mainboard-fw=/mainboard.bin,eboard-fw=/eboard.hex,eboard-boot=/eboard-boot.bin';
   }
-  if (boot.logo) {
+  if (emmc === 'hs200') machine += ',emmc=hs200';
+  // Else U-Boot draws it.
+  if (direct && boot.logo) {
     files.push({ path: '/bootlogo.bmp', data: boot.logo });
     options.push('-global', 't113-de.boot-logo=/bootlogo.bmp');
   }
@@ -54,7 +63,7 @@ export async function ad5mMachine(
     disk,
     files,
     args: [
-      '-M', machine, '-kernel', '/uImage', '-dtb', '/sunxi.dtb', ...options,
+      '-M', machine, ...(direct ? ['-kernel', '/uImage', '-dtb', '/sunxi.dtb'] : []), ...options,
       // Without these two a run could not be repeated.
       '-seed', '1', '-rtc', `base=${startTime.toISOString().slice(0, 19)},clock=vm`,
       '-display', 'none', '-monitor', 'none', '-nic', 'none',

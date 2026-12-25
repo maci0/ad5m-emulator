@@ -19,6 +19,11 @@ const LONG_S = 120;
 /** What a start takes. Not said of an install, which takes longer and ends with a message instead of the next step. */
 export const startingText = (p: Pick<Progress, 'installs' | 'forgeX'>): string => (p.installs ? '' : `${p.forgeX ? FORGE_X : 'This takes about two minutes on a fast computer.'} ${STARTING}`);
 
+/** Of an own image: from where it starts. */
+export const imageText = (direct: boolean): string => (direct
+  ? 'Your image has no boot loader that could start, so its kernel is started directly, without U-Boot.'
+  : 'Your image starts from its own boot loader, like the printer.');
+
 /** Said while a package is installed, and when no step has come for LONG_S. Else empty. */
 export const longText = (p: Pick<Progress, 'still' | 'installs' | 'shown'>): string => (p.still === null || (!p.installs && p.still < LONG_S) ? '' : (p.installs
   ? 'The printer found a package on the stick. An install takes some minutes. How far it is, when it is done and what to do then stands on its display'
@@ -107,7 +112,7 @@ export class BootView {
       : p.off ? 'The printer is switched off'
       : p.done ? (p.restored ? 'The saved printer goes on' : 'The printer has started')
       : stands ? `The start waits for a file: ${clock(p.waited)}` : `The printer ${p.installs ? 'installs a package' : 'is starting'}: ${clock(p.waited)}`;
-    this.note.textContent = stands ? '' : p.off ? 'Its power button starts it again.' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : startingText(p);
+    this.note.textContent = stands ? '' : p.off ? 'Its power button starts it again.' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : [this.machine.own && p.direct !== null ? imageText(p.direct) : '', startingText(p)].filter(Boolean).join(' ');
     if (this.note.textContent === '') this.note.hidden = true;
     this.steps.replaceChildren(...p.steps.map(({ name, at }) => {
       const li = document.createElement('li');
@@ -121,7 +126,7 @@ export class BootView {
     this.long.hidden = this.long.textContent === '';
     const last = p.steps.findLast((q) => q.at !== null)?.name ?? '';
     if (this.said.textContent !== last) this.said.textContent = last;
-    const other = p.restored === false ? 'The saved state cannot go on: it is damaged, or belongs to another image or to an earlier version of this page. So the printer starts from power on. ' : '';
+    const other = p.restored === false ? 'The saved state cannot go on: it is damaged, or belongs to another image or to another version of this page. So the printer starts from power on. ' : '';
     this.own.textContent = other + (p.done || (stands && !p.own) ? '' : p.own ? `Its own clock: ${clock(p.own.time)}, now at ${speedText(p.own.speed)}.` : `${doing}.`);
   }
 }

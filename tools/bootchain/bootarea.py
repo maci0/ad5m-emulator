@@ -4,7 +4,7 @@
     bootarea.py pack --boot0 F --toc1 F --toc1-backup F --env F --out DIR
         writes DIR/boot-area.bin (the first 36 MiB without the partition
         tables), DIR/env.bin and DIR/layout.json for the image builder
-    bootarea.py own --loader F --uboot F --env TEXT --out DIR
+    bootarea.py own --loader F --uboot F --env TEXT [--optee F] --out DIR
         the same three files from our own loader and U-Boot, see own/build.sh
     bootarea.py overlay --area DIR --qemu-io F --qemu-img F IMAGE OVERLAY
         makes a new qcow2 OVERLAY over IMAGE with the boot area in it;
@@ -44,6 +44,9 @@ TOC1_MAGIC = b"sunxi-package"
 TOC1_WORD = 0x89119800
 TOC1_DATA = 0x800
 UBOOT_BASE = 0x43000000
+OPTEE_BASE = 0x41B00000
+# Forge-X looks for it here (t113-profilectl, optee_supported).
+OPTEE_OFFSET = 968704
 ENV_SLOT = 0x20000
 
 
@@ -94,17 +97,23 @@ def make_boot0(code: bytes) -> bytes:
     return bytes(data)
 
 
-def make_toc1(uboot: bytes) -> bytes:
-    """Package with U-Boot as the only item: sbrom_toc1_head_info and
+def make_toc1(uboot: bytes, optee: bytes | None = None) -> bytes:
+    """Package with U-Boot, and OP-TEE behind it: sbrom_toc1_head_info and
     sbrom_toc1_item_info of U-Boot's include/private_toc.h."""
-    length = TOC1_DATA + len(uboot)
+    items = [(b"u-boot", TOC1_DATA, uboot, UBOOT_BASE)]
+    if optee is not None:
+        if TOC1_DATA + len(uboot) > OPTEE_OFFSET:
+            raise ValueError(f"U-Boot reaches past {OPTEE_OFFSET}, where OP-TEE is")
+        items.append((b"optee", OPTEE_OFFSET, optee, OPTEE_BASE))
+    length = items[-1][1] + len(items[-1][2])
     length += -length % SECTOR
     data = bytearray(length)
-    data[TOC1_DATA : TOC1_DATA + len(uboot)] = uboot
-    head = (TOC1_MAGIC, TOC1_WORD, STAMP, 0, 0, 1, length, 0, 0, b"MIE;")
+    head = (TOC1_MAGIC, TOC1_WORD, STAMP, 0, 0, len(items), length, 0, 0, b"MIE;")
     struct.pack_into("<16s8I12x4s", data, 0, *head)
-    item = (b"u-boot", TOC1_DATA, len(uboot), 0, 3, UBOOT_BASE, 0, b"IIE;")
-    struct.pack_into("<64s6I276x4s", data, 64, *item)
+    for i, (name, offset, content, base) in enumerate(items):
+        data[offset : offset + len(content)] = content
+        item = (name, offset, len(content), 0, 3, base, 0, b"IIE;")
+        struct.pack_into("<64s6I276x4s", data, 64 + i * 368, *item)
     struct.pack_into("<I", data, 0x14, word_sum(data))
     return bytes(data)
 
@@ -123,13 +132,16 @@ def make_env(text: str) -> bytes:
 
 
 def own(a: argparse.Namespace) -> None:
-    toc1 = make_toc1(a.uboot.read_bytes())
+    toc1 = make_toc1(
+        a.uboot.read_bytes(), a.optee.read_bytes() if a.optee else None
+    )
     write_area(
         a.out,
         make_boot0(a.loader.read_bytes()),
         toc1,
         toc1,
         make_env(a.env.read_text()),
+        OPTEE_OFFSET if a.optee else None,
     )
 
 
@@ -138,7 +150,16 @@ def pack(a: argparse.Namespace) -> None:
     write_area(a.out, *(p.read_bytes() for p in files))
 
 
-def write_area(out: Path, boot0: bytes, toc1: bytes, backup: bytes, env: bytes) -> None:
+def write_area(
+    out: Path,
+    boot0: bytes,
+    toc1: bytes,
+    backup: bytes,
+    env: bytes,
+    optee_at: int | None = None,
+) -> None:
+    """With optee_at, OP-TEE is an entry of its own in layout.json, so that
+    tools/image/boot-area.tsv names it with its own licence and hash."""
     check_boot0(boot0)
     check_toc1(toc1)
     check_toc1(backup)
@@ -157,16 +178,28 @@ def write_area(out: Path, boot0: bytes, toc1: bytes, backup: bytes, env: bytes) 
         if lba * SECTOR + len(data) > end * SECTOR:
             raise ValueError(f"{name} does not fit before sector {end}")
         area[lba * SECTOR : lba * SECTOR + len(data)] = data
-        layout.append(
-            {
-                "name": name,
-                "file": "boot-area.bin",
-                "file_offset": lba * SECTOR,
-                "sector": lba,
-                "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-        )
+        pieces = [(name, lba, data)]
+        if optee_at and name.startswith("toc1"):
+            (size,) = struct.unpack_from("<I", data, 64 + 368 + 68)
+            pieces = [
+                (name, lba, data[:optee_at]),
+                (
+                    name.replace("toc1", "optee"),
+                    lba + optee_at // SECTOR,
+                    data[optee_at : optee_at + size],
+                ),
+            ]
+        for piece, sector, content in pieces:
+            layout.append(
+                {
+                    "name": piece,
+                    "file": "boot-area.bin",
+                    "file_offset": sector * SECTOR,
+                    "sector": sector,
+                    "size": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                }
+            )
     for name, lba in (("env", LBA_ENV), ("env-redund", LBA_ENV_REDUND)):
         layout.append(
             {
@@ -241,6 +274,7 @@ def main() -> int:
     p = sub.add_parser("own")
     for name in ("loader", "uboot", "env", "out"):
         p.add_argument(f"--{name}", type=Path, required=True)
+    p.add_argument("--optee", type=Path)
     p.set_defaults(run=own)
     p = sub.add_parser("overlay")
     for name in ("area", "qemu-io", "qemu-img"):

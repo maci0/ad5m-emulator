@@ -83,7 +83,7 @@ afterEach(async () => {
 });
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const named = (...names: string[]) => new Map(names.map((name) => [name, hash(name)]));
-const archives: Archives = { boot: named('u-boot.zip'), qemu: named('qemu-1.tar.xz', 'dtc-1.tar.gz'), pack: new Map([['busybox.tar.bz2', hash('source')]]), native: named('libslirp-1.tar.gz') };
+const archives: Archives = { boot: named('u-boot.zip'), qemu: named('qemu-1.tar.xz', 'dtc-1.tar.gz'), pack: new Map([['busybox.tar.bz2', hash('source')]]), native: named('libslirp-1.tar.gz'), windows: new Map(), macos: new Map() };
 const get = () => fetchPacks(list, at('site'), archives, `http://127.0.0.1:${server.port}/`);
 
 describe('packs', () => {
@@ -278,17 +278,42 @@ describe('packs', () => {
       expect(check(file, '')).not.toThrow();
     }
     expect(check('scripts/b.sh', '  # From https://github.com/maci0/ad5m-decomp\ncurl https://github.com/maci0/ad5m-emulator/x')).not.toThrow();
+    // What optee.sh takes is in the release: the archive of OP-TEE is made of it.
+    const line = readFileSync(join(import.meta.dir, '../bootchain/own/optee.sh'), 'utf8').split('\n').find((l) => l.includes('maci0/ad5m-decomp "'))!;
+    expect(check('tools/bootchain/own/optee.sh', line)).not.toThrow();
+    expect(check('tools/bootchain/own/build.sh', line)).toThrow('another repository of ours');
+    expect(check('tools/bootchain/own/optee.sh', line.replace('ad5m-decomp', 'other'))).toThrow('another repository of ours');
   });
 
-  test('the licence page names the archives of U-Boot and QEMU with their hashes', () => {
+  test('the licence page names the archives of U-Boot, OP-TEE and QEMU with their hashes', () => {
     const data = readFileSync(join(import.meta.dir, '../../web/src/licences/data.json'), 'utf8');
     const found = readArchives(data);
     expect([...found.qemu.keys()].map((n) => n.split('-')[0]).sort()).toEqual(['dtc', 'emscripten', 'glib', 'qemu', 'zlib']);
     // The archive that tools/bootchain/own/build.sh builds from.
     const pins = readFileSync(join(import.meta.dir, '../bootchain/sources.tsv'), 'utf8');
     expect(pins).toContain(`${found.boot.get('u-boot-2018.05-fc662c13f3fd-cut.tar.bz2')}\tu-boot-2018.05-fc662c13f3fd-cut.tar.bz2\t`);
-    expect(found.boot.size).toBe(1);
+    // Its name has the commit that optee_source.py takes the files from.
+    const [, top] = /^TOP = "(.+)"$/m.exec(readFileSync(join(import.meta.dir, '../bootchain/own/optee_source.py'), 'utf8'))!;
+    expect(found.boot.get(`${top}.tar.bz2`)).toBe('74ab4d3691899f98133d3bdaa825cc5febb15d4633a50026c512edc3634158e0');
+    expect(found.boot.size).toBe(2);
     expect(() => readArchives(data.replace(/"sha256": "e115[0-9a-f]+"/, '"other": ""'))).toThrow('libfdt: source archive without SHA-256');
+  });
+
+  /** What the build script `from` downloads with its get() and `found` does not have under that name and hash. */
+  const unlisted = (from: string, found: Map<string, string>): string[] => {
+    const pins = [...from.matchAll(/^\s*get (\S+) \S+ \\\n\s+([0-9a-f]{64})\b/gm)];
+    expect(pins.map((m) => m[1])).toEqual([...from.matchAll(/^\s*get (\w+) /gm)].map((m) => m[1]));
+    expect(pins).not.toEqual([]);
+    const file: Record<string, string> = { slirp: 'libslirp', intl: 'proxy-libintl' };
+    return pins.filter(([, name, hash]) => ![...found].some(([f, h]) => h === hash && /^(.+?)[-_]v?[0-9a-f]+[._]/.exec(f)?.[1] === (file[name!] ?? name))).map((m) => m[1]!);
+  };
+
+  const ports = join(import.meta.dir, '../../scripts/port/libs.sh');
+  // It comes with the branch of the QEMU for these systems.
+  test.skipIf(!existsSync(ports))('a release has the source of every library in the QEMU for Windows and macOS', () => {
+    const { windows, macos } = readArchives(readFileSync(join(import.meta.dir, '../../web/src/licences/data.json'), 'utf8'));
+    // The build of glib needs these two, and nothing of them is in the programs.
+    for (const found of [windows, macos]) expect(unlisted(readFileSync(ports, 'utf8'), found)).toEqual(['pcre2', 'ffi']);
   });
 
   test('a release has the source of every library in the native QEMU', () => {
@@ -297,13 +322,11 @@ describe('packs', () => {
     const found = readArchives(readFileSync(join(import.meta.dir, '../../web/src/licences/data.json'), 'utf8')).native;
     // What the container downloads and has from Debian, and what the QEMU build downloads.
     const from = readFileSync(join(import.meta.dir, '../../scripts/bundle/Dockerfile'), 'utf8');
-    const pins = [...from.matchAll(/^\s+([0-9a-f]{64});/gm)].map((m) => m[1]!);
-    expect(pins).toHaveLength(4);
-    for (const pinned of pins) expect([...found.values()]).toContain(pinned);
+    expect(unlisted(from, found)).toEqual([]);
     const debian = [...from.matchAll(/libc6-dev\)" = (\S+)|gcc-14\)" = (\S+)/g)].map((m) => (m[1] ? `glibc_${m[1]}` : `gcc-14_${m[2]}`).replaceAll('+', '_'));
     expect(debian).toHaveLength(2);
     for (const version of debian) expect([...found.keys()]).toContain(`${version}.debian.tar.xz`);
-    expect([...found.keys()].map((n) => n.split(/[-_]/)[0]).sort()).toEqual(['dtc', 'gcc', 'gcc', 'glib', 'glibc', 'glibc', 'libslirp', 'pcre2', 'qemu', 'zlib']);
+    expect([...found.keys()].map((n) => n.split(/[-_]/)[0]).sort()).toEqual(['dtc', 'gcc', 'gcc', 'glib', 'glibc', 'glibc', 'libslirp', 'musl', 'pcre2', 'qemu', 'zlib']);
   });
 
   test('a recipe for local use, or of another pack, is neither staged nor fetched', () => {
@@ -322,10 +345,22 @@ describe('packs', () => {
     const qemu = { js: part, wasm: part, bootloader: part };
     expect(() => parsePacks(text({ release: null, packs: [], sources: [], qemu }))).toThrow('without a release');
     expect(() => parsePacks(text({ qemu: { ...qemu, bootloader: undefined } }))).toThrow('bad QEMU entry');
+    expect(parsePacks(text({ qemu: { ...qemu, emmc: 'hs200' } })).qemu?.emmc).toBe('hs200');
+    expect(() => parsePacks(text({ qemu: { ...qemu, emmc: 'hs200,x=y' } }))).toThrow('unknown mode of the eMMC');
     expect(() => parsePacks(text({ sources: [] }))).toThrow('without their source');
     expect(() => parsePacks(text({ release: '../x' }))).toThrow('without a release');
     expect(() => parsePacks(text({ sources: [{ ...list.sources[0], name: '../x' }] }))).toThrow('bad source');
     expect(() => parsePacks(text({ packs: [list.packs[0], list.packs[0]] }))).toThrow('twice');
+  });
+
+  test('the mode of the eMMC is written only for a QEMU that has it, and not for the releases before', () => {
+    releaseQemu();
+    const next = (out: string) => () => stagePacks('packs-2', at(out), at('src'), [['5.2.0', at('a')], ['5.1.9', at('b')]], { ...build, previous: list, emmc: 'hs200' });
+    expect(next('without')).toThrow('--emmc needs a QEMU that has the property');
+    writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'wasm: ad5m: emmc can only be hs200');
+    const made = next('with')();
+    expect(made.qemu?.emmc).toBe('hs200');
+    expect(made.earlier?.map((r) => r.qemu?.emmc)).toEqual([undefined]);
   });
 
   /** Release packs-2 after packs-1: pack a stays, pack b and the QEMU build are new. */

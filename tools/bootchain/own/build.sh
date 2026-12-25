@@ -2,9 +2,11 @@
 # Build the boot area that may be published: our own loader and a U-Boot
 # without the parts whose licence is unclear. See docs/bootchain-own.md.
 #
-# Usage: tools/bootchain/own/build.sh OUT_DIR
+# Usage: tools/bootchain/own/build.sh [--optee FILE] OUT_DIR
 #   OUT_DIR gets boot-area.bin, env.bin and layout.json like ../build.sh, and
 #   licences.md, the licence of every source file in the two programs.
+#   With --optee the loader starts that program first, in the secure state, and
+#   it starts U-Boot. Without, QEMU does its work. FILE comes from optee.sh.
 #
 #   AD5M_BOOT_CACHE  downloads, toolchain and build tree
 #                    (default ~/.cache/ad5m-emulator/bootchain)
@@ -15,7 +17,12 @@ set -euo pipefail
 
 own=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 here=$(dirname "$own")
-[[ $# == 1 && $1 != -* ]] || { sed -n '5,14s/^# \?//p' "$0" >&2; exit 2; }
+optee=
+if [[ ${1:-} == --optee && -f ${2:-} ]]; then
+    optee=$(realpath "$2")
+    shift 2
+fi
+[[ $# == 1 && $1 != -* ]] || { sed -n '5,18s/^# \?//p' "$0" >&2; exit 2; }
 missing=()
 for tool in bzip2 cc curl dtc make patch python3 xxd xz; do
     command -v "$tool" >/dev/null || missing+=("$tool")
@@ -73,11 +80,13 @@ echo "building U-Boot, log in $work/u-boot.log"
 
 "${cross}gcc" -Os -Wall -Wextra -Werror -ffreestanding -nostdlib -marm \
     -mcpu=cortex-a7 -mfloat-abi=soft -fno-common -I"$src/include" \
-    -T "$own/loader.ld" -Wl,--build-id=none -Wl,-Map="$work/loader.map" \
+    ${optee:+-DOPTEE} -T "$own/loader.ld" -Wl,--build-id=none -Wl,-Map="$work/loader.map" \
     -o "$work/loader.elf" "$own/start.S" "$own/loader.c" -lgcc
 "${cross}objcopy" -O binary "$work/loader.elf" "$work/loader.bin"
 
 python3 "$here/bootarea.py" own --loader "$work/loader.bin" \
-    --uboot "$src/u-boot.bin" --env "$own/env.txt" --out "$out"
+    --uboot "$src/u-boot.bin" --env "$own/env.txt" --out "$out" \
+    ${optee:+--optee "$optee"}
 python3 "$own/licences.py" "$src" "${cross}readelf" "$out/licences.md"
+[[ -z $optee ]] || cat "$(dirname "$optee")/licences.md" >>"$out/licences.md"
 sha256sum "$out"/{boot-area.bin,env.bin}

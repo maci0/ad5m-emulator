@@ -1,4 +1,4 @@
-"""Whether the base system of a disk has what add-ons such as Forge-X need.
+"""What the base system of a disk can do: take add-ons such as Forge-X, use a random seed.
 
 Read from the root file system of the disk itself. The list comes from
 installing Forge-X 1.4.2, see docs/running.md.
@@ -14,6 +14,9 @@ import fsmap
 GLIBC = re.compile(r"lib/libc-(\d+)\.(\d+)\.so")
 GLIBC_MIN = (2, 25)
 START_SCRIPT = "opt/klipper/start.sh"
+# Of tools/rootfs. The sector where it looks for the seed is in a line of its own.
+SEED_SCRIPT = "etc/init.d/S00seed"
+SEED_SECTOR = re.compile(r"^at=(\d+)$", re.MULTILINE)
 # Order of the search path that Forge-X's klippy hands to its scripts.
 PROGRAM_DIRS = ("sbin", "usr/sbin", "bin", "usr/bin")
 
@@ -58,12 +61,12 @@ def _reads_sticks(fs: fsmap.FsMap, files: dict[str, fsmap.FileMap]) -> bool:
     return first is not None and not any(path.endswith("/busybox") for path in files[first].paths)
 
 
-def inspect(fh: BinaryIO, disk_size: int) -> tuple[list[str], bool]:
-    """(what the base system lacks for add-ons, whether Forge-X can read a stick)."""
+def inspect(fh: BinaryIO, disk_size: int) -> tuple[list[str], bool, int | None]:
+    """(what the base system lacks for add-ons, whether Forge-X can read a stick, sector of the seed)."""
     bounds = next(((start, end) for name, start, end in fsmap.read_gpt(fh, disk_size) if name == "rootfs"), None)
     fs = fsmap.map_partition(fh, *bounds) if bounds else None
     if fs is None:
-        return ["root file system"], False
+        return ["root file system"], False, None
     files = {path: item for item in fs.files for path in item.paths}
     lacks = []
     versions = [(int(m[1]), int(m[2])) for path in files if (m := GLIBC.fullmatch(path))]
@@ -73,4 +76,6 @@ def inspect(fh: BinaryIO, disk_size: int) -> tuple[list[str], bool]:
     script = files.get(START_SCRIPT)
     if script is None or not _returns(fsmap.read_file(fh, script).decode("utf-8", "replace")):
         lacks.append(f"/{START_SCRIPT} that returns")
-    return lacks, not lacks and _reads_sticks(fs, files)
+    seed = files.get(SEED_SCRIPT)
+    sector = SEED_SECTOR.search(fsmap.read_file(fh, seed).decode("utf-8", "replace")) if seed else None
+    return lacks, not lacks and _reads_sticks(fs, files), int(sector[1]) if sector else None

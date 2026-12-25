@@ -38,6 +38,7 @@ MANIFEST = (
     "lib/*\tglibc\t2.25\tLGPL-2.1-or-later\thttps://www.gnu.org/software/libc/\n"
     "usr/bin/*\tpython\t3.7\tPSF-2.0\thttps://www.python.org/\n"
     "opt/klipper/start.sh\town\t\tGPL-2.0-or-later\thttps://github.com/maci0/ad5m-emulator\n"
+    "etc/init.d/S00seed\town\t\tGPL-2.0-or-later\thttps://github.com/maci0/ad5m-emulator\n"
     "etc/fstab\tbuildroot\t2024\tGPL-2.0-or-later\thttps://buildroot.org/\n"
 )
 ROOTFS_OFFSET = geo.PARTITION_BY_NAME["rootfs"][0] * geo.SECTOR_SIZE
@@ -561,6 +562,33 @@ class TestOldMke2fs(unittest.TestCase):
             self.assertEqual("1.47.1 or later" in str(caught.exception), named)
 
 
+class TestOemName(unittest.TestCase):
+    """mtools writes its version into the boot sector; the pack must not depend on it."""
+
+    def test_same_bytes_for_every_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results = set()
+            for version in (b"4048", b"4050"):
+                sector = bytearray(pattern(512, 21))
+                sector[:11] = b"\xeb\x58\x90MTOO" + version
+                sector[50:52] = (6).to_bytes(2, "little")
+                other = pattern(5 * 512, 22)
+                image = Path(tmp) / "p1.img"
+                image.write_bytes(bytes(sector) + other + bytes(sector) + other)
+                build_disk._set_oem_name(image)
+                sector[3:11] = b"MTOO4048"
+                self.assertEqual(image.read_bytes(), bytes(sector) + other + bytes(sector) + other)
+                results.add(image.read_bytes())
+            self.assertEqual(len(results), 1)
+
+    def test_another_layout_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "p1.img"
+            image.write_bytes(bytes(4096))
+            with self.assertRaisesRegex(RuntimeError, "boot sector"):
+                build_disk._set_oem_name(image)
+
+
 @unittest.skipUnless(shutil.which("mke2fs") and shutil.which("mformat"), "needs e2fsprogs and mtools")
 class TestFinishedImage(unittest.TestCase):
     """Builds one full-size sparse image from invented inputs and measures it."""
@@ -605,6 +633,7 @@ class TestFinishedImage(unittest.TestCase):
                 "lib/libc-2.25.so": b"libc",
                 "usr/bin/python3.7": b"python",
                 "opt/klipper/start.sh": b"#!/bin/sh\npython klippy.py &\n",
+                "etc/init.d/S00seed": (ROOT / "tools/rootfs/overlay/etc/init.d/S00seed").read_bytes(),
             },
             links={"usr/bin/python3": "python3.7"},
         )
@@ -693,7 +722,7 @@ class TestFinishedImage(unittest.TestCase):
 
     def test_only_the_listed_boot_area_may_be_published(self) -> None:
         rows = {e.path: e for e in make_recipe.load_manifest(make_recipe.BOOT_AREA_MANIFEST)}
-        names = {"boot0", "boot0-backup", "sdmmc_arg", "toc1", "toc1-backup", "env", "env-redund"}
+        names = {"boot0", "boot0-backup", "sdmmc_arg", "optee", "optee-backup", "toc1", "toc1-backup", "env", "env-redund"}
         self.assertEqual(set(rows), {f"boot-area/{n}" for n in names})
         self.assertTrue(all(len(e.sha256) == 64 for e in rows.values()))
         boot = json.loads(component_list.HAND.read_text())["boot"]
@@ -767,6 +796,7 @@ class TestFinishedImage(unittest.TestCase):
                 recipe = json.loads((made / "recipe.json").read_text(encoding="utf-8"))
                 self.assertEqual((recipe["version"], recipe.get("add_ons")), (2, want))
                 self.assertIs(recipe.get("forge_x_usb"), want)
+                self.assertEqual(recipe.get("seed"), 73720 if want else None)
                 _, bad, _ = verify_recipe.verify(disk, made, self.ota, jobs=2)
                 self.assertEqual(sum(bad.values()), 0)
                 wrong = Path(tmp) / f"wrong-{want}"
@@ -775,6 +805,9 @@ class TestFinishedImage(unittest.TestCase):
                     (wrong / "recipe.json").write_text(json.dumps({**recipe, field: not want}), encoding="utf-8")
                     with self.assertRaisesRegex(ValueError, f"{field} differs"):
                         verify_recipe.verify(disk, wrong, self.ota, jobs=2)
+                (wrong / "recipe.json").write_text(json.dumps({**recipe, "seed": 1}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "seed differs"):
+                    verify_recipe.verify(disk, wrong, self.ota, jobs=2)
 
     def test_second_build_is_identical(self) -> None:
         with ThreadPoolExecutor(2) as pool:

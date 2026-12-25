@@ -9,6 +9,10 @@ export interface Places {
   dir: string;
   /** Kept printers. */
   printers: string;
+  /** Where v1.0.0 kept them, if that is another place. */
+  before?: string;
+  /** Why the printers stay in the cache directory, for the user. */
+  stay?: string;
   /** How the user names another place, for messages. */
   elsewhere: string;
 }
@@ -26,7 +30,14 @@ export function placesOf(system: System, env: Readonly<Record<string, string | u
     const library = posix.join(home, 'Library');
     return { dir: posix.join(library, 'Caches', NAME), printers: posix.join(library, 'Application Support', NAME, 'printers'), elsewhere: 'HOME=DIR before the command' };
   }
-  const xdg = env['XDG_CACHE_HOME'];
-  const dir = posix.join(xdg && posix.isAbsolute(xdg) ? xdg : posix.join(home, '.cache'), NAME, 'local');
-  return { dir, printers: dir, elsewhere: 'XDG_CACHE_HOME=DIR before the command' };
+  const named = (name: string) => {
+    const path = env[name];
+    return path && posix.isAbsolute(path) ? path : undefined;
+  };
+  const [cache, data] = [named('XDG_CACHE_HOME'), named('XDG_DATA_HOME')];
+  const dir = posix.join(cache ?? posix.join(home, '.cache'), NAME, 'local');
+  const elsewhere = 'XDG_CACHE_HOME=DIR XDG_DATA_HOME=DIR before the command';
+  // The user chose that place, for the printers too when there was no other.
+  if (cache !== undefined && data === undefined) return { dir, printers: dir, stay: `XDG_CACHE_HOME is set and XDG_DATA_HOME is not, so printers are kept in ${dir}.`, elsewhere };
+  return { dir, printers: posix.join(data ?? posix.join(home, '.local/share'), NAME, 'printers'), before: dir, elsewhere };
 }

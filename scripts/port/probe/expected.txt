@@ -1,0 +1,8 @@
+sizes 840 256 512 304 608
+driver currents     38dd8db42413189d
+motion              50bbabd9b74cb597
+acceleration        7c18f49f8f0d48b5
+heat and sensors    7d91914c63358dd4
+thermistor exact    283bf51d106bacbf
+thermistor readings 22ec846a1525d7f5
+thermistor edges    2b92550f750b7c3c

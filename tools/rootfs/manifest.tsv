@@ -6,7 +6,10 @@ etc/fstab	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-e
 etc/adb_conf.sh	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
 etc/rtl_hostapd_2G.conf	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
 opt/config/Adventurer5M.json	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+etc/init.d/S00seed	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
 etc/init.d/S05devdirs	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+etc/fw_env.config	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
+opt/uboot/fw_env.config	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
 opt/klipper/start.sh	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
 opt/klipper/usb_map.sh	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
 opt/tslib-1.12/etc/*	ad5m-emulator	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator
@@ -729,6 +732,8 @@ usr/sbin/ether-wake	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busy
 usr/sbin/fbset	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/fdformat	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/fsfreeze	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
+usr/sbin/fw_printenv	uboot-tools	2026.07	GPL-2.0-only AND Zlib	https://ftp.denx.de/pub/u-boot/u-boot-2026.07.tar.bz2
+usr/sbin/fw_setenv	uboot-tools	2026.07	GPL-2.0-only AND Zlib	https://ftp.denx.de/pub/u-boot/u-boot-2026.07.tar.bz2
 usr/sbin/hostapd	hostapd	2.12	BSD-3-Clause	http://w1.fi/releases/hostapd-2.12.tar.gz
 usr/sbin/i2cdetect	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
 usr/sbin/i2cdump	busybox	1.38.0	GPL-2.0-only AND bzip2-1.0.6	https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2
@@ -914,6 +919,7 @@ usr/share/licenses/sqlite/*	sqlite	3.53.4	blessing	https://www.sqlite.org/2026/s
 usr/share/licenses/tinyalsa/*	tinyalsa	2.0.0	BSD-3-Clause	https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz
 usr/share/licenses/tslib/*	tslib	1.12	LGPL-2.1-or-later	https://github.com/libts/tslib/releases/download/1.12/tslib-1.12.tar.xz
 usr/share/licenses/tzdata/*	tzdata	2026e	LicenseRef-public-domain	https://www.iana.org/time-zones/repository/releases/tzdata2026e.tar.gz
+usr/share/licenses/uboot-tools/*	uboot-tools	2026.07	GPL-2.0-only AND Zlib	https://ftp.denx.de/pub/u-boot/u-boot-2026.07.tar.bz2
 usr/share/licenses/util-linux/*	util-linux	2.41.5	GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT	https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz
 usr/share/licenses/websocketpp/*	websocketpp	ac5d7ea5af97	BSD-3-Clause	https://github.com/zaphoyd/websocketpp/archive/ac5d7ea5af9734de965688b54a7860259887b537.tar.gz
 usr/share/licenses/wpa_supplicant/*	wpa_supplicant	2.12	BSD-3-Clause	http://w1.fi/releases/wpa_supplicant-2.12.tar.gz

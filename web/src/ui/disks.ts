@@ -29,6 +29,7 @@ function baseText(base: Base): string {
   if (base === null) return 'It starts with them when you choose the same image again.';
   if (base === 'unread') return 'The page cannot start it yet: it is still looking for the files that this printer was made with. If this stays, reload the page.';
   if (base === 'later') return `It cannot start on this page, which does not know the files that it was made with. ${UPDATED}`;
+  if (base === 'newer') return 'It cannot start: it was made with a newer version of this page. Reload the page to get that version. The disk stays as it is in this browser until you delete it. After that a new printer can take its place.';
   if (base === 'gone') return 'It cannot start: the files that it was made with are no longer here, and others would damage its disk. The disk stays in this browser until you delete it.';
   return base.old ? `It was made with an earlier release of this page (${releaseName(base.release ?? '')}) and goes on with the files of that one, in the present emulator. A new printer gets the present files too, and starts as it comes from the factory.` : 'It starts with them.';
 }
@@ -37,7 +38,7 @@ export const diskText = (d: Printer): string =>
   `${printerName(d)} has changes on its disk: last used on ${dateText(d.used)}, ${megabytes(d.bytes)} in this browser.${d.forgeX === null ? '' : ` Forge-X ${d.forgeX} was on it at its last start.`} ${baseText(d.base)}`;
 
 /** The factory state of such a printer is one that a new printer no longer has. */
-const outdated = (base: Base): boolean => base === 'gone' || (isPack(base) && base.old);
+const outdated = (base: Base): boolean => base === 'gone' || base === 'newer' || (isPack(base) && base.old);
 
 /** `ran`: the printer on this page. Its present size stands above the question; the stored one is older. */
 export const resetText = (d: Printer, withSaved: boolean, ran: boolean): string =>

@@ -3,12 +3,13 @@
 // from power on; the digest tells whether it ended in the same state.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { offeredRecipe, packDirOf, PUBLIC_PAGE } from '../disk/published';
+import { offeredRecipe, packDirOf, pinsOf, PUBLIC_PAGE } from '../disk/published';
 import type { FirmwareRef, Picker } from '../disk/source-state';
 import { isComing } from '../fetch-bytes';
 import { isLoopback } from '../twin/native-page';
 import { BadLink, decodeLink, encodeLink, isShared, MAX_LINK, type SharedMachine, tooMuch } from '../twin/share-link';
 import type { Obstacle } from '../twin/wasm-backend';
+import { powerOnOf } from '../vm/power-on';
 import type { Note } from './alerts';
 import { button, clock } from './controls';
 import type { BrowserMachine, Repeat, SharedRun } from './machine';
@@ -83,6 +84,8 @@ Promise<{ run: SharedRun; firmware: FirmwareRef } | { refused: string }> {
   const run = { ...m, dir: mine ? dir : `machine-${m.machine}/`, current: mine && offeredRecipe(m.version) === m.recipe };
   const recipeUrl = `${packDirOf(m.version, m.recipe)}recipe.json`;
   if (!mine && !await there(`${run.dir}qemu-system-arm.js`)) return { refused: 'This link belongs to a version of the emulator that is no longer here. Only that one reaches the same state.' };
+  // Its QEMU would refuse to start, or this page would start it in another way than the link says.
+  if (m.emmc !== undefined && (await pinsOf(run.dir))?.emmc !== m.emmc) return { refused: 'This link asks for an eMMC chip that its emulator does not have. The link is damaged.' };
   if (!await there(recipeUrl)) return { refused: `This link belongs to a printer disk with firmware ${m.version} that is no longer here.` };
   return { run, firmware: { version: m.version, recipeUrl } };
 }
@@ -100,7 +103,7 @@ export class ShareView {
   readonly make = document.createElement('section');
   /** Among the controls of the printer: the way to `make`. */
   readonly control: HTMLButtonElement;
-  /** For a screen reader: that the run is repeated, and how it ended. */
+  /** For a screen reader: that the run is repeated, and how it ended or that it did not. */
   readonly line = document.createElement('p');
   /** The page was opened with a link. */
   readonly opened: boolean;
@@ -198,7 +201,7 @@ export class ShareView {
     this.go.hidden = link === null || phase !== 'choose';
     this.offer.hidden = !this.opened || machine.progress() !== null;
     const r = machine.repeat();
-    const said = r ? runText(r, false) : '';
+    const said = r ? runText(r, false) : machine.cut ?? '';
     if (this.line.textContent !== said) this.line.textContent = said;
     this.make.hidden = this.control.hidden = !machine.shown || machine.run === null || machine.progress()?.ended != null;
     if (this.make.hidden) return;
@@ -206,7 +209,7 @@ export class ShareView {
     this.copy.hidden = why !== null;
     this.copy.setAttribute('aria-disabled', String(this.busy));
     this.note.textContent = why !== null ? `There is no ${this.field.hidden ? '' : 'new '}link to this printer: ${why}.`
-      : 'The link repeats everything since power on, in any current browser. It holds everything that was typed or touched on the printer, for example a Wi-\u2060Fi password.';
+      : 'The link repeats everything since power on, in any current browser. It holds everything that was typed or touched on the printer, for example a Wi-\u2060Fi password. It also contains the printer\'s keys and its random state, so give it only to people who may have them.';
   }
 
   private async read(hash: string): Promise<void> {
@@ -247,6 +250,7 @@ export class ShareView {
       if (typeof history === 'string') throw new Error(`There is no link to this printer: ${WHY[history]}.`);
       const shared: SharedMachine = {
         machine: this.running?.machine ?? await machineName(machine.emulator ?? this.place.dir, machine), recipe, version, startTime: Math.floor(run.startTime / 1000) * 1000,
+        ...powerOnOf(run),
         // What came in while the digest was sent back belongs to the time after it.
         inputs: history.filter((i) => i.at <= until), until, digest, filament: this.place.filament.get(),
       };

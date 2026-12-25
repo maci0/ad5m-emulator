@@ -1,1 +1,2 @@
 docs/provenance.md merge=union
+scripts/port/probe/expected.txt eol=lf

@@ -40,6 +40,17 @@ const dtb = pattern(5000, 2);
 new DataView(dtb.buffer).setUint32(0, 0xd00dfeed);
 new DataView(dtb.buffer).setUint32(4, dtb.length);
 const logo = pattern(100_000, 3);
+/** As the boot ROM wants it. */
+function boot0(length = 32 * 512, stamp = 0x5f0a6c39): Uint8Array {
+  const file = Buffer.from(pattern(length, 6));
+  file.write('eGON.BT0', 4, 'latin1');
+  file.writeUInt32LE(stamp, 12);
+  file.writeUInt32LE(length, 16);
+  let sum = 0;
+  for (let i = 0; i < length; i += 4) sum = (sum + file.readUInt32LE(i)) >>> 0;
+  file.writeUInt32LE(sum, 12);
+  return file;
+}
 const main = pattern(38_812, 4);
 const eboard = pattern(94_590, 5);
 
@@ -118,6 +129,17 @@ test.skipIf(missing.length > 0)('an image without controller firmware, and damag
   expect(await damage(START.boot, 512)).toContain('FAT');
   expect(await damage(START.boot + 512, 2048)).toMatch(/FAT|incomplete/);
   expect(await damage(2 * 512, 512)).toContain('partitions');
+  // The boot ROM looks in two places, and takes nothing whose sum is wrong.
+  expect(r.boot0).toBe(false);
+  const starts = async (at: number, file: Uint8Array) => {
+    const d = disk.slice();
+    d.set(file, at * 512);
+    return (await readBootFiles(reader(d))).boot0;
+  };
+  expect(await starts(256, boot0())).toBe(true);
+  expect(await starts(256, boot0(32 * 512, 1))).toBe(false);
+  expect(await starts(256, boot0(32 * 512 + 4))).toBe(false);
+  expect(await starts(256, boot0(194 * 1024))).toBe(false);
   // One wrong byte in a file: U-Boot would not start the kernel, and QEMU would without a word.
   const at = (file: Uint8Array) => Buffer.from(disk).indexOf(Buffer.from(file.subarray(0, 512)));
   expect(await damage(at(kernel) + 300, 1)).toBe('The kernel in the boot partition is damaged');

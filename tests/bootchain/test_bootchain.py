@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/bootchain"))
 
-from boot import copy_with_files, make_overlay
+from boot import Screen, copy_with_files, make_overlay
 from bootarea import STAMP, check_boot0, word_sum
 from machine import QEMU_IO, Machine
 
@@ -253,10 +253,22 @@ class ResetCase(unittest.TestCase):
         self.fail("no reset")
 
 
-def reboot_disk(tmp: Path, area: Path) -> Path:
-    """An overlay whose root file system reboots once after login."""
+# Init scripts for the root file system. halt -f asks for no clean end, so the
+# kernel's call of SYSTEM_OFF is all that is left. The watchdog driver starts
+# with 16 s; nobody feeds it after the one write.
+POWER_OFF = "#!/bin/sh\n(sleep 5; sync; poweroff -f) &\n"
+WATCHDOG_ONCE = """#!/bin/sh
+[ -e /etc/rebooted ] && exit 0
+touch /etc/rebooted
+sync
+(sleep 5; echo WATCHDOG > /dev/console; echo 1 > /dev/watchdog) &
+"""
+
+
+def reboot_disk(tmp: Path, area: Path, script: str = REBOOT_ONCE) -> Path:
+    """An overlay whose root file system runs the script after login."""
     image = copy_with_files(
-        Path(DISK), tmp / "disk.img", {"/etc/init.d/S99reboot": REBOOT_ONCE}
+        Path(DISK), tmp / "disk.img", {"/etc/init.d/S99reboot": script}
     )
     make_overlay(image, area, tmp / "disk.qcow2")
     return tmp / "disk.qcow2"
@@ -338,9 +350,22 @@ class FullBoot(unittest.TestCase):
     "AD5M_DISK and AD5M_OWN_AREA not set",
 )
 class OwnBoot(unittest.TestCase):
-    """The published loader and U-Boot with the stock kernel, tree and logo."""
+    """The published loader and U-Boot with the stock kernel, tree and logo.
+
+    With an area of build.sh --optee, OP-TEE has to run and to answer PSCI:
+    QEMU does that only for a loader with the mark "ad5m-qemu-fw".
+    """
 
     LIMIT = FullBoot.LIMIT
+
+    def setUp(self) -> None:
+        area = (Path(OWN_AREA) / "boot-area.bin").read_bytes()
+        self.optee = b"ad5m-qemu-fw" not in area
+        self.first = r"emulator loader\nstarting " + (
+            r"OP-TEE\n(?s:.*)OP-TEE version(?s:.*)U-Boot 2018"
+            if self.optee
+            else r"U-Boot"
+        )
 
     def test_power_on_to_login(self) -> None:
         """U-Boot shows bootlogo.bmp of p1, both cores start, no kernel BUG."""
@@ -355,30 +380,80 @@ class OwnBoot(unittest.TestCase):
                 check=True,
                 timeout=30,
             )
-            with Machine(Path(tmp) / "out", disk) as m:
-                m.wait(r"ad5m-emulator loader\nstarting U-Boot", self.LIMIT)
-                m.wait(r"LCD open finish", self.LIMIT)
+            twin = Path(tmp) / "twin"
+            with Machine(Path(tmp) / "out", disk, f"twin={twin}", keys=True) as m:
+                # The kernel follows the logo at once: look at the prompt.
+                m.type("x")
+                m.wait(self.first, self.LIMIT)
+                m.wait(r"stop autoboot: .*\n(?s:.*)=> ", self.LIMIT)
                 logo = Image.open(bmp).convert("RGB")
+                # Not screendump: the QEMU of a release is built without it.
+                screen = Screen(twin)
+                end = time.monotonic() + self.LIMIT
                 while True:
-                    shot = Image.open(m.shot("logo.png")).convert("RGB")
-                    # The kernel keeps the picture, so look before it starts.
-                    self.assertNotIn("Starting kernel", m.text(), "no logo")
+                    at = bytes(screen.mem[screen.fb : screen.fb + 800 * 480 * 4])
+                    shot = Image.frombuffer("RGB", (800, 480), at, "raw", "BGRX")
                     if not ImageChops.difference(shot, logo).getbbox():
                         break
+                    self.assertLess(time.monotonic(), end, "no logo")
                     time.sleep(0.1)
-                m.wait(r"Booting using the fdt blob at 0x44000000", self.LIMIT)
+                m.type("boot\r")
+                m.wait(r"Booting using the fdt blob at 0x4486", self.LIMIT)
                 m.wait(r"Starting kernel.*(?s:.*)login:", self.LIMIT)
                 self.assertNotRegex(m.text(), r"BUG:|cannot set|failed to come online")
-                self.assertEqual(m.errors(), "")
+                # QEMU says that it waits for the keys.
+                self.assertRegex(m.errors(), r"\A(.*waiting for connection.*\n)?\Z")
+
+    def stopped(self, keys: str, then: str) -> None:
+        """Type before the first instruction, and go on by hand."""
+        with tempfile.TemporaryDirectory() as tmp:
+            disk = Path(tmp) / "disk.qcow2"
+            make_overlay(Path(DISK), Path(OWN_AREA), disk)
+            with Machine(Path(tmp) / "out", disk, keys=True) as m:
+                m.type(keys)
+                m.wait(r"stop autoboot: .*\n(?s:.*)=> ", self.LIMIT)
+                self.assertNotIn("Starting kernel", m.text())
+                m.type(then + "printenv bootdelay\r")
+                m.wait(r"\nbootdelay=0", 60)
+                m.type("boot\r")
+                m.wait(r"Starting kernel.*(?s:.*)login:", self.LIMIT)
+
+    def test_early_enter(self) -> None:
+        self.stopped("\r", "")
+
+    def test_early_letter(self) -> None:
+        """One s: the vendor's code waited here for two more."""
+        self.stopped("s", "")
 
     def test_reboot(self) -> None:
-        """QEMU answers SYSTEM_RESET; the loader and Linux start again."""
+        """SYSTEM_RESET: the loader and Linux start again."""
         with tempfile.TemporaryDirectory(dir=os.environ.get("AD5M_TMP")) as tmp:
             disk = reboot_disk(Path(tmp), Path(OWN_AREA))
             extra = ("-action", "watchdog=none")
             with Machine(Path(tmp) / "out", disk, extra=extra) as m:
                 m.wait(r"(?s)login:.*Restarting system", self.LIMIT)
-                m.wait(r"(?s)Restarting system.*emulator loader.*login:", self.LIMIT)
+                again = r"(?s)Restarting system.*" + self.first + r".*login:"
+                m.wait(again, self.LIMIT)
+
+    def test_watchdog(self) -> None:
+        with tempfile.TemporaryDirectory(dir=os.environ.get("AD5M_TMP")) as tmp:
+            disk = reboot_disk(Path(tmp), Path(OWN_AREA), WATCHDOG_ONCE)
+            with Machine(Path(tmp) / "out", disk) as m:
+                m.wait(r"(?s)login:.*WATCHDOG", self.LIMIT)
+                m.wait(r"(?s)WATCHDOG.*" + self.first + r".*login:", self.LIMIT)
+
+    def test_power_off(self) -> None:
+        """QEMU ends. OP-TEE has no SYSTEM_OFF, as on the printer: it returns."""
+        with tempfile.TemporaryDirectory(dir=os.environ.get("AD5M_TMP")) as tmp:
+            disk = reboot_disk(Path(tmp), Path(OWN_AREA), POWER_OFF)
+            with Machine(Path(tmp) / "out", disk) as m:
+                m.wait(r"(?s)login:.*Power down", self.LIMIT)
+                if self.optee:
+                    time.sleep(3)
+                    self.assertIsNone(m.proc.poll())
+                    self.assertNotIn("Kernel panic", m.text())
+                else:
+                    self.assertEqual(m.proc.wait(30), 0)
 
 
 if __name__ == "__main__":

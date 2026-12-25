@@ -6,6 +6,7 @@ import type { Input, Place } from '../twin/command-ring';
 import { impatient, type Patience } from '../fetch-bytes';
 import type { Obstacle } from '../twin/wasm-backend';
 import { VERSION } from './boot-files';
+import { type NotedPowerOn, readPowerOn } from './power-on';
 import { emulatorName } from './emulator';
 
 const DIRECTORY = 'ad5m-vm';
@@ -38,7 +39,7 @@ export function readAbout(v: unknown): About | null {
 }
 
 /** What a saved machine goes with. */
-export interface StateNote {
+export interface StateNote extends NotedPowerOn {
   /** The printer's clock at power on, ms. The machine must be started with the same. */
   startTime: number;
   /** The disk in disk-store.ts and its state at that moment. null: the machine holds what it wrote. */
@@ -47,6 +48,8 @@ export interface StateNote {
   history: readonly Input[] | Obstacle;
   /** Where a finger was on the display. Missing in the notes of earlier versions of this page. */
   finger?: Place | null;
+  /** A later version of this page wrote it, with facts or values that this one does not know. It is kept, and does not go on here. */
+  foreign?: true;
   /** Missing in the notes of earlier versions of this page, which kept it in localStorage only. */
   about?: About;
 }
@@ -143,7 +146,7 @@ const look = <T>(use: (dir: FileSystemDirectoryHandle, kept: Kept | null) => Pro
 
 /** null: none, or it cannot be loaded. */
 export const loadState = (key: string): Promise<{ state: Uint8Array; note: StateNote } | null> => look(async (dir, kept) => {
-  if (kept?.key !== key) return null;
+  if (kept?.key !== key || kept.note.foreign) return null;
   const file = await (await dir.getFileHandle(`${kept.name}.part`)).getFile();
   return { note: kept.note, state: new Uint8Array(await new Response(
     file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) };
@@ -188,15 +191,19 @@ function readPlace(v: unknown): Pick<StateNote, 'finger'> {
   return pixel(x) && pixel(y) ? { finger: { x, y } } : {};
 }
 
+const FIELDS: ReadonlySet<string> = new Set(['startTime', 'disk', 'history', 'finger', 'about', 'direct', 'seed', 'emmc'] satisfies (keyof StateNote)[]);
+
 /** null for the note of an earlier version of this page. */
 export function readNote(text: string): StateNote | null {
   try {
-    const v = JSON.parse(text) as { startTime?: unknown; history?: unknown; finger?: unknown; about?: unknown; disk?: { id?: unknown; moment?: { at?: unknown; sum?: unknown } } | null } | null;
+    const v = JSON.parse(text) as { startTime?: unknown; history?: unknown; finger?: unknown; about?: unknown; direct?: unknown; seed?: unknown; emmc?: unknown; disk?: { id?: unknown; moment?: { at?: unknown; sum?: unknown } } | null } | null;
     if (typeof v?.startTime !== 'number' || !Number.isFinite(v.startTime)) return null;
     const history = readHistory(v.history);
     if (!history) return null;
     const about = readAbout(v.about);
-    const more = { ...readPlace(v.finger), ...(about && { about }) };
+    const start = readPowerOn(v);
+    const foreign = !start || Object.keys(v).some((k) => !FIELDS.has(k));
+    const more = { ...readPlace(v.finger), ...start, ...(foreign && { foreign }), ...(about && { about }) };
     if (v.disk === null) return { startTime: v.startTime, disk: null, history, ...more };
     const id = v.disk?.id;
     const at = v.disk?.moment?.at;

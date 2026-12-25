@@ -578,7 +578,7 @@ async function withRealState(page: Page): Promise<{ saved: number; now: number }
   // The name of the state: the emulator, the disk and QEMU's arguments.
   const { args } = await ad5mMachine({
     disk: { kind: 'blob', blob: new Blob() }, eboardBoot: EMULATOR_FILES['eboard_iap_64k.bin'], startTime: new Date(0),
-    boot: { kernel: EMPTY, dtb: EMPTY, logo: EMPTY, controllers: { mainboard: EMPTY, eboard: EMPTY }, forgeX: null, software: null, startedOnce: false },
+    boot: { kernel: EMPTY, dtb: EMPTY, logo: EMPTY, controllers: { mainboard: EMPTY, eboard: EMPTY }, forgeX: null, software: null, startedOnce: false, boot0: true },
   });
   const wasm = sha(EMULATOR_FILES['qemu-system-arm.wasm']);
   const name = (...parts: string[]) => sha([wasm, ...parts].join('\0')).slice(0, 24);
@@ -597,7 +597,7 @@ async function withRealState(page: Page): Promise<{ saved: number; now: number }
     await write(['ad5m-vm'], `${key}-1.part`, await new Response(new Blob(['state']).stream().pipeThrough(new CompressionStream('gzip'))).blob());
     await write(['ad5m-vm'], `${key}-1.ok`, new Blob([note!]));
     // What the panel tells of the state stands in the note alone: the open page may still look, and one that finds no state clears localStorage.
-  }, [PRINTER.id, name(PRINTER.id, ...args), JSON.stringify({ startTime: 1, disk: { id: PRINTER.id, moment }, history: [], about: { version: '5.1.9', at: 1e12, own: 90, build: name(), recipe: null } }),
+  }, [PRINTER.id, name(PRINTER.id, ...args), JSON.stringify({ startTime: 1, disk: { id: PRINTER.id, moment }, history: [], direct: false, about: { version: '5.1.9', at: 1e12, own: 90, build: name(), recipe: null } }),
     ...[data, index].map((f) => f.bytes().toString('base64'))]);
   return { saved: moment.at, now: index.getSize() };
 }
@@ -762,7 +762,7 @@ test('what was chosen last starts: the own printer, after that of a link', async
   await page.goto('about:blank');
   await page.goto(MACHINE.url + await encodeLink({
     machine: '0'.repeat(12), recipe: list.packs.find((p) => p.version === '5.1.9')!.recipe.sha256.slice(0, 12), version: '5.1.9',
-    startTime: 1e12, inputs: [], until: 5_000_000n, digest: 'a'.repeat(64), filament: '#ffffff',
+    startTime: 1e12, inputs: [], until: 5_000_000n, digest: 'a'.repeat(64), filament: '#ffffff', direct: true,
   }));
   const panel = page.locator('#start');
   await panel.getByRole('button', { name: 'Open this printer' }).click({ timeout: 60_000 });
@@ -795,6 +795,60 @@ test('a printer that is being started is not offered for a reset', async ({ page
   await expect(panel).toContainText('Reading the disk', { timeout: 40_000 });
   await expect(panel).toContainText('The printer with firmware 5.1.9 has changes on its disk');
   await expect(reset).toBeHidden();
+});
+
+/** Every file of the disk of PRINTER, or null if there is no such disk. */
+const diskFiles = (page: Page) => page.evaluate(async (id) => {
+  try {
+    const disk = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks')).getDirectoryHandle(id);
+    const read = async (name: string) => [name, [...new Uint8Array(await (await (await disk.getFileHandle(name)).getFile()).arrayBuffer())].join(' ')];
+    return Object.fromEntries(await Promise.all(['data', 'index', 'note.json'].map(read))) as Record<string, string>;
+  } catch {
+    return null;
+  }
+}, PRINTER.id);
+
+test('a printer of a newer version of the page does not start, stays as it is, and makes room for a new one only on request', async ({ page }) => {
+  await withPrinter(page, { id: PRINTER.id, note: { ...PRINTER.note, emmc: 'hs400', later: 1 } });
+  const before = await diskFiles(page);
+  expect(before).not.toBeNull();
+  const files = await withFiles(page);
+  files.go();
+  await page.goto('about:blank');
+  // The address asks for this firmware, which would be the kept printer.
+  const names: string[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('/base.pack')) names.push(r.url()); });
+  await page.goto(`${MACHINE.url}#run=5.1.9`);
+  const panel = page.locator('#start');
+  const row = panel.locator('.disks > div');
+  await expect(row).toContainText('It cannot start: it was made with a newer version of this page. Reload the page to get that version.', { timeout: 60_000 });
+  await expect(row.getByRole('button')).toHaveText(['Delete this printer']);
+  await panel.getByLabel('Version').selectOption('5.1.9');
+  await expect(panel).toContainText('none takes its place before you delete it');
+  expect(names).toEqual([]);
+
+  // Who starts that firmware all the same is told why it does not.
+  const start = panel.getByRole('button', { name: /^(Download|Start).* start$|^Start firmware/ });
+  await start.click();
+  await expect(panel.getByRole('heading', { name: 'The printer did not start' })).toBeVisible({ timeout: 40_000 });
+  await expect(panel).toContainText('This printer was made with a newer version of this page and cannot start here. Its disk stays as it is. Reload the page to get that version.');
+  expect(await diskFiles(page)).toEqual(before);
+
+  // Deleted only after the question.
+  await row.getByRole('button', { name: 'Delete this printer' }).click();
+  await expect(panel).toContainText('This cannot be undone.');
+  await panel.getByRole('button', { name: 'Keep it' }).click();
+  expect(await diskFiles(page)).toEqual(before);
+  await row.getByRole('button', { name: 'Delete this printer' }).click();
+  await panel.getByRole('button', { name: 'Delete the printer' }).click();
+  await expect(panel).toContainText('The printer with firmware 5.1.9 is deleted.');
+  expect(await diskFiles(page)).toBeNull();
+
+  // A new one takes its place: the start gets as far as its disk, which has no kernel here.
+  await panel.getByRole('button', { name: 'Start firmware 5.1.9 again' }).click();
+  await expect(panel).not.toContainText('newer version of this page');
+  await expect(panel.getByRole('heading', { name: 'The printer did not start' })).toBeVisible({ timeout: 40_000 });
+  await expect(panel).not.toContainText('newer version of this page');
 });
 
 test('a G-code file can be chosen from the card', async ({ page }) => {

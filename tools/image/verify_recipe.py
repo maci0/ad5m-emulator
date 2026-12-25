@@ -137,11 +137,13 @@ def verify(disk: Path, recipe_dir: Path, ota: Path, jobs: int = 4) -> tuple[dict
         if hashlib.file_digest(fh, "sha256").hexdigest() != recipe["ota"]["sha256"]:
             raise ValueError("OTA SHA-256 differs from the recipe")
     with disk.open("rb") as fh:
-        lacks, reads_sticks = add_ons.inspect(fh, recipe["disk_size"])
+        lacks, reads_sticks, seed = add_ons.inspect(fh, recipe["disk_size"])
     if recipe.get("add_ons", False) is not (not lacks):
         raise ValueError(f"add_ons differs from the disk, which lacks: {', '.join(lacks) or 'nothing'}")
     if recipe.get("forge_x_usb", False) is not reads_sticks:
         raise ValueError(f"forge_x_usb differs from the disk, which says {reads_sticks}")
+    if recipe.get("seed") != seed:
+        raise ValueError(f"seed differs from the disk, which says {seed}")
     pos = 0
     sectors = {"zero": 0, "base": 0, "ota": 0}
     for ext in extents:

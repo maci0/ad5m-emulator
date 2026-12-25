@@ -7,7 +7,7 @@ import { BadLink, decodeLink, encodeLink, pack, type SharedMachine, tooMuch, unp
 
 const at = (tick: number) => BigInt(tick) * 5_000_000n;
 const machine: SharedMachine = {
-  machine: '9012946498d2', recipe: '0123456789ab', version: '5.2.0', startTime: Date.UTC(2026, 11, 23, 12), filament: '#ff7f00',
+  machine: '9012946498d2', recipe: '0123456789ab', version: '5.2.0', startTime: Date.UTC(2026, 11, 23, 12), filament: '#ff7f00', direct: false,
   until: at(80_000), digest: 'ab'.repeat(32),
   inputs: [
     { ...commandInput({ op: 'touch', x: 430, y: 404, down: true }), at: at(1000) },
@@ -17,6 +17,23 @@ const machine: SharedMachine = {
     { ...commandInput({ op: 'bedTilt', xMm: -0.2, yMm: 0.1 }), at: at(70_000) },
     ...consoleInputs(new TextEncoder().encode('ls -l /usr/share\n')).map((i) => ({ ...i, at: at(80_000) })),
   ],
+};
+const SEED = '0123456789abcdef'.repeat(4);
+const seeded: SharedMachine = { ...machine, seed: SEED };
+/** The machine above as v1.0.0 packed it, and its link. */
+const FIRST = '019012946498d20123456789ab050200006b2bb7c0ff7f00abababababababababababababababababababababababababababababababab80f10407e80709ae039403012808ae039403002a001c0000008080f08f04e09a0423000000cd99b3f20bcd99b3ee03904ec50110ece681e902ecc0bca907f3e4bd9907e8c2c9ab0600c201010a';
+const FIRST_LINK = '#state=Y5wgNCVlxiVGZdf0ztWsTAwM2drbD_yvZ1hNADR8ZGF_wc65jnkKM6MGB4hi0GKQYWBgaGj40M_yYBaLMgMDw9mZmz9xn525-R3zBL-jjAJvnjW-ZHpzYM9K9s9P9s5kf3Ho5Go2hkOMjFwA';
+const direct: SharedMachine = { ...machine, direct: true };
+/** By flags. Not here: 2 and 6, a seed without the boot loader. */
+const HOW = new Map<number, Pick<SharedMachine, 'direct' | 'seed' | 'emmc'>>([
+  [0, { direct: true }], [1, { direct: false }], [3, { direct: false, seed: SEED }],
+  [4, { direct: true, emmc: 'hs200' }], [5, { direct: false, emmc: 'hs200' }], [7, { direct: false, seed: SEED, emmc: 'hs200' }],
+]);
+const { direct: _, ...common } = machine;
+/** Format 2, put together by hand. */
+const flagged = (flags: number): Uint8Array => {
+  const first = Buffer.from(FIRST, 'hex');
+  return Uint8Array.from([2, flags, ...first.subarray(1, 56), ...(flags & 2 ? Buffer.from(SEED, 'hex') : []), ...first.subarray(56)]);
 };
 const attempt = (b: Uint8Array): SharedMachine | null => {
   try {
@@ -41,21 +58,55 @@ describe('link to a machine', () => {
   // for it or raise FORMAT in share-link.ts, then change the value here.
   test('what its run depends on is as it was', async () => {
     const b = new Uint8Array(1);
-    const { args, files } = await ad5mMachine({
-      disk: { kind: 'blob', blob: new Blob() }, startTime: new Date(0), eboardBoot: b, still: b,
-      boot: { kernel: b, dtb: b, logo: b, controllers: { mainboard: b, eboard: b }, forgeX: null, software: null, startedOnce: false },
-    });
+    const start = async (direct: boolean) => {
+      const { args, files } = await ad5mMachine({
+        disk: { kind: 'blob', blob: new Blob() }, startTime: new Date(0), eboardBoot: b, still: b, direct,
+        boot: { kernel: b, dtb: b, logo: b, controllers: { mainboard: b, eboard: b }, forgeX: null, software: null, startedOnce: false, boot0: true },
+      });
+      return JSON.stringify([args, files?.map((f) => f.path)]);
+    };
     const all = [
       await declared('layout.gen.ts', '\0'), await declared('../vm/bridge.ts', 'export class VmBridge'),
-      await declared('../vm/disk-ring.ts', 'export type DiskRead'), JSON.stringify([args, files?.map((f) => f.path)]),
+      await declared('../vm/disk-ring.ts', 'export type DiskRead'), await start(true), await start(false),
     ];
-    expect(all.map((t) => createHash('sha256').update(t).digest('hex').slice(0, 16))).toEqual(['ce8a8736f6e4b07c', 'a7a2a867eb2abc26', 'c94d582159602069', '6ed6ab7d63610682']);
+    expect(all.map((t) => createHash('sha256').update(t).digest('hex').slice(0, 16))).toEqual(['ce8a8736f6e4b07c', 'a7a2a867eb2abc26', 'c94d582159602069', '6ed6ab7d63610682', 'cd5ba4cd96343b47']);
   });
 
   test('comes back as it was', async () => {
     const link = await encodeLink(machine);
     expect(link).toMatch(/^#state=[\w-]+$/);
     expect(await decodeLink(link)).toEqual(machine);
+    expect(await decodeLink(await encodeLink(seeded))).toEqual(seeded);
+  });
+
+  test('a link of v1.0.0 opens, and the same machine still has that link, byte for byte', async () => {
+    expect(Buffer.from(pack(direct)).toString('hex')).toBe(FIRST);
+    expect(await decodeLink(FIRST_LINK)).toEqual(direct);
+  });
+
+  test('all eight flags: six machines both ways, two refused', () => {
+    for (let flags = 0; flags < 8; flags++) {
+      const how = HOW.get(flags);
+      if (!how) {
+        expect(() => unpack(flagged(flags))).toThrow('damaged');
+        continue;
+      }
+      expect(unpack(flagged(flags))).toEqual({ ...common, ...how });
+      // Without a flag it is written as in v1.0.0.
+      expect(Buffer.from(pack({ ...common, ...how })).toString('hex')).toBe(flags === 0 ? FIRST : Buffer.from(flagged(flags)).toString('hex'));
+    }
+    expect(() => pack({ ...direct, seed: SEED })).toThrow(/^No seed for a link$/);
+    expect(() => pack({ ...direct, seed: SEED, emmc: 'hs200' })).toThrow(/^No seed for a link$/);
+  });
+
+  test('refuses a flag that it does not know, whatever else is set', () => {
+    for (let flags = 8; flags < 256; flags++) expect(() => unpack(flagged(flags))).toThrow('another version');
+  });
+
+  test('refuses a seed that is cut or no seed, and does not name it', () => {
+    const b = pack(seeded);
+    for (const n of [1, 2, 56, 57, 58, 88, 89]) expect(attempt(b.slice(0, n))).toBeNull();
+    for (const seed of ['', SEED.slice(2), 'x'.repeat(64)]) expect(() => pack({ ...machine, seed })).toThrow(/^No seed for a link$/);
   });
 
   test('of a print started by hand is short', async () => {
@@ -82,7 +133,7 @@ describe('link to a machine', () => {
 
   test('refuses other versions, unknown inputs, and times that do not fit', () => {
     const b = pack(machine);
-    b[0] = 2;
+    b[0] = 3;
     expect(() => unpack(b)).toThrow('another version');
     const unknown = { at: at(5), op: 99, words: [0, 0, 0, 0, 0] };
     expect(tooMuch(machine.inputs, machine.until)).toBeNull();
@@ -101,10 +152,10 @@ describe('link to a machine', () => {
     await expect(decodeLink(`#state=${small.toString('base64url')}`)).rejects.toBeInstanceOf(BadLink);
   });
 
-  test('random damage is refused or gives a machine within the limits', () => {
+  test.each([['format 1', direct], ['format 2 without a seed', machine], ['with one', { ...seeded, emmc: 'hs200' as const }]])('random damage is refused or gives a machine within the limits, %s', (_name, whole) => {
     let seed = 7;
     const random = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
-    const good = pack(machine);
+    const good = pack(whole);
     let kept = 0;
     for (let round = 0; round < 50_000; round++) {
       const b = good.slice(0, random(4) ? good.length : random(good.length + 1));

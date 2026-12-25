@@ -28,6 +28,8 @@ export interface DiskRecipe {
   add_ons?: boolean;
   /** The display of Forge-X can read a USB stick on it. Missing means false. */
   forge_x_usb?: boolean;
+  /** Sector in which the base system looks for a random seed, see seed.ts. Missing: it does not. */
+  seed?: number;
   ota: RecipeOta;
   base: {
     compression: "gzip";

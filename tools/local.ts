@@ -39,22 +39,23 @@ import { createHash } from 'node:crypto';
 import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { FORGE_X } from '../web/src/disk/installers.ts';
 import { createOtaReader, OtaUnavailableError, type RecipeOta } from '../web/src/disk/ota-source.ts';
-import { packDir, recipeName, releaseName, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../web/src/disk/published.ts';
+import { packDir, recipeName, releaseName, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedRelease } from '../web/src/disk/published.ts';
 import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { fetchBytes, type FetchBytesOptions } from '../web/src/fetch-bytes.ts';
 import { type BootFiles, readBootFiles } from '../web/src/vm/boot-files.ts';
 import { buildSite, main as live, portOf, servePage } from './bridge/live.ts';
-import { END_SIGNALS } from './bridge/machine.ts';
+import { END_SIGNALS, HS200, madeWith } from './bridge/machine.ts';
 import { checkStick } from './bridge/stick.ts';
 import { SYSTEM } from './bridge/system.ts';
 import { assembleDisk, dataBytes, hashDisk } from './image/assemble.ts';
 import { type Lock, take } from './lock.ts';
-import { getNative, nativeAsset, nativeDir, NATIVE_FILES, type NativeParts, readNativeParts, systemName } from './native.ts';
+import { isLeftBehind, isLinked, linkPrinter, movePrinters, noteReset, unlinkPrinter } from './move-printers.ts';
+import { ending, getNative, nativeAsset, nativeDir, NATIVE_FILES, type NativeParts, readNativeParts, systemName } from './native.ts';
 import { mb, progress } from './progress.ts';
 import { untilRead } from './terminal.ts';
 import { check, type Program, rollback, update, UpdateCheck } from './update.ts';
@@ -78,6 +79,10 @@ export interface Place {
   dir: string;
   /** For the kept printers. Default: `dir`. */
   printers?: string;
+  /** Where they were kept by v1.0.0, see move-printers.ts. */
+  before?: string;
+  /** Why they are in `dir`, told once. */
+  stay?: string;
   /** What makes the program take another directory, for messages. */
   elsewhere?: string;
   list: string;
@@ -175,7 +180,7 @@ Printers: ${place.printers}`}
 More: https://github.com/maci0/ad5m-emulator/blob/main/docs/running.md`;
 };
 
-async function sha256(path: string): Promise<string> {
+export async function sha256(path: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const part of Bun.file(path).stream()) hash.update(part);
   return hash.digest('hex');
@@ -186,9 +191,9 @@ async function matches(path: string, want: PinnedFile): Promise<boolean> {
 }
 
 /** Throws with words for the user if nothing can be written to `dir`. */
-function needPlace(dir: string, { elsewhere }: Place): void {
+function needPlace(dir: string, { elsewhere }: Place, mode?: number): void {
   try {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode });
     accessSync(dir, constants.W_OK);
   } catch (e) {
     throw new Error(`Nothing can be written to ${dir}: ${(e as NodeJS.ErrnoException).code}.${elsewhere === undefined ? '' : ` ${elsewhere} names another place.`}`);
@@ -329,12 +334,14 @@ export interface Source {
   list: PublishedPacks;
   /** URL of the directory that has the files, with a slash at its end. */
   base: string;
+  /** The same for the directory of all releases. Default: those on GitHub. */
+  releases?: string | undefined;
   /** For tests. */
   retryAfterMs?: FetchBytesOptions['retryAfterMs'];
 }
 
 /** Throws with words for the user if nothing is published yet. */
-export function openSource(release?: string, list = LIST): Source {
+export function openSource(release?: string, list = LIST, releases = RELEASES): Source {
   const from = release === undefined ? list : join(release, 'published-packs.json');
   if (!existsSync(from)) throw new Error(`${from} not found. --release takes a directory made by tools/verify/packs.ts stage.`);
   let packs: PublishedPacks;
@@ -346,7 +353,7 @@ export function openSource(release?: string, list = LIST): Source {
   if (packs.packs.length === 0) {
     throw new Error('No release with the base pack is published yet, so there is nothing to download.\nWith files of your own, from tools/verify/packs.ts stage: --release DIR');
   }
-  return { list: packs, base: release === undefined ? `${RELEASES}${packs.release}/` : `${pathToFileURL(resolve(release)).href}/` };
+  return { list: packs, releases, base: release === undefined ? `${releases}${packs.release}/` : `${pathToFileURL(resolve(release)).href}/` };
 }
 
 export interface Files {
@@ -403,7 +410,7 @@ export async function getFiles(source: Source, version: string, dir: string, ota
 }
 
 /** Eboard bootloader and, for the browser, QEMU. */
-export async function getMachine(source: Source, parts: readonly (keyof PublishedQemu)[], dir: string): Promise<Record<string, string>> {
+export async function getMachine(source: Source, parts: readonly (keyof typeof QEMU_FILES)[], dir: string): Promise<Record<string, string>> {
   const { qemu } = source.list;
   if (!qemu) throw new Error('The release has no QEMU build and no eboard bootloader.');
   const got: Record<string, string> = {};
@@ -439,19 +446,26 @@ export async function getDisk({ pack, recipe, basePack, ota }: Files, dir: strin
 /** The disk that a printer writes to. The name has the recipe of the factory disk it was made from. */
 export const keptDisk = (dir: string, pack: PublishedPack): string => join(dir, `kept-${pack.version}-${recipeName(pack)}.img`);
 
-/** All of a version, also those made from an earlier release. The one used last comes first. */
-export const keptDisks = (dir: string, version: string): string[] =>
-  existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(`kept-${version}-`) && f.endsWith('.img')).map((f) => join(dir, f))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs) : [];
+/** All of a version, also those made from an earlier release. The one used last comes first. Of one name only that of the first directory. */
+export function keptDisks(dirs: string | readonly string[], version: string): string[] {
+  const found = new Map<string, string>();
+  const [first, ...rest] = [dirs].flat();
+  for (const dir of [first!, ...rest]) {
+    if (!existsSync(dir)) continue;
+    for (const f of readdirSync(dir)) if (!(dir !== first && isLeftBehind(first!, f)) && f.startsWith(`kept-${version}-`) && f.endsWith('.img') && !found.has(f) && existsSync(join(dir, f))) found.set(f, join(dir, f));
+  }
+  return [...found.values()].sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+}
 
 const nameOf = (path: string): string => /-([^-]+)\.img$/.exec(path)![1]!;
 
-/** The disk to start with: the one that is asked for, else that of the printer used last, else a new one for `pack`. Of several, a reset needs the name. */
-export function choosePrinter(dir: string, pack: PublishedPack, want: { printer?: string | undefined; anew?: boolean; reset?: boolean }): string {
-  const all = keptDisks(dir, pack.version);
+/** The disk to start with: the one that is asked for, else that of the printer used last, else a new one for `pack` in the first directory. Of several, a reset needs the name. */
+export function choosePrinter(dirs: string | readonly string[], pack: PublishedPack, want: { printer?: string | undefined; anew?: boolean; reset?: boolean }): string {
+  const all = keptDisks(dirs, pack.version);
+  const dir = [dirs].flat()[0]!;
   const own = keptDisk(dir, pack);
   if (want.anew) {
-    if (all.includes(own)) throw new Error(`A printer from this release is kept already, from ${describe(own)}. One release has one kept printer per version.\nGo on with it: --printer ${nameOf(own)}. Delete it and start anew: --printer ${nameOf(own)} --reset`);
+    if (all.some((p) => nameOf(p) === nameOf(own))) throw new Error(`A printer from this release is kept already, from ${describe(own)}. One release has one kept printer per version.\nGo on with it: --printer ${nameOf(own)}. Delete it and start anew: --printer ${nameOf(own)} --reset`);
     return own;
   }
   if (want.printer === undefined) {
@@ -476,6 +490,17 @@ export function reset(path: string, version: string): void {
   if (!existsSync(path)) return console.log(`Firmware ${version} has no kept disk.`);
   console.log(`Deleting the kept disk of firmware ${version} from ${describe(path)}: ${path}`);
   rmSync(path);
+  rmSync(madeWith(path), { force: true });
+}
+
+/** Resets the printer that is asked for, and returns the disk to start with: that of another printer, else a new one. */
+export function startAnew(dirs: readonly string[], pack: PublishedPack, printer: string | undefined): string {
+  const path = choosePrinter(dirs, pack, { printer, reset: true });
+  const [, before] = dirs;
+  if (before !== undefined && existsSync(path)) noteReset(before, path, basename(path));
+  reset(path, pack.version);
+  if (before !== undefined) unlinkPrinter(before, path, basename(path));
+  return choosePrinter(dirs, pack, {});
 }
 
 /** A pack that the program can still get, and where from. */
@@ -487,12 +512,12 @@ export interface Older {
 }
 
 /** All packs of the list but `pack`: those of its other versions, then those of earlier releases. */
-export function others({ list, base }: Source, pack: PublishedPack, dir: string): Older[] {
+export function others({ list, base, releases = RELEASES }: Source, pack: PublishedPack, dir: string): Older[] {
   const { earlier = [], ...now } = list;
   const seen = new Set([recipeName(pack)]);
   const all: Older[] = [];
   for (const one of [now, ...earlier]) {
-    const from = one === now ? { source: { list: now, base }, dir } : { source: { list: one, base: `${RELEASES}${one.release}/` }, dir: join(dir, String(one.release)) };
+    const from = one === now ? { source: { list: now, base }, dir } : { source: { list: one, base: `${releases}${one.release}/`, releases }, dir: join(dir, String(one.release)) };
     for (const p of one.packs) {
       if (seen.has(recipeName(p))) continue;
       seen.add(recipeName(p));
@@ -513,6 +538,14 @@ export async function recipeOf(path: string, { pack, recipe }: Pick<Files, 'pack
   }
   console.error('The recipe of this disk could not be had. It runs, but the page cannot tell what add-ons its base system takes, and refuses them.');
   return null;
+}
+
+/** Says `text` at the first start with it. */
+export function tellOnce(dir: string, text: string): void {
+  const told = join(dir, 'told-printers');
+  if (existsSync(told) && readFileSync(told, 'utf8') === text) return;
+  console.log(text);
+  writeFileSync(told, text);
 }
 
 /** Holds the kept disks of `version`, or throws if another process has them. */
@@ -644,13 +677,13 @@ async function recipesOf(all: readonly Older[]): Promise<{ from: Older; recipe: 
 }
 
 /** Makes the total of the display: what a start needs and `dir` does not have. Of a package that the user has nothing is planned. */
-async function plan(source: Source, version: string, { dir, ota, parts, native }: { dir: string; ota: string | undefined; parts: readonly (keyof PublishedQemu)[]; native?: NativeParts | undefined }): Promise<void> {
+async function plan(source: Source, version: string, { dir, ota, parts, native }: { dir: string; ota: string | undefined; parts: readonly (keyof typeof QEMU_FILES)[]; native?: NativeParts | undefined }): Promise<void> {
   const pack = packOf(source, version);
   const recipe = await getRecipe(source, pack, dir);
   const add = (name: string, { size }: { size: number }, path = join(dir, name)) => {
     if (!existsSync(path) || statSync(path).size !== size) progress.plan(name, size);
   };
-  if (native) for (const name of NATIVE_FILES) add(nativeAsset(name, systemName()), native.files[name], join(nativeDir(dir, native), name));
+  if (native) for (const name of NATIVE_FILES) add(nativeAsset(name, systemName()), native.files[name], join(nativeDir(dir, native), name + ending(systemName())));
   add(packAsset(version), pack.pack);
   for (const part of parts) if (source.list.qemu) add(QEMU_FILES[part], source.list.qemu[part]);
   if (ota === undefined) add(OTA, recipe.ota, join(dir, `ota-${version}.tgz`));
@@ -706,11 +739,11 @@ async function updating(args: string[], { command, program }: Place): Promise<nu
 }
 
 /** The native QEMU of the executable. A release directory can have it, and its own list of it. */
-async function fetchNative({ native, command, program }: Place, { base, retryAfterMs }: Source, dir: string, release?: string): Promise<string> {
+async function fetchNative({ native, command }: Place, { base, releases = RELEASES, retryAfterMs }: Source, dir: string, release?: string): Promise<string> {
   const system = systemName();
   try {
     if (!native) throw new Error(`There is no native QEMU for this system (${system}).`);
-    const from = release !== undefined && existsSync(join(release, nativeAsset(NATIVE_FILES[0], system))) ? base : `${program ? `${program.releases}/download/` : RELEASES}${native.release}/`;
+    const from = release !== undefined && existsSync(join(release, nativeAsset(NATIVE_FILES[0], system))) ? base : `${releases}${native.release}/`;
     const source = { base: from, retryAfterMs } as Source;
     return await getNative(native, system, dir, (asset, want, path) => getAsset(source, asset, want, dir, path));
   } catch (e) {
@@ -749,7 +782,7 @@ async function main(argv: string[], place: Place): Promise<number> {
     return 2;
   }
   // What the user has to do comes before any download.
-  const source = openSource(v.release, place.list);
+  const source = openSource(v.release, place.list, place.program && `${place.program.releases}/download/`);
   const pack = packOf(source, version);
   const native = (['fresh', 'reset', 'new', 'printer', 'usb', 'net', 'qemu'] as const).find((name) => v[name] !== undefined && v[name] !== false);
   if (inBrowser && native) {
@@ -760,14 +793,13 @@ async function main(argv: string[], place: Place): Promise<number> {
   if (port !== 0) await needPort(port, inBrowser);
   const stick = v.usb ? checkStick(v.usb) : 0;
   if (v.ota !== undefined && !existsSync(v.ota)) throw new Error(`--ota: ${v.ota} not found`);
-  if (v.qemu !== undefined) for (const path of [v.qemu, join(dirname(v.qemu), 'qemu-img')]) {
+  if (v.qemu !== undefined) for (const path of [v.qemu, join(dirname(v.qemu), `qemu-img${extname(v.qemu)}`)]) {
     if (!existsSync(path)) throw new Error(`--qemu: ${path} not found`);
   }
   if (!inBrowser && place.site === undefined && !existsSync(v.qemu ?? place.qemu!)) throw new Error('The native QEMU is not built yet. Build it once:\n  scripts/build-native.sh\nOr run it in the browser, which needs no build: bun tools/local.ts --browser');
   if (place.site === undefined && !existsSync(join(ROOT, 'web/node_modules'))) throw new Error('The page needs its packages once:\n  bun install --frozen-lockfile --cwd web');
   const { dir } = place;
-  const { printers = dir } = place;
-  for (const path of new Set([dir, printers])) needPlace(path, place);
+  needPlace(dir, place);
   const newer = place.program && !v['no-update-check'] && !process.env[NO_CHECK] ? new UpdateCheck(place.program, dir) : null;
   newer?.start();
   if (inBrowser) {
@@ -778,14 +810,18 @@ async function main(argv: string[], place: Place): Promise<number> {
   mkdirSync(scratch, { recursive: true });
   if (v.usb) needSpace(scratch, stick + SPARE_BYTES);
   if (SYSTEM === 'linux' && !v.fresh && !Bun.which('flock')) throw new Error('The program flock is missing; it comes with util-linux. With --fresh the start works without it, but keeps nothing.');
-  if (!v.fresh || v.reset) await hold(printers, version);
+  let { printers = dir, before, stay } = place;
+  if (before !== undefined && isLinked(before)) [printers, before, stay] = [before, undefined, `Printers are kept in ${before}, which is a link of yours.`];
+  const printerDirs = before === undefined ? [printers] : [printers, before];
+  if (!v.fresh || v.reset) {
+    needPlace(printers, place, printers === dir ? undefined : 0o700);
+    for (const path of [...printerDirs].reverse()) await hold(path, version);
+    if (before !== undefined) await movePrinters({ from: before, to: printers, held: version });
+    if (stay !== undefined) tellOnce(dir, stay);
+  }
   let kept: string | null = null;
   if (!v.fresh || v.reset) {
-    kept = choosePrinter(printers, pack, { printer: v.printer, anew: v.new, reset: v.reset });
-    if (v.reset) {
-      reset(kept, version);
-      kept = choosePrinter(printers, pack, {});
-    }
+    kept = v.reset ? startAnew(printerDirs, pack, v.printer) : choosePrinter(printerDirs, pack, { printer: v.printer, anew: v.new });
   }
   const { files, iap, disk, qemu } = await alone(dir, async () => {
     console.log('Checking the files');
@@ -805,11 +841,11 @@ async function main(argv: string[], place: Place): Promise<number> {
   const keep: string[] = [];
   let recipe: DiskRecipe | null = files.recipe;
   if (!v.fresh && kept !== null) {
-    for (const other of keptDisks(printers, version)) {
+    for (const other of keptDisks(printerDirs, version)) {
       if (other !== kept) console.log(`Also kept: the printer from ${describe(other)}. Go on with it: --printer ${nameOf(other)}`);
     }
     if (existsSync(kept)) {
-      const own = kept === keptDisk(printers, files.pack);
+      const own = nameOf(kept) === recipeName(files.pack);
       console.log(`Going on with the disk from ${describe(kept)}, printer ${nameOf(kept)}. ${own ? 'Factory state: --reset' : 'It was made from another release and keeps its base. A new printer from the present one: --new'}`);
       // Used last, even if it writes nothing.
       utimesSync(kept, new Date(), new Date());
@@ -817,14 +853,16 @@ async function main(argv: string[], place: Place): Promise<number> {
       const warning = await controllerWarning(controllers, () => readControllers(kept));
       if (warning) console.error(warning);
     } else console.log(`What the printer writes is kept in ${kept}. Factory state: --reset`);
-    needSpace(printers, (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
-    keep.push('--keep', kept);
+    needSpace(dirname(kept), (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
+    keep.push('--keep', kept, '--seed');
   }
-  const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p]), '--qemu', qemu, ...(place.site === undefined ? [] : ['--site', place.site])],
+  const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), '--emmc', HS200, ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p]), '--qemu', qemu, ...(place.site === undefined ? [] : ['--site', place.site])],
   { scratch, bridge: place.bridge, more: place.site === undefined ? undefined : new Map<string, SiteFile>([['local.js', localJs({ list: source.list, installers: {}, updates: newer !== null })], ...(newer ? [[UPDATE_JSON, updateJson(newer)] as const] : [])]) });
   return code.catch(async (e: unknown) => {
     if (port !== 0) await needPort(port, false);
     throw e;
+  }).finally(() => {
+    if (before !== undefined && kept !== null) linkPrinter(before, kept, basename(kept));
   });
 }
 

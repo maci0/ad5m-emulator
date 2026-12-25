@@ -107,11 +107,11 @@ def cut(files: Files, table: str) -> Files:
     return rest
 
 
-def write(files: Files, out: Path) -> None:
+def write(files: Files, out: Path, top: str = TOP) -> None:
     part = out.with_name(f"{out.name}.part")
     with tarfile.open(part, "w:bz2", format=tarfile.USTAR_FORMAT) as tar:
         for name, (kind, data) in sorted(files.items()):
-            info = tarfile.TarInfo(f"{TOP}/{name}")
+            info = tarfile.TarInfo(f"{top}/{name}")
             if isinstance(kind, str):
                 info.type, info.linkname, info.mode = tarfile.SYMTYPE, data.decode(), 0o777
                 tar.addfile(info)

@@ -1,12 +1,16 @@
 # Publishing evidence for the boot area of tools/bootchain/own/build.sh.
 # Only an entry with exactly these bytes may enter base.pack. Never add a hash
 # of the area that tools/bootchain/build.sh makes from the stock parts.
+# OP-TEE equals the one in the printer and is here by the owner's decisions of
+# 2026-12-25 in docs/provenance.md, for these bytes only.
 # The licence of every source file: docs/bootchain-own-licences.md.
 path	component	version	licence	source	sha256
-boot-area/boot0	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	16e858a92e696835ba78afd975eaeee7b9c9b641e8df12c09a71703058769b1b
-boot-area/boot0-backup	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	16e858a92e696835ba78afd975eaeee7b9c9b641e8df12c09a71703058769b1b
+boot-area/boot0	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	4b7592dd8fea1fe80c27daa365a17654e9f62ca86739ec8bd822dae4c8671389
+boot-area/boot0-backup	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	4b7592dd8fea1fe80c27daa365a17654e9f62ca86739ec8bd822dae4c8671389
 boot-area/sdmmc_arg	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	582b14ebd5a7132bdd079da0eda6745be7f4021c635eb149512c1f9fbef4410b
-boot-area/toc1	u-boot	2018.05-fc662c13f3fd	GPL-2.0-only	https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576	2f7fd2e4f3a6fe391c80ab91852e587b6ce983fe2e3829e4adac082e98604f60
-boot-area/toc1-backup	u-boot	2018.05-fc662c13f3fd	GPL-2.0-only	https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576	2f7fd2e4f3a6fe391c80ab91852e587b6ce983fe2e3829e4adac082e98604f60
-boot-area/env	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	cf121e22f97d0d8a2bc8c2d81f3b060200fd9dd07be787d495b7aed5aae4928e
-boot-area/env-redund	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	cf121e22f97d0d8a2bc8c2d81f3b060200fd9dd07be787d495b7aed5aae4928e
+boot-area/toc1	u-boot	2018.05-fc662c13f3fd	GPL-2.0-only	https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576	778ccb65bd5ed5d4de2545e369423f1be07eadc246417949c3a3384d70c26d54
+boot-area/toc1-backup	u-boot	2018.05-fc662c13f3fd	GPL-2.0-only	https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576	778ccb65bd5ed5d4de2545e369423f1be07eadc246417949c3a3384d70c26d54
+boot-area/optee	optee	3.7.0-ad5m-decomp-ae6640a3	BSD-2-Clause AND BSD-3-Clause AND Apache-2.0 AND ISC AND MIT-CMU AND GPL-2.0-or-later	https://codeload.github.com/OP-TEE/optee_os/tar.gz/a2fa5018cb595a9cd9ab62e82c7485ca57a62084	7ccd7a54ae2142f68d6bac60e3e2b36ccbfa2ec677aa6ce84342cc6f1b821c99
+boot-area/optee-backup	optee	3.7.0-ad5m-decomp-ae6640a3	BSD-2-Clause AND BSD-3-Clause AND Apache-2.0 AND ISC AND MIT-CMU AND GPL-2.0-or-later	https://codeload.github.com/OP-TEE/optee_os/tar.gz/a2fa5018cb595a9cd9ab62e82c7485ca57a62084	7ccd7a54ae2142f68d6bac60e3e2b36ccbfa2ec677aa6ce84342cc6f1b821c99
+boot-area/env	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	96e192367341e80916a1bf577ede4346c5868705fb26efc6b5d7890e28413f16
+boot-area/env-redund	ad5m-loader	in-tree	GPL-2.0-or-later	https://github.com/maci0/ad5m-emulator/tree/main/tools/bootchain/own	96e192367341e80916a1bf577ede4346c5868705fb26efc6b5d7890e28413f16

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * First stage loader of the emulated AD5M: DRAM on, U-Boot from the eMMC into
- * DRAM, jump. It replaces the vendor's boot0 and OP-TEE in the published disk
- * image.
+ * DRAM, jump. It replaces the vendor's boot0 in the published disk image. Built
+ * with OPTEE it also loads that and starts it first; without, QEMU does its work.
  *
  * Only for the emulator. The DRAM controller gets a start command and no
  * timing, which is enough for the DRAM model and not for a real chip.
@@ -73,13 +73,21 @@ typedef uint32_t u32;
 #define PACKAGE_MAX	(8u << 20)
 #define STORAGE_CARD0	1		/* storage_type of SMHC0 */
 #define DRAM_MIB	128
+#define ITEMS_MAX	8
 #define POLL_LIMIT	10000000
+
+static void pause(void)
+{
+	int n = 4000;
+
+	asm volatile("1: subs %0, %0, #1; bne 1b" : "+r" (n) : : "cc");
+}
 
 static void put(const char *s)
 {
 	for (; *s; s++) {
 		while (!(UART3(UART_LSR) & LSR_THRE))
-			;
+			pause();	/* An emulator pays for each read. */
 		UART3(0) = *s;
 	}
 }
@@ -110,7 +118,7 @@ static void uart_init(void)
 	UART3(0x00) = 13;				/* 24 MHz / 16 / 115200 */
 	UART3(0x04) = 0;
 	UART3(0x0c) = 0x03;
-	UART3(0x08) = 0x07;				/* FIFOs on and empty */
+	UART3(0x08) = 0x05;				/* FIFOs on; keys received so far stay */
 }
 
 static void dram_init(void)
@@ -180,56 +188,94 @@ static void read_card(uint32_t sector, void *to, uint32_t bytes)
 	poll((uintptr_t)&SMHC(SMHC_RINTSTS), INT_DATA_OVER, "eMMC data end");
 }
 
-/* Returns the U-Boot item, or 0 when the package at sector is damaged. */
-static const sbrom_toc1_item_info_t *read_package(uint32_t sector)
+/* Whether the package at sector is complete; it is then at SCRATCH. */
+static int read_package(uint32_t sector)
 {
 	const sbrom_toc1_head_info_t *head = (void *)SCRATCH;
-	const sbrom_toc1_item_info_t *item = (void *)(head + 1);
 	const uint32_t *word = (void *)SCRATCH;
 	uint32_t i, sum = STAMP_VALUE;
 
 	read_card(sector, (void *)SCRATCH, SECTOR);
-	if (head->magic != TOC_MAIN_INFO_MAGIC || head->items_nr != 1 ||
-	    head->valid_len % SECTOR || head->valid_len < 2 * SECTOR ||
-	    head->valid_len > PACKAGE_MAX)
+	if (head->magic != TOC_MAIN_INFO_MAGIC || !head->items_nr ||
+	    head->items_nr > ITEMS_MAX || head->valid_len % SECTOR ||
+	    head->valid_len < 2 * SECTOR || head->valid_len > PACKAGE_MAX)
 		return 0;
 	read_card(sector, (void *)SCRATCH, head->valid_len);
 	for (i = 0; i < head->valid_len / 4; i++)
 		sum += word[i];
-	if (sum - head->add_sum != head->add_sum)
-		return 0;
-	if (item->data_offset % 4 || item->data_offset > head->valid_len ||
-	    item->data_len > head->valid_len - item->data_offset ||
-	    item->data_len < sizeof(struct spare_boot_head_t))
-		return 0;
-	return item;
+	return sum - head->add_sum == head->add_sum;
 }
 
-/* Returns the entry of U-Boot. */
-uint32_t load(void)
+/* Copies an item to its address and returns that. */
+static uint32_t load_item(const char *name, uint32_t least)
 {
-	const sbrom_toc1_item_info_t *item;
-	struct spare_boot_head_t *uboot;
+	const sbrom_toc1_head_info_t *head = (void *)SCRATCH;
+	const sbrom_toc1_item_info_t *item = (void *)(head + 1);
+	const sbrom_toc1_item_info_t *end = item + head->items_nr;
 	const uint32_t *from;
 	uint32_t *to;
 	uint32_t i;
+
+	for (; item < end; item++) {
+		for (i = 0; name[i] && item->name[i] == name[i]; i++)
+			;
+		if (!name[i] && !item->name[i])
+			break;
+	}
+	if (item == end || item->data_offset % 4 ||
+	    item->data_offset > head->valid_len ||
+	    item->data_len > head->valid_len - item->data_offset ||
+	    item->data_len < least)
+		die(name);
+	from = (const void *)(SCRATCH + item->data_offset);
+	to = (uint32_t *)item->run_addr;
+	for (i = 0; i < (item->data_len + 3) / 4; i++)
+		to[i] = from[i];
+	return item->run_addr;
+}
+
+#ifdef OPTEE
+/*
+ * OP-TEE stops unless the loader names the chips it was made for. Place and
+ * form: struct spare_optee_head of the vendor's loader source (szemzoa/
+ * sun8iw20_spl, include/private_tee.h) and check_hardware_info() of
+ * ad5m-decomp. This loader is for one, the emulated T113: 0x6000 in its SID.
+ */
+#define CHIP_INFO	236
+#define CHIP_MASK	0xe9
+
+static void name_chip(uint32_t optee)
+{
+	static const u8 info[] = {
+		0, 0x50 | 2, 'A', 'W', 0x60 ^ CHIP_MASK, 0x00 ^ CHIP_MASK,
+	};
+	u32 i;
+
+	for (i = 0; i < sizeof(info); i++)
+		((u8 *)(optee + CHIP_INFO))[i] = info[i];
+}
+#endif
+
+/* First program in the low word (r0), U-Boot in the high one (r1). */
+uint64_t load(void)
+{
+	struct spare_boot_head_t *uboot;
+	uint32_t entry, first;
 
 	uart_init();
 	put("\r\nad5m-emulator loader\r\n");
 	dram_init();
 	card_init();
-	item = read_package(UBOOT_START_SECTOR_IN_SDMMC);
-	if (!item)
-		item = read_package(UBOOT_BACKUP_START_SECTOR_IN_SDMMC);
-	if (!item)
+	if (!read_package(UBOOT_START_SECTOR_IN_SDMMC) &&
+	    !read_package(UBOOT_BACKUP_START_SECTOR_IN_SDMMC))
 		die("no U-Boot package");
 
-	from = (const void *)(SCRATCH + item->data_offset);
-	to = (uint32_t *)item->run_addr;
-	for (i = 0; i < (item->data_len + 3) / 4; i++)
-		to[i] = from[i];
-
-	uboot = (void *)item->run_addr;
+	entry = first = load_item("u-boot", sizeof(*uboot));
+#ifdef OPTEE
+	first = load_item("optee", 2 * SECTOR);
+	name_chip(first);
+#endif
+	uboot = (void *)entry;
 	uboot->boot_data.work_mode = WORK_MODE_BOOT;
 	uboot->boot_data.storage_type = STORAGE_CARD0;
 	uboot->boot_data.uart_port = 3;
@@ -238,6 +284,6 @@ uint32_t load(void)
 		((const sbrom_toc1_head_info_t *)SCRATCH)->valid_len;
 	uboot->boot_data.secureos_exist = 0;
 	uboot->boot_data.monitor_exist = 0;
-	put("starting U-Boot\r\n");
-	return item->run_addr;
+	put(first == entry ? "starting U-Boot\r\n" : "starting OP-TEE\r\n");
+	return (uint64_t)entry << 32 | first;
 }

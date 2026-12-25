@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "web/src/licences"
 LICENCE_DIR = "usr/share/licenses/"
 # Groups of licence-sources.json that are not in components.json.
-HAND_GROUPS = ("boot", "qemu", "native", "page", "local", "forge-x")
+HAND_GROUPS = ("boot", "qemu", "native", "native-port", "page", "local", "forge-x")
 YEAR = re.compile(r"(?:19|20)\d\d")
 NOTICE = re.compile(r"(?:copyright|\(c\)|©).*", re.IGNORECASE)
 # Sentences about copyright, and the holder of the GNU licence texts themselves.
@@ -266,7 +266,7 @@ def build(args: argparse.Namespace) -> tuple[dict[str, Any], Builder]:
         }
         if "path" in source:
             row["source"]["path"] = source["path"]
-        for key in ("note", "modules", "package"):
+        for key in ("note", "modules", "package", "systems"):
             if key in extra:
                 row[key] = extra[key]
         if entry.get("buildroot_patches"):

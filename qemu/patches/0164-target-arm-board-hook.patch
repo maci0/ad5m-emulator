@@ -1,0 +1,155 @@
+Subject: target/arm, accel/tcg: a board can charge insns it knows
+
+ARMCPU::board_hook runs before the insn at board_hook_pc. With
+icount_charge_limit() and icount_charge() the board writes the result of code
+that it has recognised and charges its insns, so that virtual time and guest
+state are those of a CPU that executed it. Used for the 100 kHz tick of the
+N32G455 images (n32g455-tick.c).
+
+Two rebuilds of hflags after cpsr_write() are gone: it does that itself for the
+bits that count.
+
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -959,6 +959,14 @@
+     uint32_t idle_loop_insns;
+     uint64_t idle_loop_skipped;     /* insns charged but not executed */
+ 
++    /*
++     * The board is called before each run of the insn at this address, T32
++     * only, 0: none. It may change registers, memory and the icount budget.
++     */
++    uint32_t board_hook_pc;
++    void (*board_hook)(void *opaque);
++    void *board_hook_opaque;
++
+     /* What a DACR write has to remove from the TLB; see dacr_write(). */
+     struct {
+         uint32_t page[8];   /* pages of domain, used by a privileged regime */
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -55,6 +55,7 @@
+ DEF_HELPER_1(setend, void, env)
+ DEF_HELPER_2(wfi, void, env, i32)
+ DEF_HELPER_1(idle_loop, i32, env)
++DEF_HELPER_1(board_hook, void, env)
+ DEF_HELPER_2(wfe, void, env, i32)
+ DEF_HELPER_2(wfit, void, env, i32)
+ DEF_HELPER_2(wfet, void, env, i32)
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -466,6 +466,17 @@
+ #endif
+ }
+ 
++void HELPER(board_hook)(CPUARMState *env)
++{
++#ifndef CONFIG_USER_ONLY
++    ARMCPU *cpu = env_archcpu(env);
++
++    if (cpu->board_hook) {
++        cpu->board_hook(cpu->board_hook_opaque);
++    }
++#endif
++}
++
+ void HELPER(wfit)(CPUARMState *env, uint32_t rd)
+ {
+ #ifdef CONFIG_USER_ONLY
+@@ -854,9 +865,8 @@
+ 
+ void HELPER(cpsr_write)(CPUARMState *env, uint32_t val, uint32_t mask)
+ {
++    /* This rebuilds hflags if the mask has a bit that they depend on. */
+     cpsr_write(env, val, mask, CPSRWriteByInstr);
+-    /* TODO: Not all cpsr bits are relevant to hflags.  */
+-    arm_rebuild_hflags(env);
+ }
+ 
+ /* Write the CPSR for a 32-bit exception return */
+@@ -881,7 +891,6 @@
+      * state. Do the masking now.
+      */
+     env->regs[15] &= (env->thumb ? ~1 : ~3);
+-    arm_rebuild_hflags(env);
+ 
+     bql_lock();
+     arm_call_el_change_hook(env_archcpu(env));
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -6892,6 +6892,9 @@
+         tcg_gen_exit_tb(NULL, 0);
+         gen_set_label(stay);
+     }
++    if (unlikely(pc && pc == env_archcpu(env)->board_hook_pc)) {
++        gen_helper_board_hook(tcg_env);
++    }
+     insn = arm_lduw_code(env, &dc->base, pc, dc->sctlr_b);
+     is_16bit = thumb_insn_is_16bit(dc, dc->base.pc_next, insn);
+     pc += 2;
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -56,6 +56,26 @@
+  */
+ int64_t icount_to_ns(int64_t icount);
+ 
++/*
++ * For code that knows what the next insns of the CPU do and charges them
++ * without executing them. This is the only way to do it.
++ *
++ * The rule: a charge takes insns from icount_decr.u16.low, never more than are
++ * there, and does not touch icount_extra. An insn that is executed does no
++ * more either. Where the counter runs out, QEMU books what has run and refills
++ * it, and the place of a booking is not neutral: a CPU gets its icount_lead at
++ * its idle loop without one, so the next booking takes the insns before the
++ * idle loop from the lead too, and the lead decides which CPU runs first. What
++ * does not fit is left to the guest, which then gets to the refill itself.
++ *
++ * The limit is the number of insns that can be charged so and end before the
++ * virtual time @end_ns. The caller is the thread of @cpu; the block that runs
++ * counts as executed. 0 without icount. Neither moves the clock, so an insn
++ * that may not do I/O can call them.
++ */
++int64_t icount_charge_limit(CPUState *cpu, int64_t end_ns);
++void icount_charge(CPUState *cpu, int64_t insns);
++
+ /**
+  * icount_configure: configure the icount options, including "shift"
+  * @opts: Options to parse
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -163,6 +163,34 @@
+     return icount << qatomic_read(&timers_state.icount_time_shift);
+ }
+ 
++int64_t icount_charge_limit(CPUState *cpu, int64_t end_ns)
++{
++    int64_t executed, limit, now;
++
++    if (icount_enabled() != ICOUNT_PRECISE || replay_mode != REPLAY_MODE_NONE) {
++        return 0;
++    }
++    executed = icount_get_executed(cpu);
++    limit = cpu->neg.icount_decr.u16.low;
++    /* What a lead gets to at its end depends on where the clock was read. */
++    if (cpu->icount_lead > 0) {
++        limit = MIN(limit, cpu->icount_lead - executed - 1);
++    }
++    now = qatomic_read(&timers_state.qemu_icount_bias) +
++          icount_to_ns(qatomic_read(&timers_state.qemu_icount) + executed);
++    if (end_ns <= now || limit <= 0) {
++        return 0;
++    }
++    return MIN(limit, (end_ns - now - 1) >>
++                      qatomic_read(&timers_state.icount_time_shift));
++}
++
++void icount_charge(CPUState *cpu, int64_t insns)
++{
++    assert(insns >= 0 && insns <= cpu->neg.icount_decr.u16.low);
++    cpu->neg.icount_decr.u16.low -= insns;
++}
++
+ /*
+  * Correlation between real and virtual time is always going to be
+  * fairly approximate, so ignore small variation.

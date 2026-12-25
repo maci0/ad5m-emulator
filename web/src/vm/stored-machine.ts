@@ -6,9 +6,11 @@ import type { NextStart, Obstacle, Replay, WasmBackendOptions } from '../twin/wa
 import { fingerAfter, type Input, type Place } from '../twin/command-ring';
 import { ad5mMachine, CARD_BYTES } from './ad5m';
 import type { StoreStart } from './disk-worker';
-import type { DiskSource } from './disk-source';
-import { canStoreDisks, lockDisk, noteDisk, resetDisk, storedDisks } from './disk-store';
-import type { BootFiles } from './boot-files';
+import { takesSeed } from '../disk/seed';
+import { type DiskSource, openDisk } from './disk-source';
+import { canStoreDisks, lockDisk, NewerDisk, noteDisk, resetDisk, storedDisks } from './disk-store';
+import { type BootFiles, readBootFiles } from './boot-files';
+import { type EmmcMode, noteOf, type PowerOn, powerOnOf, startFor } from './power-on';
 import { readStoredBoot, type SavedState, type StartListeners, type Vm } from './machine';
 import { type About, dropState, keptState, loadState, stateKey, type StateNote, storeState } from './state-store';
 
@@ -22,16 +24,20 @@ export interface StoredMachineOptions {
   /** Its recipe, to find the base again after a new release. See StoredDisk. */
   recipe?: string | null;
   eboardBoot?: Uint8Array;
+  /** Mode of the eMMC that this emulator has: for a new printer. A link, a saved machine and a kept disk have their own. */
+  emmc?: EmmcMode | undefined;
+  /** See Start in power-on.ts. */
+  earlier?: boolean;
   icount?: string;
   extraArgs?: readonly string[];
   /** Go on from the saved machine, if there is one for this build and disk. Later writes to the disk are dropped. */
   restore: boolean;
   /** Repeat this run instead, on the base disk. The visitor's own disk is left alone, and nothing is stored. */
-  repeat?: { startTime: number; replay: Replay };
+  repeat?: PowerOn & { startTime: number; replay: Replay };
   /** What is loaded for the boot files. */
   on?: StartListeners;
 }
-export interface StoredMachine {
+export interface StoredMachine extends PowerOn {
   options: Pick<WasmBackendOptions, 'moduleUrl' | 'args' | 'files' | 'disk' | 'store' | 'resumeFrom' | 'again' | 'before' | 'finger' | 'replay'>;
   /** See BootFiles, at power on. null: not known, because the disk is not stored. */
   startedOnce: boolean | null;
@@ -55,7 +61,7 @@ export interface StoredMachine {
   free(): void;
 }
 
-/** Rejects with DiskInUse if another tab has the disk. */
+/** Rejects with DiskInUse if another tab has the disk, and with NewerDisk if this page is too old for it. */
 export async function storedMachine(o: StoredMachineOptions): Promise<StoredMachine> {
   const stores = !o.repeat && await canStoreDisks();
   const free = stores ? await lockDisk(o.id) : () => {};
@@ -91,8 +97,9 @@ export async function storeWithDisk(id: string, key: string, data: Uint8Array, n
   }
 }
 
-function sameBoot(a: BootFiles, b: BootFiles): boolean {
-  const parts = (f: BootFiles) => [f.kernel, f.dtb, f.logo, f.controllers?.mainboard, f.controllers?.eboard];
+/** Whether QEMU was started with the same files. What boot0 and U-Boot start they read from the disk at every restart. */
+function sameBoot(a: BootFiles, b: BootFiles, direct: boolean): boolean {
+  const parts = (f: BootFiles) => [...(direct ? [f.kernel, f.dtb, f.logo] : []), f.controllers?.mainboard, f.controllers?.eboard];
   const other = parts(b);
   return parts(a).every((p, i) => {
     const q = other[i];
@@ -101,18 +108,18 @@ function sameBoot(a: BootFiles, b: BootFiles): boolean {
 }
 
 const NOTHING = new Uint8Array();
-const NO_BOOT = { kernel: NOTHING, dtb: NOTHING, logo: NOTHING, controllers: { mainboard: NOTHING, eboard: NOTHING }, forgeX: null, software: null, startedOnce: false };
+const NO_BOOT = { kernel: NOTHING, dtb: NOTHING, logo: NOTHING, controllers: { mainboard: NOTHING, eboard: NOTHING }, forgeX: null, software: null, startedOnce: false, boot0: true };
 
 async function open(o: StoredMachineOptions, canStore: boolean, free: () => void): Promise<StoredMachine> {
   let startTime = o.repeat?.startTime ?? Date.now();
-  const fixed = {
+  const plain = {
     disk: o.disk, ...(o.eboardBoot && { eboardBoot: o.eboardBoot }), ...(o.icount && { icount: o.icount }),
     ...(o.extraArgs && { extraArgs: o.extraArgs }),
   };
-  const parts = (boot: BootFiles | null) => ad5mMachine({ ...fixed, startTime: new Date(startTime), ...(boot && { boot }) });
   // The time and the content of the disk are not part of the name: the note has the one, the moment stands for the other.
-  const key = await stateKey(o.moduleUrl, [o.id, ...(await ad5mMachine({ ...fixed, startTime: new Date(0), boot: NO_BOOT })).args]);
-  let saved = o.restore && !o.repeat ? await loadState(key) : null;
+  const keyOf = async ({ direct, emmc }: PowerOn) => await stateKey(o.moduleUrl, [o.id, ...(await ad5mMachine({ ...plain, direct, emmc, startTime: new Date(0), boot: NO_BOOT })).args]);
+  const last = o.restore && !o.repeat ? await keptState().catch(() => null) : null;
+  let saved = last && await loadState(await keyOf(powerOnOf(last)));
   // It needs the stored disk that belongs to it.
   if (saved?.note.disk && (!canStore || !momentOf(saved.note, o.id))) saved = null;
   if (saved) startTime = saved.note.startTime;
@@ -121,11 +128,23 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
   const store: StoreStart | undefined = stores
     ? { id: o.id, size: CARD_BYTES, kept: await keptMoment(o.id) } : undefined;
   const moment = saved && momentOf(saved.note, o.id);
-  const before = saved ? saved.note.history : stores && (await storedDisks()).some((d) => d.id === o.id) ? 'disk' as const : [];
+  const known = stores ? (await storedDisks()).find((d) => d.id === o.id) ?? null : null;
+  // Before anything opens the disk or writes its note.
+  if (known?.newer) throw new NewerDisk();
+  const kept = saved ? null : known;
+  const before = saved ? saved.note.history : kept ? 'disk' as const : [];
   const finger = saved && (saved.note.finger ?? (typeof before === 'object' ? fingerAfter(before) : null) ?? null);
   let boot = store ? await readStoredBoot(o.disk, { ...store, ...(moment && { returnTo: moment }) }, o.on) : null;
-  const first = await parts(boot);
-  const note = (b: BootFiles | null) => noteDisk(o.id, { version: o.version, recipe: o.recipe ?? null, forgeX: b?.forgeX ?? null, software: b?.software ?? null });
+  const base = boot ?? await readBootFiles(await openDisk(o.disk));
+  const start = startFor({ repeat: o.repeat, saved: saved?.note ?? null, earlier: o.earlier ?? false, boot0: base.boot0, takes: takesSeed(o.disk), kept, emmc: o.emmc });
+  const { direct, seed, emmc } = start;
+  const key = await keyOf(start);
+  const disk: DiskSource = { ...o.disk, ...(seed !== undefined && { seed }) };
+  const parts = (b: BootFiles) => ad5mMachine({ ...plain, disk, direct, emmc, startTime: new Date(startTime), boot: b });
+  const first = await parts(base);
+  // An emulator without the mode does not take it from the printer.
+  const noted = known ? known.emmc : emmc;
+  const note = (b: BootFiles | null) => noteDisk(o.id, { version: o.version, recipe: o.recipe ?? null, forgeX: b?.forgeX ?? null, software: b?.software ?? null, ...(noted && { emmc: noted }) });
   if (stores) {
     await note(boot);
     // Without it the browser may delete the disk when it needs room. It can ask the visitor, so nobody waits.
@@ -137,7 +156,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     const now = await vm.readBoot();
     // A restart needs no room where nothing has changed.
     if (now.forgeX !== boot.forgeX || now.software !== boot.software) await note(now);
-    const same = sameBoot(boot, now);
+    const same = sameBoot(boot, now, direct);
     boot = now;
     if (same) return null;
     startTime += ranMs;
@@ -148,6 +167,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     options: { moduleUrl: o.moduleUrl, ...first, ...(store && { store }), ...(saved && { resumeFrom: saved.state }), again, before, finger,
       ...(o.repeat && { replay: o.repeat.replay }) },
     startTime,
+    ...start,
     startedOnce: boot?.startedOnce ?? null,
     get forgeX() { return boot?.forgeX; },
     get software() { return boot?.software; },
@@ -155,7 +175,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     stores,
     apart: canStore && !stores,
     async keep({ data, moment: at }, about, history, finger, release) {
-      return storeWithDisk(o.id, key, data, { startTime, disk: at && { id: o.id, moment: at }, history, finger, about }, release);
+      return storeWithDisk(o.id, key, data, { startTime, disk: at && { id: o.id, moment: at }, history, finger, about, ...noteOf(start) }, release);
     },
     free,
   };

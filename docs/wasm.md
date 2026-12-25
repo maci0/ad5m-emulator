@@ -52,6 +52,10 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0139 | With `catchup=on` the size of the TLB follows virtual time, not the clock of the host, which decided what a guest found in it |
 | 0140 | The bit of the N32G455 that says "FP registers in use" is saved. Without it the first interrupt after a load could change them |
 | 0141 | With `catchup=on` a save, a load and a pause leave no trace, see below |
+| 0142 | A flush of the translated code gives its functions back to the browser, see "Browser requirements" |
+| 0143 | The eMMC can offer HS200 (`card-type`) and then answers CMD21, for `-M emmc=hs200`. Without the property it is as before |
+| 0164 | Of the 20 ticks in a burst of TIM4 (`burst-us=200`) 18 are charged, not executed, on both controllers: `n32g455-tick.c` writes what the handler would leave and takes its instructions off the budget. Before each charge the vector and all code of the handler are compared with what was recognised. A charge never moves the place where instructions are booked. `-global n32g455-soc.tick-skip=off` switches it off |
+| 0169 | Only macOS compiles it: a late main loop does not empty the slices, see [native-qemu.md](native-qemu.md) |
 
 ## Browser requirements
 
@@ -91,6 +95,19 @@ storage. Safari was not tested, nor was a phone or a tablet.
   the page helps: the disk is kept, and the firmware offers to go on with a print
   that was cut off. `-accel tcg,tb-size=64` makes it worse, the pool is full after the start.
   Firefox and Chromium do not slow down.
+  WebKit keeps the first version of a function that it has optimized until its
+  collector has run in every thread of the page, also in one that only sleeps in
+  `Atomics.wait()`. Making every thread collect kept the pool at 200 to 320 MB,
+  but the disk worker then hung twice inside WebKit's collector in a second
+  print. The cause was not found, so the emulator does not do it.
+- A flush of the translated code did not free it in any browser before patch
+  0142: thunks between the blocks kept 73,480 functions of the first 20 s in the
+  function table for good, and a flush left the entries of the table as they
+  were. Firefox also has to be told to collect, since it does not see how large
+  the functions are: after a flush QEMU makes 8 buffers of 1 GB that nobody uses.
+  They take address space only, and 15 to 21 ms. Switched off and on several
+  times, `machine-4` against a build with the patch: process 1987 against
+  1406 MiB in Chromium, 3011 against 1101 MiB in Firefox.
 - Firefox warns on its console that the `try` instruction is deprecated in favour
   of `try_table`, and that it reordered microtasks. Neither has an effect today.
   If a browser drops `try`, QEMU has to be linked with
@@ -103,7 +120,7 @@ Speed of Firefox against Chromium: `cost.ts` from the same saved machines at
 |---|---|---|---|
 | Printing | 0.48, 0.47 | 0.52, 0.51 | 9 to 10, runs next to each other |
 | Printing | 0.56 | 0.68, 0.66 | 7; 11 to 15 |
-| Home screen | 0.94, 0.93 | 0.96, 0.93 | 6 to 11 |
+| Settings page (Move tab), nothing moving | 0.94, 0.93 | 0.96, 0.93 | 6 to 11 |
 
 One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
 
@@ -115,8 +132,15 @@ One more Firefox run while printing, 0.38 at load 27 to 37, is left out.
     });
     await backend.start();
 
-- `ad5mMachine()` reads kernel, device tree, logo and controller firmware from
-  the disk. `eboardBoot` is the output of `scripts/build-iap.sh`; without it
+- `ad5mMachine()` starts the printer from power on: the boot ROM model reads
+  `boot0` from the disk, and U-Boot loads the kernel, the device tree and the
+  logo. All published disks have [our boot area](bootchain-own.md). A disk
+  without a `boot0` that the ROM takes gets the direct start: QEMU puts the
+  kernel, the device tree and the logo into memory itself.
+- Every page before 2026-12-25 used the direct start for all disks. A state or
+  a link of those keeps it (`direct`), also when the printer restarts, and its
+  console has no U-Boot. A new start of the same printer goes through U-Boot.
+- The controller firmware comes from the disk too. `eboardBoot` is the output of `scripts/build-iap.sh`; without it
   the machine has no controller boards.
 - `fastBoot` skips all idle time until klippy is ready, about 5 virtual seconds
   after both controllers are configured, but for two virtual minutes at most: an
@@ -249,7 +273,8 @@ of virtual time, and the page stops a machine for a pause, a save or the state o
 a link only there. A native `savevm` stops anywhere: that machine works, but may
 go on differently from one that was not saved.
 Emptying them costs 7 % more instructions of the host during the start of the
-firmware and 2 % at the menu, counted on the native build.
+firmware and 2 % at the menu, counted on the native build. Which page the
+display showed there is not known.
 
 Two known differences after a load. Neither the official firmware nor Forge-X was
 seen to notice them:
@@ -263,13 +288,43 @@ seen to notice them:
   up to 20 us early. The driver sets the controller up at the start of the
   kernel, and no transfer was seen after that.
 
+### Known limit: the buffer of translated code
+
+A printer that goes on from a save, or is started again from a link, can in rare
+cases go on differently from the original. The moment at which QEMU's buffer of
+translated code fills up is not the same in both, and it can change which
+processor runs next. We have not seen it with the page's buffer size. From a test
+with a much smaller buffer we estimate about 1 print in 100, at most 3, for a
+printer that goes on from a save. For a link to a printer that ran from power on
+it should be rarer; that was not measured. For a link, the page compares the
+state and says whether it is the same.
+
+Counted with the default size of the buffer, one run each:
+
+| Run | Virtual time | Buffer full while a processor ran | Lead changed |
+|---|---|---|---|
+| Page's build, Chromium, 256 MiB, 5.2.0, power on into a print | 991 s | 4 | 0 |
+| Page's build, Chromium, 256 MiB, 5.1.9, home screen from power on | 3661 s | 2, one of them in the start | 0 |
+| Native build, 1 GiB, the same print to its end | 845 s | 0 | 0 |
+| Native build, 1 GiB, home screen from power on | 3660 s | 0 | 0 |
+
+The page's print was not watched to its last line; the native run of the same file
+was done at 845 s.
+
+The estimate: with a buffer of 8 MiB, 6 of about 3,700 full buffers changed the
+lead of a processor, which decides who runs next. That is one in 617 (95 % range:
+one in 283 to one in 1,680). A print fills the buffer 4 times, and both machines
+count, because the original and the one that goes on fill it at different times:
+8 of 617, or 1.3 % (0.5 to 2.8 %). This assumes the same share for each full buffer
+with 256 MiB as with 8 MiB. A changed lead need not change the order.
+
 What the host decides, and why it does not change the run:
 
 | Event | Effect |
 |---|---|
-| Buffer of translated code full (256 MiB) | It is emptied, and the CPU goes on with the rest of its slice |
+| Buffer of translated code full (256 MiB) | It is emptied, and the CPU goes on with the rest of its slice. In rare cases another processor runs next, see [the known limit](#known-limit-the-buffer-of-translated-code) |
 | Buffer emptied for a loaded machine | Before the first instruction |
-| Place of that buffer in the heap | Differs between equal runs. Blocks hold pointers of variable length, so the buffer is full a few blocks earlier or later. Forced offsets of 1, 3 and 6 MiB: same state |
+| Place of that buffer in the heap | Differs between equal runs. Blocks hold pointers of variable length, so the buffer is full a few blocks earlier or later. Forced offsets of 1, 3 and 6 MiB: same state. Not excluded in general, see [the known limit](#known-limit-the-buffer-of-translated-code) |
 | Size of the TLB | It gets smaller after 100 ms with little use, on virtual time since patch 0139. Before, on the time of the host: a guest can notice which entries are left, and one shared state of six was not reached again |
 | Several timers due at the same moment | They run in the order in which they were made. Before patch 0141 it was the order in which they were armed, which a load changes |
 | Pause between two rounds | The virtual clock stops after the CPUs have. Before patch 0141 it could shorten a slice, and a timer ran one instruction late |
@@ -317,8 +372,10 @@ with their times, the virtual time of the state, its SHA-256 and the colour of
 the filament (`web/src/twin/share-link.ts`). It holds no memory. The page that
 opens it starts the printer from the factory state, sends the same inputs at the
 same virtual times, and compares the SHA-256. It says whether the states are the
-same, and never leaves the visitor's own printers changed. Up to a minute after
-power on without a touch, a link has about 115 characters.
+same, or that the emulator ended before the run did, and never leaves the
+visitor's own printers changed. In rare cases they are not the same, see
+[the known limit](#known-limit-the-buffer-of-translated-code). Up to a
+minute after power on without a touch, a link has about 115 characters.
 
 There is no link, and the page says why, for an own image, a disk that an
 earlier run has written to, after a USB stick was plugged in, after the camera
@@ -328,11 +385,86 @@ day of virtual time or more than 100,000 inputs.
 
 A link names one QEMU build and one disk. The page loads both from their
 directories, also those of an earlier release, and says so if the site no longer
-has them. Its first byte is a format number. It also stands for what page and
+has them. Its first byte is a format number, 1 or 2 (next section). Pages before
+2026-12-25 refuse 2 as "from another version of this page". The number also stands for what page and
 QEMU share: the twin region, the bridge, the disk ring, the arguments and the
 files. The page checks it before it loads a machine. `share-link.test.ts` fails
 when one of these changes: keep the earlier way for earlier builds, or raise the
 number, and earlier links are refused.
+
+## How a printer was started
+
+Three facts beside the files, the clock and the inputs decide a run
+(`web/src/vm/power-on.ts`). A link and the note of a saved printer say what that
+printer had, not what its release gives by default, and the page starts it so or
+refuses it.
+
+| Fact | Link, format 2 | Note of a saved printer | Missing |
+|---|---|---|---|
+| Started by `boot0` and U-Boot | Bit 0 | `"direct": false` | Direct start |
+| Random seed | Bit 1, 32 bytes after the head | `"seed"`, 64 hex digits | No seed |
+| eMMC offers HS200 | Bit 2 | `"emmc": "hs200"` | High speed |
+
+Format 1 is the link of v1.0.0 and has none of them. A printer without any is
+still written like that. In format 2 a byte of flags follows the format number.
+A flag that the page does not know makes the link one "from another version of
+this page", so a later fact needs no new number. A seed without bit 0 is refused:
+a printer with the direct start never has one. Format 2 without a flag is read,
+and never written.
+
+A seed adds about 43 characters. Whoever has such a link can work out the keys
+that the printer made, and the page says so.
+
+A saved printer whose note has a field or value that the page does not know
+stays stored and does not go on there. If a saved printer of an earlier release
+cannot go on, a new start in the emulator of that release is one of v1.0.0.
+
+## Random seed of a new printer
+
+A recipe with `"seed": 73720` has a base system that reads random numbers from
+that sector at its start, and puts new ones there (`docs/base-pack.md`, "Random
+seed"). `web/src/disk/seed.ts` lays the sector over the base disk when the disk
+is opened, before the first instruction, so with and without storage in the
+browser. What the guest writes to the sector counts from then on.
+
+| Start | Seed |
+|---|---|
+| New disk, and each start in a window that stores nothing | 32 new bytes of `crypto.getRandomValues` |
+| Disk that an earlier run has written to | None from the page. If that run ended before the base system had read its seed, this start waits for the kernel's random numbers |
+| Saved printer | That of its power on, from the note beside it: a link made later needs it, and the state can be older than the read |
+| Link | That of the link, or none |
+| Direct start, recipe without the field, own image | None. The disk stays as it is, byte for byte |
+
+A link is only made for a run from the factory state, so its seed is always that
+of its power on. A disk that was switched off and started again has the seed
+that the guest wrote, and no link. The seed is in the link and in the note of a
+saved printer, and in no log or message.
+
+The page's seed is never written to the stored disk (`data` of
+`web/src/disk/changes.ts`). The seed that the guest writes there is replaced in
+place at the next start. If a saved printer keeps the earlier moment of the disk,
+the earlier seed of the guest stays in its slot, and after the saved printer is
+deleted until the slot is used again. The memory of a saved printer can hold the
+guest's seed too. The page has no way to export the disk.
+
+## Mode of the eMMC
+
+A QEMU that knows the machine property `emmc` (`docs/running.md`) can start
+printers whose eMMC offers HS200. Earlier ones refuse to start with it. So the
+`qemu` part of a release in `published-packs.json` says it: `"emmc": "hs200"`.
+Missing means off, and any other value is refused. `packs.ts stage --emmc hs200`
+writes it. The page builds the argument itself (`web/src/vm/power-on.ts`,
+`ad5m.ts`) and passes on no text of an entry or a link.
+
+| Start | Mode |
+|---|---|
+| New printer, also from an own image, with or without storage in the browser | That of the release whose QEMU runs. The note of its disk keeps it |
+| Kept disk without a saved printer | That in the note of the disk. Missing, as in every note up to v1.0.0: none, so the printer keeps the eMMC that it had. None either if the QEMU lacks the mode |
+| Kept disk whose note names any other mode, so a newer version of the page made it | The page does not start it and leaves the disk and its note as they are. It says so in the list of the printers. A new printer of the same pack needs the old one deleted, which the page asks about first |
+| Switched off and on again in the page | That of the start before |
+| Saved printer | That in the note beside it, or none. The mode is also in the name of the state, so a page that does not know the field does not find the state |
+| Kept disk in the QEMU of an earlier release, because its saved printer could not go on | That of the earlier release: none up to machine-4 |
+| Link | That of the link, or none. If its QEMU does not have the mode, the page refuses the link |
 
 On a page at 127.0.0.1 the link leads to the public page, if that has the
 machine and the disk. Else the page says that the link works only on this
@@ -397,13 +529,14 @@ path. It takes half an hour or more on a busy computer.
     bun wasm/test/install.ts DISK PACKAGE.tgz
     node wasm/test/disk-page.mjs chromium URL DISK PATH_OF_PLAYWRIGHT_CORE
 
-The stick is checked from a saved machine at its home screen with a root shell.
+The stick is checked from a saved machine that shows the list of files, with a
+root shell.
 Each part takes 10 to 90 s, `many` about three minutes. Needs `dosfstools` and
 `mtools`.
 
-    KEEP=.scratch/home.state HOLD=0 bun wasm/test/printer.ts DISK 40,176
-    bun wasm/test/stick.ts .scratch/home.state DISK write pull erase plain trim save
-    bun wasm/test/stick.ts .scratch/home.state DISK many
+    KEEP=.scratch/files.state HOLD=0 bun wasm/test/printer.ts DISK 40,176
+    bun wasm/test/stick.ts .scratch/files.state DISK write pull erase plain trim save
+    bun wasm/test/stick.ts .scratch/files.state DISK many
 
 `stick-live.mjs` does it on the built page: files that the printer writes are
 listed and download whole; an erase after a save; and stick and restart with the
@@ -476,14 +609,23 @@ ready (`printer.ts`, one run, load 35 falling to 20):
 
 ### Cost of a virtual second
 
+`KEEP` in `printer.ts` saves after its touch, so none of these machines shows the
+home screen. A touch at 40,344 opens the settings page with its Move tab, one at
+40,176 the list of files. Until 2026-12-25 these rows were named "Home screen".
+Both sides of a comparison began from the same page. The page was read from the
+saved machines; for the first table below and for patch 0118 it is known only from
+the command that made them. Rows of the home screen are in
+[Where the time went before that](#where-the-time-went-before-that) and do not
+compare with these.
+
 `wasm/test/cost.ts`, build of `ff77387`, each row from one saved machine, 25
 virtual seconds. Host seconds are CPU time of the thread that runs all guest
 CPUs.
 
 | State | `burst-us` | Host CPU s per virtual s | Virtual s per wall s | Load |
 |---|---|---|---|---|
-| Home screen | 0 | 0.98, 0.91 | 0.90, 0.91 | 14, 10 |
-| Home screen | 200 | 0.50, 0.56 | 0.95, 0.94 | 12, 11 |
+| Settings page (Move tab), nothing moving | 0 | 0.98, 0.91 | 0.90, 0.91 | 14, 10 |
+| Settings page (Move tab), nothing moving | 200 | 0.50, 0.56 | 0.95, 0.94 | 12, 11 |
 | `Cube-PLA-Test.gx` printing | 0 | 2.43, 2.46, 3.01 | 0.41, 0.40, 0.32 | 12, 15, 19 |
 | `Cube-PLA-Test.gx` printing | 200 | 1.75, 2.12, 1.91 | 0.57, 0.46, 0.52 | 11, 18, 14 |
 
@@ -494,12 +636,12 @@ less busy than for the table above, so the two do not compare.
 
 | State | Host CPU s per virtual s | Virtual s per wall s |
 |---|---|---|
-| Home screen | 0.40, 0.42, 0.41 | 0.98, 0.98, 0.98 |
+| Settings page (Move tab), nothing moving | 0.40, 0.42, 0.41 | 0.98, 0.98, 0.98 |
 | `Cube-PLA-Test.gx` printing | 1.48, 1.47, 1.48 | 0.67, 0.68, 0.67 |
 
 0113 used to let a device access in the middle of a block pass with the clock up
 to one block ahead. With that case still in, alternating with the runs above:
-home screen 0.41, 0.42, 0.41, printing 1.43, 1.49, 1.50. The exact clock costs
+settings page 0.41, 0.42, 0.41, printing 1.43, 1.49, 1.50. The exact clock costs
 nothing that can be measured.
 
 These rows and the ones above are at `shift=1`. Both shifts on the same build,
@@ -507,8 +649,8 @@ alternating, load 2 to 9, one saved machine per shift, 25 virtual seconds:
 
 | State | `shift` | Runs | Host CPU s per virtual s: mean, median, range | Virtual s per wall s: mean, median, range |
 |---|---|---|---|---|
-| Home screen | 0 | 3 | 0.41, 0.42, 0.40 to 0.43 | 0.97, 0.97, 0.96 to 0.97 |
-| Home screen | 1 | 3 | 0.40, 0.39, 0.38 to 0.44 | 0.98, 0.98, 0.98 to 0.99 |
+| Settings page (Move tab), nothing moving | 0 | 3 | 0.41, 0.42, 0.40 to 0.43 | 0.97, 0.97, 0.96 to 0.97 |
+| Settings page (Move tab), nothing moving | 1 | 3 | 0.40, 0.39, 0.38 to 0.44 | 0.98, 0.98, 0.98 to 0.99 |
 | `Cube-PLA-Test.gx` printing | 0 | 8 | 1.53, 1.45, 1.32 to 1.92 | 0.66, 0.69, 0.52 to 0.75 |
 | `Cube-PLA-Test.gx` printing | 1 | 8 | 1.49, 1.46, 1.41 to 1.67 | 0.67, 0.68, 0.60 to 0.71 |
 
@@ -524,7 +666,7 @@ Start with idle time skipped, two runs each, seconds of wall time:
 | 1 | 3.3, 3.3 | 70.3, 70.8 | 82.8, 83.6 | stays off |
 
 Patch 0118 and fewer clock reads, measured the same way one main merge earlier,
-when bursts reached the mainboard only: home screen 1.11 and 1.10 without, 0.96
+when bursts reached the mainboard only: settings page 1.11 and 1.10 without, 0.96
 and 0.78 with; printing 2.86 without (one run), 2.45 and 2.07 with.
 
 ### Loops of one and two blocks (0119)
@@ -565,7 +707,8 @@ While printing, the UI stores the whole 800x480 picture about 52 times per
 virtual second, 20 of 22 M pixels, and fills 34 M pixels. Only the fan icon, a tile
 of 116x66 pixels, changes that often: about 26 times a second, with two full
 passes each time. Order and rate suggest that it is the trigger; it was not
-stopped to prove it. The home screen has 4 full passes per second.
+stopped to prove it. Away from the print there were 4 full passes per second;
+which page was shown then is not known.
 
 Each pixel was expensive because of the format. The kernel reports 8 bits of
 alpha for `/dev/fb0` (`fb0_format = 0` in the stock device tree), so Qt's
@@ -598,7 +741,7 @@ later:
 
 In the first window the machine with ARGB32 extrudes 43 mm, the others 41 mm,
 so a part of that difference may be the print. In the second all extrude 32 mm.
-Each library has one saved machine. The home screen gains about 1 %.
+Each library has one saved machine. The list of files gains about 1 %.
 
 The two A7 cores execute 444 M instructions per virtual second with ARGB32 and
 207 M with RGB32 (2.2 s of the print, one run each). Host time falls much less;
@@ -634,7 +777,7 @@ the better. Same saved machines, `shift=0`, alternating, load 1 to 5:
 | State | Runs per side | Host CPU s per virtual s with the patch: mean, range | Without |
 |---|---|---|---|
 | `Cube-PLA-Test.gx` printing | 8 | 1.38, 1.32 to 1.46 | 1.36, 1.28 to 1.45 |
-| Home screen | 3 | 0.41, 0.40 to 0.42 | 0.42, 0.41 to 0.44 |
+| Settings page (Move tab), nothing moving | 3 | 0.41, 0.40 to 0.42 | 0.42, 0.41 to 0.44 |
 
 `ls_bad_status2.stli_other`, the count of loads blocked by a store, did not fall
 while printing: 28 M per virtual second with the patch, 18 and 25 M without (one
@@ -649,7 +792,9 @@ are at most about 2 % of the cycles while printing. What the CPU waits for at
 Build of `ecfaed9`, bursts on the mainboard only, no patch 0118.
 `EXTRA=cost,print PERF=1` with a build that names functions and blocks. `perf`
 for 15 s on the thread that runs all guest CPUs, about 15,000 samples each. Host
-seconds are CPU time of that thread, over 20 virtual seconds.
+seconds are CPU time of that thread, over 20 virtual seconds. This is the home
+screen itself, measured before any touch, not the settings page of the tables
+above.
 
 | | Home screen | `Cube-PLA-Test.gx`, 21 % |
 |---|---|---|

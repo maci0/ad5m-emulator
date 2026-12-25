@@ -1,0 +1,25 @@
+#!/bin/sh
+# Start the kernel's random numbers from the seed that the page or the program
+# made for this disk, or the first start waits for them for seconds. The place
+# is outside of all partitions: docs/base-pack.md, "Random seed". Without a seed
+# nothing happens.
+[ "$1" = start ] || exit 0
+disk=/dev/mmcblk0
+at=73720
+name=AD5M-RANDOM-SEED
+
+[ "$(dd if=$disk bs=512 skip=$at count=1 2>/dev/null | head -c 16 | tr -d '\0')" = $name ] || exit 0
+umask 077
+dir=/run/seed
+mkdir -p $dir && cd $dir || exit 0
+dd if=$disk of=sector bs=512 skip=$at count=1 2>/dev/null
+# Off the disk before it counts: a start that ends here never uses it again.
+if dd if=/dev/zero of=$disk bs=512 seek=$at count=1 conv=fsync 2>/dev/null; then
+    dd if=sector of=seed.credit bs=16 skip=1 count=2 2>/dev/null
+    # It keeps this name only for a seed made after the numbers were ready.
+    if seedrng --seed-dir=$dir > /dev/null && [ -s seed.credit ]; then
+        { printf %s $name; tail -c 32 seed.credit; } > sector
+        dd if=sector of=$disk bs=512 seek=$at conv=sync,fsync 2>/dev/null
+    fi
+fi
+cd / && rm -rf $dir

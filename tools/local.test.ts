@@ -10,6 +10,7 @@ import type { DiskRecipe } from '../web/src/disk/resolver.ts';
 import { knownPacks, type PinnedFile, type PublishedPacks } from '../web/src/disk/published.ts';
 import { fetchBytes } from '../web/src/fetch-bytes.ts';
 import { servePage } from './bridge/live.ts';
+import { madeWith } from './bridge/machine.ts';
 import { nativeAsset, systemName } from './native.ts';
 import { version } from './package.json' with { type: 'json' };
 import { INSTALLERS } from '../web/src/disk/installers.ts';
@@ -261,6 +262,19 @@ test('two starts at once can both build the page, and take away what a killed on
   }
   expect(readdirSync(out)).toHaveLength(2);
 }, 180_000);
+
+test('the trial of a release that is not published takes its packs and those of earlier ones from the same place', () => {
+  const list = JSON.parse(readFileSync(resolve(import.meta.dir, '../web/src/disk/published-packs.json'), 'utf8')) as PublishedPacks;
+  const path = join(dir, 'list.json');
+  writeFileSync(path, JSON.stringify({ ...list, release: 'v9.0.0' }));
+  const at = openSource(undefined, path, 'http://127.0.0.1:1/download/');
+  const older = others(at, at.list.packs[0]!, out).map((o) => o.source.base);
+  expect(list.earlier!.length).toBeGreaterThan(0);
+  expect(at.base).toBe('http://127.0.0.1:1/download/v9.0.0/');
+  expect(older).toContain(`http://127.0.0.1:1/download/${list.earlier![0]!.release}/`);
+  expect(older.filter((base) => !base.startsWith('http://127.0.0.1:1/'))).toEqual([]);
+  expect(openSource(undefined, path).base).toBe('https://github.com/maci0/ad5m-emulator/releases/download/v9.0.0/');
+});
 
 test('a release directory is read without a server', async () => {
   for (const [file, data] of served) writeFileSync(join(dir, file), data);
@@ -635,7 +649,9 @@ test('a new release strands no kept printer: the one used last goes on, a new on
   const log = spyOn(console, 'log').mockImplementation((text: string) => void said.push(text));
   const text = describeFile(older);
   try {
+    writeFileSync(madeWith(older), '{"emmc":"hs200"}\n');
     reset(older, VERSION);
+    expect(existsSync(madeWith(older))).toBe(false);
     reset(older, VERSION);
   } finally {
     log.mockRestore();

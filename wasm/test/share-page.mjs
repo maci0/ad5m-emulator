@@ -111,14 +111,15 @@ try {
   }
   check(await follow(link), 'the second browser reaches exactly the state of the link');
   if (!given) {
-    // The digest starts at byte 24.
     const raw = inflateRawSync(Buffer.from(link.split('#state=')[1], 'base64url'));
+    // Places of the first format. The second has a byte with flags before them.
     const changed = (at) => {
       const other = Buffer.from(raw);
+      if (raw[0] === 2) at++;
       other[at] ^= 1;
       return `${link.split('#')[0]}#state=${deflateRawSync(other).toString('base64url')}`;
     };
-    // The names of the emulator and of the disk start at bytes 1 and 7.
+    // The names of the emulator and of the disk start at bytes 1 and 7, the digest at 24.
     for (const [byte, what] of [[1, 'emulator'], [7, 'printer disk']]) {
       const page = await open(changed(byte));
       await until(`a link to another ${what} is refused`, async () => (await text(page)).includes('that is no longer here') && (await text(page)).includes(what), 60_000);

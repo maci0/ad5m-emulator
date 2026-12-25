@@ -94,3 +94,18 @@ test('a printer without its files is kept, and the page says why it cannot start
   expect(diskText(printer('x', '5.2.0', 'gone'))).toMatch(/cannot start: .* no longer here.* stays in this browser until you delete it/);
   expect(doneText(printer('x', '5.2.0', 'gone'))).toBe('The printer with firmware 5.2.0 is deleted.');
 });
+
+test('a printer that only a newer page can start is not started, replaced or offered, and can be deleted', () => {
+  const at = (base: Base) => withBase({ ...printer('x', '5.2.0', null, 99), newer: true }, base);
+  for (const base of [named('c'), named('a'), 'unread', 'gone', null] as const) {
+    const p = at(base);
+    expect(p.base).toBe('newer');
+    expect(lastUsed([p])).toBeNull();
+    expect(diskText(p)).toMatch(/cannot start: it was made with a newer version of this page\. .* stays as it is in this browser until you delete it/);
+    expect(doneText(p)).toBe('The printer with firmware 5.2.0 is deleted.');
+    expect(aboutStart('5.2.0', [p])).toContain('none takes its place before you delete it');
+  }
+  const other = printer('c', '5.2.0', named('c'));
+  expect(lastUsed([at(named('a')), other])).toBe(other);
+  expect(aboutStart('5.2.0', [at(named('a')), other])).toContain('goes on with its disk');
+});

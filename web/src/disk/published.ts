@@ -29,6 +29,8 @@ export interface PublishedQemu {
   js: PinnedFile;
   /** eboard_iap_64k.bin, built from firmware/. */
   bootloader: PinnedFile;
+  /** Mode of the eMMC of new machines, see vm/power-on.ts. Missing: this QEMU does not know the property. */
+  emmc?: string;
 }
 
 export interface PublishedRelease {

@@ -1,0 +1,9 @@
+ProductName:		macOS
+ProductVersion:		15.8.3
+BuildVersion:		24H241
+SDK 15.5, minimum macOS 13.0, for x86_64
+Apple clang version 17.0.0 (clang-1700.0.13.5)
+@(#)PROGRAM:ld PROJECT:ld-1167.5
+meson 1.12.1 for QEMU, 1.12.1 for the libraries
+ninja 1.13.2
+Python 3.15.3

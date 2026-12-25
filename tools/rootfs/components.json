@@ -424,6 +424,19 @@
    },
    "licence_dir": "tzdata-2026e"
   },
+  "uboot-tools": {
+   "version": "2026.07",
+   "spdx": "GPL-2.0-only AND Zlib",
+   "source": {
+    "url": "https://ftp.denx.de/pub/u-boot/u-boot-2026.07.tar.bz2",
+    "sha256": "78e8bfc382fe388f9b55aa1daf8c563522a037779b5d4c349d1415e381f1243e"
+   },
+   "licence_dir": "uboot-tools-2026.07",
+   "buildroot_patches": [
+    "0001-drop-configh-from-tools.patch",
+    "0002-tools-Makefile-fix-C-LD-FLAGS-with-CROSS_BUILD_TOOLS.patch"
+   ]
+  },
   "util-linux": {
    "version": "2.41.5",
    "spdx": "GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT",

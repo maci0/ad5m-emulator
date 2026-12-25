@@ -268,7 +268,7 @@ export class SavedView {
     const p = this.machine.progress();
     this.keep.hidden = !this.machine.shown || this.machine.earlier || p?.done !== true || p.ended !== null;
     this.save.setAttribute('aria-disabled', String(this.busy));
-    const why = `Go on from here on your next visit. What you save stays in this browser; a private window forgets it when it closes.${s ? replacesText(s) : ''}`;
+    const why = `Go on from here on your next visit. What you save stays in this browser; a private window forgets it when it closes. It contains the printer\'s keys and its random state, so leave it only to people who may have them.${s ? replacesText(s) : ''}`;
     if (this.why.textContent !== why) this.why.textContent = why;
   }
 

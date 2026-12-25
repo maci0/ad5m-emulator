@@ -2,7 +2,12 @@ U-Boot of the published boot path, against CamelShoko/longan-t113-u-boot-2018
 fc662c13f3fd. It leaves out lib/openssl, drivers/smc/smc_helps.S,
 cmd/sunxi_dma.c and board/sunxi/sunxi_challenge.c, and lets bootm use the
 device tree it is given. The network drivers do not name the Realtek switch
-code that source.py removes. docs/bootchain-own.md lists what goes with them.
+code that source.py removes. A key that came before U-Boot looks for one stops
+it: the vendor's code wants "sss" there, and drops what the port received
+earlier. The wait for the panel sleeps instead of counting. bootm makes room in
+the tree and keeps the memory of the secure firmware out, as on the printer. The
+partition table is read for "mmc 0" too, so fatload can use that name.
+docs/bootchain-own.md lists what goes with them.
 
 --- a/arch/arm/cpu/armv7/spare_head.c
 +++ b/arch/arm/cpu/armv7/spare_head.c
@@ -22,6 +27,25 @@ code that source.py removes. docs/bootchain-own.md lists what goes with them.
      },
  
  };
+--- a/arch/arm/lib/bootm.c
++++ b/arch/arm/lib/bootm.c
+@@ -12,6 +12,7 @@
+  */
+ 
+ #include <common.h>
++#include <ns16550.h>
+ #include <command.h>
+ #include <dm.h>
+ #include <dm/root.h>
+@@ -101,6 +102,8 @@
+ #endif
+ 
+ 	board_quiesce_devices();
++	/* The kernel's driver empties the FIFO. */
++	NS16550_drain((NS16550_t)(SUNXI_UART0_BASE + 0x400 * (CONFIG_CONS_INDEX - 1)));
+ 
+ 	/*
+ 	 * Call remove function of all devices with a removal flag set.
 --- a/board/sunxi/Makefile
 +++ b/board/sunxi/Makefile
 @@ -38,4 +38,3 @@
@@ -40,6 +64,26 @@ code that source.py removes. docs/bootchain-own.md lists what goes with them.
  	extern int secure_os_memory_init(void);
  	if (sunxi_probe_secure_os()) {
  		smc_tee_inform_fdt((uint64_t)(unsigned long)working_fdt, gd->fdt_size);
+--- a/cmd/bootm.c
++++ b/cmd/bootm.c
+@@ -262,9 +262,16 @@
+ #endif /*CONFIG_SUNXI_ANDROID_BOOT*/
+ 
+ #ifdef CONFIG_DISP2_SUNXI
++	/* The panel's steps run in a timer interrupt: sleep, an emulator skips that. */
++	disable_interrupts();
+ 	while (!sunxi_get_lcd_op_finished()) {
+-		mdelay(10);
++		/* An interrupt that is masked ends this too, so none is missed. */
++		asm volatile("wfi");
++		enable_interrupts();
++		isb();
++		disable_interrupts();
+ 	}
++	enable_interrupts();
+ #endif
+ #if CONFIG_SUNXI_INITRD_ROUTINE
+ 	sunxi_update_initrd(os_load_addr);
 --- a/cmd/sunxi_flash.c
 +++ b/cmd/sunxi_flash.c
 @@ -18,7 +18,9 @@
@@ -79,12 +123,41 @@ code that source.py removes. docs/bootchain-own.md lists what goes with them.
  	} else {
  		goto usage;
  	}
+--- a/common/autoboot.c
++++ b/common/autoboot.c
+@@ -225,21 +225,9 @@
+ 	 * Check if key already pressed
+ 	 */
+ 	if (tstc()) {	/* we got a key press	*/
+-		char input, i;
+-		for (i = 0; i < 3; i++) {
+-			input = getc();  /* consume input       */
+-			if (input == 's' || input == 'S') {
+-				 mdelay(10);
+-			} else {
+-				break;
+-			}
+-		}
+-		if (i >= 3) {
+-			puts("\b\b\b 0");
+-			abort = 1;	/* don't auto boot	*/
+-			set_boot_debug_mode(1);
+-		}
+-
++		(void) getc();  /* consume input	*/
++		puts("\b\b\b 0");
++		abort = 1;	/* don't auto boot	*/
+ 	}
+ 
+ 	if (sunxi_get_uboot_shell() == 1) {
 --- a/common/bootm.c
 +++ b/common/bootm.c
-@@ -274,6 +274,30 @@
+@@ -273,6 +273,53 @@
+  *     1, if an image is found but corrupted, or invalid
   */
  int sunxi_update_fdt_para_for_kernel(void);
- 
++int save_disp_cmdline(void);
++
 +static int bootm_disp_node(const void *fdt)
 +{
 +	return fdt_node_offset_by_compatible(fdt, -1, "allwinner,sunxi-disp");
@@ -109,10 +182,31 @@ code that source.py removes. docs/bootchain-own.md lists what goes with them.
 +	}
 +}
 +
++/* What U-Boot adds here and in image_setup_libfdt(): arguments, memory, logo */
++#define BOOTM_FDT_ROOM	0x800
++
++/*
++ * Leaves the same memory out as the printer's U-Boot does, so the system has as
++ * much of it: the tree itself and the picture on the display. What the secure
++ * firmware needs is in the tree of the printer. Forge-X's tuning tool refuses a
++ * tree with any other entry in that range.
++ */
++static int bootm_prepare_fdt(void *fdt)
++{
++	int used = fdt_off_dt_strings(fdt) + fdt_size_dt_strings(fdt);
++	int ret = fdt_shrink_to_minimum(fdt, 0);
++
++	if (ret > 0 && ret - used < BOOTM_FDT_ROOM)
++		ret = fdt_shrink_to_minimum(fdt, BOOTM_FDT_ROOM);
++	if (ret < 0)
++		return ret;
++	set_working_fdt_addr((ulong)fdt);
++	return save_disp_cmdline();
++}
+ 
  int bootm_find_images(int flag, int argc, char * const argv[])
  {
- 	 __attribute__((unused)) int ret;
-@@ -292,6 +316,19 @@
+@@ -292,6 +339,24 @@
  
  #if IMAGE_ENABLE_OF_LIBFDT
  #ifdef CONFIG_ARCH_SUNXI
@@ -124,7 +218,12 @@ code that source.py removes. docs/bootchain-own.md lists what goes with them.
 +			puts("Could not find a valid device tree\n");
 +			return 1;
 +		}
-+		set_working_fdt_addr((ulong)images.ft_addr);
++		ret = bootm_prepare_fdt(images.ft_addr);
++		if (ret) {
++			printf("device tree: %s\n", fdt_strerror(ret));
++			return 1;
++		}
++		images.ft_len = fdt_totalsize(images.ft_addr);
 +		bootm_copy_logo_para(images.ft_addr);
 +		env_set("fdt_high", "0xffffffff");
 +		return 0;
@@ -132,6 +231,17 @@ code that source.py removes. docs/bootchain-own.md lists what goes with them.
  #if defined(CONFIG_OF_SEPARATE) && !defined(CONFIG_SUNXI_NECESSARY_REPLACE_FDT)
  /* If CONFIG_SUNXI_REPLACE_FDT_FROM_PARTITION is defined,
   * the dtb in the partition will be used and will not be executed here.
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -2926,7 +2926,7 @@
+ 	bdesc->revision[0] = 0;
+ #endif
+ #if !defined(CONFIG_SPL_BUILD) || defined(CONFIG_SPL_LIBDISK_SUPPORT)
+-//	part_init(bdesc);
++	part_init(bdesc);
+ #endif
+ 
+ 	return 0;
 --- a/drivers/net/Kconfig
 +++ b/drivers/net/Kconfig
 @@ -1,5 +1,4 @@
@@ -140,6 +250,102 @@ code that source.py removes. docs/bootchain-own.md lists what goes with them.
  source "drivers/net/pfe_eth/Kconfig"
  
  config DM_ETH
+--- a/drivers/serial/ns16550.c
++++ b/drivers/serial/ns16550.c
+@@ -153,6 +153,69 @@
+ 	serial_out(UART_LCRVAL, &com_port->lcr);
+ }
+ 
++/*
++ * Wait until the transmitter is empty, by sleeping where that is possible: an
++ * emulator pays for every read of a register and skips a sleep. The UART's own
++ * interrupt ends the sleep. It is masked in the CPU then, which on ARM delays
++ * the handler and not the wake-up, so none is missed between test and sleep.
++ * Without interrupts, as before gic.c has run, in a handler and on the way to
++ * the kernel, it waits in a loop between the reads.
++ */
++#if defined(CONFIG_MACH_SUN8IW20) && !defined(CONFIG_SPL_BUILD)
++#include <asm/arch/gic.h>
++#define UART_USR(port)	(*(volatile u32 *)((char *)(port) + 0x7c))
++#define UART_USR_TFNF	0x02	/* room in the transmit FIFO */
++/* UART0 is SPI 2 in sun8iw20p1.dtsi. */
++#define UART_IRQ	(32 + 2 + CONFIG_CONS_INDEX - 1)
++extern int interrupts_is_open(void);
++
++static void NS16550_quiet(void *port)
++{
++	serial_out(0, &((NS16550_t)port)->ier);
++}
++
++static void NS16550_wait(NS16550_t com_port, int mask)
++{
++	static int installed __attribute__((section(".data")));
++
++	/* Only the THRE interrupt exists; the last bit follows it soon. */
++	if (interrupts_is_open()) {
++		if (!installed) {
++			irq_install_handler(UART_IRQ, NS16550_quiet, com_port);
++			irq_enable(UART_IRQ);
++			installed = 1;
++		}
++		disable_interrupts();
++		while (!(serial_in(&com_port->lsr) & UART_LSR_THRE)) {
++			serial_out(UART_IER_THRI, &com_port->ier);
++			asm volatile("dsb; wfi");
++			enable_interrupts();
++			isb();
++			disable_interrupts();
++		}
++		serial_out(0, &com_port->ier);
++		enable_interrupts();
++	}
++	while (!(serial_in(&com_port->lsr) & mask)) {
++		int n = 4000;
++
++		asm volatile("1: subs %0, %0, #1; bne 1b" : "+r" (n) : : "cc");
++	}
++}
++#else
++static void NS16550_wait(NS16550_t com_port, int mask)
++{
++	while (!(serial_in(&com_port->lsr) & mask))
++		;
++}
++#endif
++
++/* Before anything that empties the FIFO or takes the port over. */
++void NS16550_drain(NS16550_t com_port)
++{
++	NS16550_wait(com_port, UART_LSR_TEMT);
++}
++
+ void NS16550_init(NS16550_t com_port, int baud_divisor)
+ {
+ #if (defined(CONFIG_SPL_BUILD) && \
+@@ -170,8 +233,7 @@
+ 	}
+ #endif
+ 
+-	while (!(serial_in(&com_port->lsr) & UART_LSR_TEMT))
+-		;
++	NS16550_drain(com_port);
+ 
+ 	serial_out(CONFIG_SYS_NS16550_IER, &com_port->ier);
+ #if defined(CONFIG_ARCH_OMAP2PLUS)
+@@ -203,8 +265,11 @@
+ 
+ void NS16550_putc(NS16550_t com_port, char c)
+ {
+-	while ((serial_in(&com_port->lsr) & UART_LSR_THRE) == 0)
+-		;
++#ifdef UART_USR
++	/* Fill the FIFO, and only then wait until it is empty. */
++	if (!(UART_USR(com_port) & UART_USR_TFNF))
++#endif
++		NS16550_wait(com_port, UART_LSR_THRE);
+ 	serial_out(c, &com_port->thr);
+ 
+ 	/*
 --- a/drivers/smc/Makefile
 +++ b/drivers/smc/Makefile
 @@ -1,4 +1,4 @@
@@ -174,3 +380,24 @@ code that source.py removes. docs/bootchain-own.md lists what goes with them.
  }
  
  int sunxi_sprite_mmc_flush(void)
+--- a/include/ns16550.h
++++ b/include/ns16550.h
+@@ -121,9 +121,8 @@
+ /* Ingenic JZ47xx specific UART-enable bit. */
+ #define UART_FCR_UME		0x10
+ 
+-/* Clear & enable FIFOs */
++/* Clear & enable FIFOs; keys that wait since the loader stay for autoboot.c */
+ #define UART_FCR_DEFVAL (UART_FCR_FIFO_EN | \
+-			UART_FCR_RXSR |	\
+ 			UART_FCR_TXSR)
+ 
+ /*
+@@ -202,6 +201,7 @@
+ #define UART_LCR_8N1	0x03
+ 
+ void NS16550_init(NS16550_t com_port, int baud_divisor);
++void NS16550_drain(NS16550_t com_port);
+ void NS16550_putc(NS16550_t com_port, char c);
+ char NS16550_getc(NS16550_t com_port);
+ int NS16550_tstc(NS16550_t com_port);

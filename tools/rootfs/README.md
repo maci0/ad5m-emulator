@@ -48,6 +48,7 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 - The root password is empty (`BR2_TARGET_GENERIC_ROOT_PASSWD=""`). The OTA contains an `/etc/shadow` with the vendor's password; an image that installs it has that password instead.
 - `sqlite3` and `ss` are there because the factory has them and Forge-X uses them, see [Commands of add-ons](#commands-of-add-ons). `lsblk` is there although the factory has none, see the same place.
 - BusyBox applets that the factory's 1.29.3 lacks are off, so that a script finds the same commands as on a printer. `seedrng` is the exception: our start runs it.
+- `/etc/init.d/S00seed` gives the kernel the random seed of this one disk, see [base-pack.md](../../docs/base-pack.md#random-seed).
 - `/init` is a link to BusyBox: the stock U-Boot environment passes `init=/init`.
 - `opt/tslib-1.12/etc/pointercal` is computed for the emulated panel, not taken from a printer. `t113-tpadc.c` delivers about 270 (left) to 3690 (right) and 3410 (top) to 630 (bottom), the means of the corner values. tslib computes `x = (a0 X + a1 Y + a2) / a6` and `y = (a3 X + a4 Y + a5) / a6`, so with a6 = 65536:
   - `a0 = 65536 * 799 / (3690 - 270) = 15311`, `a2 = -a0 * 270`, `a1 = 0`
@@ -76,6 +77,9 @@ Every external command in the scripts and programs of Forge-X 1.4.2 that run on 
 | `lsblk` | `usb_storage.sh`, `zusb_mount.sh`, `zusb.sh` | No stick on the display |
 | `sqlite3` | `migrate_db.sh`, at every start | Moonraker starts one time more, and its database is never migrated |
 | `ss` | `zchanges.sh` | A taken port 8080 is not noticed |
+| `fw_printenv`, `fw_setenv` | Hardware tuning (`t113-profilectl`) | No CPU or eMMC setting can be tried |
+
+`fw_printenv` reads both environments of U-Boot, p2 and p3. Forge-X names `/opt/uboot/fw_env.config`, the program itself `/etc/fw_env.config`, a link to the first. Whether the factory has the two files at these places is not checked.
 
 `sqlite3` takes `"text"` as a string, as it did before 3.41: six of the nine migrations of Forge-X write strings that way.
 

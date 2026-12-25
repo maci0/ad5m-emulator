@@ -1025,6 +1025,39 @@
   },
   {
    "group": "pack",
+   "name": "uboot-tools",
+   "version": "2026.07",
+   "licence": "GPL-2.0-only AND Zlib",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1995-2005 Jean-loup Gailly and Mark Adler",
+    "Copyright 2000-2010 Wolfgang Denk, DENX Software Engineering, wd@denx.de.",
+    "Copyright 2008 Guennadi Liakhovetski, DENX Software Engineering, lg@denx.de.",
+    "Copyright 2002-2008 Wolfgang Denk, DENX Software Engineering, wd@denx.de.",
+    "Copyright 2000-2008 Wolfgang Denk, DENX Software Engineering, wd@denx.de.",
+    "Copyright (C) 1995-1998 Mark Adler",
+    "Copyright 2000 Wolfgang Denk, DENX Software Engineering, wd@denx.de.",
+    "Copyright (C) 1991, 1992 Linus Torvalds",
+    "Copyright 2012 Joe Hershberger, National Instruments, joe.hershberger@ni.com"
+   ],
+   "source": {
+    "url": "https://ftp.denx.de/pub/u-boot/u-boot-2026.07.tar.bz2",
+    "sha256": "78e8bfc382fe388f9b55aa1daf8c563522a037779b5d4c349d1415e381f1243e"
+   },
+   "texts": [
+    {
+     "name": "Licenses_gpl-2.0.txt",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "include/u-boot/zlib.h",
+     "file": "5e0351818250533a.txt"
+    }
+   ],
+   "patches": 2
+  },
+  {
+   "group": "pack",
    "name": "util-linux",
    "version": "2.41.5",
    "licence": "GPL-2.0-or-later AND BSD-4-Clause AND LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT",
@@ -1332,6 +1365,124 @@
     }
    ],
    "note": "Changed by us: u-boot.patch, u-boot.config and ad5m.dts in tools/bootchain/own. The licence of every source file is in docs/bootchain-own-licences.md of the repository."
+  },
+  {
+   "group": "boot",
+   "name": "optee",
+   "version": "3.7.0-ad5m-decomp-ae6640a3",
+   "licence": "BSD-2-Clause AND BSD-3-Clause AND Apache-2.0 AND ISC AND MIT-CMU AND GPL-2.0-or-later",
+   "contains": [
+    "buffer allocator lib/libutils/isoc/bget.c (public domain)"
+   ],
+   "copyright": [
+    "Copyright (c) 2015, Linaro Limited",
+    "Copyright (c) 2016, ARM Limited and Contributors",
+    "Copyright (c) 2014, STMicroelectronics International N.V.",
+    "Copyright (c) 1994-2009 Red Hat, Inc.",
+    "Copyright (c) 1998 Todd C. Miller <Todd.Miller@courtesan.com>",
+    "Copyright (c) 1986, 1988, 1991, 1993 The Regents of the University of California",
+    "Copyright (c) 2015 Linaro Limited",
+    "Copyright (C) 2019 Linaro Limited",
+    "Copyright (C) 2004-2007, 2011, 2012 Internet Systems Consortium, Inc. (",
+    "Copyright (C) 1999-2001, 2003 Internet Software Consortium.",
+    "Copyright (c) 2000, 2001 Ben Harris",
+    "Copyright (c) 1996 Scott K. Stevens",
+    "Copyright (c) 1991,1990 Carnegie Mellon University",
+    "Copyright 2015 Linaro Limited",
+    "Copyright 2013-2014 Andrew Turner.",
+    "Copyright 2013-2014 Ian Lepore.",
+    "Copyright 2013-2014 Rui Paulo.",
+    "Copyright 2013 Eitan Adler.",
+    "Copyright (C) 2018, ARM Limited",
+    "Copyright (C) 2019, Linaro Limited",
+    "Copyright (C) 2019 Huawei Technologies Co., Ltd",
+    "Copyright (c) 2019 Huawei Technologies Co., Ltd",
+    "Copyright (c) 2014-2019, Linaro Limited",
+    "Copyright 1995, 1996, 1998, 1999, 2000, 2003 Free Software Foundation, Inc.",
+    "Copyright (c) 2015-2019, Linaro Limited",
+    "Copyright (c) 2018, Linaro Limited",
+    "Copyright (C) 2017, Fuzhou Rockchip Electronics Co., Ltd.",
+    "Copyright (c) 2017, Linaro Limited",
+    "Copyright (c) 2014-2017, Linaro Limited",
+    "Copyright (c) 2016-2017, Linaro Limited",
+    "Copyright (c) 2014, Linaro Limited",
+    "Copyright (c) 2016, Linaro Limited",
+    "Copyright (c) 2015-2018, Linaro Limited",
+    "Copyright (c) 2015-2017, Linaro Limited",
+    "Copyright (c) 2016, Linaro Limied",
+    "Copyright (c) 2014, 2015 Linaro Limited",
+    "Copyright (c) 2019, Linaro Limited",
+    "Copyright (c) 2015-2017 Linaro Limited",
+    "Copyright (c) 2015-2016, Linaro Limited",
+    "Copyright 2017 NXP",
+    "Copyright (C) 2016 Freescale Semiconductor, Inc.",
+    "Copyright (C) 2006-2015, ARM Limited",
+    "Copyright (c) 2016-2019, Linaro Limited",
+    "Copyright (c) 2017, EPAM Systems",
+    "Copyright (c) 2018, EPAM Systems",
+    "Copyright (c) 2001-2007, Tom St Denis",
+    "Copyright (c) 2018-2019, Linaro Limited",
+    "Copyright (c) 1996-1998 John D. Polstra.",
+    "Copyright (c) 2000, 2001, 2008, 2011, David E. O'Brien",
+    "Copyright (c) 1998 John D. Polstra.",
+    "Copyright 2015-2019 Linaro Limited",
+    "Copyright (c) 2015-2019 Linaro Limited",
+    "Copyright (c) 2015 The FreeBSD Foundation",
+    "Copyright (C) 2006-2018, ARM Limited",
+    "Copyright (C) 2006-2018, Arm Limited (or its affiliates)",
+    "Copyright (C) 2018, Arm Limited",
+    "Copyright (c) 2018, Linaro Limited.",
+    "Copyright (c) 1989, 1993 The Regents of the University of California",
+    "Copyright (c) 2015, STMicroelectronics International N.V.",
+    "Copyright (c) 1991, 1993 The Regents of the University of California",
+    "Copyright (c) 1992, 1993 The Regents of the University of California"
+   ],
+   "source": {
+    "url": "https://codeload.github.com/OP-TEE/optee_os/tar.gz/a2fa5018cb595a9cd9ab62e82c7485ca57a62084",
+    "file": "optee-3.7.0-ad5m-decomp-ae6640a3.tar.bz2",
+    "sha256": "74ab4d3691899f98133d3bdaa825cc5febb15d4633a50026c512edc3634158e0",
+    "from": "optee-src.tar.gz",
+    "from_sha256": "1662d74cd682ebfe1d52b3ced8a61c2d490a12a011b9c4255a73bd6b460e1b58"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "1247ee90858f4037.txt"
+    },
+    {
+     "name": "COPYING",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "apache-2.0.txt",
+     "file": "cfc7749b96f63bd3.txt"
+    },
+    {
+     "name": "proc_a32.S",
+     "file": "093bbf57d4d5b489.txt"
+    },
+    {
+     "name": "newlib/_ansi.h",
+     "file": "8b6099fd16ac440b.txt"
+    },
+    {
+     "name": "strlcpy.c",
+     "file": "85523b499c450b3f.txt"
+    },
+    {
+     "name": "snprintk.c",
+     "file": "b57ba802d533209e.txt"
+    },
+    {
+     "name": "consttime_memcmp.c",
+     "file": "45c569e7023c83a2.txt"
+    },
+    {
+     "name": "kernel/unwind.h",
+     "file": "aa547eed8e6e472f.txt"
+    }
+   ],
+   "note": "optee_os 3.7.0 with the patches and files in vendor/optee of github.com/maci0/ad5m-decomp. Those were rewritten from the program in the printer until the result was the same, byte for byte. BSD-2-Clause for files there without a licence line is given by the owner of that repository, not by Allwinner. GPL-2.0-or-later is lib1funcs.S of U-Boot, in the standby program that OP-TEE carries. The licence of every source file is in docs/bootchain-own-licences.md of the repository."
   },
   {
    "group": "qemu",
@@ -1652,10 +1803,10 @@
     },
     {
      "name": "Notices in the source files",
-     "file": "b488ed3b5698b062.txt"
+     "file": "6b56ab7cdb0993e5.txt"
     }
    ],
-   "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. The files under other licences, with their notices, are in the list below. LICENCES.txt of v1.0.0 does not have this list; the source archives in that release have every one of these files with its notice."
+   "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. The files under other licences, with their notices, are in the list below."
   },
   {
    "group": "native",
@@ -1750,7 +1901,7 @@
      "file": "197d8a73ffee0d6b.txt"
     }
    ],
-   "note": "Part of glib. Built without its compiler for expressions."
+   "note": "The build of glib needs it. Nothing of it is in the two programs."
   },
   {
    "group": "native",
@@ -1808,6 +1959,40 @@
   },
   {
    "group": "native",
+   "name": "musl",
+   "version": "1.2.5",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright © 2005-2020 Rich Felker, et al.",
+    "Copyright © 2001-2008 Ville Laurikari",
+    "Copyright © 1993,2004 Sun Microsystems",
+    "Copyright © 2003-2011 David Schultz",
+    "Copyright © 2003-2009 Steven G. Kargl",
+    "Copyright © 2003-2009 Bruce D. Evans",
+    "Copyright © 2008 Stephen L. Moshier",
+    "Copyright © 2017-2018 Arm Limited",
+    "Copyright © 2008 The Android Open Source Project",
+    "Copyright © 1999-2019, Arm Limited.",
+    "Copyright © 1994 David Burren.",
+    "Copyright © 2011 Valentin Ochs",
+    "Copyright (c) 2018, Arm Limited."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/36210d3423172a40ddcf83c762207c5f760b60a6",
+    "file": "musl_1.2.5.orig.tar.gz",
+    "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"
+   },
+   "texts": [
+    {
+     "name": "COPYRIGHT",
+     "file": "f9bc4423732350eb.txt"
+    }
+   ],
+   "note": "Only log, exp and pow with their tables, unchanged, so that the models of the printer count alike on every system."
+  },
+  {
+   "group": "native",
    "name": "glibc",
    "version": "2.41-12+deb13u6",
    "licence": "LGPL-2.1-or-later",
@@ -1844,7 +2029,7 @@
      "file": "203d021bd5e0a345.txt"
     }
    ],
-   "note": "The C library of Debian 13, from its package libc6-dev. The changes by Debian are listed next."
+   "note": "The C library of Debian 13, from its package libc6-dev, and cbrt (sysdeps/ieee754/dbl-64/s_cbrt.c) compiled from the unchanged source. The changes by Debian are listed next."
   },
   {
    "group": "native",
@@ -1900,7 +2085,7 @@
      "file": "3972dc9744f6499f.txt"
     }
    ],
-   "note": "Small parts of libgcc and libatomic that the compiler of Debian 13 puts into a program. The exception allows to pass them on in a program under another licence, here version 2 of the GPL. The changes by Debian are listed next."
+   "note": "Small parts of libgcc that the compiler of Debian 13 puts into a program. The exception allows to pass them on in a program under another licence, here version 2 of the GPL. The changes by Debian are listed next."
   },
   {
    "group": "native",
@@ -1921,6 +2106,600 @@
      "name": "GCC Runtime Library Exception",
      "file": "28e85c5aa4af9b4f.txt"
     }
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "qemu",
+   "version": "11.2.0",
+   "licence": "GPL-2.0-only",
+   "contains": [
+    "Tiny Code Generator (MIT)",
+    "SoftFloat 2a (SoftFloat-2a, BSD-3-Clause)",
+    "SD card, hw/sd/sd.c (BSD-2-Clause)",
+    "exit with parent, system/exit-with-parent.c (BSD-3-Clause)"
+   ],
+   "copyright": [
+    "Copyright (c) 2008 Fabrice Bellard",
+    "Copyright (c) 2006, Fabrice Bellard",
+    "Copyright (c) 2003-2008 Fabrice Bellard"
+   ],
+   "source": {
+    "url": "https://download.qemu.org/qemu-11.2.0.tar.xz",
+    "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "139c64b7a9ae6285.txt"
+    },
+    {
+     "name": "COPYING",
+     "file": "bd41c14f6da6700e.txt"
+    },
+    {
+     "name": "COPYING.LIB",
+     "file": "2c1aa3fe1e2e0f4b.txt"
+    },
+    {
+     "name": "tcg/tcg.c",
+     "file": "1fce10fb9d1b6bee.txt"
+    },
+    {
+     "name": "fpu/softfloat.c",
+     "file": "9d050f1f3acba246.txt"
+    },
+    {
+     "name": "Notices in the source files, Windows",
+     "file": "6c232fb75a02f763.txt"
+    },
+    {
+     "name": "Notices in the source files, macOS on Apple silicon",
+     "file": "25df0a8cecdb8fa8.txt"
+    },
+    {
+     "name": "Notices in the source files, macOS on Intel",
+     "file": "2475f2fbeb99fc63.txt"
+    }
+   ],
+   "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-port-qemu.sh builds them. The files under other licences, with their notices, are in one list per system below.",
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "ad5m machine",
+   "version": "in-tree",
+   "licence": "GPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright 2026 Marcel W. Wysocki"
+   ],
+   "source": {
+    "url": "https://github.com/maci0/ad5m-emulator",
+    "path": "qemu/, scripts/, wasm/"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "bd41c14f6da6700e.txt"
+    }
+   ],
+   "note": "The emulated printer inside QEMU: devices in qemu/overlay, patches in qemu/patches, machine list in wasm/, build scripts in scripts/.",
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "libfdt",
+   "version": "b6910bec1161",
+   "licence": "GPL-2.0-or-later OR BSD-2-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2006 David Gibson, IBM Corporation."
+   ],
+   "source": {
+    "url": "https://gitlab.com/qemu-project/dtc/-/archive/b6910bec11614980a21e46fbccc35934b671bd81/dtc-b6910bec11614980a21e46fbccc35934b671bd81.tar.gz",
+    "file": "dtc-b6910bec1161.tar.gz",
+    "sha256": "e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7"
+   },
+   "texts": [
+    {
+     "name": "GPL",
+     "file": "8177f97513213526.txt"
+    },
+    {
+     "name": "BSD-2-Clause",
+     "file": "6313108c23efffa3.txt"
+    }
+   ],
+   "note": "Only in qemu-system-arm. The QEMU archive does not contain it; the QEMU build downloads this commit.",
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "glib",
+   "version": "2.84.0",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1995-1997 Peter Mattis, Spencer Kimball and Josh MacDonald",
+    "Copyright 1998 Owen Taylor",
+    "Copyright 1998 Sebastian Wilhelmi; University of Karlsruhe",
+    "Copyright (C) 2000-2006 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://download.gnome.org/sources/glib/2.84/glib-2.84.0.tar.xz",
+    "sha256": "f8823600cb85425e2815cfad82ea20fdaa538482ab74e7293d58b3f64a5aff6a"
+   },
+   "texts": [
+    {
+     "name": "LGPL-2.1-or-later.txt",
+     "file": "fa6f36630bb1e0c5.txt"
+    }
+   ],
+   "note": "Only libglib-2.0, unchanged. scripts/port/libs.sh builds it.",
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "zlib",
+   "version": "1.3.2",
+   "licence": "Zlib",
+   "contains": [],
+   "copyright": [
+    "(C) 1995-2026 Jean-loup Gailly and Mark Adler"
+   ],
+   "source": {
+    "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz",
+    "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "e32ff4e00d9d9493.txt"
+    }
+   ],
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "libslirp",
+   "version": "4.9.8",
+   "licence": "BSD-3-Clause AND MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 1995,1996 Danny Gasparovski",
+    "Copyright (c), 1995,1996",
+    "Copyright (c) 2004-2008 Fabrice Bellard",
+    "Copyright (c) 1982, 1986, 1988, 1990, 1993, 1994 The Regents of the University of California",
+    "Copyright (c) 1995 Danny Gasparovski."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/adb5990113b6703d23880dace53412570bad5e5f",
+    "file": "libslirp_4.9.8.orig.tar.bz2",
+    "sha256": "f801d68e0d296fea5df3bb450e5462f187d0a0c0ed9de9e49e4293007c012d2d"
+   },
+   "texts": [
+    {
+     "name": "LICENSE",
+     "file": "51f17bd705162210.txt"
+    },
+    {
+     "name": "COPYRIGHT",
+     "file": "5e81ad3841c9073b.txt"
+    },
+    {
+     "name": "src/slirp.c",
+     "file": "573bd0fe718488e4.txt"
+    }
+   ],
+   "note": "The network of the emulated printer, only in qemu-system-arm. scripts/port/libs.sh takes one line out of its meson.build, a library that it does not need; the code is unchanged.",
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "proxy-libintl",
+   "version": "33934de09af6",
+   "licence": "LGPL-2.0-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2008 Tor Lillqvist"
+   ],
+   "source": {
+    "url": "https://github.com/frida/proxy-libintl/archive/33934de09af6a6627eb44e310a8079df009abdbb.tar.gz",
+    "file": "proxy-libintl-33934de09af6.tar.gz",
+    "sha256": "4ab5af85ec6124cb526a15c58bbc0877d241807e30855779808dbf9292d861aa"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "2502be483a8df709.txt"
+    }
+   ],
+   "note": "Stands in for the translations that glib asks for.",
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "musl",
+   "version": "1.2.5",
+   "licence": "MIT",
+   "contains": [],
+   "copyright": [
+    "Copyright © 2005-2020 Rich Felker, et al.",
+    "Copyright © 2001-2008 Ville Laurikari",
+    "Copyright © 1993,2004 Sun Microsystems",
+    "Copyright © 2003-2011 David Schultz",
+    "Copyright © 2003-2009 Steven G. Kargl",
+    "Copyright © 2003-2009 Bruce D. Evans",
+    "Copyright © 2008 Stephen L. Moshier",
+    "Copyright © 2017-2018 Arm Limited",
+    "Copyright © 2008 The Android Open Source Project",
+    "Copyright © 1999-2019, Arm Limited.",
+    "Copyright © 1994 David Burren.",
+    "Copyright © 2011 Valentin Ochs",
+    "Copyright (c) 2018, Arm Limited."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/36210d3423172a40ddcf83c762207c5f760b60a6",
+    "file": "musl_1.2.5.orig.tar.gz",
+    "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"
+   },
+   "texts": [
+    {
+     "name": "COPYRIGHT",
+     "file": "f9bc4423732350eb.txt"
+    }
+   ],
+   "note": "Only log, exp and pow with their tables, unchanged, so that the models of the printer count alike on every system.",
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "glibc",
+   "version": "2.41",
+   "licence": "LGPL-2.1-or-later",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1997-2025 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/ecf54de179ba3fb468949af843c8270979e53cc8",
+    "file": "glibc_2.41.orig.tar.xz",
+    "sha256": "f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998"
+   },
+   "texts": [
+    {
+     "name": "COPYING.LIB",
+     "file": "dbc8eab1421212bf.txt"
+    }
+   ],
+   "note": "Only cbrt (sysdeps/ieee754/dbl-64/s_cbrt.c), unchanged, compiled with the headers in scripts/port/maths.",
+   "systems": [
+    "windows",
+    "macos"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "mingw-w64",
+   "version": "12.0.0-5",
+   "licence": "public-domain AND ZPL-2.1 AND BSD-3-Clause AND LGPL-2.1-or-later",
+   "contains": [
+    "gdtoa (permissive notice of Lucent)",
+    "getopt (ISC, BSD-2-Clause)",
+    "identifiers from headers of Wine, only in qemu-system-arm (LGPL-2.1-or-later)"
+   ],
+   "copyright": [
+    "Copyright (c) 2009 - 2013 by the mingw-w64 project",
+    "Copyright (c) 2009, 2010, 2011, 2012, 2013 by the mingw-w64 project",
+    "Copyright (c) 2002 Todd C. Miller <Todd.Miller@courtesan.com>",
+    "Copyright (c) 2000 The NetBSD Foundation, Inc.",
+    "Copyright (C) 1997, 1998, 1999, 2000, 2001 by Lucent Technologies",
+    "Copyright (C) 2005 by David M. Gay",
+    "Copyright (C) 2004 by David M. Gay.",
+    "copyright (C) 1998, 2000 by Lucent Technologies.",
+    "Copyright (C) 1993 by Sun Microsystems, Inc",
+    "Copyright (C) 1984-1998 Stephen L. Moshier"
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/8a725388147e7aa2b367c35e52e91a92713e1faf",
+    "file": "mingw-w64_12.0.0.orig.tar.bz2",
+    "sha256": "cc41898aac4b6e8dd5cffd7331b9d9515b912df4420a3a612b5ea2955bbeed2f"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "99a69660981156c2.txt"
+    },
+    {
+     "name": "DISCLAIMER.PD",
+     "file": "87f33608570312a0.txt"
+    },
+    {
+     "name": "COPYING.MinGW-w64-runtime.txt",
+     "file": "e9b2dc02451ea290.txt"
+    }
+   ],
+   "note": "The start of the programs and parts of the C library for Windows, from the packages of Debian 13. The changes by Debian are listed next. The text of the LGPL is with glibc above.",
+   "systems": [
+    "windows"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "mingw-w64, changes by Debian",
+   "version": "12.0.0-5",
+   "licence": "public-domain AND ZPL-2.1",
+   "contains": [],
+   "copyright": [
+    "Copyright: 2009-2016 the mingw-w64 project",
+    "Copyright: 1997-2001 Lucent Technologies",
+    "Copyright: 2004, 2005 David M. Gay",
+    "Copyright: 1993 Sun Microsystems, Inc.",
+    "Copyright: 2000 The NetBSD Foundation, Inc.",
+    "Copyright: 1998-2002 Red Hat, Inc.",
+    "Copyright: 1983, 1992, 1993 The Regents of the University of California",
+    "Copyright: 1988, 1993 The Regents of the University of California",
+    "Copyright: 1992, 1993 The Regents of the University of California",
+    "Copyright: 2004 Vizzini (vizzini@plasmic.com)",
+    "Copyright: 2000, 2001 Ove Kaaven",
+    "Copyright: 2010 Maarten Lankhorst for CodeWeavers",
+    "Copyright: 2004, 2010 Christian Costa",
+    "Copyright: 2002, 2003 Robert Shearman",
+    "Copyright: 2002 Alexandre Julliard",
+    "Copyright: 2008 Louis Lenders",
+    "Copyright: 2006, 2010-2014 Jacek Caban for CodeWeavers",
+    "Copyright: 2010 Rico Schüller",
+    "Copyright: 2008, 2009 Henri Verbeet for CodeWeavers",
+    "Copyright: 2007 Andras Kovacs",
+    "Copyright: 2016, 2017 Alistair Leslie-Hughes",
+    "Copyright: 2017 Ihsan Akmal",
+    "Copyright: 2010 Matteo Bruni for CodeWeavers",
+    "Copyright: 2023-2024 Biswapriyo Nath",
+    "Copyright: 2002-2003 Jason Edmeades",
+    "Copyright: 2007, 2010 Vijay Kiran Kamuju",
+    "Copyright: 2005 Peter Berg Larsen",
+    "Copyright: 2008 Vijay Kiran Kamuju",
+    "Copyright: 1999, 2000 Peter Hunnisett",
+    "Copyright: 2002-2005 Raphael Junqueira",
+    "Copyright: 2007 David Adam",
+    "Copyright: 2008 Luis Busquets",
+    "Copyright: 2011 Dylan Smith",
+    "Copyright: 2007, 2008 Tony Wasserka",
+    "Copyright: 2003-2004 Rok Mandeljc",
+    "Copyright: 2007 Shane King",
+    "Copyright: 1999 Francois Gouget",
+    "Copyright: 2006, 2008 Maarten Lankhorst",
+    "Copyright: 2003, 2004 Robert Reif",
+    "Copyright: 2016 Józef Kucia for CodeWeavers",
+    "Copyright: 2006 Hans Leideker",
+    "Copyright: 2005 Mike McCormack",
+    "Copyright: 2005 Vijay Kiran Kamuju",
+    "Copyright: 2010 Nikolay Sivov for CodeWeavers",
+    "Copyright: 2008 Google (Lei Zhang)",
+    "Copyright: 2008 Andrew Fenn",
+    "Copyright: 2013-2014 The Khronos Group Inc.",
+    "Copyright: 2009 Maarten Lankhorst",
+    "Copyright: 2008 James Hawkins",
+    "Copyright: 2010 Justin Chevrier",
+    "Copyright: 2005 Jacek Caban",
+    "Copyright: 2007 Jeff Latimer",
+    "Copyright: 2010, 2023 Hans Leidekker for CodeWeavers",
+    "Copyright: 2019, 2021 Jactry Zeng for CodeWeavers",
+    "Copyright: 2004, 2007, 2011 Francois Gouget",
+    "Copyright: 2007 Francois Gouget",
+    "Copyright: 2008 Aric Stewart, CodeWeavers",
+    "Copyright: 2008 James Hawkins for CodeWeavers",
+    "Copyright: 2009 Andrew Nguyen",
+    "Copyright: 2013 Dmitry Timoshkov",
+    "Copyright: 2009 Aric Stewart, CodeWeavers",
+    "Copyright: 2009 Vincent Povirk for CodeWeavers",
+    "Copyright: 2007 Marcel Partap",
+    "Copyright: 2021-2023 Rémi Bernon for CodeWeavers",
+    "Copyright: 2022-2024 Mohamad Al-Jaf",
+    "Copyright: 2021 Gijs Vermeulen",
+    "Copyright: 2023 Fabian Maurer",
+    "Copyright: 2022 Zhiyi Zhang for CodeWeavers",
+    "Copyright: 2021-2022 Paul Gofman for CodeWeavers",
+    "Copyright: 2020 Rémi Bernon for CodeWeavers",
+    "Copyright: 2022 Bernhard Kölbl",
+    "Copyright: 2022 Nikolay Sivov for CodeWeavers",
+    "Copyright: 2012 André Hentschel",
+    "Copyright: 2010 Nikolay Sivov",
+    "Copyright: 2022 Alvin Wong",
+    "Copyright: 2003 Robert Shearman",
+    "Copyright: 2009, 2010 mingw-w64 project",
+    "Copyright: 2004/2005, 2008, 2009, 2010 KJK::Hyperion",
+    "Copyright: 2011-2016 mingw-w64 project",
+    "Copyright: 2010 Lockless Inc.",
+    "Copyright: 1998 John E. Bossom",
+    "Copyright: 2013-2016, 2018, 2022 mingw-w64 project",
+    "Copyright: 2009-2016 mingw-w64 project",
+    "Copyright: 1996, 2000, 2002, 2010, 2017 Alexandre Julliard",
+    "Copyright: 2009, 2010 Robert Millan",
+    "Copyright: 2004, 2005 Tollef Fog Heen <tfheen@err.no>",
+    "Copyright: 1993-2013 The Wine project authors"
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/f88e2d7c3b5b972b28b8f8ee0053f2ab0562eba3",
+    "file": "mingw-w64_12.0.0-5.debian.tar.xz",
+    "sha256": "27513ca9c5730bc58eadda089022979b40fa1a5c05893ca3e339345d8c832dba"
+   },
+   "texts": [
+    {
+     "name": "copyright",
+     "file": "50e5bb66d222c7d4.txt"
+    }
+   ],
+   "systems": [
+    "windows"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "winpthreads",
+   "version": "12.0.0-5",
+   "licence": "MIT AND BSD-3-Clause",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2011 mingw-w64 project",
+    "(C) 2010 Lockless Inc."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/8a725388147e7aa2b367c35e52e91a92713e1faf",
+    "file": "mingw-w64_12.0.0.orig.tar.bz2",
+    "sha256": "cc41898aac4b6e8dd5cffd7331b9d9515b912df4420a3a612b5ea2955bbeed2f"
+   },
+   "texts": [
+    {
+     "name": "COPYING",
+     "file": "63263614cdd29f2f.txt"
+    }
+   ],
+   "note": "Threads for Windows, part of mingw-w64.",
+   "systems": [
+    "windows"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "gcc-runtime",
+   "version": "14.2.0-19",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 1989-2024 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/40f4fae7a993865facd67321c28b95ef19aa7ab1",
+    "file": "gcc-14_14.2.0.orig.tar.gz",
+    "sha256": "e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29"
+   },
+   "texts": [
+    {
+     "name": "COPYING3",
+     "file": "3972dc9744f6499f.txt"
+    }
+   ],
+   "note": "Small parts of libgcc that the compiler of Debian 13 for Windows puts into a program. The exception allows to pass them on in a program under another licence, here version 2 of the GPL. The changes by Debian are listed next.",
+   "systems": [
+    "windows"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "gcc, changes by Debian",
+   "version": "14.2.0-19",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "contains": [],
+   "copyright": [
+    "Copyright (C) 2009 Free Software Foundation, Inc."
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/47c1fc8b2b6a5643058a6d903ba5734cae7c03b7",
+    "file": "gcc-14_14.2.0-19.debian.tar.xz",
+    "sha256": "31cbab4bafa48aa1c540497bd8098cbcf98e673778f927651ed944709f687781"
+   },
+   "texts": [
+    {
+     "name": "GCC Runtime Library Exception",
+     "file": "28e85c5aa4af9b4f.txt"
+    }
+   ],
+   "systems": [
+    "windows"
+   ]
+  },
+  {
+   "group": "native-port",
+   "name": "gcc for Windows, changes by Debian",
+   "version": "14.2.0-19+27",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "contains": [],
+   "copyright": [
+    "Copyright (c) 2009-2014 by the LLVM contributors.",
+    "Copyright (c) 1996-2003 Red Hat, Inc.",
+    "Copyright 2001 by Stephen L. Moshier <moshier@na-net.ornl.gov>",
+    "Copyright (C) 2001 Stephen L. Moshier <moshier@na-net.ornl.gov>",
+    "Copyright 1984, 1991 by Stephen L. Moshier",
+    "Copyright (C) 1993 by Sun Microsystems, Inc",
+    "Copyright (c) 2009 The Go Authors",
+    "Copyright (C) 2004-2007 David Friedman",
+    "(C) 2009, 2010",
+    "Copyright (c) 1999-2010 by Digital Mars",
+    "(C) 1995-2004 Jean-loup Gailly and Mark Adler",
+    "Copyright (C) 2004-2005 by Digital Mars, www.digitalmars.com",
+    "Copyright (C) 1984, 1985, 1986, 1987, 1988, 1989, 1990, 1991, 1992, 1993, 1994, 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005 by University of Ulm, SAI, D-89069 Ulm, Germany",
+    "Copyright: (C) 1999-2006 Ralf S. Engelschall <rse@gnu.org>",
+    "Copyright (c) 1990 The Regents of the University of California.",
+    "Copyright (c) 1981, 1983, 1986, 1988, 1989, 1991, 1992, 1993, 1994 The Regents of the University of California.",
+    "Copyright (c) 1988, 1990, 1993 Regents of the University of California.",
+    "Copyright (c) 1982, 1986, 1989, 1991, 1993, 1994 The Regents of the University of California",
+    "Copyright (c) 1987, 1988, 2000 Regents of the University of California.",
+    "Copyright 2001 Red Hat, Inc.",
+    "Copyright (c) 1991 by AT&T.",
+    "Copyright 1989, 1990 Advanced Micro Devices, Inc.",
+    "Copyright (C) 1993 C.W. Sandmann",
+    "(C) Copyright 1992 Eric Backus",
+    "(c) Copyright 1986 HEWLETT-PACKARD COMPANY",
+    "Copyright (C) 2001 Hans-Peter Nilsson",
+    "Copyright (C) 1999, 2000, 2001, 2002 Stephane Carrez (stcarrez@nerim.fr)",
+    "Copyright (c) 2001 Christopher G. Demetriou",
+    "Copyright 2002 SuperH, Inc",
+    "Copyright (c) 1999 Kungliga Tekniska Hgskolan",
+    "Copyright (c) 2000, 2001 Alexey Zelkin <phantom@FreeBSD.org>",
+    "Copyright (C) 1997 by Andrey A. Chernov, Moscow, Russia.",
+    "Copyright (c) 1997-2002 FreeBSD Project.",
+    "Copyright (c) 1984,2000 S.L. Moshier",
+    "Copyright (c)1999 Citrus Project",
+    "Copyright (c) 1998 Todd C. Miller <Todd.Miller@courtesan.com>",
+    "Copyright (C) 1991 DJ Delorie",
+    "Copyright (C) 1996 Xavier Leroy (Xavier.Leroy@inria.fr)",
+    "Copyright (c) 1993 Intel Corporation",
+    "Copyright 1992, 1993, 1994 Henry Spencer",
+    "Copyright (c) 2001 Mike Barcroft <mike@FreeBSD.org>",
+    "Copyright (c) 1999, 2000 Konstantin Chuguev",
+    "Copyright (c) 2003, Artem B. Bityuckiy, SoftMine Corporation.",
+    "Copyright (c) 1994, 1997, 2001, 2002, 2003, 2004 Red Hat Incorporated.",
+    "Copyright © 2010-2024 Stephen Kitt <skitt@debian.org>"
+   ],
+   "source": {
+    "url": "https://snapshot.debian.org/file/2171842749126ae72b6b073986454e35ed3181f8",
+    "file": "gcc-mingw-w64_27.tar.xz",
+    "sha256": "c1bf57cbe5f952ee5a7fa8b3e91dd031474e5ce61f468628f48b00e5bcbe8e30"
+   },
+   "texts": [
+    {
+     "name": "copyright",
+     "file": "f891d7e0c56f503a.txt"
+    }
+   ],
+   "systems": [
+    "windows"
    ]
   },
   {

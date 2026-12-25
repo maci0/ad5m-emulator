@@ -3,12 +3,13 @@
 // this repository holds them and published-packs.json pins them by SHA-256.
 //
 //   packs.ts stage TAG OUT --sources DIR --public CLONE --commit COMMIT
-//                  --built COMMIT [--qemu WASM] [--previous LIST]
+//                  --built COMMIT [--qemu WASM [--emmc hs200]] [--previous LIST]
 //                  VERSION=DIR...
 //       copies the recipe and pack of every VERSION and the source archives in
 //       --sources to OUT, under the names the release needs, and writes
 //       OUT/published-packs.json. Uploads nothing. --qemu names the WebAssembly
 //       file; it, the .js and the eboard_iap_64k.bin beside it go to OUT too.
+//       --emmc is for a QEMU with that machine property: new machines get it.
 //       --commit is the commit of the public repository that OUT gets as our
 //       own source, --public a clone that has it. --built is the commit of
 //       this repository that boot area, root file system and QEMU were built
@@ -47,6 +48,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { FORGE_X } from '../../web/src/disk/installers.ts';
 import { packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../../web/src/disk/published.ts';
+import { emmcOf } from '../../web/src/vm/power-on.ts';
 
 const LIST = join(import.meta.dir, '../../web/src/disk/published-packs.json');
 const LICENCES = join(import.meta.dir, '../../web/src/licences/data.json');
@@ -57,6 +59,8 @@ export const RELEASES = `${REPOSITORY}/releases/download/`;
 const BUILT_FROM = ['qemu', 'scripts', 'wasm', 'tools/bootchain', 'tools/rootfs', 'firmware'];
 /** Files of BUILT_FROM that say what a build downloads. */
 const FETCHERS = ['*.sh', '*Dockerfile', '*sources.tsv'];
+/** The one fetch from another repository of ours. The release has these files: the archive of OP-TEE on the licence page is made of them. */
+const IN_OPTEE_ARCHIVE = /^tools\/bootchain\/own\/optee\.sh:\s*https:\/\/github\.com\/maci0\/ad5m-decomp "\$commit"$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 /** GitHub: "Each file included in a release must be under 2 GiB." */
 const MAX_ASSET = 2 ** 31 - 1;
@@ -152,6 +156,7 @@ function checkRelease(list: PublishedRelease): void {
   for (const s of list.sources) if (!NAME.test(s.name) || !pinned(s)) throw new Error(`bad source entry: ${JSON.stringify(s)}`);
   if (list.commit !== undefined && !COMMIT.test(list.commit)) throw new Error(`not a full commit id: ${list.commit}`);
   if (list.qemu && !QEMU_PARTS.every((part) => pinned(list.qemu?.[part]))) throw new Error(`bad QEMU entry: ${JSON.stringify(list.qemu)}`);
+  emmcOf(list.qemu);
   if (new Set(list.packs.map((p) => p.version)).size !== list.packs.length) throw new Error('a version is listed twice');
   if ((list.packs.length + list.sources.length > 0 || list.qemu) && (typeof list.release !== 'string' || !NAME.test(list.release))) throw new Error('files without a release');
   if (list.packs.length > 0 && list.sources.length === 0) throw new Error('packs without their source archives');
@@ -235,27 +240,31 @@ export interface Archives {
   pack: Map<string, string>;
   /** Of the native QEMU that ad5m-emulator downloads, with every library in it. Only for `stage`, too: the site does not have it. */
   native: Map<string, string>;
+  /** The same for Windows and macOS. Empty while nobody has checked what is linked in there. */
+  windows: Map<string, string>;
+  macos: Map<string, string>;
 }
 
 /** As SOURCE in tools/image/component_list.py. Of a choice of licences the one that asks for less is taken. */
 const asksForSource = (licence: string): boolean => licence.split(' OR ').every((one) => /\b(?:L?GPL-|MPL-2\.0|eCos-2\.0)/i.test(one));
 
 export function readArchives(data: string): Archives {
-  const { components } = JSON.parse(data) as { components: { group: string; name: string; licence?: string; contains?: string[]; source: { url: string; file?: string; sha256?: string } }[] };
-  const of = (wanted: string) => {
+  const { components } = JSON.parse(data) as { components: { group: string; name: string; licence?: string; contains?: string[]; systems?: string[]; source: { url: string; file?: string; sha256?: string } }[] };
+  const of = (wanted: string, system?: string) => {
     const found = new Map<string, string>();
-    for (const { group, name, licence = '', contains = [], source } of components) {
+    for (const { group, name, licence = '', contains = [], source, systems } of components) {
       // Our own source comes from the commit, see ownSource().
-      if (group !== wanted || source.url === REPOSITORY) continue;
+      if (group !== wanted || system !== undefined && !systems?.includes(system) || source.url === REPOSITORY) continue;
       if (group === 'pack' && ![licence, ...contains].some(asksForSource)) continue;
       if (!source.sha256) throw new Error(`${name}: source archive without SHA-256`);
       // component_list.py --collect writes "_" too: GitHub renames files with a "+".
       found.set((source.file ?? source.url.split('/').at(-1)!).replaceAll('+', '_'), source.sha256);
     }
-    if (found.size === 0) throw new Error(`no source archive of group ${wanted} is listed`);
+    if (found.size === 0 && system === undefined) throw new Error(`no source archive of group ${wanted} is listed`);
     return found;
   };
-  return { boot: of('boot'), qemu: of('qemu'), pack: of('pack'), native: of('native') };
+  const port = (system: string) => of('native-port', system);
+  return { boot: of('boot'), qemu: of('qemu'), pack: of('pack'), native: of('native'), windows: port('windows'), macos: port('macos') };
 }
 
 /** Loader, patches, devices and build scripts at the public commit. */
@@ -370,6 +379,8 @@ export interface Build {
   archives: Archives;
   /** qemu-system-arm.wasm, with its .js and eboard_iap_64k.bin beside it. */
   wasm?: string;
+  /** The mode of the eMMC that new machines get. */
+  emmc?: string;
   /** The list before this release. Its releases stay on the site. */
   previous?: PublishedPacks;
 }
@@ -409,7 +420,7 @@ export function checkPublicCommit({ publicRepo, commit, repo, built, wasm }: Bui
   const uses = git(repo, 'grep', '-E', '[/:]maci0/', built, '--', ...BUILT_FROM.flatMap((dir) => FETCHERS.map((name) => `${dir}/${name}`)));
   if (!uses.ok && uses.err) throw new Error(`git grep ${built}: ${uses.err}`);
   const others = uses.out.split('\n').map((line) => line.slice(built.length + 1))
-    .filter((line) => /[/:]maci0\/(?!ad5m-emulator\b)/.test(line) && !/^[^:]+:\s*#/.test(line));
+    .filter((line) => /[/:]maci0\/(?!ad5m-emulator\b)/.test(line) && !/^[^:]+:\s*#/.test(line) && !IN_OPTEE_ARCHIVE.test(line));
   if (others.length > 0) throw new Error(`the build takes files from another repository of ours, which the release lacks: ${others.join('; ')}`);
 }
 
@@ -451,7 +462,9 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
     wasm: stagePart(wasm, QEMU_FILES.wasm),
     js: stagePart(wasm.replace(/\.wasm$/, '.js'), QEMU_FILES.js),
     bootloader: stagePart(join(dirname(wasm), QEMU_FILES.bootloader), QEMU_FILES.bootloader),
+    ...(build.emmc !== undefined && { emmc: build.emmc }),
   };
+  if (build.emmc !== undefined && !(wasm && readFileSync(wasm).includes('emmc can only be hs200'))) throw new Error('--emmc needs a QEMU that has the property');
   const sources = readdirSync(sourceDir).sort().map((name) => {
     const from = join(sourceDir, name);
     if (!statSync(from).isFile()) throw new Error(`not a file: ${from}`);
@@ -474,12 +487,12 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   return list;
 }
 
-const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM] [--previous LIST] VERSION=DIR...';
+const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM [--emmc hs200]] [--previous LIST] VERSION=DIR...';
 
 async function main(args: string[]): Promise<void> {
   const text = { type: 'string' } as const;
   const { values: v, positionals } = parseArgs({
-    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, previous: text, 'forge-x': text },
+    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, emmc: text, previous: text, 'forge-x': text },
   });
   const [cmd, a, b, ...dirs] = positionals;
   const archives = readArchives(readFileSync(LICENCES, 'utf8'));
@@ -504,7 +517,7 @@ async function main(args: string[]): Promise<void> {
     const list = stagePacks(a, b, v.sources, dirs.map((d) => {
       const i = d.indexOf('=');
       return [d.slice(0, i), d.slice(i + 1)];
-    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
+    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, emmc: v.emmc, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
     console.log(`[packs] ${list.packs.length} packs and ${list.sources.length} source files in ${b}`);
     console.log(`[packs] earlier releases: ${list.earlier?.map((r) => r.release).join(', ') ?? 'none: links to their states and the printers that visitors have from them stop working'}`);
   } else {

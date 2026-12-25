@@ -120,6 +120,7 @@ interface Choose { choose?: true; start?: string; recipe?: string | null; watch?
 export function aboutStart(version: string, printers: readonly Printer[]): string | null {
   if (printers.length === 0) return null;
   const goesOn = printers.find((p) => isPack(p.base) && p.base.offered);
+  if (!goesOn && printers.some((p) => p.base === 'newer')) return `A printer that you have with firmware ${version} cannot start on this page, and none takes its place before you delete it, see above.`;
   const kept = printers.length === 1 ? 'The one that you have stays as it is, see above.' : 'Those that you have stay as they are, see above.';
   return goesOn ? `Your printer with firmware ${firmwareName(version, goesOn.software)} goes on with its disk as you left it.` : `This starts a new printer. ${kept}`;
 }
@@ -458,8 +459,8 @@ export class SourceBar {
       if (picker.state().phase !== 'choose') return;
       const mine = this.disks?.last(which);
       if (mine) return this.goOn(mine);
-      // Not a new printer in place of one that cannot be told yet.
-      if (this.disks?.of(which).some((p) => p.base === 'unread') !== true) void picker.download(which, picker.stored()?.version === which);
+      // Not a new printer in place of one that cannot be told yet, or that only a newer page can start. The panel says so.
+      if (this.disks?.of(which).some((p) => p.base === 'unread' || p.base === 'newer') !== true) void picker.download(which, picker.stored()?.version === which);
     })();
     this.show(true);
     if (this.sources?.picker.state().phase !== 'choose') return;
@@ -702,7 +703,7 @@ export class SourceBar {
     }
     this.problem.hidden = why === '';
     if (this.ended.hidden === s.ended) {
-      this.ended.textContent = s.ended ? `${sentence((s.problem ?? s.label).replace(/^Real firmware: /, ''))} This is the last picture.` : '';
+      this.ended.textContent = s.ended ? `${sentence((s.problem ?? s.label).replace(/^Real firmware: /, ''))} ${this.machine?.cut ? `${this.machine.cut} ` : ''}This is the last picture.` : '';
       this.ended.hidden = !s.ended;
     }
     const r = s.recording;

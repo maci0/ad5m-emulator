@@ -649,53 +649,80 @@ class Registers(unittest.TestCase):
         q.step(200_000_000)
         self.assertEqual(q.r(WDT + 4), 1)
 
+    def card(self, *args: str) -> tuple[Qtest, Twin, bytes]:
+        """A machine with an eMMC in the transfer state, and its sector 1."""
+        image = tempfile.NamedTemporaryFile()  # noqa: SIM115 (closed in the cleanup)
+        self.addCleanup(image.close)
+        image.truncate(4 << 30)
+        image.seek(512)
+        block = os.urandom(512)
+        image.write(block)
+        image.flush()
+        q = self.start("-drive", "if=sd,index=0,format=raw,file.locking=off,"
+                       f"snapshot=on,file={image.name}",
+                       "-M", f"twin={image.name}.twin", *args)
+        self.addCleanup(os.unlink, f"{image.name}.twin")
+        q.w(SMHC0 + 0x00, 0x30)
+        self.sd(q, 0, 0, 0)
+        for _ in range(5):
+            self.sd(q, 1, 0x40FF8080, self.RESP)
+            if q.r(SMHC0 + 0x20) >> 31:
+                break
+            q.step(20_000_000)
+        self.assertEqual(q.r(SMHC0 + 0x20) >> 31, 1)
+        self.assertEqual(self.sd(q, 2, 0, self.LONG), 4)
+        self.sd(q, 3, 1 << 16, self.RESP)
+        self.sd(q, 7, 1 << 16, self.RESP)
+        return q, Twin(f"{image.name}.twin"), block
+
+    RESP, LONG, DATA = 1 << 6, 1 << 6 | 1 << 7, 1 << 6 | 1 << 9
+
+    def sd(self, q: Qtest, n: int, arg: int, flags: int) -> int:
+        """Sends a command; returns the raw interrupts right after it."""
+        q.w(SMHC0 + 0x38, 0xFFFFFFFF)
+        q.w(SMHC0 + 0x1C, arg)
+        q.w(SMHC0 + 0x18, 1 << 31 | flags | n)
+        return q.r(SMHC0 + 0x38)
+
     def test_smhc_reads_the_card(self) -> None:
-        with tempfile.NamedTemporaryFile() as image:
-            image.truncate(4 << 30)
-            image.seek(512)
-            block = os.urandom(512)
-            image.write(block)
-            image.flush()
-            q = self.start("-drive", "if=sd,index=0,format=raw,file.locking=off,"
-                           f"snapshot=on,file={image.name}",
-                           "-M", f"twin={image.name}.twin")
-            self.addCleanup(os.unlink, f"{image.name}.twin")
-            twin = Twin(f"{image.name}.twin")
-            q.w(SMHC0 + 0x00, 0x30)
+        q, twin, block = self.card()
+        # CMD2 is illegal once the card is selected: no response.
+        self.assertEqual(self.sd(q, 2, 0, self.LONG), 0x104)
 
-            def cmd(n: int, arg: int, flags: int) -> int:
-                q.w(SMHC0 + 0x38, 0xFFFFFFFF)
-                q.w(SMHC0 + 0x1C, arg)
-                q.w(SMHC0 + 0x18, 1 << 31 | flags | n)
-                return q.r(SMHC0 + 0x38)
+        desc, buf = DRAM + (3 << 15), DRAM + (7 << 15) - 256
+        for i, w in enumerate([1 << 31 | 0xC, 512, buf >> 2, 0]):
+            q.w(desc + 4 * i, w)
+        q.w(SMHC0 + 0x84, desc >> 2)
+        q.w(SMHC0 + 0x14, 512)
+        q.w(SMHC0 + 0x80, 0x82)
+        self.assertEqual(twin.dram(), {})
+        self.assertEqual(self.sd(q, 17, 1, self.DATA), 0xC)
+        self.assertEqual(twin.dram(), {3: 1, 6: 1, 7: 1})
+        self.assertEqual(q.read(buf, 512), block)
+        self.assertEqual(q.r(desc) >> 31, 0)
+        # The descriptor is used up: the next read must fail, not hang.
+        self.assertTrue(self.sd(q, 17, 1, self.DATA) & 1 << 9)
 
-            resp, long = 1 << 6, 1 << 6 | 1 << 7
-            cmd(0, 0, 0)
-            for _ in range(5):
-                cmd(1, 0x40FF8080, resp)
-                if q.r(SMHC0 + 0x20) >> 31:
-                    break
-                q.step(20_000_000)
-            self.assertEqual(q.r(SMHC0 + 0x20) >> 31, 1)
-            self.assertEqual(cmd(2, 0, long), 4)
-            cmd(3, 1 << 16, resp)
-            cmd(7, 1 << 16, resp)
-            # CMD2 is illegal once the card is selected: no response.
-            self.assertEqual(cmd(2, 0, long), 0x104)
-
-            desc, buf = DRAM + (3 << 15), DRAM + (7 << 15) - 256
-            for i, w in enumerate([1 << 31 | 0xC, 512, buf >> 2, 0]):
-                q.w(desc + 4 * i, w)
-            q.w(SMHC0 + 0x84, desc >> 2)
+    def test_the_emmc_offers_hs200(self) -> None:
+        """What the stock kernel reads, selects and tunes with. Without the
+        option the card offers high speed only and knows no CMD21."""
+        for args, kind in ((), 0x03), (("-M", "emmc=hs200"), 0x17):
+            q, _, _ = self.card(*args)
+            q.w(SMHC0 + 0x00, 0x10)
             q.w(SMHC0 + 0x14, 512)
-            q.w(SMHC0 + 0x80, 0x82)
-            self.assertEqual(twin.dram(), {})
-            self.assertEqual(cmd(17, 1, resp | 1 << 9), 0xC)
-            self.assertEqual(twin.dram(), {3: 1, 6: 1, 7: 1})
-            self.assertEqual(q.read(buf, 512), block)
-            self.assertEqual(q.r(desc) >> 31, 0)
-            # The descriptor is used up: the next read must fail, not hang.
-            self.assertTrue(cmd(17, 1, resp | 1 << 9) & 1 << 9)
+            self.sd(q, 8, 0, self.DATA)
+            words = [q.r(SMHC0 + 0x200) for _ in range(128)]
+            self.assertEqual(words[196 // 4] & 0xFF, kind)
+            for index, value in (183, 1), (185, 2):
+                self.sd(q, 6, 3 << 24 | index << 16 | value << 8, self.RESP)
+            q.w(SMHC0 + 0x10, 64)
+            q.w(SMHC0 + 0x14, 64)
+            status = self.sd(q, 21, 0, self.DATA)
+            if kind == 0x17:
+                self.assertEqual(status, 4)
+                self.assertEqual(q.r(SMHC0 + 0x200), 0x00FF0FFF)
+            else:
+                self.assertTrue(status & 1 << 8)
 
 
 class Boot(unittest.TestCase):

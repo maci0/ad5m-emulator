@@ -5,15 +5,45 @@
     curl -fsSL https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.sh | sh
     ad5m-emulator
 
-The first line puts one file into `~/.local/bin`, the latest
-[version](https://github.com/maci0/ad5m-emulator/releases/latest) of the program, or
-a newer one over an older. The second starts the printer in a native QEMU and
-prints the address of the page that shows it. Ctrl-C ends it. You can also download
-`ad5m-emulator-linux-x64` from the release, `chmod +x` it and start it anywhere, by
-a double click too: it then opens a terminal.
+on Linux and macOS, and in PowerShell on Windows
 
-It needs Linux on x86-64 with glibc, nothing installed and no root. The same
-parts were tried as a normal user in containers of Debian 11 and 13, Ubuntu 22.04
+    irm https://raw.githubusercontent.com/maci0/ad5m-emulator/main/scripts/install.ps1 | iex
+    & "$env:LOCALAPPDATA\Programs\ad5m-emulator\ad5m-emulator.exe"
+
+The first line installs one file for you alone, without root or administrator: the
+latest [version](https://github.com/maci0/ad5m-emulator/releases/latest) of the
+program, or a newer one over an older. If its directory is not in PATH, it says how
+to start the program. The second line starts the printer in a native QEMU and prints
+the address of the page that shows it. Ctrl-C ends it, and so does closing the window.
+
+You can also download the file from the release and start it anywhere:
+
+| System | File | Start |
+|---|---|---|
+| Linux, x86-64 | `ad5m-emulator-linux-x64` | `chmod +x` it; a double click opens a terminal |
+| macOS 13 or later, Apple silicon | `ad5m-emulator-macos-arm64` | `chmod +x` it, then in Terminal |
+| macOS 13 or later, Intel | `ad5m-emulator-macos-x64` | the same |
+| Windows 10 or later, x86-64 | `ad5m-emulator-windows-x64.exe` | a double click opens a window |
+
+The program has no paid signature, so a file that a browser has downloaded gets a
+warning at its first start. In Windows, "More info" and then "Run anyway" starts it. In
+macOS, close the message and choose "Open Anyway" in System Settings under Privacy &
+Security. Do this only for a file from the release page above.
+
+### macOS
+
+The program is built for macOS 13 or later, on Apple silicon and on Intel. Tried on
+macOS 15 with both processors, on computers of GitHub: installing with the line above, a
+new printer to its home screen, two more starts with the kept printer, updating and going
+back. Not tried: macOS 13, 14, 26 or later; a file that a browser has downloaded, so also
+not the warning above; a print.
+
+From power on to the home screen it took 51 to 71 s on an Apple M1 and 145 to 203 s on
+an Intel Core i7-8700B, three starts each. The printer itself counts 35 s there.
+
+### Linux
+
+It needs glibc and nothing else. The same parts were tried as a normal user in containers of Debian 11 and 13, Ubuntu 22.04
 and Fedora 43 without any package added, and on Arch-based CachyOS. On AlmaLinux 8
 they were only started, not watched to the home screen. Alpine has another C
 library: there the program does not start. The processor has to be of about 2008 or
@@ -21,21 +51,38 @@ later. `flock`, which keeps two machines off one disk, comes with util-linux and
 part of these systems. Where it is missing the program says so, and `--fresh` works
 without it.
 
+### What it downloads and where it keeps it
+
 | The first start downloads | From | Size |
 |---|---|---|
-| `qemu-system-arm` and `qemu-img`, linked statically | our release | 16 MB |
+| `qemu-system-arm` and `qemu-img` for the system | our release | 16 MB, Windows 12 MB |
 | recipe and base pack, our part of the disk; eboard bootloader | our release | 46 MB |
 | official package | FlashForge's server, else the public archive, or `--ota FILE` | 69 MB |
 
 - The program knows size and SHA-256 of each and checks them at every start.
   A download that breaks off is tried again and goes on where it stopped. Later
   starts need no network.
-- Everything it writes is in `${XDG_CACHE_HOME:-$HOME/.cache}/ad5m-emulator/local`,
-  also the printers that it keeps: about 500 MB at first, and what a printer
-  writes on top. A program that empties `~/.cache` deletes them. The first start
-  asks for 2 GB of free space there, with `--fresh` for 800 MB. With less it stops
-  and says how much is missing. `XDG_CACHE_HOME=DIR` before the command names
-  another place, also on another disk.
+- What it downloads can be deleted. The printers that it keeps lie apart from it:
+
+  | | Program | Downloads | Printers |
+  |---|---|---|---|
+  | Linux | `~/.local/bin` | `~/.cache/ad5m-emulator/local` | `~/.local/share/ad5m-emulator/printers` |
+  | macOS | `~/.local/bin` | `~/Library/Caches/ad5m-emulator` | `~/Library/Application Support/ad5m-emulator/printers` |
+  | Windows | `%LOCALAPPDATA%\Programs\ad5m-emulator` | `%LOCALAPPDATA%\ad5m-emulator\cache` | `%LOCALAPPDATA%\ad5m-emulator\printers` |
+
+  Downloads and printers take about 500 MB at first, and what a printer writes on top.
+  The first start asks for 2 GB of free space, with `--fresh` for 800 MB. With less it
+  stops and says how much is missing.
+- In Linux `XDG_CACHE_HOME=DIR XDG_DATA_HOME=DIR` before the command names other
+  places, also on another disk. With `XDG_CACHE_HOME` alone the printers stay there too.
+- v1.0.0 kept the printers among the downloads. The first start of a newer version
+  moves them and leaves a link in the old place, so that v1.0.0 still finds them
+  after `update --rollback`. A link that you made there yourself stays and is used as
+  it is. If both places have a printer of the same name, for example after a
+  `--reset` with v1.0.0, neither is touched: the one in the new place goes on, and
+  each start names the other one until you delete or move one of them. `--reset`
+  then deletes the one in the new place and makes a new printer; the other one stays
+  where it is.
 - `--help` lists the options, those of `bun tools/local.ts` among them. `5.1.9`
   starts that firmware instead of 5.2.0; it has a base pack of its own, 46 MB.
 - `--browser` runs QEMU as WebAssembly in the browser, as the public page does.
@@ -44,7 +91,7 @@ without it.
 - `--qemu FILE` takes another native `qemu-system-arm`, with its `qemu-img` beside
   it, for example one that you built.
 - Printers of the archive `ad5m-emulator-native-linux-x64.tar.gz` of v0.4.0
-  are in the same directory, and the program goes on with them. That archive has
+  were kept in the place of v1.0.0 and move in the same way. That archive has
   no successor and can be deleted.
 
 ### Updates
@@ -53,7 +100,7 @@ without it.
 
 installs the latest version; `upgrade` is the same. `update --check` only tells
 whether there is one. `update --rollback` goes back to the version before, which
-an update keeps as `ad5m-emulator.previous` beside the program. The line that
+an update keeps as `ad5m-emulator.previous` (`.previous.exe`) beside the program. The line that
 installs the program does the same as `update`.
 
 - A printer that runs goes on with the version that it was started with. Kept
@@ -70,10 +117,23 @@ installs the program does the same as `update`.
 
 ### Remove it
 
+The last line of each deletes the kept printers. There is nothing else. Linux:
+
     rm ~/.local/bin/ad5m-emulator ~/.local/bin/ad5m-emulator.previous
     rm -r ~/.cache/ad5m-emulator
+    rm -r ~/.local/share/ad5m-emulator
 
-The second line deletes the kept printers too. There is nothing else.
+macOS:
+
+    rm ~/.local/bin/ad5m-emulator ~/.local/bin/ad5m-emulator.previous
+    rm -r ~/Library/Caches/ad5m-emulator
+    rm -r ~/Library/Application\ Support/ad5m-emulator
+
+Windows, in PowerShell:
+
+    Remove-Item -Recurse $env:LOCALAPPDATA\Programs\ad5m-emulator
+    Remove-Item -Recurse $env:LOCALAPPDATA\ad5m-emulator\cache
+    Remove-Item -Recurse $env:LOCALAPPDATA\ad5m-emulator
 
 ## From a clone
 
@@ -201,6 +261,9 @@ free port.
 The native machine keeps what it writes to its disk, so an update or a setting
 is still there at the next start.
 
+- What a printer was made with is in `.img.machine` beside its disk: the mode of its
+  eMMC, with the same field and meaning as in the page ([wasm.md](wasm.md), "Mode of the
+  eMMC"). Disks of v1.0.0 have no such file. Copy both files together.
 - It writes to `build/local/kept-VERSION-RECIPE.img`, a copy of the factory disk
   `disk-VERSION.img`, which stays untouched. The copy needs about 210 MB, and
   grows with what the printer writes. Each version has its own.
@@ -236,6 +299,29 @@ is still there at the next start.
 - The flash of the two controller boards is not kept. It starts with the images
   of the factory disk each time. If the kept disk holds other images, the start
   prints a warning.
+
+### The start in the browser
+
+The printer starts from power on like the real one: boot loader, U-Boot, kernel,
+system. "Watch it start" shows it, and "Console" under "Instruments" has the text
+from the first line.
+
+- The console is the serial port of the main board, UART3 at 115200 baud, which
+  boot loader, U-Boot and Linux share. The two controller boards have none: their
+  serial ports carry the traffic with the main board, and their SWD pins are for a
+  debugger.
+- The published disks have a loader of ours instead of FlashForge's `boot0`, so its
+  two lines differ from a real printer's. OP-TEE is built from public sources and
+  has the same bytes as the printer's, see [bootchain-own.md](bootchain-own.md).
+- Any key stops U-Boot at its own prompt if it comes before "Starting kernel".
+  `boot` goes on. The printer waits 3 s for that key, ours does not wait.
+- `poweroff` typed in Linux halts the system, and the machine stays on, as on the
+  printer. The power button switches it off.
+- An image of your own starts from its own boot loader, or directly with the
+  kernel if it has none that the boot ROM would take. The start panel says which.
+- A state that was saved, or a link that was made, before 2026-12-25 has the
+  kernel started directly, without U-Boot.
+- The recording has the console text of the whole start, from the first line too.
 
 ### Display and power button
 
@@ -736,6 +822,12 @@ Judge a run by its virtual time, not by the wall clock.
 An idle controller halts and leaves its instructions to the other CPUs. The
 machine property `idle-skip` (default on) does that. `-M ad5m,idle-skip=off`
 makes the controllers spin like the hardware.
+
+The stock kernel runs the eMMC of the emulated printer in high speed at 3.3 V.
+With `-M ad5m,emmc=hs200` it is a chip that runs in HS200 at 1.8 V, as in one of
+the two kinds of printers. The clock stays at 25 MHz, and a transfer takes no
+time in either mode. Forge-X's tuning tool needs that chip to verify a trial at
+the stock speed of the eMMC: high speed at 25 MHz is a mode it does not expect.
 
 ## Unattended runs
 

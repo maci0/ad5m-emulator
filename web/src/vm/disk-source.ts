@@ -2,17 +2,27 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { openPickedDisk, type PickedDisk } from '../disk/recipe-disk';
+import { type Seed, withSeed } from '../disk/seed';
 import type { Patience } from '../fetch-bytes';
 import type { DiskRead } from './disk-ring';
 
 /** The guest sees zeros after the end of the source. */
-export type DiskSource =
+export type DiskSource = (
   | PickedDisk
   /** A server that answers range requests. */
-  | { kind: 'url'; url: string; size: number };
+  | { kind: 'url'; url: string; size: number }
+) & {
+  /** Lies on the disk before the guest writes to it. */
+  seed?: Seed;
+};
 
 /** For any thread. Without `net` a download that fails is an error of the read. */
 export async function openDisk(source: DiskSource, net?: Patience, onLoaded?: (bytes: number) => void): Promise<{ size: number; read: DiskRead }> {
+  const { size, read } = await openPlain(source, net, onLoaded);
+  return { size, read: source.seed === undefined ? read : withSeed(read, source.seed) };
+}
+
+async function openPlain(source: DiskSource, net?: Patience, onLoaded?: (bytes: number) => void): Promise<{ size: number; read: DiskRead }> {
   if (source.kind !== 'url') return openPickedDisk(source, net, onLoaded);
   return {
     size: source.size,

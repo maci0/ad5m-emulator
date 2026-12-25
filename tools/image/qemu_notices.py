@@ -83,15 +83,20 @@ def compiled(build: Path, targets: list[str]) -> list[str]:
             noted.add(current)
     if without := sorted(objects - noted):
         raise ValueError(f"no record of {len(without)} objects, first {without[0]}: build first")
-    return sorted({name for path in found if (name := in_tree(path.replace("\\", "/")))})
+    names = sorted({name for path in found if (name := in_tree(path))})
+    if not names:
+        raise ValueError(f"no file of the source tree in the records of {build}")
+    return names
 
 
 def in_tree(path: str) -> str | None:
-    """The name in the source tree. /src is the tree, /obj the build, as in the build scripts."""
+    """The name in the source tree: /src in a container, else the directory that qemu-prepare.sh makes."""
     path = posixpath.normpath(posixpath.join("/obj", path))
     if "/qemu/overlay/" in path:
         return path.partition("/qemu/overlay/")[2]
-    return path[5:] if path.startswith("/src/") else None
+    if path.startswith("/src/"):
+        return path[5:]
+    return m[1] if (m := re.search(r"/qemu-\d[\d.]*/(.+)", path)) else None
 
 
 def plain(comment: str) -> list[str]:

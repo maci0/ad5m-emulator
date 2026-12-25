@@ -128,6 +128,23 @@ static bool n32_tim_make_way(N32TimState *s)
             qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) < n32_tim_period_ns(s));
 }
 
+int64_t n32_tim_burst_end(N32TimState *s)
+{
+    const VecInfo *systick = &s->nvic->vectors[ARMV7M_EXCP_SYSTICK];
+    int64_t end = s->next_ns;
+
+    /* The caller may not read the clock: @end has the rest of make_way(). */
+    if (!end || !s->owed || !(s->regs[R_STS] & R_STS_UDITF_MASK) ||
+        s->regs[R_DINTEN] != R_STS_UDITF_MASK || systick->pending ||
+        systick->active) {
+        return INT64_MIN;
+    }
+    if (s->core->counting) {
+        end = MIN(end, s->core->expire_ns - n32_tim_period_ns(s));
+    }
+    return end;
+}
+
 static void n32_tim_flag_owed(N32TimState *s)
 {
     if (s->owed && !(s->regs[R_STS] & R_STS_UDITF_MASK)) {
@@ -140,15 +157,23 @@ static void n32_tim_flag_owed(N32TimState *s)
  * Latch update events that have passed. Several missed ones raise the flag
  * once, as when a real handler is late. In a burst each one raises it, up to
  * two bursts: a handler blocked for longer loses events on the board, too.
+ * Each register access comes here, so next_ns spares it the divisions. It holds
+ * until start_ns, updates, the period or the clock change.
  */
 static void n32_tim_sync(N32TimState *s)
 {
     uint64_t n, burst;
 
+    if (s->next_ns && qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) < s->next_ns) {
+        return;
+    }
     if (!n32_tim_running(s) || !clock_get_hz(s->clk)) {
         return;
     }
     n = n32_tim_elapsed(s) / n32_tim_period(s);
+    s->next_ns = s->start_ns +
+        muldiv64_round_up((MAX(n, s->updates) + 1) * n32_tim_period(s),
+                          NANOSECONDS_PER_SECOND, clock_get_hz(s->clk));
     if (n <= s->updates) {
         return;
     }
@@ -164,6 +189,7 @@ static void n32_tim_sync(N32TimState *s)
     if (FIELD_EX32(s->regs[R_CTRL1], CTRL1, ONEPM)) {
         s->regs[R_CTRL1] &= ~R_CTRL1_CNTEN_MASK;
         s->stopped_cnt = 0;
+        s->next_ns = 0;
     }
 }
 
@@ -214,6 +240,7 @@ static void n32_tim_set_count(N32TimState *s, uint32_t cnt)
 
     s->stopped_cnt = cnt;
     s->updates = 0;
+    s->next_ns = 0;
     s->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     if (hz) {
         /* Rounded up: the count that is read back is rounded down. */
@@ -407,6 +434,7 @@ static void n32_tim_write(void *opaque, hwaddr addr, uint64_t val64,
         cnt = n32_tim_count(s);
         was_running = n32_tim_running(s);
         s->regs[addr / 4] = addr == A_CTRL1 ? val : val & 0xffff;
+        s->next_ns = 0;
         if (addr != A_CTRL1 || was_running != n32_tim_running(s)) {
             n32_tim_set_count(s, cnt);
         }
@@ -453,6 +481,7 @@ static void n32_tim_reset(DeviceState *dev)
     s->regs[R_AR] = 0xffff;
     s->start_ns = 0;
     s->updates = 0;
+    s->next_ns = 0;
     s->stopped_cnt = 0;
     s->owed = 0;
     timer_del(s->timer);
@@ -482,10 +511,17 @@ static void n32_tim_finalize(Object *obj)
     timer_free(N32_TIM(obj)->timer);
 }
 
+static int n32_tim_post_load(void *opaque, int version_id)
+{
+    N32_TIM(opaque)->next_ns = 0;
+    return 0;
+}
+
 static const VMStateDescription n32_tim_vmstate = {
     .name = TYPE_N32_TIM,
     .version_id = 2,
     .minimum_version_id = 2,
+    .post_load = n32_tim_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_CLOCK(clk, N32TimState),
         VMSTATE_TIMER_PTR(timer, N32TimState),

@@ -1,0 +1,87 @@
+Subject: hw/sd/sd: an eMMC that offers HS200
+
+The card type, byte 196 of the extended CSD, was fixed to 26 and 52 MHz at
+single data rate, so a driver never asked for more. The property "card-type"
+sets it. On a card that offers HS200, CMD21 sends the tuning block of 4 lines
+in that mode.
+
+The mode has no effect on the data or its time here. The default is as before.
+
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -166,6 +166,7 @@
+     uint64_t rpmb_part_size;
+     BlockBackend *blk;
+     uint8_t boot_config;
++    uint8_t card_type;      /* EXT_CSD_CARD_TYPE */
+ 
+     const SDProto *proto;
+ 
+@@ -541,7 +542,7 @@
+     sd->ext_csd[207] = 0x46; /* Min read perf for 4bit@52Mhz */
+     sd->ext_csd[206] = 0x46; /* Min write perf for 4bit@26Mhz */
+     sd->ext_csd[205] = 0x46; /* Min read perf for 4bit@26Mhz */
+-    sd->ext_csd[EXT_CSD_CARD_TYPE] = 0b11;
++    sd->ext_csd[EXT_CSD_CARD_TYPE] = sd->card_type;
+     sd->ext_csd[EXT_CSD_STRUCTURE] = 2;
+     sd->ext_csd[EXT_CSD_REV] = 5;
+     sd->ext_csd[EXT_CSD_RPMB_MULT] = sd->rpmb_part_size / (128 * KiB);
+@@ -2063,6 +2064,23 @@
+                                  sizeof(sd_tuning_block_pattern4));
+ }
+ 
++/*
++ * CMD21, in HS200 only (JESD84-B51). The block for 4 lines is that of CMD19; 8
++ * lines are not supported.
++ */
++static sd_rsp_type_t emmc_cmd_SEND_TUNING_BLOCK(SDState *sd, SDRequest req)
++{
++    if (!(sd->card_type & EXT_CSD_CARD_TYPE_HS200) ||
++        (sd->ext_csd[EXT_CSD_HS_TIMING] & 0xf) != 2 ||
++        sd->ext_csd[EXT_CSD_BUS_WIDTH] != 1) {
++        return sd_cmd_illegal(sd, req);
++    }
++
++    return sd_cmd_to_sendingdata(sd, req, 0,
++                                 sd_tuning_block_pattern4,
++                                 sizeof(sd_tuning_block_pattern4));
++}
++
+ /* CMD23 */
+ static sd_rsp_type_t sd_cmd_SET_BLOCK_COUNT(SDState *sd, SDRequest req)
+ {
+@@ -2919,6 +2937,7 @@
+     case 13: /* ACMD13: SD_STATUS */
+     case 17: /* CMD17:  READ_SINGLE_BLOCK */
+     case 19: /* CMD19:  SEND_TUNING_BLOCK (SD) */
++    case 21: /* CMD21:  SEND_TUNING_BLOCK (eMMC) */
+     case 22: /* ACMD22: SEND_NUM_WR_BLOCKS */
+     case 30: /* CMD30:  SEND_WRITE_PROT */
+     case 51: /* ACMD51: SEND_SCR */
+@@ -3115,6 +3134,7 @@
+         [17] = {2,  sd_adtc, "READ_SINGLE_BLOCK", sd_cmd_READ_SINGLE_BLOCK},
+         [19] = {0,  sd_adtc, "BUSTEST_W", sd_cmd_unimplemented},
+         [20] = {3,  sd_adtc, "WRITE_DAT_UNTIL_STOP", sd_cmd_unimplemented},
++        [21] = {2,  sd_adtc, "SEND_TUNING_BLOCK", emmc_cmd_SEND_TUNING_BLOCK},
+         [23] = {2,  sd_ac,   "SET_BLOCK_COUNT", sd_cmd_SET_BLOCK_COUNT},
+         [24] = {4,  sd_adtc, "WRITE_SINGLE_BLOCK", sd_cmd_WRITE_SINGLE_BLOCK},
+         [26] = {4,  sd_adtc, "PROGRAM_CID", emmc_cmd_PROGRAM_CID},
+@@ -3292,6 +3312,7 @@
+ static const Property emmc_properties[] = {
+     DEFINE_PROP_UINT64("boot-partition-size", SDState, boot_part_size, 0),
+     DEFINE_PROP_UINT8("boot-config", SDState, boot_config, 0x0),
++    DEFINE_PROP_UINT8("card-type", SDState, card_type, 0b11),
+     DEFINE_PROP_UINT64("rpmb-partition-size", SDState, rpmb_part_size, 0),
+     DEFINE_PROP_STRING("auth-key", SDState, preset_auth_key),
+ };
+--- a/hw/sd/sdmmc-internal.h
++++ b/hw/sd/sdmmc-internal.h
+@@ -111,6 +111,8 @@
+ #define EXT_CSD_HPI_FEATURES            503
+ #define EXT_CSD_S_CMD_SET               504
+ 
++#define EXT_CSD_CARD_TYPE_HS200                 (3 << 4) /* 1.8 V, 1.2 V */
++
+ #define EXT_CSD_WR_REL_PARAM_EN                 (1 << 2)
+ #define EXT_CSD_WR_REL_PARAM_EN_RPMB_REL_WR     (1 << 4)
+ 

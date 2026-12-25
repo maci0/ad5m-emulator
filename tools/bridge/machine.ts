@@ -3,7 +3,8 @@
 // until powerOn(), so that nothing it prints is lost.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statfsSync, statSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
@@ -20,6 +21,8 @@ const P1_OFFSET = 73728 * 512;
 const BOOT0_OFFSETS = [8 * 1024, 128 * 1024];
 const BOOT0_MAGIC = 'eGON.BT0';
 const QCOW2_MAGIC = Buffer.from('QFI\xfb', 'latin1');
+/** Random numbers for the first start, see "Random seed" in docs/base-pack.md. */
+const SEED = { offset: 73720 * 512, size: 512, name: 'AD5M-RANDOM-SEED', bytes: 32 };
 const SYNC_MS = 5000;
 /** Free space below which the machine waits. It writes less than this between two looks. */
 export const LEAST_FREE = 300_000_000;
@@ -56,6 +59,10 @@ export interface MachineOptions {
    * from the image if it is missing. Default: the changes are discarded.
    */
   keep?: string | undefined;
+  /** Give `keep` random numbers of its own when it is made. Not for an image of the user. */
+  seed?: boolean;
+  /** The eMMC of a machine that is made now offers HS200. A `keep` that is there goes on with the chip that it was made with. */
+  emmc?: Emmc | undefined;
   /** What is on the USB stick that is in the port at power on (stick.ts). */
   usb?: readonly string[] | undefined;
   /** Write the console to console.log in `dir` too. QEMU writes it from the thread of the processors, which then waits for a busy disk. */
@@ -132,12 +139,45 @@ export function hasTwinHeader(path: string): boolean {
   }
 }
 
+/** Writes the seed, which no two disks may share. A disk that has something in that place stays as it is. */
+export function seedDisk(disk: string): void {
+  const fd = openSync(disk, 'r+');
+  try {
+    const sector = Buffer.alloc(SEED.size);
+    if (readSync(fd, sector, 0, SEED.size, SEED.offset) !== SEED.size || sector.some((b) => b !== 0)) return;
+    sector.write(SEED.name, 'latin1');
+    randomBytes(SEED.bytes).copy(sector, SEED.name.length);
+    writeSync(fd, sector, 0, SEED.size, SEED.offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The one that -M emmc= knows. The page has the same field in its note of a printer. */
+export const HS200 = 'hs200';
+export type Emmc = typeof HS200;
+/** What a kept disk was made with, in a file beside it: {"emmc":"hs200"}. Those of v1.0.0 have none. */
+export const madeWith = (disk: string): string => `${disk}.machine`;
+
+function emmcOf(disk: string): Emmc | undefined {
+  const file = madeWith(realpathSync(disk));
+  if (!existsSync(file)) return undefined;
+  let made: unknown;
+  try {
+    made = (JSON.parse(readFileSync(file, 'utf8')) as { emmc?: unknown } | null)?.emmc;
+  } catch {
+    // The same words as for a value that nobody knows.
+  }
+  if (made !== HS200) throw new Error(`${file} names a machine that this version does not know, or is damaged. If a newer version of the program made this printer, use that one.`);
+  return HS200;
+}
+
 /**
  * Makes the kept disk if it is missing. It is raw because the printer never
  * flushes its card: qcow2 holds its tables in memory until QEMU ends, and an
  * abort left a file with mixed up contents. In a raw file every write is in place.
  */
-function makeKept(disk: string, image: string, qemuImg: string, create: (file: string) => void): void {
+function makeKept(disk: string, image: string, qemuImg: string, { seed, emmc }: MachineOptions, create: (file: string) => void): void {
   if (existsSync(disk)) {
     // The printer would stay dark, without a word.
     if (statSync(disk).size < statSync(image).size) throw new Error(`${disk} is cut off: it is smaller than the factory disk. Put a whole copy there, or start from the factory state with --reset.`);
@@ -157,6 +197,11 @@ function makeKept(disk: string, image: string, qemuImg: string, create: (file: s
     for (const f of [overlay, part]) rmSync(f, { force: true });
     create(overlay);
     tool([qemuImg, 'convert', '-O', 'raw', overlay, part]);
+    // It can hold the name and the key of a wireless network.
+    chmodSync(part, 0o600);
+    if (seed) seedDisk(part);
+    if (emmc) writeFileSync(madeWith(disk), `${JSON.stringify({ emmc })}\n`);
+    else rmSync(madeWith(disk), { force: true });
     renameSync(part, disk);
   } finally {
     for (const f of [overlay, part]) rmSync(f, { force: true });
@@ -216,7 +261,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
   const [qemuImg, qemuIo] = ['qemu-img', 'qemu-io'].map((n) => join(dirname(o.qemu), n + extname(o.qemu))) as [string, string];
   const args: string[] = [];
   const make = (create: (file: string) => void) => {
-    if (o.keep) makeKept(resolve(o.keep), image, qemuImg, create);
+    if (o.keep) makeKept(resolve(o.keep), image, qemuImg, o, create);
     else create(at('disk.qcow2'));
   };
   if (typeof o.boot === 'object' && 'area' in o.boot) {
@@ -239,7 +284,8 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
     }
     args.push('-kernel', need(kernel, 'Kernel'), '-dtb', need(dtb!, 'Device tree'));
   }
-  let machine = `ad5m,twin=${quote(twin)}`;
+  const emmc = o.keep ? emmcOf(resolve(o.keep)) : o.emmc;
+  let machine = `ad5m,twin=${quote(twin)}${emmc ? `,emmc=${emmc}` : ''}`;
   if (o.mcus) {
     const pick = (glob: string) => {
       const name = [...new Bun.Glob(glob).scanSync(need(o.mcus!, 'Controller images'))].sort().at(-1);
@@ -275,8 +321,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
     for await (const part of qemu.stderr) text = (text + new TextDecoder().decode(part)).slice(-ERROR_BYTES);
   })();
   let control: Control | null = byQmp ? null : bySignals(qemu);
-  // QEMU for Windows lets nobody else write to its disk, not even flush it.
-  const synced = o.keep && SYSTEM !== 'windows' ? syncOften(resolve(o.keep), qemu.exited) : null;
+  const synced = o.keep ? syncOften(resolve(o.keep), qemu.exited) : null;
   const disk = dirname(o.keep ? resolve(o.keep) : o.dir);
   const freed = waitForSpace(() => {
     const { bavail, bsize } = statfsSync(disk);
@@ -306,6 +351,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
       if (qemu.exitCode !== null || qemu.signalCode !== null) {
         await Promise.race([reading, Bun.sleep(10_000)]);
         if (o.keep && qemu.exitCode === TAKEN) throw new Error(`Another QEMU still uses ${resolve(o.keep)}. End it first: fuser "${resolve(o.keep)}" names its process.`);
+        if (emmc && errors().includes("Property 'ad5m-machine.emmc' not found")) throw new Error(`${o.qemu} is older than v1.1.0 and cannot run this printer. Leave --qemu out, or build the present one with scripts/build-native.sh.`);
         throw new Error(`QEMU exited with ${qemu.exitCode ?? qemu.signalCode}: ${errors()}`);
       }
       if (Date.now() > end) throw new Error(`QEMU did not start within ${START_MS / 1000} s`);

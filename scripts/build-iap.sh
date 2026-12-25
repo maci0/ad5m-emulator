@@ -25,7 +25,8 @@ if [[ ! -x $bin/arm-none-eabi-gcc ]]; then
         -o "$tmp/tc.tar.bz2" "$url"
     echo "$sha256  $tmp/tc.tar.bz2" | sha256sum -c --quiet -
     tar -xf "$tmp/tc.tar.bz2" -C "$tmp"
-    mv "$tmp/$name" "$cache/"
+    # Another build may have put it there meanwhile. Then that one is used.
+    mv "$tmp/$name" "$cache/" || [[ -x $bin/arm-none-eabi-gcc ]]
     rm -rf "$tmp"
 fi
 

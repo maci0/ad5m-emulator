@@ -146,12 +146,18 @@ class Printer:
     def report(self, what: str) -> None:
         self.shots += 1
         picture = self.work / f"{self.shots:02}.png"
-        self.ask("screendump", filename=str(picture), format="png")
+        shown = str(picture)
+        reply = self.qmp("screendump", filename=str(picture), format="png")
+        if "error" in reply:
+            if reply["error"]["class"] != "CommandNotFound":
+                raise RuntimeError(f"screendump: {reply['error']['desc']}")
+            # The published QEMU has none.
+            shown = "no picture: this QEMU has no screendump"
         wall = time.monotonic() - self.began
         mb = self.disk.stat().st_blocks * 512 / 1e6
         print(
             f"{what}: v={self.now():.0f} s, host {wall:.0f} s, load "
-            f"{os.getloadavg()[0]:.0f}, {mb:.0f} MB changed, {picture}",
+            f"{os.getloadavg()[0]:.0f}, {mb:.0f} MB changed, {shown}",
             flush=True,
         )
 

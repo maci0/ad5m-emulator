@@ -4,16 +4,16 @@ Written by `tools/bootchain/own/licences.py` during the build. The U-Boot
 files are links to the unchanged source at commit `fc662c13f3fd`; the
 changes are in `u-boot.patch`.
 
-| Licence | Sources | Headers |
+| Licence | Sources | Headers and other included files |
 |---|---|---|
-| GPL-2.0+ | 136 | 185 |
-| GPL-2.0 | 62 | 98 |
-| GPL-2.0, no notice in the file | 18 | 65 |
+| GPL-2.0+ | 137 | 186 |
+| GPL-2.0 | 62 | 101 |
+| GPL-2.0, no notice in the file | 18 | 66 |
 | GPL-2.0-or-later | 7 | 13 |
-| Zlib | 2 | 5 |
+| Zlib | 2 | 10 |
+| GPL-2.0-or-later OR BSD-2-Clause | 0 | 11 |
 | eCos-2.0 | 2 | 2 |
 | BSD-2-Clause | 1 | 3 |
-| GPL-2.0-or-later OR BSD-2-Clause | 0 | 4 |
 | public domain | 0 | 3 |
 | LGPL-2.1+ | 1 | 1 |
 | GPL-2.0+ OR BSD-2-Clause | 2 | 0 |
@@ -102,6 +102,7 @@ changes are in `u-boot.patch`.
 | [cmd/pcmcia.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/cmd/pcmcia.c) | GPL-2.0+ |
 | [cmd/setexpr.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/cmd/setexpr.c) | GPL-2.0+ |
 | [cmd/source.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/cmd/source.c) | GPL-2.0+ |
+| [cmd/sunxi_bootr.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/cmd/sunxi_bootr.c) | GPL-2.0+ |
 | [cmd/sunxi_flash.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/cmd/sunxi_flash.c) | GPL-2.0+ |
 | [cmd/version.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/cmd/version.c) | GPL-2.0+ |
 | [common/autoboot.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/common/autoboot.c) | GPL-2.0+ |
@@ -273,7 +274,7 @@ changes are in `u-boot.patch`.
 | [net/eth_legacy.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/eth_legacy.c) | GPL-2.0+ |
 | [net/net.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/net.c) | GPL-2.0 |
 
-## U-Boot headers
+## U-Boot headers and other included files
 
 | File | Licence |
 |---|---|
@@ -337,6 +338,7 @@ changes are in `u-boot.patch`.
 | [board/sunxi/sunxi_serial.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/board/sunxi/sunxi_serial.h) | GPL-2.0 |
 | [disk/part_dos.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/disk/part_dos.h) | GPL-2.0+ |
 | [drivers/clk/sunxi/clk-sun8iw20.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/clk/sunxi/clk-sun8iw20.h) | GPL-2.0 |
+| [drivers/clk/sunxi/clk-sun8iw20_tbl.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/clk/sunxi/clk-sun8iw20_tbl.c) | GPL-2.0 |
 | [drivers/clk/sunxi/clk_factor.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/clk/sunxi/clk_factor.h) | GPL-2.0 |
 | [drivers/clk/sunxi/clk_periph.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/clk/sunxi/clk_periph.h) | GPL-2.0 |
 | [drivers/mmc/host/sunxi_mmc_host_common.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/mmc/host/sunxi_mmc_host_common.h) | GPL-2.0+ |
@@ -376,11 +378,13 @@ changes are in `u-boot.patch`.
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_clock.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_clock.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_csc.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_csc.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_csc_type.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_csc_type.h) | GPL-2.0 |
+| [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.c) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi_type.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_dsi_type.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_enhance.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_enhance.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_fcc_type.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_fcc_type.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_fce_type.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_fce_type.h) | GPL-2.0 |
+| [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_feat.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_feat.c) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_feat.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_feat.h) | GPL-2.0-or-later |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_gsu_type.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_gsu_type.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_hal.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/de/lowlevel_v2x/de_hal.h) | GPL-2.0 |
@@ -403,6 +407,7 @@ changes are in `u-boot.patch`.
 | [drivers/video/sunxi/disp2/disp/lcd/default_panel.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/lcd/default_panel.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/lcd/lcd_source.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/lcd/lcd_source.h) | GPL-2.0 |
 | [drivers/video/sunxi/disp2/disp/lcd/panels.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/drivers/video/sunxi/disp2/disp/lcd/panels.h) | GPL-2.0 |
+| [fs/fat/fat.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/fs/fat/fat.c) | GPL-2.0+ |
 | [include/_exports.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/include/_exports.h) | GPL-2.0, no notice in the file |
 | [include/android_ab.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/include/android_ab.h) | BSD-2-Clause |
 | [include/android_image.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/include/android_image.h) | BSD-2-Clause |
@@ -644,11 +649,16 @@ changes are in `u-boot.patch`.
 | [lib/lzma/LzmaDec.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/lzma/LzmaDec.h) | public domain |
 | [lib/lzma/LzmaTools.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/lzma/LzmaTools.h) | GPL-2.0+ |
 | [lib/lzma/Types.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/lzma/Types.h) | public domain |
+| [lib/zlib/adler32.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/adler32.c) | Zlib |
+| [lib/zlib/inffast.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/inffast.c) | Zlib |
 | [lib/zlib/inffast.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/inffast.h) | Zlib |
 | [lib/zlib/inffixed.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/inffixed.h) | GPL-2.0, no notice in the file |
+| [lib/zlib/inflate.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/inflate.c) | Zlib |
 | [lib/zlib/inflate.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/inflate.h) | Zlib |
+| [lib/zlib/inftrees.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/inftrees.c) | Zlib |
 | [lib/zlib/inftrees.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/inftrees.h) | Zlib |
 | [lib/zlib/zlib.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/zlib.h) | GPL-2.0, no notice in the file |
+| [lib/zlib/zutil.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/zutil.c) | Zlib |
 | [lib/zlib/zutil.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/lib/zlib/zutil.h) | Zlib |
 | [net/arp.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/arp.h) | GPL-2.0 |
 | [net/bootp.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/bootp.h) | GPL-2.0, no notice in the file |
@@ -658,7 +668,634 @@ changes are in `u-boot.patch`.
 | [net/nfs.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/nfs.h) | GPL-2.0+ |
 | [net/ping.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/ping.h) | GPL-2.0 |
 | [net/rarp.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/net/rarp.h) | GPL-2.0+ |
+| [scripts/dtc/libfdt/fdt.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt.c) | GPL-2.0-or-later OR BSD-2-Clause |
 | [scripts/dtc/libfdt/fdt.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt.h) | GPL-2.0-or-later OR BSD-2-Clause |
+| [scripts/dtc/libfdt/fdt_addresses.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt_addresses.c) | GPL-2.0-or-later OR BSD-2-Clause |
+| [scripts/dtc/libfdt/fdt_empty_tree.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt_empty_tree.c) | GPL-2.0-or-later OR BSD-2-Clause |
+| [scripts/dtc/libfdt/fdt_overlay.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt_overlay.c) | GPL-2.0, no notice in the file |
+| [scripts/dtc/libfdt/fdt_rw.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt_rw.c) | GPL-2.0-or-later OR BSD-2-Clause |
+| [scripts/dtc/libfdt/fdt_strerror.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt_strerror.c) | GPL-2.0-or-later OR BSD-2-Clause |
+| [scripts/dtc/libfdt/fdt_sw.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt_sw.c) | GPL-2.0-or-later OR BSD-2-Clause |
+| [scripts/dtc/libfdt/fdt_wip.c](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/fdt_wip.c) | GPL-2.0-or-later OR BSD-2-Clause |
 | [scripts/dtc/libfdt/libfdt.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/libfdt.h) | GPL-2.0-or-later OR BSD-2-Clause |
 | [scripts/dtc/libfdt/libfdt_env.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/libfdt_env.h) | GPL-2.0-or-later OR BSD-2-Clause |
 | [scripts/dtc/libfdt/libfdt_internal.h](https://github.com/CamelShoko/longan-t113-u-boot-2018/blob/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576/scripts/dtc/libfdt/libfdt_internal.h) | GPL-2.0-or-later OR BSD-2-Clause |
+
+## OP-TEE
+
+Written by `tools/bootchain/own/optee_licences.py`. optee_os 3.7.0 with the
+[patches and files of ad5m-decomp](https://github.com/maci0/ad5m-decomp/tree/ae6640a3bdf45433b723dfb6fa3a4b0652950b20/vendor/optee). Those were rewritten
+from the program in the printer until the result was the same, byte for byte.
+A licence line in these files comes from the owner of that repository, not from
+Allwinner; so does BSD-2-Clause for the files without a line. Each file stays
+under its own licence. GPL-2.0-or-later is `lib1funcs.S` of U-Boot in the standby
+code, a program of its own that OP-TEE copies to SRAM. The complete source goes
+with the release.
+
+| Licence | From | Files |
+|---|---|---|
+| BSD-2-Clause | optee_os | 415 |
+| BSD-2-Clause, by the owner of the reconstruction | reconstruction | 59 |
+| BSD-2-Clause | optee_os, changed | 45 |
+| BSD-3-Clause | optee_os | 18 |
+| BSD-2-Clause | reconstruction | 16 |
+| BSD-2-Clause | optee_os, later commit | 11 |
+| Apache-2.0 | optee_os | 10 |
+| GPL-2.0+, belongs to lib1funcs.S | reconstruction | 5 |
+| BSD-2-Clause, no notice in the file | optee_os | 3 |
+| MIT-CMU | optee_os | 2 |
+| ISC | optee_os | 1 |
+| BSD-2-Clause AND BSD-3-Clause | optee_os | 1 |
+| public domain | optee_os | 1 |
+| GPL-2.0+ | reconstruction | 1 |
+
+| File | From | Licence |
+|---|---|---|
+| core/arch/arm/include/arm.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/arm32.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/arm32_macros.S | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/abort.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/cache_helpers.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/delay.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/early_ta.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/generic_boot.h | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/include/kernel/linker.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/misc.h | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/include/kernel/mutex.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/pm_stubs.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/pseudo_ta.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/spinlock.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/tee_l2cc_mutex.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/thread.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/thread_defs.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/time_source.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/tlb_helpers.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/tz_ssvce_def.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/tz_ssvce_pl310.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/unwind.h | optee_os | MIT-CMU |
+| core/arch/arm/include/kernel/user_ta.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/vfp.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/kernel/wait_queue.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/mm/core_memprot.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/mm/core_mmu.h | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/include/mm/generic_ram_layout.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/mm/mobj.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/mm/pgt_cache.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/mm/tee_pager.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/sm/optee_smc.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/sm/psci.h | optee_os | BSD-2-Clause, no notice in the file |
+| core/arch/arm/include/sm/sm.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/sm/std_smc.h | optee_os | BSD-2-Clause, no notice in the file |
+| core/arch/arm/include/sm/tee_mon.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/sm/teesmc_opteed.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/sm/teesmc_opteed_macros.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/smccc.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/tee/arch_svc.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/tee/entry_fast.h | optee_os | BSD-2-Clause |
+| core/arch/arm/include/tee/entry_std.h | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/abort.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/kernel/cache_helpers_a32.S | optee_os | BSD-3-Clause |
+| core/arch/arm/kernel/delay.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/generic_boot.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/kernel/generic_entry_a32.S | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/kernel/misc_a32.S | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/mutex.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/mutex_lockdep.h | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/pm_stubs.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/proc_a32.S | optee_os | BSD-3-Clause |
+| core/arch/arm/kernel/pseudo_ta.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/ree_fs_ta.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/kernel/secstor_ta.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/spin_lock_a32.S | optee_os | BSD-3-Clause |
+| core/arch/arm/kernel/spin_lock_debug.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/tee_time.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/tee_time_arm_cntpct.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/thread.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/kernel/thread_a32.S | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/thread_optee_smc.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/kernel/thread_optee_smc_a32.S | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/thread_private.h | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/tlb_helpers_a32.S | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/trace_ext.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/unwind_arm32.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/kernel/unwind_private.h | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/user_ta.c | optee_os | BSD-2-Clause |
+| core/arch/arm/kernel/wait_queue.c | optee_os | BSD-2-Clause |
+| core/arch/arm/mm/core_mmu.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/mm/core_mmu_private.h | optee_os | BSD-2-Clause |
+| core/arch/arm/mm/core_mmu_v7.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/mm/mobj.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/mm/mobj_dyn_shm.c | optee_os | BSD-2-Clause |
+| core/arch/arm/mm/pgt_cache.c | optee_os | BSD-2-Clause |
+| core/arch/arm/mm/tee_mm.c | optee_os | BSD-2-Clause |
+| core/arch/arm/mm/tee_mmu.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/plat-sun8iw20p1/arisc_wakeup.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/cpu_control.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/cpu_off.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/cpu_suspend.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/handlers.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/header.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/header_entry.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/main.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/mmu.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/platform_config.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/psci_identification.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/reset.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/reset_late.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/standby-state.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/standby_state.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/sunxi_can.h | reconstruction | BSD-2-Clause |
+| core/arch/arm/plat-sun8iw20p1/sunxi_can_smc.c | reconstruction | BSD-2-Clause |
+| core/arch/arm/plat-sun8iw20p1/suspend.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/system_reset.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/system_suspend.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/type.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/plat-sun8iw20p1/warm_boot.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/arch/arm/sm/psci-helper.S | optee_os | BSD-2-Clause |
+| core/arch/arm/sm/psci.c | optee_os | BSD-2-Clause |
+| core/arch/arm/sm/sm.c | optee_os | BSD-2-Clause |
+| core/arch/arm/sm/sm_a32.S | optee_os | BSD-2-Clause |
+| core/arch/arm/sm/sm_private.h | optee_os | BSD-2-Clause |
+| core/arch/arm/sm/std_smc.c | optee_os | BSD-2-Clause |
+| core/arch/arm/tee/arch_svc.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/tee/arch_svc_a32.S | optee_os | BSD-2-Clause |
+| core/arch/arm/tee/arch_svc_private.h | optee_os | BSD-2-Clause |
+| core/arch/arm/tee/cache.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/tee/entry_fast.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/tee/entry_std.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/tee/init.c | optee_os, changed | BSD-2-Clause |
+| core/arch/arm/tee/svc_cache.c | optee_os, changed | BSD-2-Clause |
+| core/crypto/aes-cts.c | optee_os | BSD-2-Clause |
+| core/crypto/aes-gcm-ghash-tbl.c | optee_os | Apache-2.0 |
+| core/crypto/aes-gcm-private.h | optee_os | BSD-2-Clause |
+| core/crypto/aes-gcm-sw.c | optee_os | BSD-2-Clause |
+| core/crypto/aes-gcm.c | optee_os | BSD-2-Clause |
+| core/crypto/cbc-mac.c | optee_os | BSD-2-Clause |
+| core/crypto/crypto.c | optee_os, changed | BSD-2-Clause |
+| core/crypto/rng_fortuna.c | optee_os | BSD-2-Clause |
+| core/crypto/signed_hdr.c | optee_os | BSD-2-Clause |
+| core/crypto/sm3-hash.c | optee_os, later commit | BSD-2-Clause |
+| core/crypto/sm3-hmac.c | optee_os, later commit | BSD-2-Clause |
+| core/crypto/sm3.c | optee_os, later commit | BSD-2-Clause |
+| core/crypto/sm3.h | optee_os, later commit | BSD-2-Clause |
+| core/crypto/sm4-cbc.c | optee_os, later commit | BSD-2-Clause |
+| core/crypto/sm4-ctr.c | optee_os, later commit | BSD-2-Clause |
+| core/crypto/sm4-ecb.c | optee_os, later commit | BSD-2-Clause |
+| core/crypto/sm4.c | optee_os, later commit | BSD-2-Clause |
+| core/crypto/sm4.h | optee_os, later commit | BSD-2-Clause |
+| core/drivers/hash_install_asm.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/drivers/secure_bus.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/drivers/serial8250_uart.c | optee_os | BSD-2-Clause |
+| core/drivers/smc_asm.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/drivers/sunxi_can.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_can.h | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_can_drv.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_ce.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_dump.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_efuse.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_efuse.h | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_gic.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| core/drivers/sunxi_hash.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_keybox.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_smc_drm.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_smc_drm_info.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_smc_ops.c | reconstruction | BSD-2-Clause |
+| core/drivers/sunxi_ta_preprocess.c | reconstruction | BSD-2-Clause |
+| core/include/bench.h | optee_os | BSD-2-Clause |
+| core/include/console.h | optee_os | BSD-2-Clause |
+| core/include/crypto/crypto.h | optee_os, changed | BSD-2-Clause |
+| core/include/crypto/crypto_impl.h | optee_os, changed | BSD-2-Clause |
+| core/include/crypto/internal_aes-gcm.h | optee_os | BSD-2-Clause |
+| core/include/drivers/serial.h | optee_os | BSD-2-Clause |
+| core/include/drivers/serial8250_uart.h | optee_os | BSD-2-Clause |
+| core/include/initcall.h | optee_os | BSD-2-Clause |
+| core/include/io.h | optee_os, changed | BSD-2-Clause |
+| core/include/keep.h | optee_os | BSD-2-Clause |
+| core/include/kernel/asan.h | optee_os | BSD-2-Clause |
+| core/include/kernel/chip_services.h | optee_os | BSD-2-Clause |
+| core/include/kernel/dt.h | optee_os | BSD-2-Clause |
+| core/include/kernel/handle.h | optee_os | BSD-2-Clause |
+| core/include/kernel/huk_subkey.h | optee_os | BSD-2-Clause |
+| core/include/kernel/interrupt.h | optee_os | BSD-2-Clause |
+| core/include/kernel/lockdep.h | optee_os | BSD-2-Clause |
+| core/include/kernel/msg_param.h | optee_os | BSD-2-Clause |
+| core/include/kernel/panic.h | optee_os | BSD-2-Clause |
+| core/include/kernel/refcount.h | optee_os | BSD-2-Clause |
+| core/include/kernel/tee_common.h | optee_os | BSD-2-Clause |
+| core/include/kernel/tee_common_otp.h | optee_os | BSD-2-Clause |
+| core/include/kernel/tee_misc.h | optee_os | BSD-2-Clause |
+| core/include/kernel/tee_ta_manager.h | optee_os | BSD-2-Clause |
+| core/include/kernel/tee_time.h | optee_os | BSD-2-Clause |
+| core/include/kernel/trace_ta.h | optee_os | BSD-2-Clause |
+| core/include/kernel/user_ta_store.h | optee_os | BSD-2-Clause |
+| core/include/kernel/virtualization.h | optee_os | BSD-2-Clause |
+| core/include/mm/file.h | optee_os | BSD-2-Clause |
+| core/include/mm/fobj.h | optee_os | BSD-2-Clause |
+| core/include/mm/tee_mm.h | optee_os | BSD-2-Clause |
+| core/include/mm/tee_mmu.h | optee_os, changed | BSD-2-Clause |
+| core/include/mm/tee_mmu_types.h | optee_os | BSD-2-Clause |
+| core/include/optee_msg.h | optee_os | BSD-2-Clause |
+| core/include/optee_rpc_cmd.h | optee_os | BSD-2-Clause |
+| core/include/rng_support.h | optee_os | BSD-2-Clause |
+| core/include/scattered_array.h | optee_os | BSD-2-Clause |
+| core/include/signed_hdr.h | optee_os | BSD-2-Clause |
+| core/include/ta_pub_key.h | optee_os | BSD-2-Clause |
+| core/include/tee/cache.h | optee_os | BSD-2-Clause |
+| core/include/tee/fs_dirfile.h | optee_os | BSD-2-Clause |
+| core/include/tee/fs_htree.h | optee_os | BSD-2-Clause |
+| core/include/tee/svc_cache.h | optee_os | BSD-2-Clause |
+| core/include/tee/tadb.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_cryp_concat_kdf.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_cryp_hkdf.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_cryp_pbkdf2.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_cryp_utl.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_fs.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_fs_key_manager.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_fs_rpc.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_obj.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_pobj.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_svc.h | optee_os, changed | BSD-2-Clause |
+| core/include/tee/tee_svc_cryp.h | optee_os | BSD-2-Clause |
+| core/include/tee/tee_svc_storage.h | optee_os | BSD-2-Clause |
+| core/include/tee/uuid.h | optee_os | BSD-2-Clause |
+| core/kernel/assert.c | optee_os | BSD-2-Clause |
+| core/kernel/console.c | optee_os | BSD-2-Clause |
+| core/kernel/handle.c | optee_os | BSD-2-Clause |
+| core/kernel/huk_subkey.c | optee_os | BSD-2-Clause |
+| core/kernel/interrupt.c | optee_os | BSD-2-Clause |
+| core/kernel/msg_param.c | optee_os | BSD-2-Clause |
+| core/kernel/panic.c | optee_os | BSD-2-Clause |
+| core/kernel/refcount.c | optee_os | BSD-2-Clause |
+| core/kernel/scattered_array.c | optee_os | BSD-2-Clause |
+| core/kernel/tee_misc.c | optee_os | BSD-2-Clause |
+| core/kernel/tee_ta_manager.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/acipher_helpers.h | optee_os, changed | BSD-2-Clause |
+| core/lib/libtomcrypt/aes.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/cbc.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/ccm.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/cmac.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/ctr.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/des2_key.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/dh.c | optee_os, changed | BSD-2-Clause |
+| core/lib/libtomcrypt/dsa.c | optee_os, changed | BSD-2-Clause |
+| core/lib/libtomcrypt/ecb.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/ecc.c | optee_os, changed | BSD-2-Clause |
+| core/lib/libtomcrypt/hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/hmac.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/include/tomcrypt_init.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/include/tomcrypt_mp.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/mpi_desc.c | optee_os, changed | BSD-2-Clause |
+| core/lib/libtomcrypt/rsa.c | optee_os, changed | BSD-2-Clause |
+| core/lib/libtomcrypt/sm2-dsa.c | optee_os, later commit | BSD-2-Clause |
+| core/lib/libtomcrypt/sm2-pke.c | optee_os, later commit | BSD-2-Clause |
+| core/lib/libtomcrypt/src/ciphers/aes/aes.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/ciphers/aes/aes_tab.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/ciphers/des.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/encauth/ccm/ccm_add_aad.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/encauth/ccm/ccm_add_nonce.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/encauth/ccm/ccm_done.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/encauth/ccm/ccm_init.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/encauth/ccm/ccm_process.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/encauth/ccm/ccm_reset.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/hashes/helper/hash_memory.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/hashes/md5.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/hashes/sha1.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/hashes/sha2/sha224.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/hashes/sha2/sha256.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/hashes/sha2/sha384.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/hashes/sha2/sha512.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_argchk.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_cfg.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_cipher.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_custom.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_hash.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_mac.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_macros.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_math.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_misc.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_pk.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_pkcs.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_private.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/headers/tomcrypt_prng.h | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/mac/hmac/hmac_done.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/mac/hmac/hmac_init.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/mac/hmac/hmac_process.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/mac/omac/omac_done.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/mac/omac/omac_init.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/mac/omac/omac_process.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/math/multi.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/math/rand_bn.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/math/rand_prime.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/burn_stack.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_cipher_descriptor.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_cipher_is_valid.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_find_cipher.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_find_hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_find_prng.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_hash_descriptor.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_hash_is_valid.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_prng_descriptor.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_prng_is_valid.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_register_cipher.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_register_hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/crypt/crypt_register_prng.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/ssh/ssh_decode_sequence_multi.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/ssh/ssh_encode_sequence_multi.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/misc/zeromem.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/cbc/cbc_decrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/cbc/cbc_done.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/cbc/cbc_encrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/cbc/cbc_start.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/ctr/ctr_decrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/ctr/ctr_done.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/ctr/ctr_encrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/ctr/ctr_start.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/ecb/ecb_decrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/ecb/ecb_done.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/ecb/ecb_encrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/ecb/ecb_start.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/xts/xts_decrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/xts/xts_done.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/xts/xts_encrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/xts/xts_init.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/modes/xts/xts_mult_x.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/bit/der_decode_bit_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/bit/der_decode_raw_bit_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/bit/der_encode_bit_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/bit/der_encode_raw_bit_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/bit/der_length_bit_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/boolean/der_decode_boolean.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/boolean/der_encode_boolean.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/boolean/der_length_boolean.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/choice/der_decode_choice.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/custom_type/der_decode_custom_type.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/custom_type/der_encode_custom_type.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/custom_type/der_length_custom_type.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/general/der_asn1_maps.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/general/der_decode_asn1_identifier.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/general/der_decode_asn1_length.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/general/der_encode_asn1_identifier.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/general/der_encode_asn1_length.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/general/der_length_asn1_identifier.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/general/der_length_asn1_length.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/generalizedtime/der_decode_generalizedtime.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/generalizedtime/der_encode_generalizedtime.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/generalizedtime/der_length_generalizedtime.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/ia5/der_decode_ia5_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/ia5/der_encode_ia5_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/ia5/der_length_ia5_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/integer/der_decode_integer.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/integer/der_encode_integer.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/integer/der_length_integer.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/object_identifier/der_decode_object_identifier.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/object_identifier/der_encode_object_identifier.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/object_identifier/der_length_object_identifier.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/octet/der_decode_octet_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/octet/der_encode_octet_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/octet/der_length_octet_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/printable_string/der_decode_printable_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/printable_string/der_encode_printable_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/printable_string/der_length_printable_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/sequence/der_decode_sequence_ex.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/sequence/der_decode_sequence_multi.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/sequence/der_encode_sequence_ex.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/sequence/der_encode_sequence_multi.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/sequence/der_length_sequence.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/set/der_encode_set.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/set/der_encode_setof.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/short_integer/der_decode_short_integer.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/short_integer/der_encode_short_integer.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/short_integer/der_length_short_integer.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/teletex_string/der_decode_teletex_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/teletex_string/der_length_teletex_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/utctime/der_decode_utctime.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/utctime/der_encode_utctime.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/utctime/der_length_utctime.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/utf8/der_decode_utf8_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/utf8/der_encode_utf8_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/der/utf8/der_length_utf8_string.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/oid/pk_oid_cmp.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/asn1/oid/pk_oid_str.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/dh/dh_free.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/dh/dh_make_key.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/dsa/dsa_free.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/dsa/dsa_generate_key.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/dsa/dsa_generate_pqg.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/dsa/dsa_make_key.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/dsa/dsa_sign_hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/dsa/dsa_verify_hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc.c | optee_os, changed | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_find_curve.c | optee_os, changed | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_free.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_get_oid_str.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_make_key.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_set_curve.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_set_curve_internal.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_shared_secret.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_sign_hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_ssh_ecdsa_encode_name.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ecc_verify_hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ltc_ecc_is_point.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ltc_ecc_is_point_at_infinity.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ltc_ecc_map.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ltc_ecc_mul2add.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ltc_ecc_mulmod_timing.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ltc_ecc_points.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ltc_ecc_projective_add_point.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/ecc/ltc_ecc_projective_dbl_point.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/pkcs1/pkcs_1_mgf1.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/pkcs1/pkcs_1_oaep_decode.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/pkcs1/pkcs_1_oaep_encode.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/pkcs1/pkcs_1_pss_decode.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/pkcs1/pkcs_1_pss_encode.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/pkcs1/pkcs_1_v1_5_decode.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/pkcs1/pkcs_1_v1_5_encode.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/rsa/rsa_decrypt_key.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/rsa/rsa_encrypt_key.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/rsa/rsa_exptmod.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/rsa/rsa_free.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/rsa/rsa_make_key.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/rsa/rsa_sign_hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/src/pk/rsa/rsa_verify_hash.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/tomcrypt.c | optee_os | BSD-2-Clause |
+| core/lib/libtomcrypt/xts.c | optee_os | BSD-2-Clause |
+| core/mm/file.c | optee_os | BSD-2-Clause |
+| core/mm/fobj.c | optee_os | BSD-2-Clause |
+| core/pta/device.c | optee_os | BSD-2-Clause |
+| core/pta/secstor_ta_mgmt.c | optee_os | BSD-2-Clause |
+| core/pta/stats.c | optee_os | BSD-2-Clause |
+| core/pta/sunxi_utils.c | reconstruction | BSD-2-Clause |
+| core/pta/system.c | optee_os, changed | BSD-2-Clause |
+| core/pta/tests/fs_htree.c | optee_os | BSD-2-Clause |
+| core/pta/tests/interrupt.c | optee_os | BSD-2-Clause |
+| core/pta/tests/invoke.c | optee_os | BSD-2-Clause |
+| core/pta/tests/misc.c | optee_os | BSD-2-Clause |
+| core/pta/tests/misc.h | optee_os | BSD-2-Clause |
+| core/pta/tests/mutex.c | optee_os | BSD-2-Clause |
+| core/tee/fs_dirfile.c | optee_os | BSD-2-Clause |
+| core/tee/fs_htree.c | optee_os | BSD-2-Clause |
+| core/tee/socket.c | optee_os | BSD-2-Clause |
+| core/tee/tadb.c | optee_os | BSD-2-Clause |
+| core/tee/tee_cryp_concat_kdf.c | optee_os | BSD-2-Clause |
+| core/tee/tee_cryp_hkdf.c | optee_os | BSD-2-Clause |
+| core/tee/tee_cryp_pbkdf2.c | optee_os | BSD-2-Clause |
+| core/tee/tee_cryp_utl.c | optee_os, changed | BSD-2-Clause |
+| core/tee/tee_fs_key_manager.c | optee_os | BSD-2-Clause |
+| core/tee/tee_fs_rpc.c | optee_os | BSD-2-Clause |
+| core/tee/tee_fs_rpc_cache.c | optee_os | BSD-2-Clause |
+| core/tee/tee_obj.c | optee_os | BSD-2-Clause |
+| core/tee/tee_pobj.c | optee_os | BSD-2-Clause |
+| core/tee/tee_ree_fs.c | optee_os | BSD-2-Clause |
+| core/tee/tee_svc.c | optee_os, changed | BSD-2-Clause |
+| core/tee/tee_svc_cryp.c | optee_os, changed | BSD-2-Clause |
+| core/tee/tee_svc_storage.c | optee_os, changed | BSD-2-Clause |
+| core/tee/tee_time_generic.c | optee_os | BSD-2-Clause |
+| core/tee/uuid.c | optee_os | BSD-2-Clause |
+| ldelf/dl.c | optee_os | BSD-2-Clause |
+| ldelf/dl.h | optee_os | BSD-2-Clause |
+| ldelf/ftrace.h | optee_os | BSD-2-Clause |
+| ldelf/include/elf32.h | optee_os | BSD-2-Clause |
+| ldelf/include/elf64.h | optee_os | BSD-2-Clause |
+| ldelf/include/elf_common.h | optee_os | BSD-2-Clause |
+| ldelf/include/ldelf.h | optee_os | BSD-2-Clause |
+| ldelf/main.c | optee_os | BSD-2-Clause |
+| ldelf/start_a32.S | optee_os | BSD-2-Clause |
+| ldelf/sys.c | optee_os | BSD-2-Clause |
+| ldelf/sys.h | optee_os | BSD-2-Clause |
+| ldelf/ta_elf.c | optee_os | BSD-2-Clause |
+| ldelf/ta_elf.h | optee_os | BSD-2-Clause |
+| ldelf/ta_elf_rel.c | optee_os, changed | BSD-2-Clause |
+| ldelf/unwind.h | optee_os | MIT-CMU |
+| ldelf/unwind_arm32.c | optee_os | BSD-2-Clause |
+| ldelf/unwind_arm64.c | optee_os | BSD-2-Clause |
+| lib/libmbedtls/include/mbedtls_config_kernel.h | optee_os | BSD-2-Clause |
+| lib/libmbedtls/include/mbedtls_config_uta.h | optee_os | BSD-2-Clause |
+| lib/libmbedtls/mbedtls/include/mbedtls/bignum.h | optee_os | Apache-2.0 |
+| lib/libmbedtls/mbedtls/include/mbedtls/bn_mul.h | optee_os | Apache-2.0 |
+| lib/libmbedtls/mbedtls/include/mbedtls/check_config.h | optee_os | Apache-2.0 |
+| lib/libmbedtls/mbedtls/include/mbedtls/config.h | optee_os | BSD-2-Clause |
+| lib/libmbedtls/mbedtls/include/mbedtls/md.h | optee_os | Apache-2.0 |
+| lib/libmbedtls/mbedtls/include/mbedtls/platform.h | optee_os | Apache-2.0 |
+| lib/libmbedtls/mbedtls/include/mbedtls/platform_util.h | optee_os | Apache-2.0 |
+| lib/libmbedtls/mbedtls/include/mbedtls/threading.h | optee_os | Apache-2.0 |
+| lib/libmbedtls/mbedtls/library/bignum.c | optee_os | Apache-2.0 |
+| lib/libmbedtls/mbedtls/library/platform_util.c | optee_os | Apache-2.0 |
+| lib/libutee/arch/arm/utee_syscalls_a32.S | optee_os | BSD-2-Clause |
+| lib/libutee/arch/arm/utee_syscalls_asm.S | optee_os | BSD-2-Clause |
+| lib/libutee/assert.c | optee_os | BSD-2-Clause |
+| lib/libutee/include/pta_device.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/pta_invoke_tests.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/pta_secstor_ta_mgmt.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/pta_socket.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/pta_system.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/tee_api.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/tee_api_defines.h | optee_os, changed | BSD-2-Clause |
+| lib/libutee/include/tee_api_defines_extensions.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/tee_api_types.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/tee_internal_api.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/tee_internal_api_extensions.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/tee_syscall_numbers.h | optee_os, changed | BSD-2-Clause |
+| lib/libutee/include/tee_ta_api.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/user_ta_header.h | optee_os | BSD-2-Clause |
+| lib/libutee/include/utee_defines.h | optee_os, changed | BSD-2-Clause |
+| lib/libutee/include/utee_syscalls.h | optee_os, changed | BSD-2-Clause |
+| lib/libutee/include/utee_types.h | optee_os | BSD-2-Clause |
+| lib/libutee/tee_uuid_from_str.c | optee_os | BSD-2-Clause |
+| lib/libutee/trace_ext.c | optee_os | BSD-2-Clause |
+| lib/libutils/ext/arch/arm/atomic_a32.S | optee_os | BSD-2-Clause |
+| lib/libutils/ext/arch/arm/hardware_info_asm.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| lib/libutils/ext/consttime_memcmp.c | optee_os | ISC |
+| lib/libutils/ext/include/asm.S | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/atomic.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/bitstring.h | optee_os | BSD-3-Clause |
+| lib/libutils/ext/include/compiler.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/mempool.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/printk.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/stdlib_ext.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/string_ext.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/trace.h | optee_os, changed | BSD-2-Clause |
+| lib/libutils/ext/include/trace_levels.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/types_ext.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/include/util.h | optee_os | BSD-2-Clause |
+| lib/libutils/ext/mempool.c | optee_os | BSD-2-Clause |
+| lib/libutils/ext/memzero_explicit.c | optee_os | BSD-2-Clause |
+| lib/libutils/ext/snprintk.c | optee_os | BSD-2-Clause AND BSD-3-Clause |
+| lib/libutils/ext/strlcpy.c | optee_os | BSD-3-Clause |
+| lib/libutils/ext/trace.c | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/arch/arm/arm32_aeabi_ldivmod.c | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/arch/arm/arm32_aeabi_ldivmod_a32.S | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/arch/arm/arm32_aeabi_shift.c | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/bget.c | optee_os | public domain |
+| lib/libutils/isoc/bget.h | optee_os | BSD-2-Clause, no notice in the file |
+| lib/libutils/isoc/bget_malloc.c | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/assert.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/ctype.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/inttypes.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/limits.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/malloc.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/memory.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/stdint.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/stdio.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/stdlib.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/string.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/sys/cdefs.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/sys/queue.h | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/include/sys/types.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/time.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/include/unistd.h | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/isxdigit.c | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/newlib/_ansi.h | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/memchr.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/memcmp.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/memcpy.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/memmove.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/memset.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/strcmp.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/strcpy.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/strlen.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/strncpy.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/newlib/strnlen.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/qsort.c | optee_os | BSD-3-Clause |
+| lib/libutils/isoc/snprintf.c | optee_os | BSD-2-Clause |
+| lib/libutils/isoc/tolower.c | optee_os | BSD-2-Clause |
+| standby-src/clock-control-runtime.lds | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/clock-data.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/clock.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/clock.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/delay.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/delay.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/descriptor.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/dram-state.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/dram-state.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/dram.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/entry.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/memory.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/memory.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/parameters.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/parameters.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic-control-runtime.lds | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic-data.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic-data.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic-group.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic-setup.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic-setup.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic-twi-runtime.lds | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/pmic.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/power.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/regulator.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/regulator.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/runtime/abi/asm/assembler.h | reconstruction | GPL-2.0+, belongs to lib1funcs.S |
+| standby-src/runtime/abi/linux/linkage.h | reconstruction | GPL-2.0+, belongs to lib1funcs.S |
+| standby-src/runtime/lib1funcs.S | reconstruction | GPL-2.0+ |
+| standby-src/runtime/runtime.lds | reconstruction | GPL-2.0+, belongs to lib1funcs.S |
+| standby-src/runtime/standby-div0.patch | reconstruction | GPL-2.0+, belongs to lib1funcs.S |
+| standby-src/runtime/with-spin.lds | reconstruction | GPL-2.0+, belongs to lib1funcs.S |
+| standby-src/spin.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/stack.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/standby.lds | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/twi-transfer.S | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/twi.c | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/twi.h | reconstruction | BSD-2-Clause, by the owner of the reconstruction |
+| standby-src/twi.lds | reconstruction | BSD-2-Clause, by the owner of the reconstruction |

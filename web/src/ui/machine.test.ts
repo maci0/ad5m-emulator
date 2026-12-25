@@ -4,7 +4,7 @@ import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage, Ad5mInput } from '../twin/layout.gen';
 import type { StateDigest } from '../twin/wasm-backend';
-import { longText, startingText } from './boot';
+import { imageText, longText, startingText } from './boot';
 import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, type SharedRun, unfit } from './machine';
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
@@ -22,7 +22,7 @@ function home(): Uint8ClampedArray {
 /** For a save. */
 const WHAT = { version: '5.2.0', build: 'b', recipe: null };
 
-function fake() {
+function fake(direct = true) {
   const calls: string[] = [];
   let status: BackendStatus = { phase: 'idle' };
   let snapshot: TwinSnapshot | null = null;
@@ -60,7 +60,7 @@ function fake() {
       return 61;
     },
     disk: { id: 'd', recipe: null, stores: true, shared: false, startedOnce: null, forgeX: undefined, software: undefined, bytes: 0, full: false, onChange: null },
-    run: { startTime: 0, history: () => [], digest: () => Promise.reject(new Error('unused')), repeated: null },
+    run: { startTime: 0, direct, history: () => [], digest: () => Promise.reject(new Error('unused')), repeated: null },
   };
   return {
     machine, made, calls,
@@ -152,6 +152,40 @@ test('the page shows the machine at its first picture and follows it until the p
   look();
   expect(reached(m)).toEqual([0, null, null, null, null]);
   expect(m.progress()!.done).toBe(false);
+});
+
+test('U-Boot is a step of a printer that starts from its boot loader', async () => {
+  const f = fake(false);
+  const { m, look } = page(async () => f.made);
+  // A package that is taken out before the kernel runs is not found by it.
+  let packaged = true;
+  m.packaged = () => packaged;
+  void m.start(DISK);
+  await settle();
+  f.run(Ad5mBootStage.AD5M_STAGE_BROM, 0.001);
+  look();
+  expect(m.progress()).toMatchObject({ doing: 'Boot ROM', direct: false });
+  expect(m.progress()!.steps.map((s) => s.name)[0]).toBe('U-Boot loads the kernel');
+  f.run(Ad5mBootStage.AD5M_STAGE_UBOOT, 0.1);
+  look();
+  expect(m.progress()).toMatchObject({ doing: 'U-Boot', installs: false });
+  expect(reached(m)).toEqual([1, null, null, null, null, null]);
+  packaged = false;
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER, 30);
+  f.show(home());
+  look();
+  expect(reached(m)).toEqual([1, 1.5, 1.5, 1.5, 1.5, 1.5]);
+  expect(m.progress()).toMatchObject({ done: true, installs: false });
+  // Its restart passes through all of them again.
+  f.show(null);
+  f.run(Ad5mBootStage.AD5M_STAGE_UBOOT, 31);
+  look();
+  expect(reached(m)).toEqual([0, null, null, null, null, null]);
+});
+
+test('of an own image the page says from where it starts', () => {
+  expect(imageText(false)).toContain('from its own boot loader');
+  expect(imageText(true)).toContain('without U-Boot');
 });
 
 test('a printer that was saved switched off is shown, so that its power button can be pressed', async () => {
@@ -291,7 +325,7 @@ test('and again once the run of a link is repeated', async () => {
   const { m } = page(async () => f.made);
   const ran: unknown[] = [];
   m.onRun = (port) => ran.push(port);
-  const shared: SharedRun = { machine: '0123456789ab', recipe: '0123456789ab', version: '5.2.0', startTime: 0, inputs: [], until: 5n, digest: 'd', filament: '#ffffff', dir: '', current: true };
+  const shared: SharedRun = { machine: '0123456789ab', recipe: '0123456789ab', version: '5.2.0', startTime: 0, inputs: [], until: 5n, digest: 'd', filament: '#ffffff', direct: true, dir: '', current: true };
   void m.start(DISK, false, '5.2.0', shared);
   await settle();
   f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
@@ -304,6 +338,31 @@ test('and again once the run of a link is repeated', async () => {
   expect(ran).toEqual([f.machine]);
   f.run(Ad5mBootStage.AD5M_STAGE_KERNEL);
   expect(ran).toEqual([f.machine, f.machine]);
+});
+
+test('an emulator that ends while it repeats the run of a link has not reached its state', async () => {
+  const shared: SharedRun = { machine: '0123456789ab', recipe: '0123456789ab', version: '5.2.0', startTime: 0, inputs: [], until: 5n, digest: 'd', filament: '#ffffff', direct: true, dir: '', current: true };
+  const cut = 'The run of the link did not reach its end';
+  for (const link of [shared, null]) for (const shown of [false, true]) {
+    const f = fake();
+    f.made.run.repeated = link && new Promise(() => {});
+    const { m, look } = page(async () => f.made);
+    void m.start(DISK, false, '5.2.0', link);
+    await settle();
+    f.run(shown ? Ad5mBootStage.AD5M_STAGE_UI : Ad5mBootStage.AD5M_STAGE_KERNEL);
+    look();
+    expect([m.shown, m.cut]).toEqual([shown, null]);
+    f.fail('It stopped');
+    look();
+    expect(m.cut).toBe(!link ? null : shown ? `${cut}, so this is not the state that was shared.` : `${cut}, so the state that was shared cannot be shown.`);
+    expect(m.failure).toBe(shown ? null : link ? `It stopped. ${m.cut}` : 'It stopped');
+    if (shown) expect(m.progress()!.ended).toBe('It stopped');
+    // The next start has nothing to do with it.
+    void m.start(DISK);
+    await settle();
+    expect(m.cut).toBeNull();
+    await m.stop();
+  }
 });
 
 test('Forge-X is for an own image, and for a recipe that says so', async () => {

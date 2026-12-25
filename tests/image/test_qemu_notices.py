@@ -78,7 +78,7 @@ class Notices(unittest.TestCase):
     def test_files_of_the_targets_only(self) -> None:
         ninja = self.tree / "bin/ninja"
         ninja.parent.mkdir()
-        deps = "p/a.c.o: #deps 3, deps mtime 1 (VALID)\n    ../src/a.c\n    /src/include/../b.h\n    qapi/made.h\n    /usr/include/stdio.h\n\np/new.c.o: #deps 1, deps mtime 1 (VALID)\n    /home/x/qemu/overlay/hw/new.c\n\np/test.c.o: #deps 1, deps mtime 1 (VALID)\n    ../src/test.c\n"
+        deps = "p/a.c.o: #deps 3, deps mtime 1 (VALID)\n    ../src/a.c\n    /src/include/../b.h\n    qapi/made.h\n    /usr/include/stdio.h\n    ../../.scratch/qemu-11.2.0/include/mac.h\n\np/new.c.o: #deps 1, deps mtime 1 (VALID)\n    /home/x/qemu/overlay/hw/new.c\n\np/test.c.o: #deps 1, deps mtime 1 (VALID)\n    ../src/test.c\n"
         inputs = "p/a.c.o\np/new.c.o\n../src/gdb-xml/arm.xml\n../src/a.c\n"
         ninja.write_text(f"#!/bin/sh\ncase $4 in deps) printf '%s' '{deps}';; *) printf '%s' \"$INPUTS\";; esac\n")
         ninja.chmod(0o755)
@@ -86,7 +86,7 @@ class Notices(unittest.TestCase):
         self.addCleanup(os.environ.update, PATH=path)
         os.environ.update(PATH=f"{ninja.parent}:{path}", INPUTS=inputs)
         self.addCleanup(os.environ.pop, "INPUTS")
-        self.assertEqual(qemu_notices.compiled(self.tree, ["qemu"]), ["a.c", "b.h", "gdb-xml/arm.xml", "hw/new.c"])
+        self.assertEqual(qemu_notices.compiled(self.tree, ["qemu"]), ["a.c", "b.h", "gdb-xml/arm.xml", "hw/new.c", "include/mac.h"])
         os.environ["INPUTS"] = inputs + "p/later.c.o\n"
         with self.assertRaisesRegex(ValueError, "no record of 1 objects, first p/later.c.o"):
             qemu_notices.compiled(self.tree, ["qemu"])

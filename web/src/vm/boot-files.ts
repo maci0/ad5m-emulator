@@ -1,7 +1,8 @@
-// Takes what a direct kernel boot needs out of an eMMC image: kernel, device
-// tree and boot logo from the FAT partition that U-Boot reads
-// (tools/image/geometry.py, boot_uImage), and the firmware of the two
-// controller boards from the root file system. Reads only.
+// Takes out of an eMMC image what the machine needs beside its disk: the
+// firmware of the two controller boards from the root file system, and for a
+// direct kernel boot the kernel, device tree and boot logo from the FAT
+// partition that U-Boot reads (tools/image/geometry.py, boot_uImage). Tells
+// whether the image has a boot0 to start from. Reads only.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { crc32 } from '../disk/local-image';
@@ -19,6 +20,8 @@ export interface BootFiles {
   software: string | null;
   /** The stock software has run on this disk: it makes its Klipper configuration, which Forge-X needs, at its first start. */
   startedOnce: boolean;
+  /** The boot ROM finds a boot0: the printer starts from there. Else only its kernel can be started. */
+  boot0: boolean;
 }
 
 const SECTOR = 512;
@@ -285,6 +288,24 @@ async function software(fs: Ext4): Promise<string | null> {
   return found.length === 1 ? found[0]! : null;
 }
 
+/** Both places in the user area where the ROM looks, and what it checks (qemu/overlay/hw/arm/ad5m/t113-brom.c). */
+const BOOT0_AT = [16 * SECTOR, 256 * SECTOR];
+const SRAM_BYTES = 192 << 10;
+const EGON_STAMP = 0x5f0a6c39;
+
+async function hasBoot0(read: DiskRead): Promise<boolean> {
+  for (const at of BOOT0_AT) {
+    const head = await read(at, SECTOR);
+    const length = viewOf(head).getUint32(16, true);
+    if (new TextDecoder().decode(head.subarray(4, 12)) !== 'eGON.BT0' || length < SECTOR || length > SRAM_BYTES || length % SECTOR !== 0) continue;
+    const v = viewOf(await read(at, length));
+    let sum = 0;
+    for (let i = 0; i < length; i += 4) sum = (sum + (i === 12 ? EGON_STAMP : v.getUint32(i, true))) >>> 0;
+    if (sum === v.getUint32(12, true)) return true;
+  }
+  return false;
+}
+
 export const VERSION = /^\d{1,3}(\.\d{1,3}){1,3}$/;
 
 export async function readBootFiles(disk: { read: DiskRead }): Promise<BootFiles> {
@@ -298,5 +319,5 @@ export async function readBootFiles(disk: { read: DiskRead }): Promise<BootFiles
   checkKernel(kernel);
   checkDeviceTree(dtb);
   const fs = await Ext4.open(disk.read, rootfs);
-  return { kernel, dtb, logo, controllers: await controllers(fs), forgeX: await forgeX(fs), software: await software(fs), startedOnce: await fs.file('opt/config/printer.cfg') !== null };
+  return { kernel, dtb, logo, controllers: await controllers(fs), forgeX: await forgeX(fs), software: await software(fs), startedOnce: await fs.file('opt/config/printer.cfg') !== null, boot0: await hasBoot0(disk.read) };
 }

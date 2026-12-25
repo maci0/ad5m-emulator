@@ -196,6 +196,8 @@ export class WasmBackend implements TwinBackend {
       });
       if (this.disposed) { await vm.dispose(); return; }
       this.vm = vm;
+      // It ended meanwhile, for example because its disk cannot be opened.
+      if (this.status().phase === 'error') return;
       this.resets = 0;
       if (this.booting || this.options.replay) vm.bridge.setTurbo(true);
       this.timer = setInterval(() => this.pump(), PUMP_MS);
@@ -407,7 +409,7 @@ export class WasmBackend implements TwinBackend {
       const next = s && isOff(s) ? null : await this.options.again?.(vm, Number(vm.bridge.vtimeNs / 1_000_000n)) ?? null;
       // What the printer wrote to a stick can only be read from this machine.
       if (next) await this.pulling;
-      if (this.vm !== vm) return;
+      if (this.vm !== vm || this.st.phase === 'error') return;
       if (next) await this.renew(vm, next);
       else vm.bridge.resume();
     } catch (e) {

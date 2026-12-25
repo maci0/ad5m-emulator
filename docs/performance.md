@@ -62,6 +62,14 @@ backend with slow generated code feels this first.
 
 The cost comes from a pixel format, see [the print page](wasm.md#the-print-page-and-its-pixel-format).
 
+## How small a difference can be shown
+
+The same build against itself, in turn, in the print, Chromium, on a rented
+machine with nothing else running: 8.2 % less CPU for one side, with the same
+sign in 5 of 5 pairs. So five pairs prove nothing below about 10 %. The cause of
+the scatter is not known yet. A smaller difference needs the old build twice in
+the series, random order, at least 12 rounds, an interval, and two machines.
+
 ## What is left in the browser build
 
 Print of `Cube-PLA-Test.gx` with patch 0119 and the premultiplied `libQtGui`,
@@ -174,6 +182,64 @@ CPU time fell by 33 to 35 %, 48 to 55 % and 18 to 35 %. An earlier series on
 The motors keep their step times: with 0 and 200 the edges are at most 352 ns
 apart on the extruder (MCU suite), and whole prints with 200 pass
 `compare-motion.ts` (ledger).
+
+Of the 20 ticks in such a burst 18 are charged, not executed (patch 0164,
+`n32g455-tick.c`): the counters and registers get the values that the handler
+would leave, and its instructions come off the budget, so virtual time is the
+same. The first tick runs because its registers have to be known, the last one
+because it leaves the handler. A burst is also executed further when SysTick or
+another interrupt of the same or a higher priority is pending, when a counter of
+the handler reaches its limit, at the end of an icount slice, while accesses are
+traced and under a debugger. In a print 90 % of the ticks of the eboard and 89 %
+of those of the mainboard are charged. The handler is known by its code only.
+Before each charge the vector and the code are compared with what was recognised.
+`-global n32g455-soc.tick-skip=off` runs every tick.
+
+A charge takes its instructions only from the part of the budget that the CPU
+has in hand (`icount_charge()`), never from what follows. So the place where
+instructions are booked, and with it the lead that is saved with the machine, is
+the same with and without charging. The first version did not keep to that in a
+slice of more than 65535 instructions. Such slices occur during the start.
+
+CPU time in the browser per virtual second, `01be549` against `f0380c0`, one run
+at a time, 12 rounds in random order with the base twice, medians with the 95 %
+interval of the change. The settings page is its Move tab with nothing moving, the
+print is `Cube-PLA-Test.gx`:
+
+| Page | Browser, machine | Whole browser: before, after | Change | Base against itself | Guest thread: change |
+|---|---|---|---|---|---|
+| Settings | Chromium, perf-1 | 0.903, 0.604 s | -33.8 % (-34.2 to -32.1) | -0.9 % (-4.0 to +0.3) | -37.2 % (-37.8 to -35.4) |
+| Settings | Chromium, perf-19 | 0.934, 0.637 s | -33.7 % (-36.3 to -30.4) | +4.8 % (-1.7 to +7.0) | -37.1 % (-39.6 to -33.9) |
+| Settings | Firefox, perf-20 | 1.138, 0.748 s | -35.3 % (-37.9 to -31.3) | +0.8 % (-2.5 to +3.2) | -38.7 % (-41.2 to -34.9) |
+| Settings | Firefox, perf-21 | 1.110, 0.719 s | -34.9 % (-36.3 to -32.8) | -1.7 % (-2.7 to +1.2) | -38.1 % (-39.5 to -36.1) |
+| Print | Chromium, perf-1 | 2.270, 1.928 s | -16.0 % (-18.1 to -14.7) | +1.3 % (-1.6 to +3.0) | -17.0 % (-19.0 to -15.7) |
+| Print | Chromium, perf-19 | 2.505, 2.070 s | -18.9 % (-20.5 to -14.1) | -0.1 % (-4.9 to +4.0) | -19.6 % (-21.0 to -15.0) |
+| Print | Firefox, perf-20 | 3.134, 2.513 s | -16.6 % (-19.6 to -14.9) | +0.8 % (-6.3 to +3.6) | -17.2 % (-20.0 to -15.5) |
+| Print | Firefox, perf-21 | 2.975, 2.440 s | -17.3 % (-20.1 to -15.0) | +1.5 % (+0.4 to +3.5) | -17.9 % (-20.4 to -15.5) |
+
+In the print these machines are slower than real time, and the wall time per
+virtual second falls by the same share as the thread. On the settings page they
+almost keep up with real time, so it falls by 1.5, 2.2, 4.5 and 3.4 % only.
+
+Native, CPU time of the whole process per virtual second, against `f0380c0` twice, 12
+rounds, one run at a time. `-icount shift=0,sleep=on,align=on`, `burst-us=200`, start
+from the boot chain on the disk, machine loaded from a save, no page attached, builds
+of `scripts/build-native.sh` and not the files of the release:
+
+| Page | Machine | Before, after | Change | Base against itself |
+|---|---|---|---|---|
+| Home screen | ctl-1 | 0.457, 0.244 s | -46.7 % (-49.4 to -44.6) | -1.3 % (-3.9 to +0.5) |
+| Home screen | ctl-2 | 0.418, 0.227 s | -46.9 % (-47.5 to -43.7) | -1.2 % (-4.1 to +1.1) |
+| Print | ctl-1 | 0.897, 0.715 s | -21.6 % (-23.5 to -18.9) | -2.2 % (-4.6 to +4.3) |
+| Print | ctl-2 | 0.874, 0.688 s | -22.4 % (-24.8 to -20.7) | -0.9 % (-2.6 to +2.8) |
+
+The home screen ran at real time in every run, the print too on ctl-2. On ctl-1 the
+print ran faster than real time, 1.12 virtual seconds per second before and 1.19
+after, to make up time lost by the loading.
+
+The comparison of the code before each charge takes 0.2 % of the native guest
+thread on the home screen and at most 0.05 % in a print (call stacks, two
+machines). Its share in the browser is not measured.
 
 Proposal 1 is dropped: with bursts, exception stacking is in 1.6 % (idle) and
 1.3 % (print) of the samples.

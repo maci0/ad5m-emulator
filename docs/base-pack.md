@@ -9,9 +9,9 @@ from `11c7017`. The owner agreed on 2026-12-23 to base packs, the browser build 
 QEMU and their source archives, but not to the original boot loaders and the uncut
 `uboot-src.zip`. The executable for Linux goes with them, with links to the source
 of Bun and its libraries instead of copies.
-The table of components and "The C library" describe the packs of the fourth
-release: root file system `rootfs.tar` `855508c5`, built from `624dc0b`, and the
-boot area of `tools/bootchain/own` (`6772dca9`). Regenerate the table with
+The table of components and "The C library" describe the packs of v1.1.0:
+root file system `rootfs.tar` `7096f3ae` and the boot area of
+`tools/bootchain/own` with OP-TEE (`36e26dbe`), both built from `c36820b`. Regenerate the table with
 `tools/image/component_list.py` when that changes.
 
 ## Release, step by step
@@ -20,7 +20,7 @@ Only step 11 changes the public site. Until then the Pages workflow goes on with
 the release of the present list.
 
 `D` is `~/.cache/ad5m-emulator`, `WORK` a new directory outside the repository,
-`R` is `$WORK/rootfs`, `TAG` the next version, for example `v1.1.0`. Names in capitals are yours
+`R` is `$WORK/rootfs`, `TAG` the next version, for example `v1.2.0`. Names in capitals are yours
 to choose, output directories have to be new. The commands are for bash.
 
 Steps 1 to 4, 7, 9 and 11 need no file that is only on one computer, and no
@@ -33,6 +33,8 @@ the public repository. Besides git, curl, Docker, Bun 1.5.0 and
 
 - `tools/bootchain/own/build.sh`: a C compiler, bzip2, dtc, make, patch, python3,
   xxd and xz.
+- `tools/bootchain/own/optee.sh`: git, make, patch, and a python3 with pycryptodome,
+  pyelftools and cryptography.
 - `build_disk.py`: mtools, and e2fsprogs 1.47.1 or later with libarchive. Debian 13
   has them as `e2fsprogs`, `libarchive13t64` and `mtools`. Ubuntu 24.04 has 1.47.0:
   run this command in a `debian:13` container there.
@@ -40,14 +42,16 @@ the public repository. Besides git, curl, Docker, Bun 1.5.0 and
 Tried on 2026-12-24 in a clone of the public repository on Ubuntu 24.04 with 4
 cores and an empty cache: `rootfs.tar` `cd69da36` of v0.3.0 and `boot-area.bin` came out the same,
 the base system takes 65 minutes, QEMU 11. A pack from another computer can have
-another hash with the same content: mtools writes its version into the boot sector
-of `p1`, and the header of a gzip member depends on the version of Python.
+another hash with the same content: the header of a gzip member depends on the version
+of Python. The version that mtools writes into the boot sector of `p1` is
+replaced by a fixed one.
 
 1. Check that "Open before anything is published" has no open point.
 2. Commit everything. `BUILT=$(git rev-parse HEAD)`. Build from this commit:
 
        tools/rootfs/build.sh $WORK           # $R/rootfs.tar
-       tools/bootchain/own/build.sh AREA
+       tools/bootchain/own/optee.sh OPTEE     # OPTEE/artifacts: optee.bin and its source archive
+       tools/bootchain/own/build.sh --optee OPTEE/artifacts/optee.bin AREA
        wasm/build.sh                         # build/wasm/qemu-system-arm.{js,wasm}
        scripts/build-iap.sh                  # build/iap/eboard_iap_64k.bin
        mkdir QEMU && cp build/wasm/qemu-system-arm.{js,wasm} build/iap/eboard_iap_64k.bin QEMU/
@@ -60,7 +64,9 @@ of `p1`, and the header of a gzip member depends on the version of Python.
        uv run tools/image/verify_recipe.py --disk V.img --recipe-dir PACK/V --ota OTA
        bun tools/verify/scan-artifact.ts PACK/V
 
-4. Collect the source archives in `SRC`:
+4. Collect the source archives in `SRC`, on the tree with everything merged that the
+   release will have: an earlier `licence-sources.json` can lack archives. The one of OP-TEE comes from step 2: put it
+   into `$D/bootchain/downloads` first.
 
        bun install --frozen-lockfile --cwd web   # has the licence text of Vite
        SOURCES="--sources $WORK/src-dl --sources $WORK/br-out/legal-info/sources --sources $D/upstream"
@@ -86,7 +92,7 @@ of `p1`, and the header of a gzip member depends on the version of Python.
 
 6. Collect and check the release. This uploads nothing:
 
-       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm --previous web/src/disk/published-packs.json 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
+       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm --emmc hs200 --previous web/src/disk/published-packs.json 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
 
    `--previous` is the list that is live. Its release goes into `earlier`, see "Earlier
    releases". The second release did without: v0.1.0 made no links. `stage`
@@ -94,8 +100,7 @@ of `p1`, and the header of a gzip member depends on the version of Python.
 7. The program `ad5m-emulator` contains the list, so new packs or a new browser
    QEMU need a new version of it. Put the version into `tools/package.json` before
    step 5, and make the program as in [Release of the program](#release-of-the-program),
-   steps 2 to 4, with the list of step 6 copied into the clone. Its files go into
-   the same release.
+   steps 2 to 5. Its files go into the same release.
 8. Check that `tools/native-parts.json` still names a release that has the native
    QEMU. A new one is made by `scripts/build-bundle-qemu.sh`.
 9. Upload as a draft, look at it, then publish it. The workflow cannot read a
@@ -262,6 +267,24 @@ after it. Two to four of them ran at once, at host loads of 18 to 49, so a quiet
 computer is faster: the print itself went at 0.27 to 0.47 times the real speed in
 the browser.
 
+## Random seed
+
+A first start waits for the kernel's random numbers: with the stock kernel nothing else fills the pool, and one program waits in `getrandom()`. A seed on the disk ends that wait. `/etc/init.d/S00seed` of the base system uses it.
+
+| | |
+|---|---|
+| Place | Sector 73720 of the eMMC, byte 37,744,640, 512 bytes. Outside all partitions, in the last 4 KiB before p1. Zeros in every published pack and recipe |
+| Bytes 0 to 15 | `AD5M-RANDOM-SEED` |
+| Bytes 16 to 47 | 32 random bytes |
+| Bytes 48 to 511 | 0 |
+
+- Whoever makes the disk writes the sector once: the page with `crypto.getRandomValues`, the native program with `randomBytes` of `node:crypto`. Every machine gets its own. **A seed is never published and never the same for two machines**: programs make keys from these numbers, for example the SSH key of the Forge-X tunnel.
+- A recipe with the field `seed` tells the page and the program that its base system uses one. Saved machines and kept disks contain the sector. A link has no disk contents, so it carries the seed as a field of its own, and the page writes it before the first instruction: only then does the link replay exactly. Whoever gets a link or a saved machine can compute the keys that this printer makes.
+- The script takes the seed off the disk, gives it to the kernel, and writes a new one from the numbers that follow. A start that is cut off in between leaves none; the next one waits as before.
+- Without the name in bytes 0 to 15 nothing happens. That is the state of old links and of images that a visitor brings.
+
+Measured in the native emulator with 5.2.0: the kernel reports `crng init done` at 4.9 s of its clock with a seed. Without one it had not within 24 s.
+
 ## Release of the program
 
 One series of versions, tag and title alike: `v1.0.0`, `v1.1.0`. Fixes count up the
@@ -271,35 +294,53 @@ tags `machine-1` to `machine-4`, which stay: the site, its workflows and program
 that people have use these addresses. No release is ever deleted, and no file in it
 replaced: programs of every version look for their parts there.
 
-1. Commit the snapshot in a clone of the public repository and push it as the tag
-   only, as in step 5 above. README, `scripts/install.sh` and the link "Run
-   locally" lead to the latest release: the public `main` gets them in step 6 and
-   not before.
-2. Make the program in a clean clone of that commit:
+For a release with packs, as v1.1.0, first go through steps 1 to 6 of the packs
+above, with the version as `TAG`. A release that
+brings only the program begins with step 1 here.
 
-       git clone https://github.com/maci0/ad5m-emulator LOCAL && git -C LOCAL checkout $COMMIT
-       LOCAL/scripts/build-local.sh          # LOCAL/build/ad5m-emulator
-       mkdir EXE && cp LOCAL/build/ad5m-emulator EXE/
-       bun tools/verify/scan-artifact.ts EXE # two notices for openssl, see tools/verify/README.md
+1. Put the version into `tools/package.json` and commit the snapshot in a clone of
+   the public repository. Push it as the tag only, as in step 5 of the packs. README,
+   `scripts/install.sh` and the link "Run locally" lead to the latest release: the
+   public `main` gets them in step 7 and not before.
+2. Make the programs of all systems from that commit. `bun compile` builds only for its
+   own system, so `.github/workflows/bundles.yml` does it. With packs, the
+   `published-packs.json` of `packs.ts stage` goes on top of `COMMIT` as a commit
+   that holds nothing else, because the programs contain it. Push that to
+   `trial/bundles`, and go on only if every job is green, the one on Intel too. All jobs have to print the same line
+   `content SHA256`. Load the artifacts, not `next-macos-x64`:
 
-3. Collect the files. `OUT` gets the program under its name for the system, the
-   source of the commit and `SHA256SUMS`; v1.0.0 also gets the native QEMU out of
-   the published archive of v0.4.0, its licences and its sources, 340 MB, all
-   compared with their SHA-256:
+       for s in linux-x64 macos-arm64 macos-x64 windows-x64; do gh run download RUN --repo maci0/ad5m-emulator -n ad5m-emulator-$s -D RUNS/$s; done
+       mkdir PROGRAMS
+       for s in linux-x64 macos-arm64 macos-x64; do cp RUNS/$s/ad5m-emulator PROGRAMS/ad5m-emulator-$s; done
+       cp RUNS/windows-x64/ad5m-emulator.exe PROGRAMS/ad5m-emulator-windows-x64.exe
+       bun tools/verify/scan-artifact.ts PROGRAMS    # two notices for openssl per file, see tools/verify/README.md
 
-       cd LOCAL && bun tools/verify/stage-program.ts OUT --program build/ad5m-emulator --public . --commit $COMMIT
+3. Collect the files, from a clone at `COMMIT`. `OUT` gets the programs under their
+   names, the source of the commit and `SHA256SUMS`. If `native-parts.json` pins
+   files for this version, it also gets them (`NATIVE` is what `pin-native.ts`
+   wrote), their licences and their sources (`SRC` of step 4 of the packs).
+   `PACKS` is what `packs.ts stage` wrote:
+
+       bun tools/verify/stage-program.ts OUT --programs PROGRAMS --public . --commit $COMMIT --native NATIVE --sources SRC --packs PACKS
 
 4. Try exactly these files, in a new home directory:
 
-       bun tools/verify/serve-release.ts OUT 1.0.0 18765 &
+       bun tools/verify/serve-release.ts OUT X.Y.Z 18765 &
        export AD5M_RELEASES=http://127.0.0.1:18765 HOME=$(mktemp -d)
        sed "s|releases=http.*|releases=$AD5M_RELEASES|" scripts/install.sh | sh
        ~/.local/bin/ad5m-emulator            # until the home screen
        ~/.local/bin/ad5m-emulator update --check
+       bun tools/verify/try-native.ts OUT/ad5m-emulator-linux-x64 OUT   # stick, saved disk, Ctrl-C, closed window, 4 minutes
 
-   `AD5M_RELEASES` leads the program to another place for its updates and the
-   native QEMU. It is only for this trial.
-5. Upload all of `OUT` as a draft, compare names and sizes, and publish it as the
+   `AD5M_RELEASES` leads the program to another place for its updates, the native QEMU and
+   the packs. It is only for this trial.
+5. For v1.1.0 only: v1.0.0 and the new program take turns, first with a printer that
+   v1.0.0 made, then with one that the new program made in HS200. 10 minutes together:
+
+       bun tools/verify/try-move.ts OUT/ad5m-emulator-linux-x64 NEW_DIR   # delete NEW_DIR afterwards
+       bun tools/verify/try-move.ts OUT/ad5m-emulator-linux-x64 NEW_DIR --new-first
+
+6. Upload all of `OUT` as a draft, compare names and sizes, and publish it as the
    latest release:
 
        gh release create vX.Y.Z OUT/* --repo maci0/ad5m-emulator --verify-tag --draft --title vX.Y.Z --notes-file NOTES
@@ -307,27 +348,106 @@ replaced: programs of every version look for their parts there.
        gh release edit vX.Y.Z --repo maci0/ad5m-emulator --draft=false --latest
 
    The notes begin with the line that installs it, one download per system and how
-   to start it. What the program and the page load by themselves comes below, under
-   "Parts that the program and the page load by themselves".
-6. Right after that push the commit to the public `main`, so that nobody meets a
-   line that does not work yet. Then run the line of the README in a new home
-   directory, without `AD5M_RELEASES`.
+   to start it, with one or two sentences about the warning at the first start in
+   Windows and macOS. What the program and the page load by themselves comes below,
+   under "Parts that the program and the page load by themselves".
+7. Right after that push the commit to the public `main`, with packs together with
+   the commit of the list (steps 10 to 12 of the packs), so that nobody meets a line
+   that does not work yet. Then run the line of the README for each system in a new
+   home directory, without `AD5M_RELEASES`.
+
+### The order for v1.1.0
+
+Scene, room and sound go into `main` when they are ready. These eleven wait until the
+release is prepared, and are merged in this order. The full gates run once, after the
+last of them.
+Each publication of the site shows the guide of `main`, and `build-local.sh` stops
+while a QEMU is not pinned, so from the first of them on until the release nothing
+else is published. If v1.0.1 is needed in that time, it is made from the public
+`main`.
+
+1. **feat/qemu-v1.1-hold**, all of QEMU: the four native ones and the one for the browser
+   are built from one commit. Before it:
+   - It is decided whether the shared maths is in it. With it Linux gets new
+     files too; without it Linux keeps those of v1.0.0.
+   - The trial of the port is green on each system that v1.1.0 will have, with the
+     right digest. A system that fails is taken out of `native-parts.json` in 2; it then
+     has `--browser` only, and guide and notes say so.
+   - Runs of the program (`bundles.yml`) reach the home screen there
+     with the QEMU of a trial run.
+
+   After it: build all five from the merge commit and note their SHA-256. Files of
+   earlier runs are not used.
+2. **feat/licences-r11**, which contains feat/native-parts, feat/try-native and
+   fix/qemu-notices. Before it:
+   - `pin-native.ts v1.1.0` has written the final files of 1, and
+     `pin-native.ts --check` passes.
+   - `licence-sources.json` lists what is linked into the QEMU of every system that is
+     pinned, from its link map, macOS too, and Linux again if it is new.
+     `licence_data.py --check` finds no difference after the merge with 3.
+   - `tools/image/qemu-notices/` has a new list for each pinned system, made from the
+     build directories of the final files (below, "The native QEMU"). The list of macOS is made where its QEMU is built.
+3. **fix/link-cut-hold**, which contains feat/page-seed-hold and feat/rootfs-r11: the
+   start through U-Boot with the new packs, the random seed and the mode of the eMMC. It
+   comes after 2: without the change of `tools/local.ts` there the type check of `tools/`
+   fails. Before it:
+   - The browser QEMU of 1 is final: the packs are staged with it.
+   - Saved machines and links of the earlier releases still open.
+
+   After it: steps 1 to 4 of the packs, for 5.2.0 and 5.1.9. `packs.ts stage` needs the
+   pushed tag, so the list `published-packs.json` is made after 10 and not here.
+4. **feat/emmc-program**, which contains feat/move-printers, after 2 and 3, because its
+   guide describes v1.1.0. Before it:
+   - `native-parts.json` of 2 names the new QEMU: that of v1.0.0 refuses to start a new
+     printer with it.
+   - `move-printers.test.ts` passes on Linux; the trial with the published v1.0.0
+     follows with the final file in step 5 above.
+5. **fix/test-tools-hold**: `build-iap.sh` when two builds fetch the compiler at once, and
+   `cut.py` without `screendump`. It changes no file of QEMU, so the files of 1 stay.
+6. **fix/share-test-hold**, after 3: only `wasm/test/share-page.mjs`, a test with the real
+   firmware. Before it: the lanes of the browser pass with it.
+7. **docs/page-names-hold**: only documents, the right names of the pages in old
+   measurements.
+8. **feat/port-v1.1-hold**: patch 0169 for macOS and `build-port-qemu.sh`. Before it: the
+   files for Linux, Windows and the browser built from it have the bytes that are pinned.
+9. **feat/rootfs-r11** again: the pack no longer depends on the version of mtools, and
+   `packs.ts` knows the source of OP-TEE. Up to `1646a81`: MIT-CMU in its licences.
+10. **docs/known-limit-hold**: only documents, a known limit of saved machines.
+11. **docs/tick-booking-hold**: only documents, the proofs and the speed of patch 0164.
+
+Then set the version to 1.1.0, let README and guide name both lines of the
+installer, push the tag, and run `packs.ts stage v1.1.0`. Its list is final; note its
+SHA-256. It goes to `main` only after the release is published, in one commit with the new
+`tools/image/qemu-notices/browser.txt` and its licence data: a test compares the hashes of
+the two. The rest are the steps above, from 2 on.
 
 ### Windows and macOS
 
-Not released yet: `tools/` has what these systems need, and `native-parts.json` has
-no QEMU for them. A push to the branch `trial/bundles` runs
-`.github/workflows/bundles.yml`, which builds the program on Linux, macOS (arm64 and
-x64) and Windows, since `bun compile` builds only for its own system (the one for Intel
-Macs with the Bun for Intel on Apple silicon, then tried on an Intel Mac), and tries it
-with `tools/verify/try-program.ts`: install script, page of `--browser`, update and
-rollback while it runs, end. It publishes nothing and loads no file of FlashForge.
-The native machine is not part of it.
+A push to the branch `trial/bundles` runs `.github/workflows/bundles.yml` on Linux,
+Windows and macOS (arm64 and x64). It builds the QEMU for each system and stops for one
+whose bytes are not those of `native-parts.json`. The page is built with the Bun of the
+runner. The files for Intel Macs are made on Apple silicon, the program with the Bun for
+Intel (`COMPILE_BUN`), and tried on an Intel Mac. The workflow names the version of Xcode
+for the QEMU of macOS, but Homebrew's tools have none, and after a change there the files
+can have other bytes. `.github/tools-macos-*.txt` has the versions that made the pinned
+files; the log shows the difference.
+
+- `try-program.ts`: install script, page of `--browser`, update and rollback while
+  it runs, end.
+- `try-native.ts`: the official firmware reaches its home screen, mounts the stick,
+  writes to its disk, ends at Ctrl-C, starts again from that disk, ends when its window
+  is closed, and starts a third time.
+- `try-move.ts`, only on Linux: the published v1.0.0 and this program take turns with a
+  printer that each of them made.
+
+The program loads the firmware into the temporary directory of the runner; it is in no
+artifact, cache or log. Until `tools/package.json` has the version 1.1.0, the workflow
+puts it in for the trial. It publishes nothing.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | downloads | `~/.cache/ad5m-emulator/local` | `~/Library/Caches/ad5m-emulator` | `%LOCALAPPDATA%\ad5m-emulator\cache` |
-| printers | the same | `~/Library/Application Support/ad5m-emulator/printers` | `%LOCALAPPDATA%\ad5m-emulator\printers` |
+| printers | `~/.local/share/ad5m-emulator/printers` | `~/Library/Application Support/ad5m-emulator/printers` | `%LOCALAPPDATA%\ad5m-emulator\printers` |
 | program | `~/.local/bin` | `~/.local/bin` | `%LOCALAPPDATA%\Programs\ad5m-emulator` |
 | lock | abstract socket | `open` with `O_EXLOCK` | named pipe |
 | pause and end of QEMU | signals | signals | a second QMP socket |
@@ -409,6 +529,23 @@ One file is new, the camera page of `/opt/mjpg-streamer`:
 Both pass the same two checks. `rootfs.tar`, boot area, bootloader and both builds
 of QEMU have the same bytes from this computer and from a rented one.
 
+Those for v1.1.0, from `rootfs.tar` `7096f3ae` and boot area `36e26dbe` with OP-TEE.
+New in the base are `S00seed`, `fw_printenv`, `fw_setenv` and their settings; the
+recipe has the place of the random seed:
+
+| | 5.2.0 | 5.1.9 |
+|---|---:|---:|
+| Raw base data | 123,548,672 | 123,548,672 |
+| `base.pack` | 46,319,762 | 46,319,870 |
+| `recipe.json` | 79,260 | 79,260 |
+| `recipe.json` with gzip | 29,265 | 29,236 |
+| SHA-256 of `base.pack` | `4d3977addbf5` | `7446ebc9f139` |
+| SHA-256 of `recipe.json` | `5dec072eda39` | `8640b12c49d0` |
+
+Both pass the same two checks. `rootfs.tar`, OP-TEE, boot area and packs have the same
+bytes from two rented computers, the second one from a copy of the commit and
+public addresses only.
+
 Measured with the previous state of the pack in Chromium 161 and Firefox 162,
 with local files and a local server, three runs each, host load about 30:
 
@@ -475,15 +612,15 @@ A reading of the licences, not legal advice.
 - **Credits** to FreeType, the Independent JPEG Group, OpenSSL, Eric Young and
   the University of California: on the same page.
 - **Source of the pack:** the archives and patches of the components marked
-  "complete source", in the same release: 19 archives, 463,418,776 bytes. Qt
+  "complete source", in the same release: 21 archives, 503,058,584 bytes. Qt
   alone is 242 MB.
 - **Build scripts of the pack:** `tools/rootfs` of this repository, Buildroot,
   whose commit `tools/rootfs/build.sh` names.
 
-### Loader and U-Boot
+### Loader, U-Boot and OP-TEE
 
-The boot area is ours: `tools/bootchain/own` builds it from our loader and from
-U-Boot, which is GPL-2.0. The source is
+`tools/bootchain/own` builds the boot area from our loader, from U-Boot, which is
+GPL-2.0, and from OP-TEE. The source of U-Boot is
 `u-boot-2018.05-fc662c13f3fd-cut.tar.bz2` (14,250,701 bytes, `d5d15089`) with
 `u-boot.patch`, `u-boot.config` and `ad5m.dts` in our own source. The boot chain made from the stock parts is refused twice: no entry with
 a licence question has its hash in `boot-area.tsv`, and the scanner finds 1,170
@@ -500,6 +637,13 @@ alone gives the pinned `boot-area.bin` and `env.bin`. See
 component list and the release check pin this archive; the page and the list name
 the original as its origin. `open-blocks.tsv` names the original only, because it
 records where the bytes come from.
+
+OP-TEE is built by `optee.sh` from optee_os 3.7.0 and from files of `ad5m-decomp`
+at `ae6640a3`. The result equals the printer's byte for byte, and the owner
+decided on 2026-12-25 to publish it with its source,
+`optee-3.7.0-ad5m-decomp-ae6640a3.tar.bz2` (4,610,345 bytes, `74ab4d36`), which
+`optee.sh` writes too. 142 of its blocks are in `open-blocks.tsv`. How it was made
+and who gave the licence lines: [bootchain-own.md](bootchain-own.md), "OP-TEE".
 
 ### QEMU in the browser
 
@@ -542,7 +686,9 @@ build, made from the records of the build itself, so it needs the directory
 
 Then `licence_data.py` as in step 4. A notice that it does not know stops it. The
 lists name the SHA-256 of their program files, and a test of the licence page
-fails when others are published. `LICENCES.txt` of v1.0.0 was made before the
+fails when others are published or pinned. For Windows and macOS the build directory
+is the `obj` of `scripts/build-port-qemu.sh`; their lists are texts of `qemu` in the
+group `native-port`, named "Notices in the source files, SYSTEM", with `"list": true`. `LICENCES.txt` of v1.0.0 was made before the
 list; the source archives of that release have all these files with their notices.
 
 The release needs the complete source of all that is linked in, the group `native`
@@ -552,14 +698,15 @@ build:
 
 | Part | Archive | Bytes |
 |---|---|---:|
-| pcre2 10.50 | `pcre2-10.50.tar.bz2` | 2,570,952 |
+| pcre2 10.50, only for the build of glib | `pcre2-10.50.tar.bz2` | 2,570,952 |
+| musl 1.2.5, for log, exp and pow, from v1.1.0 on | `musl_1.2.5.orig.tar.gz` | 1,080,786 |
 | libslirp 4.9.8 | `libslirp_4.9.8.orig.tar.bz2` | 139,255 |
 | glibc 2.41 | `glibc_2.41.orig.tar.xz` | 20,323,540 |
 | glibc, changes by Debian | `glibc_2.41-12_deb13u6.debian.tar.xz` | 538,464 |
-| GCC 14.2.0, for libgcc and libatomic | `gcc-14_14.2.0.orig.tar.gz` | 94,299,633 |
+| GCC 14.2.0, for libgcc | `gcc-14_14.2.0.orig.tar.gz` | 94,299,633 |
 | GCC, changes by Debian | `gcc-14_14.2.0-19.debian.tar.xz` | 2,577,016 |
 
-120 MB together. The licences of pcre2 and libslirp do not ask for the source, nor
+121 MB together. The licences of pcre2 and libslirp do not ask for the source, nor
 does the exception of GCC; they go along so that the build can be repeated. QEMU's
 own licence and the LGPL of glib and glibc do ask.
 
@@ -570,14 +717,36 @@ Debian's snapshot archive: GitLab sent the same address once as gzip and once as
 bzip2. Version 4.9.9 is not there yet. It fixes a double free when a connection of
 the guest is refused, which `restrict=on` does not let the guest open.
 
+### The native QEMU for Windows and macOS
+
+For v1.1.0, not published yet. `scripts/build-port-qemu.sh` builds it, see
+[native-qemu.md](native-qemu.md). In `tools/native-parts.json` a system whose
+files are not made yet has `"files": null`: `scripts/build-local.sh` and
+`stage-program.ts` then stop. `tools/verify/pin-native.ts` puts in size and SHA-256
+from the files themselves, after a look at the header of each.
+
+What is linked in is the group `native-port` of `licence-sources.json`, with the
+systems of each part in `systems`. The lists come from the link maps of both
+programs; everything else that the files for macOS use belongs to macOS. `stage-program.ts`
+stops for a system without a list. These archives come on top of those above:
+
+| Part | Archive | Bytes |
+|---|---|---:|
+| proxy-libintl `33934de0` | `proxy-libintl-33934de09af6.tar.gz` | 13,064 |
+| Windows only: mingw-w64 12.0.0, with winpthreads | `mingw-w64_12.0.0.orig.tar.bz2` | 10,474,283 |
+| Windows only: mingw-w64, changes by Debian | `mingw-w64_12.0.0-5.debian.tar.xz` | 162,596 |
+| Windows only: GCC for Windows, changes by Debian | `gcc-mingw-w64_27.tar.xz` | 36,248 |
+
+pcre2 and the changes by Debian to glibc are not in these files.
+
 ### Files from `ad5m-decomp`
 
 The build of the root file system comes from ten files of that repository
 (commit `d39b115e`), which has no licence file. The owner put these ten, and
 nothing else of it, under GPL-2.0-or-later. The build needs three of them, now in
 `tools/rootfs`: `stage-opt.sh`, `buildroot_defconfig` and a line in
-`busybox.fragment`. Nothing is cloned from `ad5m-decomp`, and `stage` refuses a
-build script that does it.
+`busybox.fragment`. Only `optee.sh` fetches from `ad5m-decomp`, and those files are
+in the source archive of OP-TEE. `stage` refuses any other build script that does it.
 
 They hold no vendor code. The script for the libraries in `/opt` has facts from
 the vendor's binaries: library versions, install paths, compiler flags, sonames,
@@ -632,6 +801,7 @@ answer of 2026-12-23.
 | socketio | 1.6.1 | MIT; contains websocketpp (BSD-3-Clause), rapidjson (MIT), Boost.Asio (BSL-1.0) | 704,512 | [socket.io-client-cpp-1.6.1.tar.gz](https://github.com/socketio/socket.io-client-cpp/archive/refs/tags/1.6.1.tar.gz) | 72,627 | licence text with copyright notices |
 | pyserial | 3.5 | BSD-3-Clause | 684,032 | [pyserial-3.5.tar.gz](https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz) | 159,125 | licence text with copyright notices |
 | x264 | 20170101-2245-stable | GPL-2.0-or-later | 606,208 | [x264-snapshot-20170101-2245-stable.tar.bz2](https://download.videolan.org/pub/videolan/x264/snapshots/x264-snapshot-20170101-2245-stable.tar.bz2) | 733,605 | licence text with copyright notices; complete source with patches and build scripts |
+| optee | 3.7.0-ad5m-decomp-ae6640a3 | BSD-2-Clause AND BSD-3-Clause AND Apache-2.0 AND ISC AND MIT-CMU AND GPL-2.0-or-later; contains buffer allocator lib/libutils/isoc/bget.c (public domain) | 589,824 | optee-3.7.0-ad5m-decomp-ae6640a3.tar.bz2, made from [optee-src.tar.gz](https://codeload.github.com/OP-TEE/optee_os/tar.gz/a2fa5018cb595a9cd9ab62e82c7485ca57a62084) | 4,610,345 | licence text with copyright notices; complete source with patches and build scripts; NOTICE file if there is one; note of changes |
 | ca-certificates | 20260816+nmu1 | GPL-2.0-or-later AND MPL-2.0 | 512,000 | [ca-certificates_20260816+nmu1.tar.xz](https://snapshot.debian.org/archive/debian/20261020T202723Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1.tar.xz) | 271,776 | licence text with copyright notices; complete source with patches and build scripts |
 | greenlet | 1.1.2 | MIT AND Python-2.0 | 368,640 | [greenlet-1.1.2.tar.gz](https://files.pythonhosted.org/packages/0c/10/754e21b5bea89d0e73f99d60c83754df7cc64db74f47d98ab187669ce341/greenlet-1.1.2.tar.gz) | 91,224 | licence text with copyright notices |
 | curl | 7.55.1 | curl | 356,352 | [curl-7.55.1.tar.gz](https://curl.se/download/curl-7.55.1.tar.gz) | 3,736,406 | licence text with copyright notices |
@@ -643,14 +813,15 @@ answer of 2026-12-23.
 | tinyalsa | 2.0.0 | BSD-3-Clause | 98,304 | [tinyalsa-2.0.0.tar.gz](https://github.com/tinyalsa/tinyalsa/archive/v2.0.0/tinyalsa-2.0.0.tar.gz) | 97,553 | licence text with copyright notices |
 | boost | 1.58.0 | BSL-1.0 | 86,016 | [boost_1_58_0.tar.bz2](https://archives.boost.io/release/1.58.0/source/boost_1_58_0.tar.bz2) | 70,394,057 | licence text with copyright notices |
 | libzlib | 1.4 | Zlib | 86,016 | [zlib-1.4.tar.xz](https://www.zlib.net/zlib-1.4.tar.xz) | 1,320,316 | nothing |
+| ad5m-emulator | in-tree | GPL-2.0-or-later | 73,728 | this repository | | licence text with copyright notices; complete source with patches and build scripts |
 | markupsafe | 2.1.2 | BSD-3-Clause | 73,728 | [MarkupSafe-2.1.2.tar.gz](https://files.pythonhosted.org/packages/95/7e/68018b70268fb4a2a605e2be44ab7b4dd7ce7808adae6c5ef32e34f4b55a/MarkupSafe-2.1.2.tar.gz) | 19,080 | licence text with copyright notices |
-| ad5m-emulator | in-tree | GPL-2.0-or-later | 61,440 | this repository | | licence text with copyright notices; complete source with patches and build scripts |
+| uboot-tools | 2026.07 | GPL-2.0-only AND Zlib | 53,248 | [u-boot-2026.07.tar.bz2](https://ftp.denx.de/pub/u-boot/u-boot-2026.07.tar.bz2) | 35,029,463 | licence text with copyright notices; complete source with patches and build scripts |
 | libffi | 3.4.4 | MIT | 45,056 | [libffi-3.4.4.tar.gz](https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz) | 1,362,394 | licence text with copyright notices |
 | ad5m-loader | in-tree | GPL-2.0-or-later | 20,480 | this repository | | licence text with copyright notices; complete source with patches and build scripts |
 | websocketpp | ac5d7ea5af97 | BSD-3-Clause | 8,192 | [websocketpp-ac5d7ea5af97.tar.gz](https://github.com/zaphoyd/websocketpp/archive/ac5d7ea5af9734de965688b54a7860259887b537.tar.gz) | 643,415 | licence text with copyright notices |
 | rapidjson | a36110e11874 | MIT | 4,096 | [rapidjson-a36110e11874.tar.gz](https://github.com/Tencent/rapidjson/archive/a36110e11874bcf35af854940e0ce910c19a8b49.tar.gz) | 583,149 | licence text with copyright notices |
 | zlib | 1.3.1 | Zlib | 4,096 | [zlib-1.3.1.tar.gz](https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz) | 1,512,791 | nothing |
-| ext4 and FAT32 structures | | generated | 7,250,432 | this repository | | nothing |
+| ext4 and FAT32 structures | | generated | 7,262,720 | this repository | | nothing |
 | partition tables, environment, identity files | | generated | 25,088 | this repository | | nothing |
 
-Source archives to offer: 19 files, 463,418,776 bytes; not downloaded or without SHA-256: none.
+Source archives to offer: 21 files, 503,058,584 bytes; not downloaded or without SHA-256: none.

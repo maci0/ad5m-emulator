@@ -3,10 +3,10 @@
 
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
-import { type AddressInfo, createServer } from 'node:net';
+import { type AddressInfo, createServer, type Server } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { AD5M_TWIN_MAGIC } from './layout.ts';
-import { type MachineOptions, startMachine, waitForSpace } from './machine.ts';
+import { madeWith, type MachineOptions, seedDisk, startMachine, waitForSpace } from './machine.ts';
 import { announce, answers, pickPorts } from './net.ts';
 import { until } from './roundtrip.ts';
 import { checkStick, makeStick, NoRoomError, whyNothingStarts, writeImage } from './stick.ts';
@@ -21,6 +21,12 @@ cd '${dir}'; printf '%s\\n' "$@" > args; : > qmp; : > console; twin=\${2#*twin=}
 ${script}; exec sleep 20
 `, { mode: 0o755 });
 const start = (more: Partial<MachineOptions> = {}) => startMachine({ image: at('image'), dir, qemu: at('qemu-system-arm'), boot: 'flash', iap: '', icount: 'off', ...more });
+
+/** Listens on a port of its own choice: one that is picked first can be taken by the time it is used. */
+const listening = async (server: Server): Promise<number> => {
+  await new Promise((done) => server.listen(0, '127.0.0.1', () => done(null)));
+  return (server.address() as AddressInfo).port;
+};
 
 beforeEach(() => {
   mkdirSync(SCRATCH, { recursive: true });
@@ -117,6 +123,42 @@ test('makes the kept disk once, whole or not at all, and gives it to QEMU again'
   writeFileSync(at('qemu-img'), '#!/bin/sh\n[ $1 = create ] || exit 1\n', { mode: 0o755 });
   await expect(start({ keep })).rejects.toThrow('exit code 1');
   expect(existsSync(keep)).toBe(false);
+}, 60_000);
+
+test('a new machine offers HS200 if asked, and a kept one stays as it was made', async () => {
+  const machineOf = async (more: Partial<MachineOptions>) => {
+    await (await start(more)).stop();
+    return /^ad5m,.*$/m.exec(readFileSync(at('args'), 'utf8'))![0].replace(/twin=[^,]*/, 'twin');
+  };
+  expect(await machineOf({ emmc: 'hs200' })).toBe('ad5m,twin,emmc=hs200');
+  expect(await machineOf({})).toBe('ad5m,twin');
+  // As v1.0.0 has left it: a disk with nothing beside it.
+  const [old, made] = [at('kept-old.img'), at('kept-new.img')];
+  writeFileSync(old, Buffer.alloc(200 * 1024));
+  expect(await machineOf({ keep: old, emmc: 'hs200' })).toBe('ad5m,twin');
+  expect(existsSync(madeWith(old))).toBe(false);
+  expect(await machineOf({ keep: made, emmc: 'hs200' })).toBe('ad5m,twin,emmc=hs200');
+  truncateSync(made, 200 * 1024);
+  expect(await machineOf({ keep: made })).toBe('ad5m,twin,emmc=hs200');
+  // The link that a printer leaves in the place of v1.0.0.
+  symlinkSync(made, at('link.img'));
+  expect(await machineOf({ keep: at('link.img') })).toBe('ad5m,twin,emmc=hs200');
+  // Made anew without it.
+  rmSync(made);
+  expect(await machineOf({ keep: made })).toBe('ad5m,twin');
+  truncateSync(made, 200 * 1024);
+  for (const text of ['{"emmc":"hs400"}\n', '{"emmc"', 'null', '']) {
+    writeFileSync(madeWith(made), text);
+    await expect(start({ keep: made })).rejects.toThrow('that this version does not know');
+  }
+}, 60_000);
+
+test('a QEMU from before v1.1.0 is named, with what to do', async () => {
+  fake('echo "qemu-system-arm: Property \'ad5m-machine.emmc\' not found" >&2; exit 1');
+  await expect(start({ emmc: 'hs200' })).rejects.toThrow(`${at('qemu-system-arm')} is older than v1.1.0 and cannot run this printer. Leave --qemu out, or build the present one with scripts/build-native.sh.`);
+  // Any other end of QEMU keeps its own words.
+  fake('echo "qemu-system-arm: no memory" >&2; exit 1');
+  await expect(start({ emmc: 'hs200' })).rejects.toThrow('QEMU exited with 1: qemu-system-arm: no memory');
 }, 60_000);
 
 test('the stick has the files, or is a copy of an image of the user', async () => {
@@ -231,17 +273,18 @@ test('a taken port is replaced; an address is told once, when the service answer
     { name: 'Page', guest: 80, host, fixed: true, ask: 'GET / HTTP/1.0\r\n\r\n', address: (p: number) => `http://127.0.0.1:${p}/` },
     { name: 'Shell', guest: 22, host: 0, ask: '', address: (p: number) => `port ${p}` },
   ];
-  const taken = createServer().listen(0, '127.0.0.1');
-  await new Promise((done) => taken.once('listening', done));
-  const busy = (taken.address() as AddressInfo).port;
-  const [page, shell] = await pickPorts(services(busy));
+  const taken = createServer();
+  const busy = await listening(taken);
+  const [picked] = await pickPorts(services(busy));
   taken.close();
-  expect(page!.port).not.toBe(busy);
+  expect(picked!.port).not.toBe(busy);
 
   // Like QEMU's forward: it accepts, and closes while nothing in the printer listens.
   let up = false;
-  const web = createServer((s) => (up ? s.once('data', () => s.end('HTTP/1.0 200 OK\r\n\r\n')) : s.destroy())).listen(page!.port, '127.0.0.1');
-  const ssh = createServer((s) => (up ? s.end('SSH-2.0-test\r\n') : s.destroy())).listen(shell!.port, '127.0.0.1');
+  const web = createServer((s) => (up ? s.once('data', () => s.end('HTTP/1.0 200 OK\r\n\r\n')) : s.destroy()));
+  const ssh = createServer((s) => (up ? s.end('SSH-2.0-test\r\n') : s.destroy()));
+  const ports = [await listening(web), await listening(ssh)];
+  const [page, shell] = services(busy).map((service, i) => ({ service, port: ports[i]! }));
   try {
     const told: string[] = [];
     const done = announce([page!, shell!], (t) => told.push(t), () => false, 20);
@@ -257,29 +300,24 @@ test('a taken port is replaced; an address is told once, when the service answer
 }, 60_000);
 
 test('the line of Fluidd names the other address of Moonraker if its usual port was taken', async () => {
-  const taken = createServer().listen(0, '127.0.0.1');
-  await new Promise((done) => taken.once('listening', done));
-  const busy = (taken.address() as AddressInfo).port;
   const services = (moonraker: number) => [
     { name: 'Fluidd', guest: 80, host: 0, asks: 7125, ask: '', address: (p: number) => `http://127.0.0.1:${p}/` },
     { name: 'Moonraker', guest: 7125, host: moonraker, ask: '', address: (p: number) => `http://127.0.0.1:${p}/` },
   ];
-  const lines = async (moonraker: number) => {
-    const net = await pickPorts(services(moonraker));
-    taken.close();
-    const servers = net.map((f) => createServer((s) => { s.end('x'); }).listen(f.port, '127.0.0.1'));
+  const servers = [createServer((s) => { s.end('x'); }), createServer((s) => { s.end('x'); })];
+  const ports = [await listening(servers[0]!), await listening(servers[1]!)];
+  const line = async (moonraker: number) => {
     const told: string[] = [];
-    try {
-      await announce(net, (t) => told.push(t), () => false, 20);
-    } finally {
-      for (const s of servers) s.close();
-    }
-    return { told: told.find((t) => t.startsWith('Fluidd'))!, ports: net.map((f) => f.port) };
+    await announce(services(moonraker).map((service, i) => ({ service, port: ports[i]! })), (t) => told.push(t), () => false, 20);
+    return told.find((t) => t.startsWith('Fluidd'));
   };
-  const other = await lines(busy);
-  expect(other.told).toBe(`Fluidd answers: http://127.0.0.1:${other.ports[0]}/. The page asks port ${busy} for the printer, which was taken, and shows the one that answers there. In Fluidd, "Add printer" in the menu at the top right takes the right address: http://127.0.0.1:${other.ports[1]}/`);
-  const usual = await lines(busy);
-  expect(usual.told).toBe(`Fluidd answers: http://127.0.0.1:${usual.ports[0]}/`);
+  try {
+    // 7125 stands for the usual port: nothing here listens on it.
+    expect(await line(7125)).toBe(`Fluidd answers: http://127.0.0.1:${ports[0]}/. The page asks port 7125 for the printer, which was taken, and shows the one that answers there. In Fluidd, "Add printer" in the menu at the top right takes the right address: http://127.0.0.1:${ports[1]}/`);
+    expect(await line(ports[1]!)).toBe(`Fluidd answers: http://127.0.0.1:${ports[0]}/`);
+  } finally {
+    for (const s of servers) s.close();
+  }
 }, 60_000);
 
 test('the camera is asked for its stream and nothing else', async () => {
@@ -341,3 +379,27 @@ test.skipIf(!Bun.which('setpriv'))('a machine that waits for disk space ends too
     if (twin.startsWith('/dev/shm/ad5m-twin-')) rmSync(dirname(twin), { recursive: true, force: true });
   }
 }, 60_000);
+
+test('a new kept disk gets a random seed of its own, and only when it is made', async () => {
+  // As base-pack.md says it, "Random seed".
+  const place = 37_744_640;
+  const sector = (file: string) => readFileSync(file).subarray(place, place + 512);
+  writeFileSync(at('qemu-img'), '#!/bin/sh\nfor last; do :; done\ncase $last in 8G) ;; *) truncate -s 40M "$last" ;; esac\n', { mode: 0o755 });
+  fake('cat header > "$twin"');
+  const [one, two, plain] = [at('one.img'), at('two.img'), at('plain.img')];
+  for (const [keep, seed] of [[one, true], [two, true], [plain, false]] as const) await (await start({ keep, seed })).stop();
+  const first = Buffer.from(sector(one));
+  expect(first.subarray(0, 16).toString('latin1')).toBe('AD5M-RANDOM-SEED');
+  expect(first.subarray(16, 48).equals(sector(two).subarray(16, 48))).toBe(false);
+  expect([...first.subarray(48)].every((b) => b === 0)).toBe(true);
+  expect([...sector(plain)].every((b) => b === 0)).toBe(true);
+  // The next start of the same printer.
+  await (await start({ keep: one, seed: true })).stop();
+  expect(sector(one).equals(first)).toBe(true);
+  // Something else is in that place.
+  const taken = readFileSync(plain);
+  taken[place + 511] = 1;
+  writeFileSync(plain, taken);
+  seedDisk(plain);
+  expect(sector(plain).equals(taken.subarray(place, place + 512))).toBe(true);
+});

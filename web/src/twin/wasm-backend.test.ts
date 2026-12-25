@@ -1,8 +1,9 @@
 // The live pictures of the chamber camera and what they mean for a link. QEMU
 // is a stand-in: a bridge and a twin region without a machine behind them.
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, expect, type Mock, spyOn, test } from 'bun:test';
 import { BridgeWord as W, VmBridge } from '../vm/bridge';
+import { BrowserMachine } from '../ui/machine';
 import { Vm, type VmOptions } from '../vm/machine';
 import {
   AD5M_CMD_RECORD_SIZE, AD5M_TWIN_ABI, AD5M_TWIN_MAGIC, Ad5mCmdOp as Op, Ad5mCmdRecordLayout as Cmd, Ad5mInput, Ad5mTwinHeaderLayout as Header, Ad5mTwinStateLayout as State,
@@ -129,6 +130,66 @@ test('an emulator that ends because the printer was switched off says so, anothe
     expect(backend.status()).toEqual({ phase: 'error', message: text });
     spy.mockRestore();
   }
+});
+
+test('an end that comes while the emulator is still being started is the last word', async () => {
+  const reason = 'the disk cannot be opened: no room';
+  const text = `The emulator stopped by itself: ${reason}`;
+  const page = (backend: WasmBackend) => new BrowserMachine({ attachLive() {}, report() {}, liveRate: () => null }, {
+    build: async () => 'b',
+    make: async () => ({
+      machine: Object.assign(backend, { retryDisk() {}, releaseDisk() {} }), restored: false, plastic: null, read: () => Promise.reject(new Error('unused')), keep: () => Promise.reject(new Error('unused')),
+      disk: { id: 'd', recipe: null, stores: false, shared: false, startedOnce: null, forgeX: undefined, software: undefined, bytes: 0, full: false, onChange: null },
+      run: { startTime: 0, direct: false, history: () => [], digest: () => Promise.reject(new Error('unused')), repeated: null },
+    }),
+  });
+  for (const options of [{}, { resumeFrom: new Uint8Array(1) }, { replay: { inputs: [], until: 10n } }] satisfies Partial<WasmBackendOptions>[]) {
+    // The disk opens beside the module, so its worker can fail before Vm.start() returns.
+    const held = Promise.withResolvers<void>();
+    const { promise: begun, resolve: begins } = Promise.withResolvers<VmOptions>();
+    let disposed = 0;
+    const spy = spyOn(Vm, 'start').mockImplementation(async (o: VmOptions) => {
+      const m = new Machine();
+      o.prepare?.(m.bridge);
+      m.running = true;
+      begins(o);
+      await held.promise;
+      return { bridge: m.bridge, twinAddress: () => REGION, dispose: async () => { disposed++; } } as unknown as Vm;
+    });
+    spies.push(spy);
+    const backend = new WasmBackend({ moduleUrl: 'none', args: [], ...options });
+    backends.push(backend);
+    const phases: string[] = [];
+    backend.onStatus((s) => phases.push(s.phase));
+    const browser = page(backend);
+    const started = browser.start({ kind: 'blob', blob: new Blob() });
+    (await begun).onExit!(reason);
+    held.resolve();
+    await started;
+    await rounds();
+    expect(phases).toEqual(['loading', 'error']);
+    expect(backend.status()).toEqual({ phase: 'error', message: options.resumeFrom ? 'The saved state does not fit this version of the emulator. Start the printer again.' : text });
+    // The page looks twice a second.
+    await until(() => browser.failure !== null);
+    expect(browser.progress()).toBeNull();
+    await until(() => disposed === 1);
+    spy.mockRestore();
+  }
+});
+
+test('nor does a restart go on that was under way when the emulator ended', async () => {
+  const next = Promise.withResolvers<{ args: string[] }>();
+  let asked = false;
+  const { backend, started, machine } = await start({ again: () => { asked = true; return next.promise; } });
+  await until(() => backend.status().phase === 'running');
+  machine.running = false;
+  machine.words[W.resets] = 1;
+  await until(() => asked);
+  (Vm.start as Mock<typeof Vm.start>).mock.calls[0]![0].onExit!('one of its threads failed');
+  next.resolve({ args: ['new'] });
+  await rounds();
+  expect(backend.status()).toEqual({ phase: 'error', message: 'The emulator stopped by itself: one of its threads failed' });
+  expect(started).toHaveLength(1);
 });
 
 test('a new machine after a reset can ask for pictures too', async () => {

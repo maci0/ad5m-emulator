@@ -55,7 +55,32 @@ function builtTables(release: Release, files: Record<string, string>, sections =
 
 const KLIPPER_TMC = 'klipper-e02b725602067a2cd098a62be9a4bb10fc74a9bd/klippy/extras/tmc.py';
 const LINARO_LIBRARIES = ['libc', 'libm'].map((name) => `gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/arm-linux-gnueabi/libc/lib/${name}-2.21.so`);
-const OWN_AREA_SHA256 = '6772dca924205d5e6716af433fc678510b356affff436910d2bc7d47236e7462';
+/** The present one, and that of the releases machine-2 to machine-4, whose packs stay on the site. */
+const OWN_AREAS = ['36e26dbe39f855cb0bcac64f7fd06c08acc43e52b0ff3c363603314660584bc6', '6772dca924205d5e6716af433fc678510b356affff436910d2bc7d47236e7462'];
+
+/**
+ * OP-TEE in the present area, built from public sources by tools/bootchain/own/optee.sh.
+ * It equals the one in the printer. The owner of the project allowed these
+ * bytes, and no others: docs/provenance.md, 2026-12-25.
+ */
+const OPTEE = { sha256: '7ccd7a54ae2142f68d6bac60e3e2b36ccbfa2ec677aa6ce84342cc6f1b821c99', size: 300_248, at: [13_551_616, 17_762_304] };
+
+/** The boot area in `file`, without the blocks of OP-TEE if it has it. */
+function withoutOptee(file: string): Uint8Array {
+  const area = readFileSync(file);
+  for (const at of OPTEE.at) {
+    if (sha256(area.subarray(at, at + OPTEE.size)) === OPTEE.sha256) area.fill(0, at, at + OPTEE.size);
+  }
+  return area;
+}
+
+function optee(file: string): Uint8Array {
+  const [at] = OPTEE.at;
+  const bytes = readFileSync(file).subarray(at, at! + OPTEE.size);
+  if (sha256(bytes) !== OPTEE.sha256) throw new Error(`${file}: no OP-TEE with SHA-256 ${OPTEE.sha256}`);
+  // The rest of the last block is zero in the area.
+  return Buffer.concat([bytes, Buffer.alloc(BLOCK_SIZE - (OPTEE.size % BLOCK_SIZE))]);
+}
 
 export const COMPONENTS: Component[] = [
   {
@@ -169,15 +194,24 @@ export const COMPONENTS: Component[] = [
     },
     { 'opt/qt-4.8.6/lib/libQtCore.so.4.8.6': 'f2051302a3e9ce822b3f4f8396f32aa5a097b983a232c85092e87ecc498eb728' },
   ),
-  {
-    // Clock and scaler tables and MMC messages. The build reads no vendor file,
-    // and docs/bootchain-own-licences.md has the licence of every source file.
+  // Clock and scaler tables and MMC messages. The build reads no vendor file,
+  // and docs/bootchain-own-licences.md has the licence of every source file.
+  ...OWN_AREAS.map((sha256): Component => ({
     component: 'u-boot', version: '2018.05-fc662c13f3fd', licence: 'GPL-2.0-only',
     source: 'https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576',
     archiveSha256: 'd4233e9c0f3695b5adf2ec8bb385b9f0f8e4b2e87748704a22367511ecd8b0ec',
-    built: { from: 'AD5M_OWN_AREA', path: 'boot-area.bin', sha256: OWN_AREA_SHA256 },
-    derivation: `boot-area.bin as built by tools/bootchain/own/build.sh, SHA-256 ${OWN_AREA_SHA256}`,
-    derive: (file) => [readFileSync(file)],
+    built: { from: 'AD5M_OWN_AREA', path: 'boot-area.bin', sha256 },
+    derivation: `boot-area.bin as built by tools/bootchain/own/build.sh, SHA-256 ${sha256}`,
+    derive: (file) => [withoutOptee(file)],
+  })),
+  {
+    component: 'optee', version: '3.7.0-ad5m-decomp-ae6640a3',
+    licence: 'BSD-2-Clause AND BSD-3-Clause AND Apache-2.0 AND ISC AND MIT-CMU AND GPL-2.0-or-later',
+    source: 'https://codeload.github.com/OP-TEE/optee_os/tar.gz/a2fa5018cb595a9cd9ab62e82c7485ca57a62084',
+    archiveSha256: '1662d74cd682ebfe1d52b3ced8a61c2d490a12a011b9c4255a73bd6b460e1b58',
+    built: { from: 'AD5M_OWN_AREA', path: 'boot-area.bin', sha256: OWN_AREAS[0]! },
+    derivation: `optee.bin as built by tools/bootchain/own/optee.sh, SHA-256 ${OPTEE.sha256}; allowed by the owner, docs/provenance.md, 2026-12-25`,
+    derive: (file) => [optee(file)],
   },
 ];
 
