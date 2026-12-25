@@ -272,7 +272,9 @@ test('the trial of a release that is not published takes its packs and those of 
   const older = others(at, at.list.packs[0]!, out).map((o) => o.source.base);
   expect(list.earlier!.length).toBeGreaterThan(0);
   expect(at.base).toBe('http://127.0.0.1:1/download/v9.0.0/');
-  expect(older).toContain(`http://127.0.0.1:1/download/${list.earlier![0]!.release}/`);
+  // A release can have the packs of the one before it. Then they come from the present one.
+  const own = list.earlier!.find((r) => r.packs.every((p) => list.packs.every((q) => q.pack.sha256 !== p.pack.sha256)));
+  expect(older).toContain(`http://127.0.0.1:1/download/${own!.release}/`);
   expect(older.filter((base) => !base.startsWith('http://127.0.0.1:1/'))).toEqual([]);
   expect(openSource(undefined, path).base).toBe('https://github.com/maci0/ad5m-emulator/releases/download/v9.0.0/');
 });

@@ -236,7 +236,7 @@
     "emscripten": {
       "version": "5.0.2",
       "spdx": "MIT OR NCSA",
-      "note": "Runtime library and the JavaScript file that starts QEMU.",
+      "note": "Runtime library and the JavaScript file that starts QEMU. With the repair of pull request 26582, see wasm/toolchain.patch.",
       "source": { "url": "https://github.com/emscripten-core/emscripten/archive/dc80f645ee70178c11666de0c3860d9e064d50e4.tar.gz", "file": "emscripten-dc80f645ee70.tar.gz", "sha256": "31333ca97a011a167bc4f567fadff81295433b1519b0e2c6a8fc4ec4e918aaa9" },
       "offer": true,
       "texts": [{ "name": "LICENSE", "member": "LICENSE" }]
