@@ -1,0 +1,46 @@
+Subject: target/arm: the idle loop is skipped only if its code is the known one
+
+The board finds the idle loop in the flash, and the first insn of the loop is
+translated with a call of HELPER(idle_loop), which halts the CPU or charges the
+rounds up to the next deadline. A write to the flash drops the code translated
+from the pages it covers. If it covers only the page of irq_poll(), the function
+that the loop calls, the head stays with its call, over a reset too, and rounds
+of the old code are charged instead of running the new one.
+
+Now the board compares the code of the loop and of that function before each
+halt or charge.
+
+diff --git a/target/arm/cpu.h b/target/arm/cpu.h
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -958,6 +958,12 @@
+     uint32_t idle_loop_pc;
+     uint32_t idle_loop_insns;
+     uint64_t idle_loop_skipped;     /* insns charged but not executed */
++    /*
++     * False if the code of the loop, or of a function it calls, is not what was
++     * found at idle_loop_pc any more.
++     */
++    bool (*idle_loop_same)(void *opaque);
++    void *idle_loop_opaque;
+ 
+     /*
+      * The board is called before each run of the insn at this address, T32
+diff --git a/target/arm/tcg/op_helper.c b/target/arm/tcg/op_helper.c
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -444,6 +444,14 @@
+     if (cpu_has_work(cs) || qatomic_read(&cs->neg.icount_decr.u16.high)) {
+         return 0;
+     }
++    /*
++     * This block may be older than the last write to the code: a write to
++     * another page leaves it as it is.
++     */
++    if (!cpu->idle_loop_pc ||
++        (cpu->idle_loop_same && !cpu->idle_loop_same(cpu->idle_loop_opaque))) {
++        return 0;
++    }
+     if (icount_enabled()) {
+         cs->icount_lead = IDLE_LOOP_LEAD;
+         if (!other_cpu_can_run(cs)) {

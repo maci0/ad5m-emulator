@@ -119,8 +119,8 @@ Depth: **F** functional, **L** registers latch with the status bits drivers poll
 | DSP cfg, MSGBOX | `0x01700000`, `0x03003000` | L | HiFi4 is not executed; mailbox never replies |
 | PIO | `0x02000000` | F | 0x30 bank stride, EINT, pin lines to GT911 and power |
 | PWM | `0x02000c00` | F | ch 7 backlight, ch 3 and 6 to buzzer candidates |
-| CCU | `0x02001000` | L | PLL lock bits always settle |
-| GPADC, THS, TPADC, LRADC | `0x02009000`.. | L | THS returns a plausible SoC temperature |
+| CCU | `0x02001000` | L | PLL lock bits always settle. The clock of the A7 cores (PLL_CPUX, its dividers and the other sources) sets how long their instructions take, 1008 MHz being the normal case |
+| GPADC, THS, TPADC, LRADC | `0x02009000`.. | L | THS says 45 °C; with `-global t113-ths.heat=on` it measures the room plus an idle part and a part that follows clock and load of the Cortex-A7 cores. The numbers are guesses, see `t113-misc.c` |
 | IOMMU | `0x02010000` | F | page walk for DE master reads |
 | Audio codec, DMIC, I2S | `0x02030000`.. | L | Unused by the stock software, so registers only. The codec driver probes and `rcS` sets three mixer switches; nothing plays or records. Sound is the buzzer on PWM channel 6, whose frequency goes to the page |
 | Timer, WDT | `0x02050000` | F | watchdog reset works |
@@ -131,7 +131,7 @@ Depth: **F** functional, **L** registers latch with the status bits drivers poll
 | GIC | `0x03020000` | F | QEMU `arm_gic` |
 | CE | `0x03040000` | L/F | whatever `sunxi-ce` needs to probe |
 | DRAM controller | `0x03102000` | L | training status for boot0 |
-| SMHC0..2 | `0x04020000`.. | F | v5p3x IDMAC, eMMC model |
+| SMHC0..2 | `0x04020000`.. | F | v5p3x IDMAC, eMMC model. `-M emmc=hs200` or `legacy` offers DDR52 and HS200; `-global t113-smhc.timing=on` makes a DMA transfer take the time of clock, width and chip. Both are off by default |
 | SPI0, 1 | `0x04025000`.. | L | |
 | USB OTG, EHCI0/1, OHCI0/1 | `0x04100000`, `0x04101000`, `0x04200000` | F | USB stick on EHCI1 (`ad5m-usb-stick`); camera on EHCI0 (`ad5m-usb-camera`), where the printer has it on the hub of USB1 and probably with an isochronous endpoint instead of our bulk one; OTG and PHY registers latch only |
 | EMAC | `0x04500000` | F | `eth0`, isolated network, no link without one: [network.md](network.md) |

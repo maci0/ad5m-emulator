@@ -2,8 +2,9 @@ Pin the inputs of QEMU's emsdk-wasm64-cross.docker: the base image by digest,
 zlib and glib by SHA-256 (the same as in tools/image/licence-sources.json).
 zlib.net removes tarballs once a release is superseded; the GitHub release holds
 the same file. @JOBS@ is filled in by image.sh.
-The last step takes one change of Emscripten over, checked by SHA-256 before and
-after, and stops if the image already holds a C library built without it.
+The last two steps take two changes of Emscripten over, each checked by SHA-256
+before and after. The first stops if the image already holds a C library built
+without it.
 
 --- a/emsdk-wasm64-cross.docker
 +++ b/emsdk-wasm64-cross.docker
@@ -58,7 +59,7 @@ after, and stops if the image already holds a C library built without it.
  
  COPY --from=zlib-dev /builddeps/ /builddeps/
  COPY --from=libffi-dev /builddeps/ /builddeps/
-@@ -145,8 +143,17 @@
+@@ -145,8 +143,26 @@
  #        which isn't detected during meson setup.
  RUN sed -i -E "/#define HAVE_POSIX_SPAWN 1/d" ./_build/config.h
  RUN sed -i -E "/#define HAVE_PTHREAD_GETNAME_NP 1/d" ./_build/config.h
@@ -77,3 +78,12 @@ after, and stops if the image already holds a C library built without it.
 +    sed -i '/^    pthread_mutex_unlock(&ctx->sync\.mutex);$/{N;s/^\(.*\)\n\(    pthread_cond_signal(&ctx->sync\.cond);\)$/\2\n\1/}' $f && \
 +    echo "9bef9647e20338c83f575bb5bfe4e17ae8b9886f4b9ea1b0857ab4cbc176887e  $f" | sha256sum -c && \
 +    test -z "$(find cache -path '*wasm64*' -name 'libc-*')"
++
++# Emscripten's pull request 27501 (commit 443f97046197, in its 6.0.7), without
++# its helper function: end the wait on a finished thread's structure before that
++# memory is freed. With 5.0.2 the wait stays and can take a wake-up meant for
++# the next user of the address. MIT OR NCSA, as Emscripten.
++RUN cd /emsdk/upstream/emscripten && f=src/lib/libpthread.js && \
++    echo "907777bc0702938fa9a7ca62164a931d1038cb8a4599651d4c6862105491c6fb  $f" | sha256sum -c && \
++    sed -i "s/^      __emscripten_thread_free_data(pthread_ptr);$/      if (!waitAsyncPolyfilled) {\n        Atomics.notify(HEAP32, {{{ getHeapOffset('pthread_ptr', 'i32') }}});\n      }\n&/" $f && \
++    echo "3b6660829a74333377608f7169c2d8894b39ade20c8a6d91c09bbca6aa0ba798  $f" | sha256sum -c

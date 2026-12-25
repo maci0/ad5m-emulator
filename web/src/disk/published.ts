@@ -31,6 +31,8 @@ export interface PublishedQemu {
   bootloader: PinnedFile;
   /** Mode of the eMMC of new machines, see vm/power-on.ts. Missing: this QEMU does not know the property. */
   emmc?: string;
+  /** Every new start has PowerOn.timed. Missing: this QEMU does not know the properties. timedOf() refuses false; the list is JSON, whose type is boolean. */
+  timed?: boolean;
 }
 
 export interface PublishedRelease {

@@ -1,0 +1,377 @@
+Subject: tcg/wasm64: one TLB lookup for neighbouring accesses
+
+Push and pop, LDM and STM, and the fields of a structure are loads or stores at
+constant distances from one address. Up to 64 bytes of them now share a lookup
+of the TLB: the first one checks the whole range and keeps the addend, the
+others only look whether there is one. Without it, for a range on two pages or
+not in the TLB, each of them calls its helper as before.
+
+Nothing but a helper changes the TLB while a TB runs, so a call that may do
+that ends the range, and so do the helper of a missed access and a label.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -158,6 +158,9 @@
+ /* Temporary local variables */
+ #define TMP32_LOCAL_0_IDX 16
+ #define TMP32_LOCAL_1_IDX 17
++/* The addend of the page of a run of accesses, 0 if there is none */
++#define RUN_LOCAL_IDX 18
++#define MAX_RUNS 4
+ 
+ typedef enum {
+     OPC_UNREACHABLE = 0x00,
+@@ -986,6 +989,199 @@
+     }
+ }
+ 
++/*
++ * Loads or stores at constant distances from each other share one TLB lookup.
++ * The first of such a run looks for one page that holds all of them and keeps
++ * its addend in a local. The others use it, or call the helper if there is no
++ * such page, which looks for each page by itself. Within a TB only a helper
++ * can change the TLB, so each one that may do so ends the runs or clears the
++ * local. The dirty tag is reset only between TBs, because the clocks of the
++ * guest run there with icount, which the browser build always uses.
++ */
++typedef struct MemAccess {
++    int8_t run;         /* number of the local, or -1 */
++    bool first;
++    uint8_t clear;      /* runs that a slow path here has to end */
++    int8_t lo;          /* first: lowest and highest offset to look at */
++    int8_t hi;
++} MemAccess;
++
++typedef struct MemRun {
++    int first, last;    /* accesses, first is -1 if the entry is free */
++    bool is_ld;
++    uint8_t a_mask;
++    uint8_t mmuidx;
++    uint32_t root;
++    int32_t ofs;        /* of the first access */
++    int32_t lo, hi;
++} MemRun;
++
++/* A run that spans more would cross a page too often. */
++#define MAX_RUN_SPAN 64
++
++static __thread MemAccess *mem_access;
++
++static void mem_run_end(MemRun *r, int n)
++{
++    if (r->first >= 0 && r->last > r->first) {
++        mem_access[r->first].first = true;
++        mem_access[r->first].lo = r->lo - r->ofs;
++        mem_access[r->first].hi = r->hi - r->ofs;
++        for (int i = r->first; i <= r->last; i++) {
++            if (mem_access[i].run != n) {
++                mem_access[i].clear |= 1 << n;
++            }
++        }
++    } else if (r->first >= 0) {
++        mem_access[r->first].run = -1;
++    }
++    r->first = -1;
++}
++
++static void mem_run_add(TCGContext *s, MemRun *runs, int n, uint32_t root,
++                        int32_t ofs, MemOpIdx oi, bool is_ld)
++{
++    MemOp opc = get_memop(oi);
++    TCGAtomAlign aa = atom_and_align_for_opc(s, opc, MO_ATOM_IFALIGN, false);
++    unsigned a_mask = (1u << aa.align) - 1;
++    unsigned s_mask = (1u << (opc & MO_SIZE)) - 1;
++    /* The address that tcg_wasm_out_tlb_lookup() compares */
++    int32_t hi = (uint32_t)ofs + (a_mask < s_mask ? s_mask - a_mask : 0);
++    int oldest = 0;
++
++    for (int i = 0; i < MAX_RUNS; i++) {
++        MemRun *r = &runs[i];
++
++        if (r->first >= 0 && r->is_ld == is_ld && r->root == root &&
++            r->a_mask == a_mask && r->mmuidx == get_mmuidx(oi) &&
++            !(((uint32_t)ofs - r->ofs) & a_mask)) {
++            int64_t lo = MIN(r->lo, ofs), top = MAX(r->hi, hi);
++
++            if (hi >= ofs && top - lo < MAX_RUN_SPAN) {
++                r->lo = lo;
++                r->hi = top;
++                r->last = n;
++                mem_access[n].run = i;
++                return;
++            }
++        }
++        if (runs[oldest].first >= 0 &&
++            (r->first < 0 || r->last < runs[oldest].last)) {
++            oldest = i;
++        }
++    }
++
++    mem_run_end(&runs[oldest], oldest);
++    mem_access[n].run = oldest;
++    runs[oldest] = (MemRun) {
++        .first = n, .last = n, .is_ld = is_ld, .a_mask = a_mask,
++        .mmuidx = get_mmuidx(oi), .root = root, .ofs = ofs, .lo = ofs,
++        .hi = MAX(hi, ofs),
++    };
++}
++
++/*
++ * Find the runs of a TB. Each temporary has the value of a root, which is a
++ * number for something not known, plus a constant. Root 0 has the value 0.
++ */
++static void init_mem_access(TCGContext *s)
++{
++    struct { uint32_t root; int32_t ofs; } *val, v;
++    MemRun runs[MAX_RUNS];
++    uint32_t next_root = 1;
++    int n = 0;
++    TCGOp *op;
++
++    QTAILQ_FOREACH(op, &s->ops, link) {
++        n += op->opc == INDEX_op_qemu_ld || op->opc == INDEX_op_qemu_st;
++    }
++    mem_access = tcg_malloc(sizeof(*mem_access) * (n + 1));
++    memset(mem_access, 0, sizeof(*mem_access) * (n + 1));
++    if (n < 2) {
++        mem_access[0].run = -1;
++        return;
++    }
++
++    val = tcg_malloc(sizeof(*val) * s->nb_temps);
++    for (int i = 0; i < s->nb_temps; i++) {
++        TCGTemp *ts = &s->temps[i];
++
++        val[i].root = ts->kind == TEMP_CONST ? 0 : next_root++;
++        val[i].ofs = ts->kind == TEMP_CONST ? ts->val : 0;
++    }
++    for (int i = 0; i < MAX_RUNS; i++) {
++        runs[i].first = -1;
++    }
++
++    n = 0;
++    QTAILQ_FOREACH(op, &s->ops, link) {
++        int nb_oargs, forget = 0;
++
++        switch (op->opc) {
++        case INDEX_op_call:
++            nb_oargs = TCGOP_CALLO(op);
++            if (!(tcg_call_flags(op) & TCG_CALL_NO_SIDE_EFFECTS)) {
++                forget = s->nb_globals;
++            }
++            break;
++        case INDEX_op_set_label:
++            nb_oargs = 0;
++            forget = s->nb_temps;
++            break;
++        case INDEX_op_mov:
++        case INDEX_op_extu_i32_i64:
++        case INDEX_op_ext_i32_i64:
++        case INDEX_op_extrl_i64_i32:
++            /* Only the low 32 bits count, as in an address. */
++            val[temp_idx(arg_temp(op->args[0]))] =
++                val[temp_idx(arg_temp(op->args[1]))];
++            continue;
++        case INDEX_op_add:
++        case INDEX_op_addco:
++            if (TCGOP_TYPE(op) == TCG_TYPE_I32 &&
++                arg_temp(op->args[2])->kind == TEMP_CONST) {
++                v = val[temp_idx(arg_temp(op->args[1]))];
++                v.ofs = (uint32_t)v.ofs + (uint32_t)arg_temp(op->args[2])->val;
++                val[temp_idx(arg_temp(op->args[0]))] = v;
++                continue;
++            }
++            nb_oargs = 1;
++            break;
++        case INDEX_op_qemu_ld:
++        case INDEX_op_qemu_st:
++            v = val[temp_idx(arg_temp(op->args[1]))];
++            mem_run_add(s, runs, n++, v.root, v.ofs, op->args[2],
++                        op->opc == INDEX_op_qemu_ld);
++            nb_oargs = op->opc == INDEX_op_qemu_ld;
++            break;
++        default:
++            nb_oargs = tcg_op_defs[op->opc].nb_oargs;
++            break;
++        }
++
++        if (forget) {
++            for (int i = 0; i < MAX_RUNS; i++) {
++                mem_run_end(&runs[i], i);
++            }
++        }
++        for (int i = 0; i < forget; i++) {
++            if (s->temps[i].kind != TEMP_CONST) {
++                val[i].root = next_root++;
++                val[i].ofs = 0;
++            }
++        }
++        for (int i = 0; i < nb_oargs; i++) {
++            TCGTemp *ts = arg_temp(op->args[i]);
++
++            val[temp_idx(ts)].root = next_root++;
++            val[temp_idx(ts)].ofs = 0;
++        }
++    }
++    for (int i = 0; i < MAX_RUNS; i++) {
++        mem_run_end(&runs[i], i);
++    }
++}
++
+ /* Wasm constants hold any offset from ENV. */
+ #define MIN_TLB_MASK_TABLE_OFS INT_MIN
+ 
+@@ -1003,7 +1199,8 @@
+  * addresses are both 32 bit, so all of this is 32 bit arithmetic.
+  */
+ static void tcg_wasm_out_tlb_lookup(TCGContext *s, TCGReg addr_reg,
+-                                    MemOpIdx oi, bool is_ld)
++                                    MemOpIdx oi, bool is_ld,
++                                    const MemAccess *ma)
+ {
+     MemOp opc = get_memop(oi);
+     TCGAtomAlign aa = atom_and_align_for_opc(s, opc, MO_ATOM_IFALIGN, false);
+@@ -1012,12 +1209,21 @@
+     int fast_ofs = tlb_mask_table_ofs(s, get_mmuidx(oi));
+     uint8_t addr = TMP32_LOCAL_0_IDX;
+     uint8_t entry = TMP32_LOCAL_1_IDX;
++    int last_ofs = a_mask < s_mask ? s_mask - a_mask : 0;
++
+ 
+     tcg_debug_assert(tcg_use_softmmu);
+ 
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(addr_reg));
+     tcg_wasm_out_op(s, OPC_I32_WRAP_I64);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_TEE, addr);
++    if (ma->first) {
++        last_ofs = ma->hi;
++        if (ma->lo) {
++            tcg_wasm_out_op_const(s, OPC_I32_CONST, ma->lo);
++            tcg_wasm_out_op(s, OPC_I32_ADD);
++        }
++    }
+     tcg_wasm_out_op_const(s, OPC_I32_CONST,
+                           TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
+     tcg_wasm_out_op(s, OPC_I32_SHR_U);
+@@ -1034,11 +1240,11 @@
+      * For aligned accesses, we check the first byte and include the
+      * alignment bits within the address.  For unaligned access, we
+      * check that we don't cross pages using the address of the last
+-     * byte of the access.
++     * byte of the access. For a run it is the address of the last one.
+      */
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, addr);
+-    if (a_mask < s_mask) {
+-        tcg_wasm_out_op_const(s, OPC_I32_CONST, s_mask - a_mask);
++    if (last_ofs) {
++        tcg_wasm_out_op_const(s, OPC_I32_CONST, last_ofs);
+         tcg_wasm_out_op(s, OPC_I32_ADD);
+     }
+     tcg_wasm_out_op_const(s, OPC_I32_CONST,
+@@ -1048,14 +1254,51 @@
+ }
+ 
+ /* Push the host address after a hit in tcg_wasm_out_tlb_lookup(). */
+-static void tcg_wasm_out_tlb_host_addr(TCGContext *s)
++static void tcg_wasm_out_tlb_host_addr(TCGContext *s, const MemAccess *ma)
+ {
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, TMP32_LOCAL_1_IDX);
+     tcg_wasm_out_op_ldst(s, OPC_I32_LOAD, 0, offsetof(CPUTLBEntry, addend));
++    if (ma->first) {
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_TEE, RUN_LOCAL_IDX + ma->run);
++    }
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, TMP32_LOCAL_0_IDX);
+     tcg_wasm_out_op(s, OPC_I32_ADD);
+ }
+ 
++/* Begin the access: a Wasm if, with the host address on its stack. */
++static void tcg_wasm_out_mem_hit(TCGContext *s, TCGReg addr_reg, MemOpIdx oi,
++                                 bool is_ld, const MemAccess *ma)
++{
++    uint8_t type = is_ld ? BLOCK_I64 : BLOCK_NORET;
++
++    if (ma->run >= 0 && !ma->first) {
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, RUN_LOCAL_IDX + ma->run);
++        tcg_wasm_out_op_block(s, OPC_IF, type);
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, RUN_LOCAL_IDX + ma->run);
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(addr_reg));
++        tcg_wasm_out_op(s, OPC_I32_WRAP_I64);
++        tcg_wasm_out_op(s, OPC_I32_ADD);
++    } else {
++        tcg_wasm_out_tlb_lookup(s, addr_reg, oi, is_ld, ma);
++        tcg_wasm_out_op_block(s, OPC_IF, type);
++        tcg_wasm_out_tlb_host_addr(s, ma);
++    }
++}
++
++/* The other branch: the helper may change the TLB. */
++static void tcg_wasm_out_mem_miss(TCGContext *s, const MemAccess *ma)
++{
++    unsigned clear = ma->clear | (ma->first ? 1 << ma->run : 0);
++
++    tcg_wasm_out_op(s, OPC_ELSE);
++    for (int i = 0; i < MAX_RUNS; i++) {
++        if (clear & (1 << i)) {
++            tcg_wasm_out_op_const(s, OPC_I32_CONST, 0);
++            tcg_wasm_out_op_idx(s, OPC_LOCAL_SET, RUN_LOCAL_IDX + i);
++        }
++    }
++}
++
+ /* Defined further down in tcg.c */
+ static TCGHelperInfo info_helper_ld32_mmu;
+ static TCGHelperInfo info_helper_ld64_mmu;
+@@ -1072,12 +1315,11 @@
+         [MO_UQ] = OPC_I64_LOAD,
+     };
+     MemOp mop = get_memop(oi);
++    const MemAccess *ma = mem_access++;
+ 
+-    tcg_wasm_out_tlb_lookup(s, addr_reg, oi, true);
+-    tcg_wasm_out_op_block(s, OPC_IF, BLOCK_I64);
+-    tcg_wasm_out_tlb_host_addr(s);
++    tcg_wasm_out_mem_hit(s, addr_reg, oi, true, ma);
+     tcg_wasm_out_op_ldst(s, ld_insn[mop & MO_SSIZE], 0, 0);
+-    tcg_wasm_out_op(s, OPC_ELSE);
++    tcg_wasm_out_mem_miss(s, ma);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(TCG_AREG0));
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(addr_reg));
+     tcg_wasm_out_op_const(s, OPC_I32_CONST, oi);
+@@ -1098,13 +1340,12 @@
+         [MO_32] = OPC_I64_STORE32, [MO_64] = OPC_I64_STORE,
+     };
+     MemOp size = get_memop(oi) & MO_SIZE;
++    const MemAccess *ma = mem_access++;
+ 
+-    tcg_wasm_out_tlb_lookup(s, addr_reg, oi, false);
+-    tcg_wasm_out_op_block(s, OPC_IF, BLOCK_NORET);
+-    tcg_wasm_out_tlb_host_addr(s);
++    tcg_wasm_out_mem_hit(s, addr_reg, oi, false, ma);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(data_reg));
+     tcg_wasm_out_op_ldst(s, st_insn[size], 0, 0);
+-    tcg_wasm_out_op(s, OPC_ELSE);
++    tcg_wasm_out_mem_miss(s, ma);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(TCG_AREG0));
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(addr_reg));
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(data_reg));
+@@ -2217,6 +2458,7 @@
+ 
+     init_sub_buf();
+     init_labels();
++    init_mem_access(s);
+ 
+     /* TB starts from a header, followed by TCI code */
+     s->code_ptr += sizeof(struct WasmTBHeader);
+--- a/tcg/wasm64.h
++++ b/tcg/wasm64.h
+@@ -28,7 +28,7 @@
+ #define WASM_TB_LOCALS {                                    \
+         2,         /* groups */                             \
+         14, 0x7e,  /* i64: TCG_REG_R0..R13 */               \
+-        2, 0x7f,   /* i32: temporaries, indices 16 and 17 */ \
++        6, 0x7f,   /* i32: 2 temporaries, 4 of shared lookups */ \
+     }
+ 
+ /* Function type of a TB: (env, stack) -> exit code */

@@ -1,7 +1,9 @@
 /*
  * Prints on UART3 whether a stale TLB entry is still there: K for kept, E for
  * evicted. An architecture may do both. With catchup=on the answer must be
- * the same in each run, and E: a TLB of which little is used gets smaller.
+ * the same in each run. In secure state it is E: a TLB of which little is used
+ * gets smaller. In non-secure state, where Linux runs, it is K: that TLB never
+ * has fewer than 4096 entries (patch 0186).
  *
  * It makes the TLB of QEMU large, uses little of it for 300 ms of virtual
  * time, changes the page table entry of a page without a flush, and reads 15

@@ -94,7 +94,7 @@ replaced by a fixed one.
 
 6. Collect and check the release. This uploads nothing:
 
-       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm --emmc hs200 --previous web/src/disk/published-packs.json 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
+       bun tools/verify/packs.ts stage TAG OUT --sources SRC --public CLONE --commit $COMMIT --built $BUILT --qemu QEMU/qemu-system-arm.wasm --emmc hs200 --timed --previous web/src/disk/published-packs.json 5.2.0=PACK/5.2.0 5.1.9=PACK/5.1.9
 
    `--previous` is the list that is live. Its release goes into `earlier`, see "Earlier
    releases". The second release did without: v0.1.0 made no links. `stage`
@@ -265,7 +265,7 @@ directory stay, because older pages look for them, and the page falls back to th
   is public. If it turns out to be wrong, a further release replaces it in turn.
 - `packs.ts` refuses a row whose emulators are not both in the list, one from the
   present emulator, a second one for the same emulator, a circle, and a successor with
-  another bootloader or eMMC mode.
+  another bootloader, eMMC mode or timing of the eMMC and the heat (`timed`).
 - A saved state is not written again when it is opened. The next save is one of the
   successor. If the successor cannot open it, the page offers the emulator that saved
   it.
@@ -731,7 +731,7 @@ the guest is refused, which `restrict=on` does not let the guest open.
 
 ### The native QEMU for Windows and macOS
 
-For v1.1.0, not published yet. `scripts/build-port-qemu.sh` builds it, see
+Published since v1.1.0. `scripts/build-port-qemu.sh` builds it, see
 [native-qemu.md](native-qemu.md). In `tools/native-parts.json` a system whose
 files are not made yet has `"files": null`: `scripts/build-local.sh` and
 `stage-program.ts` then stop. `tools/verify/pin-native.ts` puts in size and SHA-256

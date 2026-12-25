@@ -3,13 +3,15 @@
 // this repository holds them and published-packs.json pins them by SHA-256.
 //
 //   packs.ts stage TAG OUT --sources DIR --public CLONE --commit COMMIT
-//                  --built COMMIT [--qemu WASM [--emmc hs200]] [--previous LIST]
-//                  [--replaces RELEASE]... VERSION=DIR...
+//                  --built COMMIT [--qemu WASM [--emmc hs200] [--timed]]
+//                  [--previous LIST] [--replaces RELEASE]... VERSION=DIR...
 //       copies the recipe and pack of every VERSION and the source archives in
 //       --sources to OUT, under the names the release needs, and writes
 //       OUT/published-packs.json. Uploads nothing. --qemu names the WebAssembly
 //       file; it, the .js and the eboard_iap_64k.bin beside it go to OUT too.
 //       --emmc is for a QEMU with that machine property: new machines get it.
+//       --timed is for one with transfer times of the eMMC and the heat of the
+//       processor: every new start gets them.
 //       --commit is the commit of the public repository that OUT gets as our
 //       own source, --public a clone that has it. --built is the commit of
 //       this repository that boot area, root file system and QEMU were built
@@ -51,7 +53,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { FORGE_X } from '../../web/src/disk/installers.ts';
 import { machineIn, packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../../web/src/disk/published.ts';
-import { emmcOf } from '../../web/src/vm/power-on.ts';
+import { emmcOf, timedOf } from '../../web/src/vm/power-on.ts';
 
 const LIST = join(import.meta.dir, '../../web/src/disk/published-packs.json');
 const LICENCES = join(import.meta.dir, '../../web/src/licences/data.json');
@@ -92,6 +94,8 @@ export const recipeAsset = (version: string): string => `recipe-${version}.json`
 export const packAsset = (version: string): string => `base-${version}.pack`;
 /** Names in the release and in the site, see web/src/vm. */
 export const QEMU_FILES = { js: 'qemu-system-arm.js', wasm: 'qemu-system-arm.wasm', bootloader: 'eboard_iap_64k.bin' } as const;
+/** In a QEMU that has the options of new printers. */
+export const QEMU_HAS = { emmc: 'emmc can only be hs200', timed: 't113-regs/ths-heat' } as const;
 const QEMU_PARTS = ['js', 'wasm', 'bootloader'] as const;
 
 /**
@@ -160,6 +164,7 @@ function checkRelease(list: PublishedRelease): void {
   if (list.commit !== undefined && !COMMIT.test(list.commit)) throw new Error(`not a full commit id: ${list.commit}`);
   if (list.qemu && !QEMU_PARTS.every((part) => pinned(list.qemu?.[part]))) throw new Error(`bad QEMU entry: ${JSON.stringify(list.qemu)}`);
   emmcOf(list.qemu);
+  timedOf(list.qemu);
   if (new Set(list.packs.map((p) => p.version)).size !== list.packs.length) throw new Error('a version is listed twice');
   if ((list.packs.length + list.sources.length > 0 || list.qemu) && (typeof list.release !== 'string' || !NAME.test(list.release))) throw new Error('files without a release');
   if (list.packs.length > 0 && list.sources.length === 0) throw new Error('packs without their source archives');
@@ -194,7 +199,7 @@ function checkSuccessors({ successors, ...list }: PublishedPacks): void {
     if (!old || !now) throw new Error(`no listed release has the emulator ${old ? to : from} of the successor ${JSON.stringify(s)}`);
     if (next.has(from)) throw new Error(`the emulator ${from} has two successors`);
     if (list.qemu && machineIn(machineDir(list.qemu)) === from) throw new Error(`the emulator ${from} of the present release has a successor`);
-    if (old.bootloader.sha256 !== now.bootloader.sha256 || old.emmc !== now.emmc) throw new Error(`the emulator ${to} has another bootloader or eMMC than ${from}, which it replaces`);
+    if (old.bootloader.sha256 !== now.bootloader.sha256 || old.emmc !== now.emmc || old.timed !== now.timed) throw new Error(`the emulator ${to} has another bootloader, eMMC mode or timing than ${from}, which it replaces`);
     next.set(from, to);
   }
   for (const from of next.keys()) {
@@ -408,6 +413,8 @@ export interface Build {
   wasm?: string;
   /** The mode of the eMMC that new machines get. */
   emmc?: string;
+  /** New starts get PowerOn.timed. */
+  timed?: boolean;
   /** The list before this release. Its releases stay on the site. */
   previous?: PublishedPacks;
   /** Releases of `previous` whose emulators this one replaces. */
@@ -492,8 +499,11 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
     js: stagePart(wasm.replace(/\.wasm$/, '.js'), QEMU_FILES.js),
     bootloader: stagePart(join(dirname(wasm), QEMU_FILES.bootloader), QEMU_FILES.bootloader),
     ...(build.emmc !== undefined && { emmc: build.emmc }),
+    ...(build.timed && { timed: true as const }),
   };
-  if (build.emmc !== undefined && !(wasm && readFileSync(wasm).includes('emmc can only be hs200'))) throw new Error('--emmc needs a QEMU that has the property');
+  const has = (text: string) => wasm !== undefined && readFileSync(wasm).includes(text);
+  if (build.emmc !== undefined && !has(QEMU_HAS.emmc)) throw new Error('--emmc needs a QEMU that has the property');
+  if (build.timed && !has(QEMU_HAS.timed)) throw new Error('--timed needs a QEMU that has the properties');
   const sources = readdirSync(sourceDir).sort().map((name) => {
     const from = join(sourceDir, name);
     if (!statSync(from).isFile()) throw new Error(`not a file: ${from}`);
@@ -521,12 +531,12 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   return list;
 }
 
-const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM [--emmc hs200]] [--previous LIST] [--replaces RELEASE]... VERSION=DIR...';
+const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM [--emmc hs200] [--timed]] [--previous LIST] [--replaces RELEASE]... VERSION=DIR...';
 
 async function main(args: string[]): Promise<void> {
   const text = { type: 'string' } as const;
   const { values: v, positionals } = parseArgs({
-    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, emmc: text, previous: text, replaces: { ...text, multiple: true }, 'forge-x': text },
+    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, emmc: text, timed: { type: 'boolean' }, previous: text, replaces: { ...text, multiple: true }, 'forge-x': text },
   });
   const [cmd, a, b, ...dirs] = positionals;
   const archives = readArchives(readFileSync(LICENCES, 'utf8'));
@@ -551,7 +561,7 @@ async function main(args: string[]): Promise<void> {
     const list = stagePacks(a, b, v.sources, dirs.map((d) => {
       const i = d.indexOf('=');
       return [d.slice(0, i), d.slice(i + 1)];
-    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, emmc: v.emmc, replaces: v.replaces, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
+    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, emmc: v.emmc, timed: v.timed, replaces: v.replaces, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
     console.log(`[packs] ${list.packs.length} packs and ${list.sources.length} source files in ${b}`);
     console.log(`[packs] earlier releases: ${list.earlier?.map((r) => r.release).join(', ') ?? 'none: links to their states and the printers that visitors have from them stop working'}`);
   } else {

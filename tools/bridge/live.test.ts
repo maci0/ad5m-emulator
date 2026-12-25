@@ -172,7 +172,7 @@ test('--attach names a file that no machine writes, without a trace', () => {
 });
 
 test('refuses contradicting options', () => {
-  for (const args of [[], ['image'], ['image', '--mcus', 'x', '--direct', '--flash-boot'], ['image', '--mcus', 'x', '--emmc', 'hs400'], ['image', '--attach', twin], ['--attach', twin, '--no-add-ons'], ['--attach', twin, '--port', '99999']]) {
+  for (const args of [[], ['image'], ['image', '--mcus', 'x', '--direct', '--flash-boot'], ['image', '--mcus', 'x', '--emmc', 'hs400'], ['image', '--attach', twin], ['--attach', twin, '--no-add-ons'], ['--attach', twin, '--timed'], ['--attach', twin, '--port', '99999']]) {
     expect(Bun.spawnSync(['bun', LIVE, ...args], { timeout: 60_000 }).exitCode).toBe(2);
   }
 });

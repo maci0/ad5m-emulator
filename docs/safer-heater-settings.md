@@ -73,9 +73,9 @@ From the fault to the moment Klipper switches the heater off:
 | Bed sensor loose, during heating | 170 s | 59 s |
 | Bed sensor loose, at temperature | 19.2 s | 18.9 s |
 
-Each case ran four times. The times differ by up to 2 s between runs, except for
-the bed sensor that comes loose during heating with the changed settings: 54 to
-60 s.
+Each case ran at least four times. The times differ by up to 2 s between runs,
+except for the bed sensor that comes loose during heating with the changed
+settings: 53 to 62 s.
 
 "Loose" means still wired but off the part, so it reads the air. At temperature
 other limits decide, which stay as they are.

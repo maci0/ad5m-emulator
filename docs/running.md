@@ -262,8 +262,10 @@ The native machine keeps what it writes to its disk, so an update or a setting
 is still there at the next start.
 
 - What a printer was made with is in `.img.machine` beside its disk: the mode of its
-  eMMC, with the same field and meaning as in the page ([wasm.md](wasm.md), "Mode of the
-  eMMC"). Disks of v1.0.0 have no such file. Copy both files together.
+  eMMC and its transfer times, with the fields of the page ([wasm.md](wasm.md), "Mode of
+  the eMMC" and "Transfer times of the eMMC"). A printer made with v1.0.0 has no such
+  file, one of v1.1.0 no transfer times, and both go on without. A file with something
+  that the program does not know stops the start. Copy both files together.
 - It writes to `build/local/kept-VERSION-RECIPE.img`, a copy of the factory disk
   `disk-VERSION.img`, which stays untouched. The copy needs about 210 MB, and
   grows with what the printer writes. Each version has its own.
@@ -648,6 +650,103 @@ release, v0.1.0, do not have it; the page says so beside a Forge-X package.
   the official software instead, as long as the stick is in. See
   [its text on removal](https://github.com/DrA1ex/ff5m/blob/1.4.2/docs/UNINSTALL.md).
 
+#### Hardware tuning
+
+Forge-X's recovery menu can change the clock of the processor and the mode of the
+eMMC, and give the system 7 MB more memory (EXTRA RAM). To open it, restart the
+printer while the display says REBOOT THE PRINTER NOW TO ENTER RECOVERY, then press
+SYSTEM / DIAGNOSTICS and HARDWARE TUNING. RESTORE STOCK there takes everything back; do that before you
+install an official update. [Forge-X's text](https://github.com/DrA1ex/ff5m/blob/main/docs/RECOVERY.md#hardware-tuning)
+explains the steps.
+
+New printers of v1.2.0 and later have an eMMC whose transfers take time and a
+processor that gets warm with load, so that the tests in that menu measure
+something. There is no switch for it, neither on the page nor in the program;
+`tools/bridge/live.ts` without `--timed` starts one without.
+
+- On the page a printer whose disk was kept from before gets it from its next start
+  on. A saved printer that goes on, and a link, stay as they were.
+- In the native program a printer that was made before stays without it.
+
+Tried natively with Forge-X 1.4.2 and its own tool. The settings in the
+tables were armed, started, verified, tested and accepted; then another was armed, a
+power cut in its trial brought the accepted ones back, and a rollback ended in the
+stock state. Extra RAM
+gave 117,636 kB instead of 110,404, alone and together with 1392 MHz. On the display
+1104 MHz was set, tested, accepted and taken back with RESTORE STOCK; the official
+update to 5.2.0 then installed from a stick. The legacy chip is an option of the
+emulator, `-M emmc=legacy`, see [Clock settings](#clock-settings).
+
+| Processor | Points | Memory read, MiB/s |
+|---|---|---|
+| 1008 MHz, stock | 480 | not noted |
+| 1104 MHz | 542 | 1510 |
+| 1200 MHz | 573 | 1631 |
+| 1392 MHz | 677 | 1891 |
+
+| eMMC | Chip | Read, MiB/s | Write, MiB/s | |
+|---|---|---|---|---|
+| 25 MHz HS200, stock | `hs200` | 11.4 | 8.3 | a printer: 11.5 and 8.3 |
+| 50 MHz high speed | `hs200` | 22.8 | 12.8 | calculated |
+| 50 MHz high speed | `legacy` | 23.2 | 12.9 | calculated |
+| 50 MHz HS200 | `hs200` | 23.0 | 12.9 | calculated |
+| 50 MHz DDR52 | `hs200` | 44.8 | 17.6 | calculated |
+| 50 MHz DDR52 | `legacy` | 44.4 | 17.6 | calculated |
+| 100 MHz HS200 | `hs200` | 45.5 | 17.7 | calculated |
+| 150 MHz HS200 | `hs200` | 67.7 | 20.4 | calculated |
+
+- "Calculated": the model of the eMMC has two numbers that no data sheet gives,
+  0.1 ms per command and 32 µs per KiB written. They were chosen so that the stock
+  setting reads and writes like the printer that Forge-X compares with. The faster
+  modes follow from them and were not measured on a printer.
+- The tool shows about twice the speed of a stock printer at the stock clock: 480
+  points, natively and in the browser, where its printer has 240. An instruction
+  takes 1 ns at 1008 MHz here, whatever it does; a real core also waits for its
+  memory. Compare two settings with each other, not with a printer.
+- With the stock settings the test of the processor says "inconclusive". The stock
+  device tree has neither `cpufreq` nor a thermal zone, so the test sees no clock
+  and no temperature. By its source it says the same on a printer.
+- The temperature is a guess: 45 °C at the menu in a room of 25 °C. At 1392 MHz the
+  test of one minute reached 64 °C there. In a room of 45 °C it passed 70 °C, the
+  kernel went down to 1008 MHz, and the tool said "throttled"; the clock came back
+  when the chip had cooled.
+- With the transfer times the stock home screen comes 3.5 to 4.2 s of the printer's
+  time later, and the install of Forge-X takes about 160 s instead of 80. Your
+  computer does not wait for it while it is behind the printer: in Chrome on a
+  slow computer the home screen came after about 140 s with and without them. A
+  print is as exact as without.
+- A faster processor costs your computer more: a busy core at 1392 MHz executes
+  1.38 times as many instructions per second of the printer.
+
+#### Where the time of an install goes
+
+One install of Forge-X 1.4.2 on 5.2.0 with the transfer times and one without, natively,
+2026-12-25, in seconds of the printer. The card's time is calculated from a trace of
+every command.
+
+| Part | With | Card busy | Without |
+|---|---|---|---|
+| Restart to the installer's first line: start, copy from the stick, unpack | 35 | 27 | 11 |
+| Installer, by its own log | 130 | 101 | 69 |
+| Together, to the last picture | 165 | 128 | 80 |
+
+- It writes 943 MiB and reads 190 MiB: the unpacked package has 775 MiB, and the
+  official updater first copies the package to the disk and unpacks it. The bus, 25 MHz
+  and 4 lines in the vendor's device tree, needs 97 s for that with any chip. The
+  programming takes 31 s and the delay of the commands 0.4 s.
+- How the model divides the chip's part between commands and bytes does not matter
+  here. The mean write is 541 KiB, and 534 KiB in the test that the two numbers come
+  from: with all of it per command the writes take 111 s, with all of it per KiB 112 s.
+  A chip that programs while the bus transfers would need 80 s, and the install by
+  estimate 140 s. The author's numbers do not tell which it is.
+- A printer probably needs longer than 165 s, because its processor is slower. With
+  one that is 1.6 to 2.5 times slower the estimate is 175 to 258 s, if processor and
+  card overlap as they do here. Nobody has timed an install on a printer for this.
+  Forge-X's `/opt/logFiles/installer.log` has a time in each line.
+- Do not use the busy time in `/proc/diskstats`: it said 36 s here instead of 128. The
+  kernel of the printer counts only the 10 ms steps in which a request begins or ends
+  (`update_io_ticks()`, `block/bio.c`).
+
 ### Build the program
 
     scripts/build-local.sh
@@ -842,10 +941,20 @@ machine property `idle-skip` (default on) does that. `-M ad5m,idle-skip=off`
 makes the controllers spin like the hardware.
 
 The stock kernel runs the eMMC of the emulated printer in high speed at 3.3 V.
-With `-M ad5m,emmc=hs200` it is a chip that runs in HS200 at 1.8 V, as in one of
-the two kinds of printers. The clock stays at 25 MHz, and a transfer takes no
-time in either mode. Forge-X's tuning tool needs that chip to verify a trial at
-the stock speed of the eMMC: high speed at 25 MHz is a mode it does not expect.
+Forge-X's tuning tool does not expect that mode at 25 MHz and refuses to verify a
+trial at the stock speed of the eMMC. It knows two kinds of chips, and the option
+`emmc` of `-M ad5m` selects one:
+
+- `emmc=hs200` runs in HS200 at 1.8 V. The printer whose speeds the tool compares
+  with has it.
+- `emmc=legacy` offers HS200 and refuses it. The stock kernel then runs it in its
+  slowest mode at 3.3 V, and a tuned one in high speed.
+
+The clock is 25 MHz with both until Forge-X changes it. A transfer takes no time,
+unless `-global t113-smhc.timing=on` gives it the time of clock, width and chip.
+The sensor in the processor says 45 °C, unless `-global t113-ths.heat=on` makes
+it follow room, clock and load. Results are under
+[Hardware tuning](#hardware-tuning).
 
 ## Unattended runs
 

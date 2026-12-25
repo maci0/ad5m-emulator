@@ -26,11 +26,13 @@ import { parseArgs } from 'node:util';
 import type { PinnedFile } from '../../web/src/disk/published.ts';
 import { ending, NATIVE_FILES, nativeAsset, nativeParts, openSystems, systemName } from '../native.ts';
 import { version } from '../package.json' with { type: 'json' };
-import { type Archives, readArchives, writeOwnSource } from './packs.ts';
+import { type Archives, QEMU_HAS, readArchives, writeOwnSource } from './packs.ts';
 import { systemOf, TABLE } from './pin-native.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const RUN_MS = 120_000;
+/** The first release whose native QEMU has every option that tools/local.ts gives a new printer. */
+const OPTIONS_SINCE = 'v1.2.0';
 
 const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 function run(cmd: string[]): string {
@@ -42,6 +44,21 @@ function run(cmd: string[]): string {
 /** Throws unless `data` is what `want` pins. */
 export function pinned(name: string, data: Uint8Array, want: PinnedFile): Uint8Array {
   if (data.length !== want.size || sha256(data) !== want.sha256) throw new Error(`${name} is not the file that is pinned`);
+  return data;
+}
+
+/** Throws if a QEMU of `table` is from a release before `since`: it would refuse every new printer. */
+export function checkRelease(table: string, since = OPTIONS_SINCE): void {
+  for (const system of Object.keys(JSON.parse(table) as object)) {
+    const { release } = nativeParts(table, system)!;
+    if (Bun.semver.order(release, since) < 0) throw new Error(`the native QEMU for ${system} is that of ${release} and lacks the options of new printers: they need ${since}`);
+  }
+}
+
+/** Throws unless `data`, a qemu-system-arm, has the options that tools/local.ts gives a new printer. */
+export function checkOptions(name: string, data: Uint8Array): Uint8Array {
+  const text = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  for (const [option, has] of Object.entries(QEMU_HAS)) if (!text.includes(has)) throw new Error(`${name} lacks the option ${option} of new printers`);
   return data;
 }
 
@@ -87,6 +104,7 @@ function main(): void {
   const table = readFileSync(TABLE, 'utf8');
   const open = openSystems(table);
   if (open.length > 0) throw new Error(`the native QEMU for ${open.join(', ')} is not pinned`);
+  checkRelease(table);
   for (const [path, mine] of [['tools/package.json', readFileSync(join(ROOT, 'tools/package.json'), 'utf8')], ['tools/native-parts.json', table]] as const) {
     if (run(['git', '-C', v.public, 'show', `${v.commit}:${path}`]) !== mine) throw new Error(`${path} of ${v.commit} is another one than here`);
   }
@@ -106,7 +124,11 @@ function main(): void {
     if (said !== `ad5m-emulator ${version}`) throw new Error(`${name} is ${said}, not ${version}`);
   }
   writeOwnSource(v.public, v.commit!, out);
-  for (const [name, want] of files) writeFileSync(join(out, name), pinned(name, readFileSync(join(v.native!, name)), want), { mode: 0o755 });
+  for (const [name, want] of files) {
+    const data = pinned(name, readFileSync(join(v.native!, name)), want);
+    if (name.startsWith('qemu-system-arm')) checkOptions(name, data);
+    writeFileSync(join(out, name), data, { mode: 0o755 });
+  }
   for (const [name, sum] of sources) {
     const data = readFileSync(join(v.sources!, name));
     if (sha256(data) !== sum) throw new Error(`${name} is not the archive that the licence page names`);

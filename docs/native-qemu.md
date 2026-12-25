@@ -63,8 +63,10 @@ end at 845 s, gave the same serial bytes and times and the same pieces of plasti
 
 A machine saved on Linux loads on Windows and the other way round, and runs on
 like one that was never saved. Tried with the guest of `scripts/port/guest.S`, the Windows program
-in Wine. QEMU for Windows cannot save to `file:`; use a socket. Not tried:
-a machine that runs the firmware, one saved by the page. On Windows Server 2025 and on
+in Wine. QEMU for Windows cannot save to `file:`; use a socket. The same
+holds for the firmware 5.2.0 saved at 5 s, but QEMU on the other system has to find the
+factory disk: a `disk.qcow2` made in Wine names it as `Z:/...`, and Linux needs
+`qemu-img rebase -u` first. Not tried: a machine saved by the page. On Windows Server 2025 and on
 macOS 15, arm64 and x64, a machine saved on Linux loaded and ran on the same.
 
 ## Trying a build

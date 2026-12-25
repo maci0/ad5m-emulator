@@ -6,7 +6,7 @@ import { commandInput } from '../twin/command-ring';
 import type { SharedMachine } from '../twin/share-link';
 import { findRun } from '../ui/share';
 import { ad5mMachine } from './ad5m';
-import { emmcOf, noteOf, type PowerOn, powerOnOf, startFor } from './power-on';
+import { emmcOf, noteOf, type PowerOn, powerOnOf, startFor, timedOf } from './power-on';
 import { noteText, readNote } from './state-store';
 
 const SEED = '00112233445566778899aabbccddeeff'.repeat(2);
@@ -25,13 +25,16 @@ test('a new start: boot loader if the disk has one, a seed if its base system re
   // A direct machine has no seed.
   expect(startFor({ ...disk, boot0: false }, make)).toEqual({ direct: true });
   expect(startFor({ ...disk, boot0: false, emmc: 'hs200' }, make)).toEqual({ direct: true, emmc: 'hs200' });
+  // The transfer times belong to the emulator, not to the chip: a kept printer has them from its next start on.
+  expect(startFor({ ...disk, timed: true }, make)).toEqual({ direct: false, seed: SEED, timed: true });
+  expect(startFor({ ...disk, kept: {}, emmc: 'hs200', timed: true }, make)).toEqual({ direct: false, timed: true });
   // In the emulator of an earlier release: as v1.0.0.
   expect(startFor({ ...disk, earlier: true }, make)).toEqual({ direct: true });
 });
 
 test('a link and a saved machine start as they did, whatever is offered now', () => {
-  const now = { boot0: true, takes: true, kept: null, emmc: 'hs200' as const };
-  const all: PowerOn[] = [{ direct: true }, { direct: false }, { direct: false, seed: OTHER }, { direct: true, emmc: 'hs200' }, { direct: false, seed: OTHER, emmc: 'hs200' }];
+  const now = { boot0: true, takes: true, kept: null, emmc: 'hs200' as const, timed: true as const };
+  const all: PowerOn[] = [{ direct: true }, { direct: false }, { direct: false, seed: OTHER }, { direct: true, emmc: 'hs200' }, { direct: false, seed: OTHER, emmc: 'hs200' }, { direct: false, seed: OTHER, emmc: 'hs200', timed: true }];
   for (const p of all) {
     expect(startFor({ ...now, repeat: p }, make)).toEqual(p);
     expect(startFor({ ...now, saved: noteOf(p), earlier: true }, make)).toEqual(p);
@@ -43,6 +46,9 @@ test('a link and a saved machine start as they did, whatever is offered now', ()
   expect(() => startFor({ ...now, boot0: false, repeat: { direct: false } }, make)).toThrow('no boot loader');
   for (const from of [{ repeat: { direct: true, emmc: 'hs200' as const } }, { saved: { emmc: 'hs200' as const } }]) {
     expect(() => startFor({ ...now, emmc: undefined, ...from }, make)).toThrow('does not have the eMMC mode');
+  }
+  for (const from of [{ repeat: { direct: true, timed: true as const } }, { saved: { timed: true as const } }]) {
+    expect(() => startFor({ ...now, timed: undefined, ...from }, make)).toThrow('does not have the transfer times');
   }
   for (const from of [{ repeat: { direct: false, seed: OTHER } }, { saved: { direct: false, seed: OTHER } }]) {
     expect(() => startFor({ ...now, takes: false, ...from }, make)).toThrow(/^(?!.*abab).*does not belong/);
@@ -58,6 +64,22 @@ test('only a machine with the mode has the argument', async () => {
   expect(without.toSpliced(1, 1)).toEqual(with_.toSpliced(1, 1));
 });
 
+test('only a machine with the transfer times has their arguments, both together', async () => {
+  const b = new Uint8Array(1);
+  const argsOf = async (timed?: true) => (await ad5mMachine({ disk: { kind: 'blob', blob: new Blob() }, startTime: new Date(0), timed,
+    boot: { kernel: b, dtb: b, logo: null, controllers: null, forgeX: null, software: null, startedOnce: false, boot0: true } })).args;
+  const [without, with_] = [await argsOf(), await argsOf(true)];
+  const at = with_.indexOf('t113-smhc.timing=on') - 1;
+  expect(with_.slice(at, at + 4)).toEqual(['-global', 't113-smhc.timing=on', '-global', 't113-ths.heat=on']);
+  expect(with_.toSpliced(at, 4)).toEqual([...without]);
+});
+
+test('the entry of a release has the transfer times, or none', () => {
+  expect(timedOf({ timed: true })).toBe(true);
+  for (const none of [null, undefined, {}]) expect(timedOf(none)).toBeUndefined();
+  for (const timed of [false, null, 1, 'on']) expect(() => timedOf({ timed })).toThrow('unknown value');
+});
+
 test('the entry of a release names the mode, or none', () => {
   expect(emmcOf({ emmc: 'hs200' })).toBe('hs200');
   for (const none of [null, undefined, {}]) expect(emmcOf(none)).toBeUndefined();
@@ -68,7 +90,7 @@ test('no release up to machine-4 has the mode', () => {
   const releases = [list, ...list.earlier] as PublishedPacks[];
   const old = releases.filter((r) => /^machine-[1-4]$/.test(r.release ?? ''));
   expect(old.length).toBeGreaterThan(2);
-  for (const { qemu } of old) expect(emmcOf(qemu)).toBeUndefined();
+  for (const { qemu } of old) expect([emmcOf(qemu), timedOf(qemu)]).toEqual([undefined, undefined]);
 });
 
 test('a link with the mode opens only where its emulator has it', async () => {
@@ -82,8 +104,11 @@ test('a link with the mode opens only where its emulator has it', async () => {
   const all = async () => true;
   const has = emmcOf(await pinsOf(dir)) !== undefined;
   expect('refused' in await findRun({ ...fast, machine }, 'other', dir, all)).toBe(!has);
+  const timed = timedOf(await pinsOf(dir)) !== undefined;
+  expect('refused' in await findRun({ ...plain, machine, timed: true }, 'other', dir, all)).toBe(!timed);
   // An emulator that no release lists.
-  expect(await findRun(fast, 'other', '/', all)).toHaveProperty('refused', expect.stringContaining('newer version of the page'));
+  for (const m of [fast, { ...plain, timed: true as const }])
+    expect(await findRun(m, 'other', '/', all)).toHaveProperty('refused', expect.stringContaining('newer version of the page'));
   expect(await findRun({ ...plain, machine }, 'other', dir, all)).toHaveProperty('run');
 });
 
@@ -91,7 +116,7 @@ test('the note of a saved machine has the facts, and none for a start as in v1.0
   const note = { startTime: 5, disk: null, history: 'disk' as const };
   expect(noteText({ ...note, ...noteOf({ direct: true }) })).toBe('{"startTime":5,"disk":null,"history":"disk"}');
   expect(powerOnOf(readNote('{"startTime":5,"disk":null,"history":"disk"}')!)).toEqual({ direct: true });
-  const all: PowerOn[] = [{ direct: false }, { direct: false, seed: SEED }, { direct: true, emmc: 'hs200' }, { direct: false, seed: SEED, emmc: 'hs200' }];
+  const all: PowerOn[] = [{ direct: false }, { direct: false, seed: SEED }, { direct: true, emmc: 'hs200' }, { direct: false, seed: SEED, emmc: 'hs200' }, { direct: true, timed: true }];
   for (const p of all) {
     const read = readNote(noteText({ ...note, ...noteOf(p) }))!;
     expect(powerOnOf(read)).toEqual(p);
@@ -101,7 +126,7 @@ test('the note of a saved machine has the facts, and none for a start as in v1.0
 
 test('a note with an unknown field or value is there, and marked as one that cannot go on', () => {
   const note = { startTime: 5, disk: { id: 'a', moment: { at: 1, sum: 2 } }, history: 'disk' };
-  for (const more of [{ cpu: 'fast' }, { foreign: false }, { emmc: 'hs400' }, { emmc: null }, { direct: 1 }, { direct: false, seed: 'x' }, { seed: SEED }]) {
+  for (const more of [{ cpu: 'fast' }, { foreign: false }, { emmc: 'hs400' }, { emmc: null }, { timed: false }, { timed: 'on' }, { direct: 1 }, { direct: false, seed: 'x' }, { seed: SEED }]) {
     const read = readNote(JSON.stringify({ ...note, ...more }));
     // Its disk stays held for it.
     expect(read).toMatchObject({ disk: note.disk, foreign: true });

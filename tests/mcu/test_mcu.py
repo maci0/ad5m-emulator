@@ -1641,6 +1641,118 @@ def case_rom_idle(tmp: Path, m: Machine) -> str:
     return case_mainboard_rom(tmp, m)
 
 
+# irq_poll() of Klipper: cpsie i; nop; cpsid i; bx lr. IDLE_COUNTED does the
+# same and counts its calls.
+#   ldr r1, [pc, #12]; ldr r2, [r1]; adds r2, #1; str r2, [r1]
+#   cpsie i; nop; cpsid i; bx lr; .word IDLE_COUNT
+IRQ_POLL = bytes.fromhex("62b600bf72b67047")
+IDLE_COUNT = SRAM + 0x18000  # in the pool for moves, unused before a config
+IDLE_COUNTED = struct.pack("<4H", 0x4903, 0x680A, 0x3201, 0x600A) + IRQ_POLL
+IDLE_COUNTED += struct.pack("<I", IDLE_COUNT)
+
+
+def idle_both(tmp: Path) -> Machine:
+    """The timers of the eboard end slices of the idle mainboard."""
+    return both(
+        tmp,
+        [
+            *IDLE_SKIP,
+            *("-qmp", f"unix:{tmp / 'qmp'},server=on,wait=off"),
+            *("-gdb", f"unix:{tmp / 'gdb'},server=on,wait=off"),
+        ],
+        soc="mainboard",
+    )
+
+
+def idle_images() -> tuple[bytes, bytes, int]:
+    """The flash as it is, with a counting irq_poll(), and where that is."""
+    image = MAINBOARD.read_bytes()
+    check(image.count(IRQ_POLL) == 1, "irq_poll() is not there once")
+    at, end = image.index(IRQ_POLL), -(-len(image) // 2048) * 2048
+    old = image.ljust(FLASH_SIZE, b"\xff")
+    new = bytearray(old)
+    new[at : at + 4] = branch(at, end)
+    new[end : end + len(IDLE_COUNTED)] = IDLE_COUNTED
+    return old, bytes(new), at
+
+
+def main_word(tmp: Path, m: Machine, addr: int) -> int:
+    """A word in the memory of the mainboard."""
+    dump = tmp / "word"
+    where = {"val": addr, "size": 4, "filename": str(dump), "cpu-index": 0}
+    qmp(tmp, m, ("memsave", where))
+    return int.from_bytes(dump.read_bytes(), "little")
+
+
+def check_idle(tmp: Path, m: Machine, known: bool) -> str:
+    """Rounds of the loop are charged only if its code is the known one."""
+    m.identify()
+    path = {"path": "/machine/mainboard", "property": "idle-skipped-insns"}
+    was = qmp(tmp, m, ("qom-get", path)), main_word(tmp, m, IDLE_COUNT), uptime(m)
+    time.sleep(0.5)
+    now = qmp(tmp, m, ("qom-get", path)), main_word(tmp, m, IDLE_COUNT), uptime(m)
+    skipped, calls, clocks = (
+        int(str(b)) - int(str(a)) for a, b in zip(was, now, strict=True)
+    )
+    told = f"{skipped} insns charged, {calls} calls in {clocks} clocks"
+    if known:
+        check(skipped > 0 and calls == 0, told)
+    else:
+        check(skipped == 0 and calls > clocks // 1000, told)
+    return told
+
+
+def case_idle_new_code(tmp: Path, m: Machine) -> str:
+    """The ROM loader changes only the function that the idle loop calls.
+
+    The page of the loop stays translated, over the reset too.
+    """
+    old, new, _ = idle_images()
+    threading.Thread(target=discard, args=(m.socks[7],), daemon=True).start()
+    check_idle(tmp, m, known=True)
+    now, told = old, ""
+    for image in (new, old):
+        enter_rom(m)
+        rom_info(m)
+        for page in range(0, FLASH_SIZE, 2048):
+            data = image[page : page + 2048]
+            if data != now[page : page + 2048]:
+                rom_write_page(m, page, data)
+        check(rom_call(m, 0x50) == 0xA000, "reset")
+        m.link, m.seq, now = b"", 0, image
+        told = check_idle(tmp, m, known=image is old)
+    return told
+
+
+def case_idle_debugger(tmp: Path, m: Machine) -> str:
+    """A debugger writes that function in the running board, and back."""
+    old, new, at = idle_images()
+    threading.Thread(target=discard, args=(m.socks[7],), daemon=True).start()
+    check_idle(tmp, m, known=True)
+    end = new.index(IDLE_COUNTED)
+    told = []
+    for image, known in ((new, False), (old, True)):
+        # The CPU may not stand on, nor a handler return to, the second half of
+        # the insn that is written. An interrupt in irq_poll() returns there.
+        while True:
+            g = GdbRemote(tmp / "gdb", m.left(10))
+            if not g.reg("xpsr") & 0x1FF and g.reg("pc") != FLASH + at + 2:
+                break
+            g.call("D")
+            g.close()
+            time.sleep(0.003)
+        for where, size in ((end, len(IDLE_COUNTED)), (at, 4)):
+            data = image[where : where + size]
+            if where == end and known:
+                continue
+            command = f"M{FLASH + where:x},{size:x}:{data.hex()}"
+            check(g.call(command) == "OK", "write")
+        g.call("D")
+        g.close()
+        told.append(check_idle(tmp, m, known))
+    return "; ".join(told)
+
+
 def empty_mainboard(tmp: Path) -> Machine:
     app = tmp / "empty"
     app.write_bytes(b"\xff" * 4)
@@ -1779,6 +1891,8 @@ CASES: dict[str, Case] = {
         lambda tmp: both(tmp, IDLE_SKIP, soc="mainboard"),
         case_rom_idle,
     ),
+    "idle_new_code": (idle_both, case_idle_new_code),
+    "idle_debugger": (idle_both, case_idle_debugger),
     "clock": (mainboard, case_clock),
     "clock_up_30": (fast_mainboard, lambda tmp, m: case_clock(tmp, m, 30)),
     "clock_up_60": (fast_mainboard, lambda tmp, m: case_clock(tmp, m, 60)),

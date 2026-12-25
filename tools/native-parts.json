@@ -1,30 +1,30 @@
 {
   "linux-x64": {
-    "release": "v1.1.0",
+    "release": "v1.2.0",
     "files": {
-      "qemu-system-arm": { "size": 11843560, "sha256": "b6427422b1bf4893d2edbfc32862b19624a19310a78d4d101efe26e952dfa5e3" },
-      "qemu-img": { "size": 3954696, "sha256": "3c07f0eeb7f5b2b61493885177c7f68652c612fab3916d384a42bff522132ad3" }
+      "qemu-system-arm": { "size": 11851752, "sha256": "81bf9055631738ccb6393197e4ce35093afaa51fb113342526204f0f920e322c" },
+      "qemu-img": { "size": 3954696, "sha256": "51591be3a197a021d6beec1f30aebbbefef6905de2b22c82212d3440110e26cd" }
     }
   },
   "macos-arm64": {
-    "release": "v1.1.0",
+    "release": "v1.2.0",
     "files": {
-      "qemu-system-arm": { "size": 8720464, "sha256": "0af574b3f556b3116331a3e849af66118ecd293e946e4a5c9278b9fa2b4c1785" },
-      "qemu-img": { "size": 2438688, "sha256": "507f411f694c91b144232a154ad65fe93d8e5767000ddf8c00497d1f26460e20" }
+      "qemu-system-arm": { "size": 8720688, "sha256": "d51e7ee06a0f809f01603a8d1378143501f7f536dc253fe1929bb11d7cd4cbf8" },
+      "qemu-img": { "size": 2438736, "sha256": "2e027a7283f94fa1203f208b85679bb39e528f85f29156238ae4c213746e8904" }
     }
   },
   "macos-x64": {
-    "release": "v1.1.0",
+    "release": "v1.2.0",
     "files": {
-      "qemu-system-arm": { "size": 8823776, "sha256": "c8ef62d06e3c2d072d07362aa1f08a4666093595e05d5b245b2b768f3392bdb9" },
-      "qemu-img": { "size": 2500576, "sha256": "ea3bab95e6b6cbd8b8a03a8c865435fc9f0f4ea639fda908e9859ffc369d0318" }
+      "qemu-system-arm": { "size": 8828128, "sha256": "6b5f960d0092df02315a629f4c1bed90b0e7caa351178973337ee9f76632466e" },
+      "qemu-img": { "size": 2500624, "sha256": "20fef423b0f44a687e6d3b8948c8e7657d3e9f9ea396ae6c2c5adc7c83dbac20" }
     }
   },
   "windows-x64": {
-    "release": "v1.1.0",
+    "release": "v1.2.0",
     "files": {
-      "qemu-system-arm": { "size": 8994816, "sha256": "e40aeb9d50846128237e59bd66c686f09838b0cfcd3e5fa828d5bcc7942e4fa3" },
-      "qemu-img": { "size": 2670080, "sha256": "0dc7dad31eedc7fd45a7de3a0c38486ac780ac43e3570a1817bf1689a29b8f6c" }
+      "qemu-system-arm": { "size": 9001984, "sha256": "e85b9232a4d7f2d1c2b17da9580dc77aded86bb1adcfa704ab591fad38402947" },
+      "qemu-img": { "size": 2670080, "sha256": "2e8308426b9f5d16af22b797f0973041185f944839d8d669f22af2ab75e88a91" }
     }
   }
 }

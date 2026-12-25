@@ -301,6 +301,45 @@ from itself by up to 27 % in a round, so the change there is about half, not a
 number to the percent. No comparison of this kind was made on macOS, which v1.0.0
 did not have, or on Windows.
 
+## v1.1.0 against v1.2.0 in the browser
+
+CPU time per virtual second of the whole browser with everything that differs
+between the versions, 12 rounds in random order, one run at a time, v1.1.0 twice in
+each round, 20 virtual s after 4 for warming up, medians with the 95 % interval.
+Each version runs with its own page sources and QEMU, from a machine that it saved
+itself with the same steps on that computer. Both have the 5.2.0 disk of v1.1.0 and
+`emmc=hs200`. A new printer of v1.2.0 also has the transfer times of the eMMC and
+the heat of the processor; the column "without" is v1.2.0 with neither. The home
+screen was saved before any touch:
+
+| Page | Browser, machine | v1.1.0, v1.2.0 | Change | Change without | v1.1.0 against itself | Guest thread: change | Wall time: change |
+|---|---|---|---|---|---|---|---|
+| Home screen | Chromium, perf-1 | 0.626, 0.493 s | -21.0 % (-23.3 to -19.1) | -22.4 % (-24.0 to -19.8) | +1.3 % (-1.9 to +3.4) | -23.7 % (-26.0 to -22.2) | -2.7 % (-2.9 to -2.4) |
+| Home screen | Chromium, perf-19 | 0.596, 0.474 s | -20.3 % (-21.5 to -18.1) | -23.5 % (-25.0 to -20.6) | -1.7 % (-4.3 to +0.4) | -23.4 % (-24.7 to -21.2) | -1.3 % (-1.7 to -1.2) |
+| Home screen | Firefox, perf-20 | 0.667, 0.580 s | -12.6 % (-15.0 to -11.6) | -14.4 % (-16.8 to -12.2) | -0.1 % (-3.4 to +3.0) | -15.5 % (-18.2 to -14.3) | -2.3 % (-2.5 to -2.0) |
+| Home screen | Firefox, perf-21 | 0.577, 0.502 s | -13.2 % (-14.0 to -12.6) | -12.9 % (-13.7 to -12.1) | 0.0 % (-1.0 to +1.4) | -17.1 % (-17.9 to -16.4) | -1.7 % (-1.8 to -1.4) |
+| Print | Chromium, perf-1 | 1.891, 1.314 s | -30.6 % (-32.2 to -28.6) | -31.8 % (-33.5 to -31.1) | -1.3 % (-2.3 to +1.3) | -31.3 % (-33.1 to -29.6) | -29.6 % (-31.3 to -27.4) |
+| Print | Chromium, perf-19 | 1.826, 1.292 s | -28.6 % (-30.1 to -27.6) | -30.6 % (-32.2 to -28.7) | -1.9 % (-2.3 to +2.2) | -29.4 % (-30.7 to -28.6) | -27.0 % (-27.6 to -26.0) |
+| Print | Firefox, perf-20 | 2.106, 1.581 s | -25.5 % (-26.2 to -23.4) | -24.3 % (-26.6 to -22.2) | -1.4 % (-3.4 to +0.6) | -26.8 % (-27.9 to -25.2) | -26.8 % (-27.9 to -25.2) |
+| Print | Firefox, perf-21 | 1.830, 1.439 s | -22.2 % (-23.0 to -21.0) | -23.3 % (-23.8 to -23.0) | +0.3 % (-0.4 to +1.4) | -24.2 % (-25.0 to -23.0) | -23.8 % (-24.4 to -22.6) |
+
+The home screen runs at almost real time in both versions, so its wall time hardly
+changes. The print is slower than real time on all these machines.
+
+Resident memory of the largest process of the browser at the end of the span is lower:
+in the print by 3.8 and 4.3 % in Chromium and by 1.6 and 2.5 % in Firefox, on the
+home screen by 2.1 and 2.3 % in Chromium. On the home screen in Firefox no change is
+shown on both machines (-0.6 and -0.3 %, the second from -0.5 to +0.1).
+
+The spans are equal in time, not in work. In the print on perf-19 both versions print
+the same part, to about 1 mm of filament. On perf-1, perf-20 and perf-21 v1.2.0
+begins 3, 4 and 6 mm later and prints 41, 40 and 38 mm in its span, v1.1.0 43, 43 and
+42, so a part of these changes can come from the shift. v1.2.0 without the transfer
+times begins within 3.5 mm in the print and 2 s at the home screen of v1.1.0, and its
+gain is about the same. The two forms of v1.2.0 were not compared as a pair of their
+own, so this shows no cost of the transfer times. The start is not in the numbers:
+with them it takes 3.5 to 4 s of the printer's time longer.
+
 ## Misses of the per-CPU block cache
 
 Lookups per virtual second and the share that misses, one run:

@@ -345,7 +345,8 @@ describe('packs', () => {
     const qemu = { js: part, wasm: part, bootloader: part };
     expect(() => parsePacks(text({ release: null, packs: [], sources: [], qemu }))).toThrow('without a release');
     expect(() => parsePacks(text({ qemu: { ...qemu, bootloader: undefined } }))).toThrow('bad QEMU entry');
-    expect(parsePacks(text({ qemu: { ...qemu, emmc: 'hs200' } })).qemu?.emmc).toBe('hs200');
+    expect(parsePacks(text({ qemu: { ...qemu, emmc: 'hs200', timed: true } })).qemu).toMatchObject({ emmc: 'hs200', timed: true });
+    expect(() => parsePacks(text({ qemu: { ...qemu, timed: 'on' } }))).toThrow('unknown value');
     expect(() => parsePacks(text({ qemu: { ...qemu, emmc: 'hs200,x=y' } }))).toThrow('unknown mode of the eMMC');
     expect(() => parsePacks(text({ sources: [] }))).toThrow('without their source');
     expect(() => parsePacks(text({ release: '../x' }))).toThrow('without a release');
@@ -360,7 +361,18 @@ describe('packs', () => {
     writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'wasm: ad5m: emmc can only be hs200');
     const made = next('with')();
     expect(made.qemu?.emmc).toBe('hs200');
+    expect(made.qemu?.timed).toBeUndefined();
     expect(made.earlier?.map((r) => r.qemu?.emmc)).toEqual([undefined]);
+  });
+
+  test('the transfer times are written only for a QEMU that has them, and not for the releases before', () => {
+    releaseQemu();
+    const next = (out: string) => () => stagePacks('packs-2', at(out), at('src'), [['5.2.0', at('a')], ['5.1.9', at('b')]], { ...build, previous: list, timed: true });
+    expect(next('without')).toThrow('--timed needs a QEMU that has the properties');
+    writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'wasm: t113-regs/ths-heat');
+    const made = next('with')();
+    expect([made.qemu?.emmc, made.qemu?.timed]).toEqual([undefined, true]);
+    expect(made.earlier?.map((r) => r.qemu?.timed)).toEqual([undefined]);
   });
 
   /** Release packs-2 after packs-1: pack a stays, pack b and the QEMU build are new. */
@@ -417,7 +429,27 @@ describe('packs', () => {
     expect(() => stage('packs-6', { replaces: ['packs-1'], wasm: undefined })).toThrow('--replaces packs-1: needs --qemu');
     for (const out of ['packs-5', 'packs-6']) expect(existsSync(at(out, 'published-packs.json'))).toBe(false);
     writeFileSync(at('vm', 'eboard_iap_64k.bin'), 'boot 2');
-    expect(() => stage('packs-7', { replaces: ['packs-1'] })).toThrow('has another bootloader or eMMC than');
+    expect(() => stage('packs-7', { replaces: ['packs-1'] })).toThrow('has another bootloader, eMMC mode or timing than');
+  });
+
+  test('a release with HS200 and transfer times replaces no emulator without them, and keeps the declarations before it', async () => {
+    releaseQemu();
+    const old = list;
+    writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'repaired');
+    const stage = (out: string, more: Partial<Build>) => stagePacks(out, at(out), at('src'), [['5.2.0', at('a')], ['5.1.9', at('b')]], { ...build, previous: old, ...more });
+    const repaired = stage('packs-2', { replaces: ['packs-1'] });
+    const both = { previous: repaired, emmc: 'hs200', timed: true } as const;
+    writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'wasm: ad5m: emmc can only be hs200 t113-regs/ths-heat');
+    const next = stage('packs-3', both);
+    expect(next.qemu).toMatchObject({ emmc: 'hs200', timed: true });
+    expect(next.successors).toEqual(repaired.successors!);
+    expect(next.earlier!.map((r) => [r.qemu?.emmc, r.qemu?.timed])).toEqual([[undefined, undefined], [undefined, undefined]]);
+    expect(await successorOf(machineDir(old.qemu!), next)).toBe(machineDir(repaired.qemu!));
+    for (const [out, more] of [['packs-4', both], ['packs-5', { ...both, timed: false }], ['packs-6', { ...both, emmc: undefined }]] as const)
+      expect(() => stage(out, { ...more, replaces: ['packs-2'] })).toThrow('has another bootloader, eMMC mode or timing than');
+    // Between two that have both it is allowed.
+    writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'repaired: ad5m: emmc can only be hs200 t113-regs/ths-heat');
+    expect(stage('packs-7', { ...both, previous: next, replaces: ['packs-3'] }).successors).toHaveLength(2);
   });
 
   test('a declaration whose emulators are not listed, or whose row has no end, stops everything', () => {

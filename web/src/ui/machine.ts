@@ -6,7 +6,7 @@
 import type { Moment } from '../disk/changes';
 import { pinsOf, recipeAt } from '../disk/published';
 import { type PickedDisk, recipeId } from '../disk/recipe-disk';
-import { emmcOf, type PowerOn, powerOnOf } from '../vm/power-on';
+import { emmcOf, type PowerOn, powerOnOf, timedOf } from '../vm/power-on';
 import { impatient, Patience, type Trouble } from '../fetch-bytes';
 import { STAGES } from '../panels/stages';
 import type { TimedRecords } from '../scene/timeline';
@@ -590,7 +590,8 @@ export function machineMaker(own: string, chamberPicture: () => Promise<Uint8Arr
       on.onBytes('disk', 0, 0);
       const id = await diskName(disk, (await openDisk(disk)).read);
       const recipe = disk.kind === 'recipe' ? recipeAt(disk.packUrl) : null;
-      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), savedBy: savedBy === null ? undefined : moduleIn(savedBy), disk, id, version, recipe, eboardBoot, restore, earlier: emulator !== null, emmc: emmcOf(await pinsOf(dir)),
+      const pins = await pinsOf(dir);
+      const lasting = await storedMachine({ moduleUrl: moduleIn(dir), savedBy: savedBy === null ? undefined : moduleIn(savedBy), disk, id, version, recipe, eboardBoot, restore, earlier: emulator !== null, emmc: emmcOf(pins), timed: timedOf(pins),
         on: { signal: on.signal, onDiskLoaded, onTrouble: on.onTrouble.bind(on) },
         ...(shared && { repeat: { startTime: shared.startTime, ...powerOnOf(shared), replay: { inputs: shared.inputs, until: shared.until } } }) });
       const use: DiskUse = {

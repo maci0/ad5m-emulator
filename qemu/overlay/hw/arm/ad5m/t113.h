@@ -67,6 +67,8 @@ struct T113RegsClass {
     unsigned num_rules;
     ResettablePhases parent_phases;
 
+    /* Optional. */
+    void (*realized)(T113RegsState *s);
     /* Optional. pre_read refreshes regs[]; post_write acts on them. */
     void (*pre_read)(T113RegsState *s, hwaddr offset);
     void (*post_write)(T113RegsState *s, hwaddr offset, uint32_t old,
@@ -77,6 +79,12 @@ struct T113RegsClass {
 extern const VMStateDescription vmstate_t113_regs;
 
 #define T113_REG(s, off) ((s)->regs[(off) / 4])
+
+/* Clocks that the CCU registers select, in kHz; n is 0 to 2. 0: gated */
+uint32_t t113_ccu_cpu_khz(T113RegsState *ccu);
+uint32_t t113_ccu_smhc_khz(T113RegsState *ccu, unsigned n);
+/* The clock on the bus of an SMHC, in kHz; 0: none */
+uint32_t t113_smhc_card_khz(DeviceState *smhc);
 
 /* Pin numbers of the PIO "pin-out" and "pin-in" GPIO arrays. */
 #define TYPE_T113_PIO       "t113-pio"
@@ -115,6 +123,7 @@ struct T113SocState {
     MemoryRegion sram_c;
     MemoryRegion dsp_ram;
 
+    DeviceState *ccu;
     DeviceState *pio;
     DeviceState *dmac;
     DeviceState *iommu;             /* NULL when not built */

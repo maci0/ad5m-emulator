@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serveRelease } from './serve-release.ts';
-import { addFiles, checkProgram, nativeOf, pinned } from './stage-program.ts';
+import { addFiles, checkOptions, checkProgram, checkRelease, nativeOf, pinned } from './stage-program.ts';
 import { headerOf } from './programs.ts';
 
 let dir: string;
@@ -54,6 +54,17 @@ test('a version brings only the native files that the table gives it, with the s
   expect(names('1.1.1')).toEqual([[], []]);
   // Nobody has listed its parts.
   expect(() => nativeOf(JSON.stringify({ 'macos-x64': LINUX }), archives, '1.0.0')).toThrow('does not say what is linked into the native QEMU for macos-x64');
+});
+
+test('a native QEMU that refuses the options of new printers is not staged', () => {
+  const made = (text: string) => new TextEncoder().encode(text);
+  const good = made('ad5m: emmc can only be hs200 or legacy t113-regs/ths-heat');
+  expect(checkOptions('q', good)).toBe(good);
+  expect(() => checkOptions('q', made('ad5m: emmc can only be hs200'))).toThrow('q lacks the option timed');
+  expect(() => checkOptions('q', made('t113-regs/ths-heat'))).toThrow('q lacks the option emmc');
+  const at = (release: string) => JSON.stringify({ 'linux-x64': { ...LINUX, release: 'v1.2.0' }, 'macos-x64': { ...LINUX, release } });
+  for (const release of ['v1.2.0', 'v1.10.0']) expect(() => checkRelease(at(release))).not.toThrow();
+  expect(() => checkRelease(at('v1.1.0'))).toThrow('the native QEMU for macos-x64 is that of v1.1.0');
 });
 
 test('the server for the trial leads to the version and gives only files of the directory', async () => {

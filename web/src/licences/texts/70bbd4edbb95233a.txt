@@ -1,17 +1,17 @@
-Notices in the source files of qemu-system-arm and qemu-img for macOS on Apple silicon
-======================================================================================
+Notices in the source files of qemu-system-arm and qemu-img for Windows
+=======================================================================
 
-QEMU as a whole is under the GNU General Public License, version 2. 258 of the
-1620 files that are compiled into this program have a licence that asks for its
+QEMU as a whole is under the GNU General Public License, version 2. 266 of the
+1606 files that are compiled into this program have a licence that asks for its
 notice to go with the program. Each text stands here once, as in the source,
 with the copyright lines and files under it. The source archive has all files.
 
 The program files, with their SHA-256:
-    qemu-system-arm 0af574b3f556b3116331a3e849af66118ecd293e946e4a5c9278b9fa2b4c1785
-    qemu-img 507f411f694c91b144232a154ad65fe93d8e5767000ddf8c00497d1f26460e20
+    qemu-system-arm.exe e85b9232a4d7f2d1c2b17da9580dc77aded86bb1adcfa704ab591fad38402947
+    qemu-img.exe 2e8308426b9f5d16af22b797f0973041185f944839d8d669f22af2ab75e88a91
 
 
-1. MIT, 228 files
+1. MIT, 235 files
 -----------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -91,30 +91,30 @@ Copyright (c) 2003-2008 Fabrice Bellard
     block/qapi.c
     block/snapshot.c
     blockdev.c
-    chardev/char-fd.c
+    chardev/char-console.c
     chardev/char-fe.c
     chardev/char-file.c
     chardev/char-io.c
     chardev/char-mux.c
     chardev/char-null.c
-    chardev/char-parallel.c
     chardev/char-pipe.c
-    chardev/char-pty.c
     chardev/char-ringbuf.c
     chardev/char-serial.c
     chardev/char-socket.c
     chardev/char-stdio.c
     chardev/char-udp.c
+    chardev/char-win-stdio.c
+    chardev/char-win.c
     chardev/char.c
     chardev/chardev-internal.h
     hw/audio/model.c
     include/block/qapi.h
     include/block/snapshot.h
-    include/chardev/char-fd.h
     include/chardev/char-io.h
-    include/chardev/char-parallel.h
     include/chardev/char-serial.h
     include/chardev/char-socket.h
+    include/chardev/char-win-stdio.h
+    include/chardev/char-win.h
     include/migration/qemu-file-types.h
     include/net/slirp.h
     include/qemu/main-loop.h
@@ -127,7 +127,6 @@ Copyright (c) 2003-2008 Fabrice Bellard
     net/net.c
     net/slirp.c
     net/socket.c
-    net/tap-bsd.c
     net/util.c
     net/util.h
     qemu-img.c
@@ -151,7 +150,6 @@ Copyright (c) 2009 Red Hat, Inc.
     include/net/queue.h
     include/net/tap.h
     net/queue.c
-    net/tap.c
     net/tap_int.h
 
 Copyright (c) 2003-2008 Fabrice Bellard
@@ -164,12 +162,15 @@ Copyright (c) 2009-2017 QEMU contributors
 
 Copyright (c) 2003-2008 Fabrice Bellard
 Copyright (c) 2010 Jes Sorensen <Jes.Sorensen@redhat.com>
-    include/system/os-posix.h
+    include/system/os-win32.h
 
 Copyright (c) 2003-2008 Fabrice Bellard
 Copyright (c) 2010 Red Hat, Inc.
-    os-posix.c
-    util/oslib-posix.c
+    os-win32.c
+
+Copyright (c) 2003-2008 Fabrice Bellard
+Copyright (c) 2010-2016 Red Hat, Inc.
+    util/oslib-win32.c
 
 Copyright (c) 2003-2008 Fabrice Bellard
 Copyright (c) 2010-2016 Red Hat, Inc.
@@ -269,9 +270,12 @@ Copyright (c) 2007 OpenMoko, Inc. (andrew@openedhand.com)
 
 Copyright (c) 2005 Vassili Karpov (malc)
     audio/audio_template.h
+    audio/dsound_template.h
+    audio/dsoundaudio.c
 
 Copyright (c) 2006 Fabrice Bellard
-    block/file-posix.c
+    block/file-win32.c
+    block/win32-aio.c
     hw/block/cdrom.c
     include/hw/pci/pci_host.h
     util/bufferiszero.c
@@ -309,6 +313,10 @@ Copyright (c) 2008 Fabrice Bellard
     tcg/tcg-op-ldst.c
     tcg/tcg-op.c
     tcg/tcg.c
+    tcg/x86_64/tcg-target-has.h
+    tcg/x86_64/tcg-target-mo.h
+    tcg/x86_64/tcg-target.c.inc
+    tcg/x86_64/tcg-target.h
 
 Copyright (c) 2008 Gleb Natapov
     hw/nvram/fw_cfg.c
@@ -362,6 +370,7 @@ Copyright (C) 2011 Jes Sorensen <Jes.Sorensen@redhat.com>
 
 Copyright (c) 2011 Kevin Wolf <kwolf@redhat.com>
     include/qemu/coroutine_int.h
+    util/coroutine-windows.c
 
 Copyright (c) 2011 Kevin Wolf <kwolf@redhat.com>
 Copyright (C) 2013 Cloudius Systems, Ltd.
@@ -393,9 +402,6 @@ Copyright (c) 2014-2017 Vladimir Sementsov-Ogievskiy
 Copyright (c) 2004-2006 Fabrice Bellard
     block/qcow2-bitmap.c
 
-Copyright (c) 2015 Red Hat, Inc.
-    util/memfd.c
-
 Copyright (c) 2016 Anatoli Huseu1
 Copyright (c) 2016,17 Gerd Hoffmann
     chardev/wctablet.c
@@ -421,6 +427,9 @@ Copyright (C) 2018 Red Hat, Inc.
     include/qemu/aio-wait.h
     util/aio-wait.c
 
+Copyright (c) 2019 Linaro
+    tcg/x86_64/tcg-target-opc.h.inc
+
 Copyright (c) 2019 Virtuozzo International GmbH
     include/qemu/co-shared-resource.h
     util/qemu-co-shared-resource.c
@@ -435,11 +444,12 @@ Copyright (C) 2008 Bull S.A.S.
 Copyright (C) 2007 Anthony Liguori <anthony@codemonkey.ws>
     block/nbd.c
 
-Copyright (c) 2021 Crudebyte
-    fsdev/p9array.h
-
 Copyright (c) 2021 Frédéric Pétrot <frederic.petrot@univ-grenoble-alpes.fr>
     util/int128.c
+
+Copyright (c) 2021 Linaro
+    tcg/x86_64/tcg-target-con-set.h
+    tcg/x86_64/tcg-target-con-str.h
 
 Copyright (c) 2021 Virtuozzo International GmbH.
     nbd/client-connection.c
@@ -824,6 +834,15 @@ Copyright (C) 2009-2010 Jozsef Kadlecsik (kadlec@blackhole.kfki.hu)
 
 
 12. public domain, 1 file
+-------------------------
+
+public domain
+
+No copyright line in the file:
+    audio/audio_win_int.c
+
+
+13. public domain, 1 file
 -------------------------
 
 rijndael-alg-fst.c
