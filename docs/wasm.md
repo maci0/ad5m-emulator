@@ -10,9 +10,10 @@ The page starts it through `WasmBackend` (`web/src/twin/wasm-backend.ts`).
 
 Needs docker. `JOBS=N` caps the compiler jobs. `wasm/image.sh` makes the
 toolchain image from QEMU's own dockerfile, with the base image pinned by digest
-and the zlib and glib archives by SHA-256. The source is that of the native
-build (`scripts/qemu-prepare.sh`). The `.js` and `.wasm` of one build belong
-together.
+and the zlib and glib archives by SHA-256, and takes one repair of Emscripten
+5.0.5 over (pull request 26582), without which a file call of QEMU could wait
+for ever. The source is that of the native build (`scripts/qemu-prepare.sh`).
+The `.js` and `.wasm` of one build belong together.
 
 The build is repeatable: with the same toolchain image, the same commit gives
 the same bytes, whatever the directory and `JOBS`. To check:

@@ -2,6 +2,8 @@ Pin the inputs of QEMU's emsdk-wasm64-cross.docker: the base image by digest,
 zlib and glib by SHA-256 (the same as in tools/image/licence-sources.json).
 zlib.net removes tarballs once a release is superseded; the GitHub release holds
 the same file. @JOBS@ is filled in by image.sh.
+The last step takes one change of Emscripten over, checked by SHA-256 before and
+after, and stops if the image already holds a C library built without it.
 
 --- a/emsdk-wasm64-cross.docker
 +++ b/emsdk-wasm64-cross.docker
@@ -56,7 +58,7 @@ the same file. @JOBS@ is filled in by image.sh.
  
  COPY --from=zlib-dev /builddeps/ /builddeps/
  COPY --from=libffi-dev /builddeps/ /builddeps/
-@@ -145,7 +143,7 @@
+@@ -145,8 +143,17 @@
  #        which isn't detected during meson setup.
  RUN sed -i -E "/#define HAVE_POSIX_SPAWN 1/d" ./_build/config.h
  RUN sed -i -E "/#define HAVE_PTHREAD_GETNAME_NP 1/d" ./_build/config.h
@@ -65,3 +67,13 @@ the same file. @JOBS@ is filled in by image.sh.
  
  FROM build-base-common
  COPY --from=glib-dev /builddeps/ /builddeps/
+ COPY --from=pixman-dev /builddeps/ /builddeps/
++
++# Emscripten's pull request 26582, in its 5.0.5: wake the caller of a proxied
++# call before the lock on its stack is released. With 5.0.2 the late signal can
++# hit the next call, which then waits for ever. MIT OR NCSA, as Emscripten.
++RUN cd /emsdk/upstream/emscripten && f=system/lib/pthread/proxying.c && \
++    echo "9b404cba2854f13aac9651fd7e5d938953b350b113085369709f09688eb7ffbb  $f" | sha256sum -c && \
++    sed -i '/^    pthread_mutex_unlock(&ctx->sync\.mutex);$/{N;s/^\(.*\)\n\(    pthread_cond_signal(&ctx->sync\.cond);\)$/\2\n\1/}' $f && \
++    echo "9bef9647e20338c83f575bb5bfe4e17ae8b9886f4b9ea1b0857ab4cbc176887e  $f" | sha256sum -c && \
++    test -z "$(find cache -path '*wasm64*' -name 'libc-*')"
