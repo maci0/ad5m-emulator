@@ -1,7 +1,7 @@
 /*
  * Times a loop of 40,000,001 instructions with the 24 MHz counter at each clock
  * that the PLL of the Cortex-A7 cores is set to, and prints the ticks on UART3
- * as eight hexadecimal digits and a space. test_rate.py holds the words:
+ * as eight hexadecimal digits and a space. rate.test.ts holds the words:
  *   arm-none-eabi-as -march=armv7ve -o rate.o rate.S
  *   arm-none-eabi-objcopy -O binary rate.o rate.bin
  *

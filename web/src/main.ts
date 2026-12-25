@@ -171,7 +171,7 @@ async function run(): Promise<void> {
     } else box = { x: 0, y: 0, w, h };
     Object.assign(canvas.style, eye ? { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` } : { left: '', top: '', width: '', height: '' });
     for (const [name, px] of [['left', box.x], ['top', box.y], ['right', box.x + box.w], ['bottom', box.y + box.h]] as const) view.style.setProperty(`--box-${name}`, `${px}px`);
-    stage.resize(box.w, box.h, q.dpr < 1 ? q.dpr : Math.min(devicePixelRatio, q.dpr));
+    if (stage.resize(box.w, box.h, q.dpr < 1 ? q.dpr : Math.min(devicePixelRatio, q.dpr))) quality.again();
     rig.reframe();
   };
   applyQuality();
@@ -794,14 +794,27 @@ async function run(): Promise<void> {
     rig.update(dt);
     since += dt;
     const free = pacer.free(now);
-    const draw = free && stage.changed(showing);
+    let draw = false;
+    let plastic = false;
+    if (free) {
+      // Each has to be asked at every picture that is due.
+      const scene = stage.changed(showing);
+      plastic = growth.changed(showing);
+      draw = scene || plastic || !quality.settled;
+      if (!draw) {
+        stage.rest(since, line.now !== clock);
+        since = 0;
+        clock = line.now;
+      }
+    }
     if (draw) {
       stage.settle();
       stage.applyState(since, line.now !== clock);
       since = 0;
       clock = line.now;
+      if (plastic) stage.invalidateView();
       growth.update(showing, S.temp.chamber, stage.camera, stage.post.height, look === null ? S.pos : null);
-      stage.render(now / 1000);
+      stage.render(now / 1000, !plastic && quality.settled);
       pacer.drew(now);
       callouts.update(stage.camera, stage.explode, covered);
       view.toggleAttribute('data-apart', stage.explode > 0.5);

@@ -4,7 +4,7 @@
  * SRAM at 0x20000 and jumps to the first word.
  *
  * Header: eGON format of the boot ROM (linux-sunxi.org/EGON, U-Boot
- * tools/sunxi_egon.c). bootarea.py fills in the length and the checksum.
+ * tools/sunxi_egon.c). bootarea.ts fills in the length and the checksum.
  * The text at 0x30 is ours. It asks the ROM model
  * (qemu/overlay/hw/arm/ad5m/t113-brom.c) to do the work of the secure
  * firmware: non-secure SVC from here on, and QEMU answers PSCI. With OPTEE it
@@ -23,6 +23,8 @@ _start:
 #ifndef OPTEE
 	.ascii	"ad5m-qemu-fw\0\0\0\0"
 #endif
+	.org	0x40
+	.ascii	"ad5m-ccu-init\0\0\0"
 	.org	0x60
 reset:
 	cpsid	if

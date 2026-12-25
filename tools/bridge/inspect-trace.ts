@@ -24,7 +24,7 @@ import { decodeTraceChunk } from '../../web/src/twin/replay-codec.ts';
 import type { TraceManifest } from '../../web/src/twin/trace-records.ts';
 import { drawRect } from '../../web/src/twin/screen-codec.ts';
 
-/** Identity of tools/image/build_disk.py. */
+/** Identity of tools/image/build-disk.ts. */
 const NEUTRAL = ['AD5MTWIN0001', 'AD5M Twin', '02:ad:5e:00:00:01', 'ad5m-twin'];
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { private: { type: 'string' }, 'still-s': { type: 'string', default: '0' }, 'gap-s': { type: 'string', default: '0.25' } } });

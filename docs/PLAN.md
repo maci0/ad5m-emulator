@@ -37,7 +37,7 @@ Decisions:
 
 ### eMMC recipe, version 2
 
-`tools/image/make_recipe.py` writes `recipe.json` and `base.pack`; `web/src/disk/` reads them.
+`tools/image/make-recipe.ts` writes `recipe.json` and `base.pack`; `web/src/disk/` reads them.
 
 | Field | Meaning |
 |---|---|

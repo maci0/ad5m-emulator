@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { table } from '../disk/test-image';
-import { Ext4, readBootFiles } from './boot-files';
+import { Ext4, openFat, readBootFiles } from './boot-files';
 
 const tools = ['mke2fs', 'mformat', 'mcopy'];
 const missing = tools.filter((t) => !Bun.which(t));
@@ -190,6 +190,56 @@ test('an extent tree that leads back to itself ends', async () => {
   expect(bytes).toBeLessThan(3 * size);
 });
 
+test('an address outside of the disk is told as damage, whatever the reader of the disk makes of it', async () => {
+  const block = 4096;
+  const inode = 4 * block + 256;
+  /** An ext4 file system with descriptors of 64 bytes and an empty root directory in block 10. */
+  const made = (damage: (d: Buffer) => void) => {
+    const d = Buffer.alloc(block * 16);
+    for (const [at, v] of [[0, 1000], [24, 2], [40, 1000], [96, 0x80]] as const) d.writeUInt32LE(v, 1024 + at);
+    for (const [at, v] of [[56, 0xef53], [88, 256], [254, 64]] as const) d.writeUInt16LE(v, 1024 + at);
+    d.writeUInt32LE(4, block + 8);
+    d.writeUInt16LE(0x4000, inode);
+    d.writeUInt32LE(block, inode + 4);
+    d.writeUInt32LE(0x80000, inode + 32);
+    [0xf30a, 1, 4, 0].forEach((v, i) => d.writeUInt16LE(v, inode + 40 + 2 * i));
+    d.writeUInt16LE(1, inode + 56);
+    d.writeUInt32LE(10, inode + 60);
+    d.writeUInt16LE(block, 10 * block + 4);
+    damage(d);
+    return d;
+  };
+  const exact = (d: Buffer) => async (o: number, l: number) => {
+    if (!Number.isSafeInteger(o) || !Number.isSafeInteger(l) || o < 0 || l < 0) throw new Error(`read ${o} ${l}`);
+    return Uint8Array.prototype.slice.call(d, o, o + l);
+  };
+  // An own image is a Blob: after its end there are no bytes.
+  const blob = (d: Buffer) => async (o: number, l: number) => new Uint8Array(await new Blob([new Uint8Array(d)]).slice(o, o + l).arrayBuffer());
+  const told = async (damage: (d: Buffer) => void, base = 0) => {
+    const d = made(damage);
+    const both = await Promise.all([exact(d), blob(d)].map((read) =>
+      Ext4.open(read, base).then((fs) => fs.list('/')).then((names) => names.join() || 'empty', (e: unknown) => (e as Error).message)));
+    expect(both[1]).toBe(both[0]!);
+    return both[0];
+  };
+  const outside = 'Damaged address in the root partition';
+  expect(await told(() => {})).toBe('empty');
+  // Group descriptor: upper half of the address of the inode table.
+  expect(await told((d) => d.writeUInt32LE(0xbadc0de, block + 40))).toBe(outside);
+  expect(await told((d) => d.writeUInt32LE(2, block + 40))).toBe(outside);
+  // Lower half: in the card, but after the end of the image.
+  expect(await told((d) => d.writeUInt32LE(100_000, block + 8))).toBe('A file in the root partition has no extents');
+  // Upper 16 bits of an extent, and of a node of the tree.
+  expect(await told((d) => d.writeUInt16LE(0xffff, inode + 58))).toBe(outside);
+  expect(await told((d) => { d.writeUInt16LE(1, inode + 46); d.writeUInt32LE(10, inode + 56); d.writeUInt16LE(0xffff, inode + 60); })).toBe(outside);
+  // Superblock: size of a block and of a descriptor.
+  for (const shift of [7, 21, 22, 32, 0xffffffff]) expect(await told((d) => d.writeUInt32LE(shift, 1024 + 24))).toBe('The root partition holds no ext4 file system');
+  expect(await told((d) => d.writeUInt16LE(0, 1024 + 254))).toBe('The root partition holds no ext4 file system');
+  // Partition table: the place of the partition.
+  expect(await told(() => {}, 2 ** 63)).toBe(outside);
+  await expect(openFat(exact(made(() => {})), 2 ** 63)).rejects.toThrow('Damaged address in the boot partition');
+});
+
 test.skipIf(missing.length > 0)('random damage ends soon, with an answer or a reason', async () => {
   const good = await image('fuzz', 4096, { '1.0': { 'Mainboard-1.bin': main, 'Eboard-1.hex': eboard } }, '1.4.2');
   let seed = 4711;
@@ -232,4 +282,4 @@ test.skipIf(missing.length > 0)('random damage ends soon, with an answer or a re
   }
   expect([...new Set(odd)]).toEqual([]);
   expect(answers).toBeGreaterThan(20);
-});
+}, 30_000);

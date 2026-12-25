@@ -2,9 +2,10 @@ U-Boot of the published boot path, against CamelShoko/longan-t113-u-boot-2018
 fc662c13f3fd. It leaves out lib/openssl, drivers/smc/smc_helps.S,
 cmd/sunxi_dma.c and board/sunxi/sunxi_challenge.c, and lets bootm use the
 device tree it is given. The network drivers do not name the Realtek switch
-code that source.py removes. A key that came before U-Boot looks for one stops
+code that source.ts removes. A key that came before U-Boot looks for one stops
 it: the vendor's code wants "sss" there, and drops what the port received
-earlier. The wait for the panel sleeps instead of counting. bootm makes room in
+earlier. The wait for the panel and delays of a millisecond or more sleep
+instead of counting. bootm makes room in
 the tree and keeps the memory of the secure firmware out, as on the printer. The
 partition table is read for "mmc 0" too, so fatload can use that name.
 docs/bootchain-own.md lists what goes with them.
@@ -27,6 +28,62 @@ docs/bootchain-own.md lists what goes with them.
      },
  
  };
+--- a/arch/arm/cpu/armv7/sunxi/timer.c
++++ b/arch/arm/cpu/armv7/sunxi/timer.c
+@@ -138,12 +138,45 @@
+ 	return (((u64)high)<<32 | low);
+ }
+ 
++extern int interrupts_is_open(void);
++static int timer_used_status;
++
++static void nap_over(void *data)
++{
++	*(volatile int *)data = 1;
++}
++
++/* Whole milliseconds only. An emulator pays for each look at the counter. */
++static void nap(unsigned long ms)
++{
++	volatile int over = 0;
++	struct timer_list timer = {
++		.expires = ms,
++		.function = nap_over,
++		.data = (unsigned long)&over,
++	};
++
++	add_timer(&timer);
++	/* An interrupt that is masked ends wfi too, so none is missed. */
++	disable_interrupts();
++	while (!over) {
++		asm volatile("wfi");
++		enable_interrupts();
++		isb();
++		disable_interrupts();
++	}
++	enable_interrupts();
++}
++
+ void __udelay(unsigned long us)
+ {
+ 	u64 t1, t2;
+ 
+ 	t1 = read_timer();
+ 	t2 = t1 + us*24;
++	/* Both timers can be in use; bits 0 and 1 say so. */
++	if (us >= 1000 && interrupts_is_open() && timer_used_status != 3)
++		nap(us / 1000);
+ 	do
+ 	{
+ 		t1 = read_timer();
+@@ -266,7 +299,6 @@
+ }
+ #endif
+ 
+-static  int  timer_used_status;
+ 
+ /*
+  * This function is derived from PowerPC code (timebase clock frequency).
 --- a/arch/arm/lib/bootm.c
 +++ b/arch/arm/lib/bootm.c
 @@ -12,6 +12,7 @@
@@ -64,6 +121,27 @@ docs/bootchain-own.md lists what goes with them.
  	extern int secure_os_memory_init(void);
  	if (sunxi_probe_secure_os()) {
  		smc_tee_inform_fdt((uint64_t)(unsigned long)working_fdt, gd->fdt_size);
+--- a/board/sunxi/board_common.c
++++ b/board/sunxi/board_common.c
+@@ -721,8 +721,18 @@
+ #ifdef CONFIG_SUNXI_USER_KEY
+ 		/* update mac/wifi serial info in env */
+ 		extern int update_user_data(void);
+ 		update_user_data();
+ #endif
++#ifndef CONFIG_SUNXI_BURN
++		/* Match the 800 ms USB-burn probe wait and console lines without flashing. */
++		tick_printf("usb burn from boot\n");
++		printf("delay time 0\n");
++		printf("weak:otg_phy_config\n");
++		tick_printf("usb prepare ok\n");
++		mdelay(800);
++		tick_printf("overtime\n");
++		tick_printf("do_burn_from_boot usb : no usb exist\n");
++#endif
+ #ifdef CONFIG_SUNXI_CHECK_LIMIT_VERIFY
+ 		int sunxi_check_cpu_gpu_verify(void);
+ 		sunxi_check_cpu_gpu_verify();
 --- a/cmd/bootm.c
 +++ b/cmd/bootm.c
 @@ -262,9 +262,16 @@
@@ -242,6 +320,63 @@ docs/bootchain-own.md lists what goes with them.
  #endif
  
  	return 0;
+--- a/drivers/mmc/sunxi_mmc.c
++++ b/drivers/mmc/sunxi_mmc.c
+@@ -60,6 +60,10 @@
+ 
+ void mmc_dump_errinfo(struct sunxi_mmc_priv *smc_priv, struct mmc_cmd *cmd)
+ {
++	if (cmd && (cmd->cmdidx == 8 || cmd->cmdidx == 55) &&
++	    (smc_priv->raw_int_bak & SDXC_RespTimeout))
++		return;
++
+ 	MMCMSG(smc_priv->mmc, "smc %d err, cmd %d, %s%s%s%s%s%s%s%s%s%s%s\n",
+ 		smc_priv->mmc_no, cmd ? cmd->cmdidx : -1,
+ 		smc_priv->raw_int_bak & SDXC_RespErr     ? " RE"     : "",
+@@ -498,8 +502,10 @@
+ 	do {
+ 		status = readl(&priv->reg->rint);
+ 		if ((get_timer(start) > timeout_msecs) || (status & SUNXI_MMC_RINT_INTERRUPT_ERROR_BIT)) {
+-			MMCMSG(mmc, "mmc %d %s timeout %x status %x\n", priv->mmc_no, what,
+-					status & SUNXI_MMC_RINT_INTERRUPT_ERROR_BIT, status);
++			if (!((status & SUNXI_MMC_RINT_INTERRUPT_ERROR_BIT) == SDXC_RespTimeout &&
++			      !strcmp(what, "cmd")))
++				MMCMSG(mmc, "mmc %d %s timeout %x status %x\n", priv->mmc_no, what,
++						status & SUNXI_MMC_RINT_INTERRUPT_ERROR_BIT, status);
+ 			return -ETIMEDOUT;
+ 		}
+ 		if (usedma && !strncmp(what, "data", sizeof("data")))
+@@ -992,7 +998,9 @@
+ 		{
+ 			mmc_save_regs(priv);
+ 			mmc_clk_io_onoff(priv->mmc_no, 0, 0);
+-			MMCMSG(mmc, "mmc %d close bus gating and reset\n", priv->mmc_no);
++			if (!((cmd->cmdidx == 8 || cmd->cmdidx == 55) &&
++			      (priv->raw_int_bak & SDXC_RespTimeout)))
++				MMCMSG(mmc, "mmc %d close bus gating and reset\n", priv->mmc_no);
+ 			mmc_clk_io_onoff(priv->mmc_no, 1, 0);
+ 			mmc_restore_regs(priv);
+ 
+--- a/drivers/mmc/sunxi_mmc_tuning.c
++++ b/drivers/mmc/sunxi_mmc_tuning.c
+@@ -1657,7 +1657,7 @@
+ 				goto START_SWITCH;
+ 		}
+ 	}
+-	if (mmc->card_caps & MMC_MODE_DDR_52MHz) {
++	if ((mmc->card_caps & MMC_MODE_DDR_52MHz) && priv->cfg.boot_hs_f_max != 25) {
+ 		imd = HSDDR52_DDR50;
+ 		for (ifreq = 2; ifreq >= 2; ifreq--) /*1-25MHz; 2-50MHz; 3-100MHz; 4-150MHz; 5-200MHz*/ {
+ 			sdly = p[imd*MAX_CLK_FREQ_NUM+ifreq];
+@@ -1678,6 +1678,8 @@
+ 	imd = HSSDR52_SDR25;
+ 	ifreq = CLK_50M;
+ 	MMCINFO("use default speed mode: %d-%s, ifreq: %d\n", imd, spd_name[imd], ifreq);
++	if (priv->cfg.boot_hs_f_max == 25)
++		ifreq = CLK_25M;
+ 
+ 
+ 	//MMCINFO("don't find best speed mode and freq\n");
 --- a/drivers/net/Kconfig
 +++ b/drivers/net/Kconfig
 @@ -1,5 +1,4 @@
@@ -380,6 +515,37 @@ docs/bootchain-own.md lists what goes with them.
  }
  
  int sunxi_sprite_mmc_flush(void)
+--- a/env/env.c
++++ b/env/env.c
+@@ -6,6 +6,7 @@
+ 
+ #include <common.h>
+ #include <environment.h>
++#include <private_uboot.h>
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+@@ -198,6 +199,20 @@
+ 		if (!env_has_inited(drv->location))
+ 			continue;
+ 
++#ifdef CONFIG_DISP2_SUNXI
++		if (uboot_spare_head.boot_data.work_mode == WORK_MODE_BOOT) {
++			extern int sunxi_get_lcd_op_finished(void);
++			/* Show the logo before env load and bootdelay, as on the printer. */
++			disable_interrupts();
++			while (!sunxi_get_lcd_op_finished()) {
++				asm volatile("wfi");
++				enable_interrupts();
++				isb();
++				disable_interrupts();
++			}
++			enable_interrupts();
++		}
++#endif
+ 		tick_printf("Loading Environment from %s... ", drv->name);
+ 		ret = drv->load();
+ 		if (ret)
 --- a/include/ns16550.h
 +++ b/include/ns16550.h
 @@ -121,9 +121,8 @@

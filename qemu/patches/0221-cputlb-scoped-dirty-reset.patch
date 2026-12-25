@@ -1,0 +1,159 @@
+Subject: cputlb: skip clean modes and disjoint RAM ranges in dirty TLB sweeps
+
+tlb_reset_dirty() and tlb_set_dirty() scanned all 22 ARM MMU modes on
+every CPU and read cold fulltlb[] entries even for empty or clean slots.
+Mask by cpu->neg.tlb.c.dirty, track per-mode host address bounds of
+writable RAM entries without TLB_NOTDIRTY so disjoint CPUs (e.g. M4s on
+A7 DRAM clears) and non-overlapping modes return immediately, and check
+ent->addr_write before full->slow_flags[].
+
+--- a/include/hw/core/cpu.h
++++ b/include/hw/core/cpu.h
+@@ -300,6 +300,9 @@
+     size_t n_used_entries;
+     /* The next index to use in the tlb victim table.  */
+     size_t vindex;
++    /* Host address bounds of writable RAM entries without TLB_NOTDIRTY.  */
++    uintptr_t dirty_lo;
++    uintptr_t dirty_hi;
+     /* The tlb victim table, in two parts.  */
+     CPUTLBEntry vtable[CPU_VTLB_SIZE];
+     CPUTLBEntryFull vfulltlb[CPU_VTLB_SIZE];
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -274,6 +274,8 @@
+     desc->large_page_addr = -1;
+     desc->large_page_mask = -1;
+     desc->vindex = 0;
++    desc->dirty_lo = UINTPTR_MAX;
++    desc->dirty_hi = 0;
+     memset(fast->table, -1, sizeof_tlb(fast));
+     memset(desc->vtable, -1, sizeof(desc->vtable));
+ }
+@@ -891,14 +893,28 @@
+  *
+  * Called with tlb_c.lock held.
+  */
++static inline void tlb_note_dirty_range(CPUTLBDesc *desc, uintptr_t host)
++{
++    if (host < desc->dirty_lo) {
++        desc->dirty_lo = host;
++    }
++    if (host > desc->dirty_hi) {
++        desc->dirty_hi = host;
++    }
++}
++
+ static void tlb_reset_dirty_range_locked(CPUTLBEntryFull *full, CPUTLBEntry *ent,
+                                          uintptr_t start, uintptr_t length)
+ {
+     const uintptr_t addr = ent->addr_write;
+-    int flags = addr | full->slow_flags[MMU_DATA_STORE];
++    const uintptr_t mask =
++        TLB_INVALID_MASK | TLB_MMIO | TLB_DISCARD_WRITE | TLB_NOTDIRTY;
+ 
+-    flags &= TLB_INVALID_MASK | TLB_MMIO | TLB_DISCARD_WRITE | TLB_NOTDIRTY;
+-    if (flags == 0) {
++    /* Avoid touching cold fulltlb[] for empty, read-only, or clean slots.  */
++    if ((addr & mask) != 0) {
++        return;
++    }
++    if ((full->slow_flags[MMU_DATA_STORE] & mask) == 0) {
+         uintptr_t host = (addr & TARGET_PAGE_MASK) + ent->addend;
+         if ((host - start) < length) {
+             qatomic_set(&ent->addr_write, addr | TLB_NOTDIRTY);
+@@ -922,15 +938,28 @@
+  */
+ void tlb_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
+ {
+-    int mmu_idx;
++    uintptr_t last;
++    bool no_wrap;
++    MMUIdxMap work;
++
++    if (!length) {
++        return;
++    }
++    last = start + length - 1;
++    no_wrap = last >= start;
+ 
+     qemu_spin_lock(&cpu->neg.tlb.c.lock);
+-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
++    for (work = cpu->neg.tlb.c.dirty; work; work &= work - 1) {
++        int mmu_idx = ctz32(work);
+         CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
+         CPUTLBDescFast *fast = cpu_tlb_fast(cpu, mmu_idx);
+         unsigned int n = tlb_n_entries(fast);
+         unsigned int i;
+ 
++        if (desc->dirty_lo > desc->dirty_hi ||
++            (no_wrap && (desc->dirty_hi < start || desc->dirty_lo > last))) {
++            continue;
++        }
+         for (i = 0; i < n; i++) {
+             tlb_reset_dirty_range_locked(&desc->fulltlb[i], &fast->table[i],
+                                          start, length);
+@@ -940,16 +969,22 @@
+             tlb_reset_dirty_range_locked(&desc->vfulltlb[i], &desc->vtable[i],
+                                          start, length);
+         }
++        if (no_wrap && start <= desc->dirty_lo && last >= desc->dirty_hi) {
++            desc->dirty_lo = UINTPTR_MAX;
++            desc->dirty_hi = 0;
++        }
+     }
+     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+ }
+ 
+ /* Called with tlb_c.lock held */
+-static inline void tlb_set_dirty1_locked(CPUTLBEntry *tlb_entry,
++static inline void tlb_set_dirty1_locked(CPUTLBDesc *desc,
++                                         CPUTLBEntry *tlb_entry,
+                                          vaddr addr)
+ {
+     if (tlb_entry->addr_write == (addr | TLB_NOTDIRTY)) {
+         tlb_entry->addr_write = addr;
++        tlb_note_dirty_range(desc, (uintptr_t)addr + tlb_entry->addend);
+     }
+ }
+ 
+@@ -957,20 +992,20 @@
+    so that it is no longer dirty */
+ static void tlb_set_dirty(CPUState *cpu, vaddr addr)
+ {
+-    int mmu_idx;
++    MMUIdxMap work;
+ 
+     assert_cpu_is_self_or_stopped(cpu);
+ 
+     addr &= TARGET_PAGE_MASK;
+     qemu_spin_lock(&cpu->neg.tlb.c.lock);
+-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
+-        tlb_set_dirty1_locked(tlb_entry(cpu, mmu_idx, addr), addr);
+-    }
+-
+-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
++    for (work = cpu->neg.tlb.c.dirty; work; work &= work - 1) {
++        int mmu_idx = ctz32(work);
++        CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
+         int k;
++
++        tlb_set_dirty1_locked(desc, tlb_entry(cpu, mmu_idx, addr), addr);
+         for (k = 0; k < CPU_VTLB_SIZE; k++) {
+-            tlb_set_dirty1_locked(&cpu->neg.tlb.d[mmu_idx].vtable[k], addr);
++            tlb_set_dirty1_locked(desc, &desc->vtable[k], addr);
+         }
+     }
+     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+@@ -1178,6 +1213,11 @@
+     }
+     tlb_set_compare(full, &tn, addr_page, write_flags,
+                     MMU_DATA_STORE, prot & PAGE_WRITE);
++    if ((prot & PAGE_WRITE) &&
++        !((tn.addr_write | full->slow_flags[MMU_DATA_STORE]) &
++          (TLB_INVALID_MASK | TLB_MMIO | TLB_DISCARD_WRITE | TLB_NOTDIRTY))) {
++        tlb_note_dirty_range(desc, addend);
++    }
+ 
+     copy_tlb_helper_locked(te, &tn);
+     tlb_n_used_entries_inc(cpu, mmu_idx);

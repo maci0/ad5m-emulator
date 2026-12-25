@@ -145,6 +145,14 @@ int64_t n32_tim_burst_end(N32TimState *s)
     return end;
 }
 
+/* As the handler clears the flag of the last one that is owed. */
+void n32_tim_burst_done(N32TimState *s)
+{
+    s->owed = 0;
+    s->regs[R_STS] &= ~R_STS_UDITF_MASK;
+    n32_tim_update_irq(s);
+}
+
 static void n32_tim_flag_owed(N32TimState *s)
 {
     if (s->owed && !(s->regs[R_STS] & R_STS_UDITF_MASK)) {

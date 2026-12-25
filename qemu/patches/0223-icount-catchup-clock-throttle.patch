@@ -1,0 +1,41 @@
+Subject: icount: match catchup_ahead host clock gate to the 2 ms sleep threshold
+
+rr_cpu_thread_fn() is the only caller of icount_catchup_ahead() and sleeps
+only when ahead > 2 ms, yet icount_catchup_ahead() stopped trusting
+icount_catchup_reached at 1 ms, calling cpu_get_clock() (clock_gettime, a
+JS call in the browser) on every round while 1-2 ms ahead of real time.
+Match the gate to -2 * SCALE_MS and collapse the duplicate icount_get()
+read in icount_catchup_lag(). Virtual time and sleep behavior are exact.
+
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -361,7 +361,8 @@
+ /* Real time minus virtual time, after dropping what is not made up for */
+ static int64_t icount_catchup_lag(void)
+ {
+-    int64_t lag = cpu_get_clock() - icount_catchup_skew - icount_get();
++    int64_t now = icount_get();
++    int64_t lag = cpu_get_clock() - icount_catchup_skew - now;
+ 
+     if (lag > ICOUNT_MAX_LAG) {
+         icount_catchup_skew += lag - ICOUNT_MAX_LAG;
+@@ -374,7 +375,7 @@
+         icount_catchup_skew += lag;
+         lag = 0;
+     }
+-    icount_catchup_reached = icount_get() + lag;
++    icount_catchup_reached = now + lag;
+     return lag;
+ }
+ 
+@@ -392,8 +393,8 @@
+     if (!icount_catchup || icount_turbo) {
+         return 0;
+     }
+-    /* A lead of less than 1 ms does not count. */
+-    if (icount_catchup_behind(-SCALE_MS)) {
++    /* rr_cpu_thread_fn() sleeps only when ahead > 2 ms. */
++    if (icount_catchup_behind(-2 * SCALE_MS)) {
+         return 0;
+     }
+     return MAX(0, -icount_catchup_lag());

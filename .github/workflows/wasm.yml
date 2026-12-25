@@ -56,6 +56,8 @@ jobs:
           docker run --rm "$TAG" dpkg-query -W | tee "$RUNNER_TEMP/packages"
           sha256sum <"$RUNNER_TEMP/packages"
       - name: Build
+        env:
+          RELEASE: 1
         run: wasm/build.sh
       - name: SHA-256
         env:

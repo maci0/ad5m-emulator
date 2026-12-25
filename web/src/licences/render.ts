@@ -1,7 +1,7 @@
 // Build step of the licence page. It puts the components of data.json with
 // their full licence texts into licences.html, and stops the build if a text,
 // a version or a copyright line is missing, or if the site contains code from
-// a package that data.json does not list. tools/image/licence_data.py writes
+// a package that data.json does not list. tools/image/licence-data.ts writes
 // data.json and texts/.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -119,7 +119,7 @@ const RELEASES = `${REPOSITORY}/releases/download/`;
 
 function sourceLine(c: Component, packs: PublishedPacks): string {
   const file = c.source.file ?? c.source.url.split("/").at(-1)!;
-  // component_list.py renames "+", which GitHub does not keep.
+  // component-list.ts renames "+", which GitHub does not keep.
   const copy = packs.sources.find((s) => s.name === file.replaceAll("+", "_"));
   const link = (url: string, text: string) => `<a href="${esc(url)}">${esc(text)}</a>`;
   return [

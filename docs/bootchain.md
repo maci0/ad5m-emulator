@@ -31,7 +31,7 @@ then the UI.
 ## Time from power on to the home page
 
 Stock chain, both controller boards, settings page opened by touch in the same
-run (`tests/bootchain/boot.py --mcu DIR --tap`). Virtual seconds:
+run (`tests/bootchain/boot.ts --mcu DIR --tap`). Virtual seconds:
 
 | `-icount` | logo | kernel | login | start program | first UI frame | home page | settings page | host s |
 |---|---|---|---|---|---|---|---|---|

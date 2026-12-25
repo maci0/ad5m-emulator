@@ -1,0 +1,141 @@
+Subject: target/arm: more places where a board can act for its guest
+
+ARMCPU::board_hook (0164) is one address for each CPU. arm_set_board_hook()
+adds a table of four. A function of the table may also go on elsewhere: the
+generated code then leaves the TB. The insn of an entry ends its TB, so the
+function can call devices and read the clock. Each call compares the pc with the
+entry, so a TB of an old entry does nothing. A changed entry leaves translated
+code alone: to drop it would end the slice of the CPU.
+Code without an entry is translated as before.
+
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -939,6 +939,10 @@
+         i_->idregs[idx_];                                               \
+     })
+ 
++/* Returns true if it has set env->regs[15] to where the CPU goes on. */
++typedef bool ARMBoardHook(void *opaque);
++#define ARM_BOARD_HOOKS 4
++
+ /**
+  * ARMCPU:
+  * @env: #CPUARMState
+@@ -967,6 +971,13 @@
+     void (*board_hook)(void *opaque);
+     void *board_hook_opaque;
+ 
++    /* More of them that may also go on elsewhere, see arm_set_board_hook(). */
++    struct {
++        uint32_t pc;        /* 0: free */
++        ARMBoardHook *fn;
++        void *opaque;
++    } board_hooks[ARM_BOARD_HOOKS];
++
+     /* What a DACR write has to remove from the TLB; see dacr_write(). */
+     struct {
+         uint32_t page[8];   /* pages of domain, used by a privileged regime */
+@@ -1299,6 +1310,25 @@
+ void arm_cpu_do_interrupt(CPUState *cpu);
+ void arm_v7m_cpu_do_interrupt(CPUState *cpu);
+ 
++/*
++ * Call @fn before each run of the T32 insn at @pc, never one inside of an IT
++ * block; 0 frees entry @n. @fn finds the registers of the CPU up to date, pc
++ * included, and the insn at @pc ends its TB, so it may do what an insn that does
++ * I/O may do: read the clock and call devices. It may change registers and
++ * memory, but not the mode of the CPU. It charges insns only by taking them from
++ * icount_decr.u16.low, and never more than are there: a move between that and
++ * icount_extra changes where the insns are booked next, and with that the lead
++ * that a CPU has when it gets to its idle loop.
++ * While it runs, the insn at @pc counts as executed. A changed entry drops no
++ * translated code, as that would end the slice of the CPU: a block from before
++ * may run without a call, so nothing may depend on one. Other code can change
++ * at any time without a word, so @fn compares all that it relies on before it
++ * charges anything.
++ * Not called while a debugger has breakpoints, watchpoints or single step.
++ */
++void arm_set_board_hook(ARMCPU *cpu, unsigned n, uint32_t pc,
++                        ARMBoardHook *fn, void *opaque);
++
+ typedef struct ARMGranuleProtectionConfig {
+     /* GPCCR_EL3 */
+     uint64_t gpccr;
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -56,6 +56,7 @@
+ DEF_HELPER_2(wfi, void, env, i32)
+ DEF_HELPER_1(idle_loop, i32, env)
+ DEF_HELPER_1(board_hook, void, env)
++DEF_HELPER_2(board_hook_n, i32, env, i32)
+ DEF_HELPER_2(wfe, void, env, i32)
+ DEF_HELPER_2(wfit, void, env, i32)
+ DEF_HELPER_2(wfet, void, env, i32)
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -477,6 +477,43 @@
+ #endif
+ }
+ 
++#ifndef CONFIG_USER_ONLY
++void arm_set_board_hook(ARMCPU *cpu, unsigned n, uint32_t pc,
++                        ARMBoardHook *fn, void *opaque)
++{
++    assert(n < ARM_BOARD_HOOKS);
++    cpu->board_hooks[n].pc = pc;
++    cpu->board_hooks[n].fn = fn;
++    cpu->board_hooks[n].opaque = opaque;
++}
++#endif
++
++/* The pc is up to date. Returns 1 if the TB must be left now. */
++uint32_t HELPER(board_hook_n)(CPUARMState *env, uint32_t n)
++{
++#ifndef CONFIG_USER_ONLY
++    ARMCPU *cpu = env_archcpu(env);
++    CPUState *cs = env_cpu(env);
++
++    /* A debugger is shown every insn. */
++    if (cpu_single_stepping(cs) || !QTAILQ_EMPTY(&cs->breakpoints) ||
++        !QTAILQ_EMPTY(&cs->watchpoints)) {
++        return 0;
++    }
++    if (cpu->board_hooks[n].pc != env->regs[15] ||
++        !cpu->board_hooks[n].fn(cpu->board_hooks[n].opaque)) {
++        return 0;
++    }
++    /* The insn at the hook, the last of the TB, did not run. */
++    if (icount_enabled()) {
++        cs->neg.icount_decr.u16.low++;
++    }
++    return 1;
++#else
++    return 0;
++#endif
++}
++
+ void HELPER(wfit)(CPUARMState *env, uint32_t rd)
+ {
+ #ifdef CONFIG_USER_ONLY
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -6759,6 +6759,19 @@
+     if (unlikely(pc && pc == env_archcpu(env)->board_hook_pc)) {
+         gen_helper_board_hook(tcg_env);
+     }
++    for (int i = 0; i < ARM_BOARD_HOOKS && !dc->condexec_mask; i++) {
++        if (unlikely(pc && pc == env_archcpu(env)->board_hooks[i].pc)) {
++            TCGv_i32 leave = tcg_temp_new_i32();
++            TCGLabel *stay = gen_new_label();
++
++            translator_io_start(&dc->base);
++            gen_update_pc(dc, 0);
++            gen_helper_board_hook_n(leave, tcg_env, tcg_constant_i32(i));
++            tcg_gen_brcondi_i32(TCG_COND_EQ, leave, 0, stay);
++            tcg_gen_exit_tb(NULL, 0);
++            gen_set_label(stay);
++        }
++    }
+     insn = arm_lduw_code(env, &dc->base, pc, dc->sctlr_b);
+     is_16bit = thumb_insn_is_16bit(dc, dc->base.pc_next, insn);
+     pc += 2;

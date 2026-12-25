@@ -159,23 +159,9 @@ build_socketio() {
     # The symbols that firmwareExe imports from libssioclient_arm.so.1 are in
     # namespace ssio instead of sio and use io_emit instead of emit, which Qt
     # defines as a macro.
-    python3 - "$bdir/src" <<'PY'
-import os, re, sys
-root = sys.argv[1]
-for dirpath, _, filenames in os.walk(root):
-    for fn in filenames:
-        if not fn.endswith(('.h', '.cpp')):
-            continue
-        p = os.path.join(dirpath, fn)
-        with open(p, 'r') as f:
-            s = f.read()
-        s = re.sub(r'\bnamespace\s+sio\b', 'namespace ssio', s)
-        s = re.sub(r'\bsio::', 'ssio::', s)
-        if fn in ('sio_socket.h', 'sio_socket.cpp'):
-            s = re.sub(r'\bemit\b', 'io_emit', s)
-        with open(p, 'w') as f:
-            f.write(s)
-PY
+    find "$bdir/src" -type f \( -name '*.h' -o -name '*.cpp' \) -exec \
+        sed -Ei 's/\bnamespace\s+sio\b/namespace ssio/g; s/\bsio::/ssio::/g' {} +
+    sed -Ei 's/\bemit\b/io_emit/g' "$bdir"/src/sio_socket.{h,cpp}
 
     (
         cd "$bdir"

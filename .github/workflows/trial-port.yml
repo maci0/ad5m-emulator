@@ -19,8 +19,9 @@ env:
   SERIAL: 28ea591667364d81137217461c2a733764bf644815bdcea24f7458ec6b8e0a2c
   # The same from 2 to 3 s, for a machine that ran through and for a loaded one.
   SERIAL_LOADED: 347d895955a6df6daad84cdd6ab176ea1f5b99fbf48563c1c7e155f23b3b162d
-  # The firmware 5.2.0 until 6 s, with the QEMU of v1.0.0 for Linux.
-  SERIAL_FIRMWARE: c052b79cedb5c33b749535a8f84ec6475e837ecb4e6f2e6bc4ba33e80379ee59
+  # The firmware 5.2.0 until 6 s, with the QEMU of v1.0.0 for Linux. It belongs
+  # to the disk made from the packs of v1.2.0 and changes with them.
+  SERIAL_FIRMWARE: a4b5309f090c50a2f6670a5150c8667a2384e814baefd6e888460b499adeaf1e
 
 jobs:
   # The published QEMU for Linux: a machine for the others to load, and the speed

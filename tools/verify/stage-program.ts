@@ -11,7 +11,7 @@
 //                   on, all made from COMMIT
 //   --public CLONE  a clone of the public repository that has COMMIT
 //   --native DIR    what pin-native.ts wrote, if this version brings a native QEMU
-//   --sources DIR   its source archives, from licence_data.py --collect
+//   --sources DIR   its source archives, from licence-data.ts --collect
 //   --packs DIR     what packs.ts stage wrote, if this version brings packs: the
 //                   programs must have its list inside, and its files go into OUT
 //
@@ -32,7 +32,7 @@ import { systemOf, TABLE } from './pin-native.ts';
 const ROOT = resolve(import.meta.dir, '../..');
 const RUN_MS = 120_000;
 /** The first release whose native QEMU has every option that tools/local.ts gives a new printer. */
-const OPTIONS_SINCE = 'v1.2.0';
+const OPTIONS_SINCE = 'v1.3.0';
 
 const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 function run(cmd: string[]): string {

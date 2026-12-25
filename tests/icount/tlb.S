@@ -7,7 +7,7 @@
  *
  * It makes the TLB of QEMU large, uses little of it for 300 ms of virtual
  * time, changes the page table entry of a page without a flush, and reads 15
- * pages that share its place in a TLB of up to 128 entries. test_repeat.py
+ * pages that share its place in a TLB of up to 128 entries. repeat.test.ts
  * holds the assembled words:
  *   arm-none-eabi-as -march=armv7ve -o tlb.o tlb.S
  *   arm-none-eabi-objcopy -O binary tlb.o tlb.bin

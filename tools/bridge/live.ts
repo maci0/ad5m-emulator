@@ -5,8 +5,8 @@
 //
 // Usage: bun tools/bridge/live.ts IMAGE --mcus DIR [--area DIR | --flash-boot |
 //          --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE]
-//          [--icount OPTIONS] [--emmc hs200] [--timed] [--keep DISK [--seed]]
-//          [--usb PATH]... [--net]
+//          [--icount OPTIONS] [--emmc hs200] [--timed] [--cpu-speed]
+//          [--keep DISK [--seed]] [--usb PATH]... [--net]
 //          [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]
 //        bun tools/bridge/live.ts --attach TWIN [--console SOCKET] [--port N]
 //          [--site DIR]
@@ -25,6 +25,8 @@
 //                 QEMU of v1.1.0
 //   --timed       transfers of the eMMC take time and the processor gets warm,
 //                 if the machine is made now; needs the QEMU of v1.2.0
+//   --cpu-speed   single-core Cortex-A7 speed matches the printer, if the
+//                 machine is made now; needs the QEMU of v1.3.0
 //   --keep DISK   raw disk used instead of IMAGE, with all changes kept for
 //                 the next start; made from IMAGE if it is missing
 //                 (default: changes are discarded)
@@ -202,7 +204,7 @@ function clearDead(parent: string, kind: 'live' | 'site'): void {
 /** The port that `text` names, or null. An empty text is none: 0 would mean any. */
 export const portOf = (text: string): number | null => (/^\d{1,5}$/.test(text) && Number(text) <= 65535 ? Number(text) : null);
 
-const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--emmc hs200] [--timed] [--keep DISK [--seed]] [--usb PATH]... [--net] [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
+const USAGE = 'Usage: live.ts IMAGE --mcus DIR [--area DIR | --flash-boot | --direct | --kernel FILE [--dtb FILE]] [--iap FILE] [--qemu FILE] [--icount OPTIONS] [--emmc hs200] [--timed] [--cpu-speed] [--keep DISK [--seed]] [--usb PATH]... [--net] [--no-add-ons] [--no-forge-x-usb] [--port N] [--site DIR]\n       live.ts --attach TWIN [--console SOCKET] [--port N] [--site DIR]';
 
 /** What differs where there is no clone. */
 export interface Own {
@@ -233,6 +235,7 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
       seed: { type: 'boolean', default: false },
       emmc: { type: 'string' },
       timed: { type: 'boolean', default: false },
+      'cpu-speed': { type: 'boolean', default: false },
       usb: { type: 'string', multiple: true },
       net: { type: 'boolean', default: false },
       'no-add-ons': { type: 'boolean', default: false },
@@ -245,7 +248,7 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
   });
   const port = portOf(v.port);
   const starts = [v.area !== undefined, v['flash-boot'], v.direct || v.kernel !== undefined].filter(Boolean).length;
-  const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 || v.keep !== undefined || v.seed || v.emmc !== undefined || v.timed || v.usb !== undefined || v.net || v['no-add-ons'] || v['no-forge-x-usb'] : positionals.length !== 1 || !v.mcus || starts > 1 || v.seed && v.keep === undefined;
+  const wrong = v.attach !== undefined ? positionals.length > 0 || starts > 0 || v.keep !== undefined || v.seed || v.emmc !== undefined || v.timed || v['cpu-speed'] || v.usb !== undefined || v.net || v['no-add-ons'] || v['no-forge-x-usb'] : positionals.length !== 1 || !v.mcus || starts > 1 || v.seed && v.keep === undefined;
   if (wrong || port === null || v.emmc !== undefined && v.emmc !== HS200) {
     console.error(USAGE);
     return 2;
@@ -282,7 +285,7 @@ export async function main(argv: string[], { scratch = join(ROOT, '.scratch'), b
     if (v.attach === undefined) {
       console.log('Starting the machine');
       machine = await startMachine({
-        image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, burstUs: 200, keep: v.keep, seed: v.seed, emmc: v.emmc, timed: v.timed, usb: v.usb, net,
+        image: positionals[0]!, dir, qemu: v.qemu, mcus: v.mcus, iap: v.iap, icount: v.icount, burstUs: 200, keep: v.keep, seed: v.seed, emmc: v.emmc, timed: v.timed, cpuSpeed: v['cpu-speed'], usb: v.usb, net,
         onWait: (why) => {
           waits = why;
           tellPage();

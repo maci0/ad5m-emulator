@@ -24,12 +24,15 @@ const seeded: SharedMachine = { ...machine, seed: SEED };
 const FIRST = '019012946498d20123456789ab050200006b2bb7c0ff7f00abababababababababababababababababababababababababababababababab80f10407e80709ae039403012808ae039403002a001c0000008080f08f04e09a0423000000cd99b3f20bcd99b3ee03904ec50110ece681e902ecc0bca907f3e4bd9907e8c2c9ab0600c201010a';
 const FIRST_LINK = '#state=Y5wgNCVlxiVGZdf0ztWsTAwM2drbD_yvZ1hNADR8ZGF_wc65jnkKM6MGB4hi0GKQYWBgaGj40M_yYBaLMgMDw9mZmz9xn525-R3zBL-jjAJvnjW-ZHpzYM9K9s9P9s5kf3Ho5Go2hkOMjFwA';
 const direct: SharedMachine = { ...machine, direct: true };
-/** By flags. Not here: 2 and 6, a seed without the boot loader. Each also with 8, the transfer times. */
+/** By flags. Not here: 2 and 6, a seed without the boot loader. Each also with 8 (timed) and 16 (cpuSpeed). */
 const UNTIMED: readonly [number, Pick<SharedMachine, 'direct' | 'seed' | 'emmc'>][] = [
   [0, { direct: true }], [1, { direct: false }], [3, { direct: false, seed: SEED }],
   [4, { direct: true, emmc: 'hs200' }], [5, { direct: false, emmc: 'hs200' }], [7, { direct: false, seed: SEED, emmc: 'hs200' }],
 ];
-const HOW = new Map<number, Pick<SharedMachine, 'direct' | 'seed' | 'emmc' | 'timed'>>(UNTIMED.flatMap(([flags, how]) => [[flags, how], [flags | 8, { ...how, timed: true }]]));
+const WITH_TIMED: readonly [number, Pick<SharedMachine, 'direct' | 'seed' | 'emmc' | 'timed'>][] =
+  UNTIMED.flatMap(([flags, how]) => [[flags, how], [flags | 8, { ...how, timed: true as const }]]);
+const HOW = new Map<number, Pick<SharedMachine, 'direct' | 'seed' | 'emmc' | 'timed' | 'cpuSpeed'>>(
+  WITH_TIMED.flatMap(([flags, how]) => [[flags, how], [flags | 16, { ...how, cpuSpeed: true as const }]]));
 const { direct: _, ...common } = machine;
 /** Format 2, put together by hand. */
 const flagged = (flags: number): Uint8Array => {
@@ -85,8 +88,8 @@ describe('link to a machine', () => {
     expect(await decodeLink(FIRST_LINK)).toEqual(direct);
   });
 
-  test('all sixteen flags: twelve machines both ways, four refused', () => {
-    for (let flags = 0; flags < 16; flags++) {
+  test('all thirty-two flags: twenty-four machines both ways, eight refused', () => {
+    for (let flags = 0; flags < 32; flags++) {
       const how = HOW.get(flags);
       if (!how) {
         expect(() => unpack(flagged(flags))).toThrow('damaged');
@@ -101,7 +104,7 @@ describe('link to a machine', () => {
   });
 
   test('refuses a flag that it does not know, whatever else is set', () => {
-    for (let flags = 16; flags < 256; flags++) expect(() => unpack(flagged(flags))).toThrow('another version');
+    for (let flags = 32; flags < 256; flags++) expect(() => unpack(flagged(flags))).toThrow('another version');
   });
 
   test('refuses a seed that is cut or no seed, and does not name it', () => {

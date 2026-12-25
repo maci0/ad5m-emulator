@@ -121,3 +121,24 @@ test('hub, blades, ring and direction of each fan fit the model', async () => {
     expect(angles.some((a) => !has(a + Math.PI / count))).toBe(true);
   }
 });
+
+test('at rest a fan comes up to speed without being turned, and tells when its picture changes', () => {
+  const map = parts();
+  const fans = new Fans((n) => map.get(n)!);
+  const off = { part: 0, chamber: 0, heatbreak: 0, internal: 0, external: 0, supply: 0 };
+  fans.update(off, 0.1, false);
+  expect(fans.turning).toEqual([]);
+  const seen = new Set([fans.looks.join()]);
+  for (let i = 0; i < 200; i++) {
+    fans.rest({ ...off, supply: 1 }, 0.02);
+    seen.add(fans.looks.join());
+  }
+  expect(fans.turning).toEqual(['supply']);
+  expect(map.get(FANS.supply.part)!.rotation.z).toBeCloseTo(0, 9);
+  // Standing, turning blades, blades with the disc, the disc.
+  expect(seen.size).toBeGreaterThanOrEqual(3);
+  expect(fans.looks.at(-1)).toBe(3);
+  for (let i = 0; i < 1000; i++) fans.rest(off, 0.02);
+  expect(fans.turning).toEqual([]);
+  expect(fans.looks).toEqual([0, 0, 0, 0, 0, 0]);
+});

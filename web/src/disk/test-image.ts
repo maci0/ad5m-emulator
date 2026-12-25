@@ -5,7 +5,7 @@ import { crc32 } from "node:zlib";
 import { PARTITION_NAMES } from "./local-image";
 
 export const SECTOR = 512;
-/** tools/image/geometry.py: the first LBA of each partition, then the end. */
+/** tools/image/geometry.ts: the first LBA of each partition, then the end. */
 export const REAL = [73728, 142604, 144652, 146700, 217100, 219148, 2840588, 15269855];
 export const REAL_DISK = 15269888;
 export const SMALL = [2048, 2064, 2080, 2096, 2112, 2128, 4096, 20480];

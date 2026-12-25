@@ -51,7 +51,7 @@ const SECRET_PATTERNS: { name: string; re: RegExp }[] = [
   { name: 'wpa-psk', re: /psk\s*=\s*(?:\\*"[^"\\]{8,}\\*"|[0-9a-fA-F]{64}(?![0-9a-fA-F]))/ },
   { name: 'wpa-passphrase', re: /wpa_passphrase\s*=\s*(?!%)[!-~][ -~]{7}/ },
   { name: 'wifi-ssid', re: /ssid\s*=\s*\\*"(?!%s\\*")[^"\\]{2,}\\*"/ },
-  // hostapd.conf. AD5M-Twin is the name that build_disk.py and the overlay give.
+  // hostapd.conf. AD5M-Twin is the name that build-disk.ts and the overlay give.
   { name: 'wifi-ssid', re: /(?:^|\n)[ \t]*ssid=(?!AD5M-Twin\s)[^\s"'%$<,();](?:[^\r\n"'%$<,();\0]*[^\s"'%$<,();\0])[ \t]*(?:\r?\n|$)/ },
   // Names the user of the computer that built the file. web_user is the home
   // directory in Emscripten's own file system; the others are the examples in

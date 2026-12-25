@@ -1,0 +1,393 @@
+Subject: hw/usb/dev-storage: with catchup=on a request ends on the virtual clock
+
+Patch 0120 puts only the bottom halves with a reentrancy guard on the virtual
+clock. The end of a request of the block layer has none (blk_aio_prwv()), so
+the host decided when the guest got its data, and a run with a USB stick could
+not be repeated. The eMMC is not affected, it is read within the instruction.
+
+With catchup=on the stick waits for the block layer as soon as it has given a
+request to the SCSI disk, while the virtual clock stands still, and tells the
+end from a timer on the virtual clock. That covers each kind of request at one
+place. x-request-ns and x-bytes-per-second make the end later; no real stick is
+measured, so both are 0 as before. An end that is held back is saved with the
+machine, in a section that exists only then.
+
+--- a/hw/usb/dev-storage-classic.c
++++ b/hw/usb/dev-storage-classic.c
+@@ -73,6 +73,12 @@
+     DEFINE_BLOCK_ERROR_PROPERTIES(MSDState, conf),
+     DEFINE_PROP_BOOL("removable", MSDState, removable, false),
+     DEFINE_PROP_BOOL("commandlog", MSDState, commandlog, false),
++    /*
++     * Virtual time that each transfer to or from the medium takes, with
++     * -icount catchup=on. Not measured on a real stick yet: 0 is no time.
++     */
++    DEFINE_PROP_UINT64("x-request-ns", MSDState, request_ns, 0),
++    DEFINE_PROP_UINT64("x-bytes-per-second", MSDState, bytes_per_second, 0),
+ };
+ 
+ static void usb_msd_class_storage_initfn(ObjectClass *klass, const void *data)
+--- a/hw/usb/dev-storage.c
++++ b/hw/usb/dev-storage.c
+@@ -20,6 +20,10 @@
+ #include "hw/scsi/scsi.h"
+ #include "migration/vmstate.h"
+ #include "qemu/cutils.h"
++#include "qemu/aio-wait.h"
++#include "qemu/host-utils.h"
++#include "qemu/timer.h"
++#include "exec/icount.h"
+ #include "qom/object.h"
+ #include "trace.h"
+ 
+@@ -208,6 +212,51 @@
+     s->needs_reset = true;
+ }
+ 
++/*
++ * Wait for the block layer after a request was given to the SCSI disk. The
++ * end of a request comes in the main loop at a time of the host, and a run
++ * with -icount catchup=on could not be repeated. So the virtual clock stands
++ * still here, and what the request reports meanwhile is held back by
++ * usb_msd_hold() until end_timer. The guest sees the end of a request at a
++ * virtual time that only the request decides.
++ */
++static void usb_msd_wait(MSDState *s)
++{
++    if (!icount_catchup_enabled() || !s->req || !s->req->aiocb) {
++        return;
++    }
++    s->waiting = true;
++    AIO_WAIT_WHILE(NULL, s->req && s->req->aiocb);
++    s->waiting = false;
++}
++
++static void usb_msd_hold(MSDState *s, uint32_t end, uint32_t len,
++                         enum SCSIXferMode mode)
++{
++    int64_t ns = s->request_ns;
++    uint32_t bytes = 0;
++
++    assert(s->end == USB_MSD_END_NONE);
++    if (mode == SCSI_XFER_TO_DEV) {
++        bytes = s->scsi_off;
++    } else if (end == USB_MSD_END_DATA) {
++        bytes = len;
++    }
++    if (s->bytes_per_second) {
++        ns += muldiv64(bytes, NANOSECONDS_PER_SECOND, s->bytes_per_second);
++    }
++    s->end = end;
++    s->end_len = len;
++    timer_mod(s->end_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
++}
++
++static void usb_msd_forget_end(MSDState *s)
++{
++    timer_del(s->end_timer);
++    s->end = USB_MSD_END_NONE;
++    s->resumed_part = 0;
++}
++
+ static void usb_msd_copy_data(MSDState *s, USBPacket *p)
+ {
+     uint32_t len;
+@@ -223,6 +272,7 @@
+     s->data_len -= len;
+     if (s->scsi_len == 0 || s->data_len == 0) {
+         scsi_req_continue(s->req);
++        usb_msd_wait(s);
+     }
+ }
+ 
+@@ -239,12 +289,12 @@
+     memset(&s->csw, 0, sizeof(s->csw));
+ }
+ 
+-void usb_msd_transfer_data(SCSIRequest *req, uint32_t len)
++static void usb_msd_data_ready(MSDState *s, uint32_t len)
+ {
+-    MSDState *s = DO_UPCAST(MSDState, dev.qdev, req->bus->qbus.parent);
+     USBPacket *p = s->packet;
+ 
+-    if ((s->mode == USB_MSDM_DATAOUT) != (req->cmd.mode == SCSI_XFER_TO_DEV)) {
++    if ((s->mode == USB_MSDM_DATAOUT) !=
++        (s->req->cmd.mode == SCSI_XFER_TO_DEV)) {
+         usb_msd_fatal_error(s);
+         return;
+     }
+@@ -261,20 +311,22 @@
+     }
+ }
+ 
+-void usb_msd_command_complete(SCSIRequest *req, size_t resid)
++void usb_msd_transfer_data(SCSIRequest *req, uint32_t len)
+ {
+     MSDState *s = DO_UPCAST(MSDState, dev.qdev, req->bus->qbus.parent);
+-    USBPacket *p = s->packet;
+ 
+-    trace_usb_msd_cmd_complete(req->status, req->tag);
++    if (s->waiting) {
++        usb_msd_hold(s, USB_MSD_END_DATA, len, req->cmd.mode);
++    } else {
++        usb_msd_data_ready(s, len);
++    }
++}
+ 
+-    s->csw.sig = cpu_to_le32(0x53425355);
+-    s->csw.tag = cpu_to_le32(req->tag);
+-    s->csw.residue = cpu_to_le32(s->data_len);
+-    s->csw.status = req->status != 0;
++static void usb_msd_status_ready(MSDState *s)
++{
++    USBPacket *p = s->packet;
+ 
+-    /* OHCI goes on with its lists while a packet completes. */
+-    s->req = NULL;
++    s->csw.residue = cpu_to_le32(s->data_len);
+ 
+     if (s->packet) {
+         if (s->data_len == 0 && s->mode == USB_MSDM_DATAOUT) {
+@@ -303,9 +355,42 @@
+     } else if (s->data_len == 0) {
+         s->mode = USB_MSDM_CSW;
+     }
++}
++
++void usb_msd_command_complete(SCSIRequest *req, size_t resid)
++{
++    MSDState *s = DO_UPCAST(MSDState, dev.qdev, req->bus->qbus.parent);
++
++    trace_usb_msd_cmd_complete(req->status, req->tag);
++
++    s->csw.sig = cpu_to_le32(0x53425355);
++    s->csw.tag = cpu_to_le32(req->tag);
++    s->csw.status = req->status != 0;
++
++    /* OHCI goes on with its lists while a packet completes. */
++    s->req = NULL;
++
++    if (s->waiting) {
++        usb_msd_hold(s, USB_MSD_END_STATUS, 0, req->cmd.mode);
++    } else {
++        usb_msd_status_ready(s);
++    }
+     scsi_req_unref(req);
+ }
+ 
++static void usb_msd_end_timer(void *opaque)
++{
++    MSDState *s = opaque;
++    uint32_t end = s->end;
++
++    s->end = USB_MSD_END_NONE;
++    if (end == USB_MSD_END_DATA) {
++        usb_msd_data_ready(s, s->end_len);
++    } else if (end == USB_MSD_END_STATUS) {
++        usb_msd_status_ready(s);
++    }
++}
++
+ void usb_msd_request_cancelled(SCSIRequest *req)
+ {
+     MSDState *s = DO_UPCAST(MSDState, dev.qdev, req->bus->qbus.parent);
+@@ -313,6 +398,7 @@
+     trace_usb_msd_cmd_cancel(req->tag);
+ 
+     if (req == s->req) {
++        usb_msd_forget_end(s);
+         s->csw.sig = cpu_to_le32(0x53425355);
+         s->csw.tag = cpu_to_le32(req->tag);
+         s->csw.status = 1; /* error */
+@@ -332,6 +418,7 @@
+         scsi_req_cancel(s->req);
+     }
+     assert(s->req == NULL);
++    usb_msd_forget_end(s);
+ 
+     if (s->packet) {
+         usb_msd_packet_complete(s, USB_RET_STALL);
+@@ -394,7 +481,17 @@
+ 
+     if (s->req) {
+         scsi_req_cancel(s->req);
++    } else if (s->end == USB_MSD_END_STATUS) {
++        s->csw.status = 1; /* error, as for a request that is cancelled */
+     }
++    usb_msd_forget_end(s);
++}
++
++static void usb_msd_handle_attach(USBDevice *dev)
++{
++    /* Without a packet, a request goes on when the stick is pulled out. */
++    usb_msd_forget_end(USB_STORAGE_DEV(dev));
++    usb_desc_attach(dev);
+ }
+ 
+ static void usb_msd_handle_data(USBDevice *dev, USBPacket *p)
+@@ -410,6 +507,11 @@
+         p->status = USB_RET_STALL;
+         return;
+     }
++    if (s->resumed_part) {
++        /* The controller sends the packet again that was open at the save. */
++        p->actual_length = MIN(s->resumed_part, p->iov.size);
++        s->resumed_part = 0;
++    }
+ 
+     switch (p->pid) {
+     case USB_TOKEN_OUT:
+@@ -454,6 +556,7 @@
+             if (len) {
+                 scsi_req_continue(s->req);
+             }
++            usb_msd_wait(s);
+             break;
+ 
+         case USB_MSDM_DATAOUT:
+@@ -510,7 +613,7 @@
+                 goto fail;
+             }
+ 
+-            if (s->req) {
++            if (s->req || s->end != USB_MSD_END_NONE) {
+                 /* still in flight */
+                 trace_usb_msd_packet_async();
+                 s->packet = p;
+@@ -569,10 +672,60 @@
+     return NULL;
+ }
+ 
++static bool usb_msd_end_needed(void *opaque)
++{
++    MSDState *s = opaque;
++
++    return s->end != USB_MSD_END_NONE;
++}
++
++static int usb_msd_end_pre_save(void *opaque)
++{
++    MSDState *s = opaque;
++
++    /* After a load the packet has not come yet. */
++    s->end_part = s->packet ? s->packet->actual_length : s->resumed_part;
++    return 0;
++}
++
++static int usb_msd_end_post_load(void *opaque, int version_id)
++{
++    MSDState *s = opaque;
++
++    if (s->end > USB_MSD_END_STATUS) {
++        return -EINVAL;
++    }
++    s->resumed_part = s->end_part;
++    return 0;
++}
++
++static const VMStateDescription vmstate_usb_msd_end = {
++    .name = "usb-storage/end",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = usb_msd_end_needed,
++    .pre_save = usb_msd_end_pre_save,
++    .post_load = usb_msd_end_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(end, MSDState),
++        VMSTATE_UINT32(end_len, MSDState),
++        VMSTATE_UINT32(end_part, MSDState),
++        VMSTATE_TIMER_PTR(end_timer, MSDState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static int usb_msd_pre_load(void *opaque)
++{
++    usb_msd_forget_end(opaque);
++    return 0;
++}
++
+ static const VMStateDescription vmstate_usb_msd = {
+     .name = "usb-storage",
+     .version_id = 1,
+     .minimum_version_id = 1,
++    .pre_load = usb_msd_pre_load,
+     .fields = (const VMStateField[]) {
+         VMSTATE_USB_DEVICE(dev, MSDState),
+         VMSTATE_UINT32(mode, MSDState),
+@@ -584,9 +737,25 @@
+         VMSTATE_UINT32(csw.residue, MSDState),
+         VMSTATE_UINT8(csw.status, MSDState),
+         VMSTATE_END_OF_LIST()
++    },
++    .subsections = (const VMStateDescription * const []) {
++        &vmstate_usb_msd_end,
++        NULL
+     }
+ };
+ 
++static void usb_msd_init(Object *obj)
++{
++    MSDState *s = USB_STORAGE_DEV(obj);
++
++    s->end_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usb_msd_end_timer, s);
++}
++
++static void usb_msd_finalize(Object *obj)
++{
++    timer_free(USB_STORAGE_DEV(obj)->end_timer);
++}
++
+ static void usb_msd_class_initfn_common(ObjectClass *klass, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(klass);
+@@ -595,7 +764,7 @@
+     uc->product_desc   = "QEMU USB MSD";
+     uc->usb_desc       = &desc;
+     uc->cancel_packet  = usb_msd_cancel_io;
+-    uc->handle_attach  = usb_desc_attach;
++    uc->handle_attach  = usb_msd_handle_attach;
+     uc->handle_reset   = usb_msd_handle_reset;
+     uc->handle_control = usb_msd_handle_control;
+     uc->handle_data    = usb_msd_handle_data;
+@@ -608,6 +777,8 @@
+     .name = TYPE_USB_STORAGE,
+     .parent = TYPE_USB_DEVICE,
+     .instance_size = sizeof(MSDState),
++    .instance_init = usb_msd_init,
++    .instance_finalize = usb_msd_finalize,
+     .abstract = true,
+     .class_init = usb_msd_class_initfn_common,
+ };
+--- a/include/hw/usb/msd.h
++++ b/include/hw/usb/msd.h
+@@ -24,6 +24,13 @@
+     uint8_t status;
+ };
+ 
++/* What a request has done and the guest is not told yet */
++enum USBMSDEnd {
++    USB_MSD_END_NONE,
++    USB_MSD_END_DATA,   /* the buffer is ready, end_len bytes */
++    USB_MSD_END_STATUS, /* the command is complete, csw is set but residue */
++};
++
+ struct MSDState {
+     USBDevice dev;
+     enum USBMSDMode mode;
+@@ -41,6 +48,15 @@
+     bool commandlog;
+     SCSIDevice *scsi_dev;
+     bool needs_reset;
++    /* With -icount catchup=on, see usb_msd_wait() */
++    bool waiting;
++    uint32_t end;           /* enum USBMSDEnd */
++    uint32_t end_len;
++    uint32_t end_part;      /* saved: bytes that s->packet had already */
++    uint32_t resumed_part;  /* loaded: the same, until it comes again */
++    QEMUTimer *end_timer;
++    uint64_t request_ns;
++    uint64_t bytes_per_second;
+ };
+ 
+ typedef struct MSDState MSDState;

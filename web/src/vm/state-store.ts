@@ -191,12 +191,12 @@ function readPlace(v: unknown): Pick<StateNote, 'finger'> {
   return pixel(x) && pixel(y) ? { finger: { x, y } } : {};
 }
 
-const FIELDS: ReadonlySet<string> = new Set(['startTime', 'disk', 'history', 'finger', 'about', 'direct', 'seed', 'emmc', 'timed'] satisfies (keyof StateNote)[]);
+const FIELDS: ReadonlySet<string> = new Set(['startTime', 'disk', 'history', 'finger', 'about', 'direct', 'seed', 'emmc', 'timed', 'cpuSpeed'] satisfies (keyof StateNote)[]);
 
 /** null for the note of an earlier version of this page. */
 export function readNote(text: string): StateNote | null {
   try {
-    const v = JSON.parse(text) as { startTime?: unknown; history?: unknown; finger?: unknown; about?: unknown; direct?: unknown; seed?: unknown; emmc?: unknown; timed?: unknown; disk?: { id?: unknown; moment?: { at?: unknown; sum?: unknown } } | null } | null;
+    const v = JSON.parse(text) as { startTime?: unknown; history?: unknown; finger?: unknown; about?: unknown; direct?: unknown; seed?: unknown; emmc?: unknown; timed?: unknown; cpuSpeed?: unknown; disk?: { id?: unknown; moment?: { at?: unknown; sum?: unknown } } | null } | null;
     if (typeof v?.startTime !== 'number' || !Number.isFinite(v.startTime)) return null;
     const history = readHistory(v.history);
     if (!history) return null;

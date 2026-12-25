@@ -32,6 +32,7 @@
 #include "qemu/bswap.h"
 #include "qemu/error-report.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
 #include "qemu/units.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/unimp.h"
@@ -56,6 +57,8 @@
 #define EGON_MEDIA_OFF  0x28
 #define EGON_FIRMWARE_OFF   0x30            /* ours, not part of the format */
 #define EGON_FIRMWARE_TEXT  "ad5m-qemu-fw"
+#define EGON_CCU_INIT_OFF   0x40            /* ours: loader programs PLLs */
+#define EGON_CCU_INIT_TEXT  "ad5m-ccu-init"
 #define EGON_HEAD_SIZE  0x60
 #define EGON_STAMP      0x5f0a6c39      /* checksum field while summing */
 #define EGON_ALIGN      512
@@ -107,6 +110,7 @@ struct T113BromState {
     MemoryRegion rom;
     BlockBackend *blk;  /* the eMMC, owned by the card; may be NULL */
     GICState *gic;
+    DeviceState *ccu;
     uint8_t *boot0;     /* checked copy, only between two reset phases */
     uint32_t boot0_size;
     bool qemu_firmware; /* the running boot0 asked for it */
@@ -192,9 +196,16 @@ static void brom_reset_exit(Object *obj, ResetType type)
     rom[ROM_BOOT_ENTRY / 4] = cpu_to_le32(s->boot0 ? SRAM_BASE : 0);
     memory_region_set_dirty(&s->rom, ROM_BOOT_ENTRY, 4);
     if (s->boot0) {
+        bool hw_ccu = s->boot0_size > 4096 ||
+                      !memcmp(s->boot0 + EGON_CCU_INIT_OFF, EGON_CCU_INIT_TEXT,
+                              sizeof(EGON_CCU_INIT_TEXT));
+
         address_space_write(&address_space_memory, SRAM_BASE,
                             MEMTXATTRS_UNSPECIFIED, s->boot0, s->boot0_size);
         g_clear_pointer(&s->boot0, g_free);
+        if (hw_ccu && s->ccu) {
+            t113_ccu_set_hw_reset(s->ccu);
+        }
     }
     if (s->qemu_firmware) {
         ARMCPU *cpu = ARM_CPU(qemu_get_cpu(0));
@@ -314,26 +325,125 @@ static void cpucfg_class_init(ObjectClass *oc, const void *data)
  * Watchdog of the reset domain. OP-TEE's PSCI SYSTEM_RESET writes 0x203 to
  * +0x10 and 0x0d140001 to +0x14, then waits. The offsets are those of
  * sun55i_wdt_reg in the BSP drivers/watchdog/sunxi_wdt.c: +0x10 configures,
- * +0x14 enables with an interval. Interval 0 is 0.5 s for that driver;
- * this model resets at once. The key 0x0d14 is only known from OP-TEE.
+ * +0x14 enables with an interval. Interval 0 is 0.5 s in BSP
+ * drivers/watchdog/sunxi_wdt.c; this time was not measured on a real printer.
+ * The key 0x0d14 is only known from OP-TEE.
  */
 #define R_WDT_MODE      0x14
 #define R_WDT_KEY       0x0d14
 
-static void r_wdt_post_write(T113RegsState *s, hwaddr offset, uint32_t old,
-                             uint32_t written)
+OBJECT_DECLARE_SIMPLE_TYPE(T113RWdtState, T113_R_WDT)
+
+struct T113RWdtState {
+    T113RegsState parent_obj;
+
+    T113SocState *soc;
+    QEMUTimer timer;
+};
+
+static ResettablePhases r_wdt_parent_phases;
+
+static void r_wdt_expired(void *opaque)
 {
-    if (offset == R_WDT_MODE && written >> 16 == R_WDT_KEY && (written & 1)) {
+    T113RWdtState *w = opaque;
+
+    if (w->soc) {
+        t113_soc_reset(w->soc);
+    } else {
         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
     }
 }
 
+static void r_wdt_post_write(T113RegsState *s, hwaddr offset, uint32_t old,
+                             uint32_t written)
+{
+    static const uint16_t half_seconds[16] = {
+        1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32,
+    };
+    T113RWdtState *w = T113_R_WDT(s);
+    unsigned interval;
+
+    if (offset != R_WDT_MODE || written >> 16 != R_WDT_KEY) {
+        return;
+    }
+    interval = half_seconds[extract32(written, 4, 4)];
+    if ((written & 1) && interval) {
+        timer_mod(&w->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) +
+                             interval * 500);
+    } else {
+        timer_del(&w->timer);
+    }
+}
+
+static void r_wdt_reset_enter(Object *obj, ResetType type)
+{
+    if (r_wdt_parent_phases.enter) {
+        r_wdt_parent_phases.enter(obj, type);
+    }
+    timer_del(&T113_R_WDT(obj)->timer);
+}
+
+static void r_wdt_init(Object *obj)
+{
+    timer_init_ms(&T113_R_WDT(obj)->timer, QEMU_CLOCK_VIRTUAL, r_wdt_expired,
+                  obj);
+}
+
+static void r_wdt_finalize(Object *obj)
+{
+    timer_del(&T113_R_WDT(obj)->timer);
+}
+
+static int r_wdt_pre_load(void *opaque)
+{
+    timer_del(&T113_R_WDT(opaque)->timer);
+    return 0;
+}
+
+static bool r_wdt_timer_needed(void *opaque)
+{
+    return timer_pending(&T113_R_WDT(opaque)->timer);
+}
+
+static const VMStateDescription vmstate_r_wdt_timer = {
+    .name = "t113-regs/r-wdt-timer",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = r_wdt_timer_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_TIMER(timer, T113RWdtState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+/* Name and fields of vmstate_t113_regs so states saved without timer load. */
+static const VMStateDescription vmstate_r_wdt = {
+    .name = TYPE_T113_REGS,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .pre_load = r_wdt_pre_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_VARRAY_UINT32(parent_obj.regs, T113RWdtState,
+                              parent_obj.num_regs, 0, vmstate_info_uint32,
+                              uint32_t),
+        VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_r_wdt_timer,
+        NULL
+    }
+};
+
 static void r_wdt_class_init(ObjectClass *oc, const void *data)
 {
     T113RegsClass *c = T113_REGS_CLASS(oc);
+    ResettableClass *rc = RESETTABLE_CLASS(oc);
 
     c->size = 0x400;
     c->post_write = r_wdt_post_write;
+    DEVICE_CLASS(oc)->vmsd = &vmstate_r_wdt;
+    resettable_class_set_parent_phases(rc, r_wdt_reset_enter, NULL, NULL,
+                                       &r_wdt_parent_phases);
 }
 
 static void brom_map(T113SocState *soc, DeviceState *dev, const char *name,
@@ -373,9 +483,12 @@ void t113_secure_boot_create(T113SocState *soc, BlockBackend *emmc)
 
     T113_BROM(dev)->blk = emmc;
     T113_BROM(dev)->gic = &soc->gic;
+    T113_BROM(dev)->ccu = soc->ccu;
     brom_map(soc, dev, "brom", 0, false);
     brom_map(soc, qdev_new(TYPE_T113_CPUCFG), "cpucfg", 0x09010000, false);
-    brom_map(soc, qdev_new(TYPE_T113_R_WDT), "r-wdt", 0x07020800, false);
+    dev = qdev_new(TYPE_T113_R_WDT);
+    T113_R_WDT(dev)->soc = soc;
+    brom_map(soc, dev, "r-wdt", 0x07020800, false);
     for (i = 0; i < ARRAY_SIZE(stubs); i++) {
         dev = qdev_new(TYPE_T113_REGS);
         qdev_prop_set_string(dev, "name", stubs[i].name);
@@ -397,6 +510,9 @@ static const TypeInfo t113_brom_types[] = {
     }, {
         .name = TYPE_T113_R_WDT,
         .parent = TYPE_T113_REGS,
+        .instance_size = sizeof(T113RWdtState),
+        .instance_init = r_wdt_init,
+        .instance_finalize = r_wdt_finalize,
         .class_init = r_wdt_class_init,
     },
 };

@@ -15,7 +15,7 @@ are `/opt/config/printer.base.cfg` and `/opt/config/printer.cfg` of the machine
 that printed, in this order: the second one overrides and holds the shaper. Take
 them from its disk after the print. Without a machine they are in
 `opt/config/` of the factory archive (see `docs/PLAN.md`), which the tests
-expect unpacked in `.scratch/factory/`. `klippy-print.py` puts the files it used
+expect unpacked in `.scratch/factory/`. `klippy-print.ts` puts the files it used
 next to its records. They are vendor files and stay out of git.
 
 The path before the first full position (X, Y and Z) is not known. If a file
@@ -46,7 +46,7 @@ A print with a mesh or a Z offset also needs `--mesh PROFILE` and
    so, and splits a long move where the height has changed by `split_delta_z`.
 
 It shares no code with Klipper. While it was written, its speeds were compared
-with the plan Klipper reports (`klippy-print.py --plan`); this corrected three
+with the plan Klipper reports (`klippy-print.ts --plan`); this corrected three
 rules, and showed that the fade target is rounded to 0.01 mm. The eight example
 prints corrected two more: a row of braking moves never speeds up again, and
 where both sides of the look-ahead are equal the last bit decides. Since then all
@@ -183,7 +183,7 @@ its 20 mm/s, within the 5 ms allowed, and passes. Across the line it fails.
 
 ## Running it on Klipper alone
 
-`tools/verify/klippy-print.py OUT` prints `$GX` with stock Klipper on
+`tools/verify/klippy-print.ts OUT` prints `$GX` with stock Klipper on
 `ad5m-boards`, in the environment of `tests/plant/klippy.sh`, with the commands
 of `firmwareExe` (`M23`, `M26`, `M24`). It writes `deposits.bin` and the config
 files it used. `--lines N` prints only the first N lines, from

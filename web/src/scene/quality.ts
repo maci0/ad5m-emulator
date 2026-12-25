@@ -35,8 +35,17 @@ export class QualityControl {
   private calm = 0;
   private ceiling = LEVELS.length - 1;
 
+  /** While false the page draws on without a rest: only pictures in a row tell what one costs. */
+  settled: boolean;
+
   constructor(start: number) {
     this.level = start;
+    this.settled = start === 0;
+  }
+
+  /** The pictures have another size now, and another cost. */
+  again(): void {
+    this.settled = this.level === 0;
   }
 
   /** Feed the time one frame took in ms; returns true when the level changed. */
@@ -54,14 +63,17 @@ export class QualityControl {
       this.ceiling = this.level - 1;
       this.level = Math.max(floor, this.level - (mid > 60 ? 2 : 1));
       this.calm = 0;
+      this.settled = this.level === 0;
       return true;
     }
     this.calm = mid < 17.5 ? this.calm + 1 : 0;
     if (this.calm >= 2 && this.level < this.ceiling) {
       this.level++;
       this.calm = 0;
+      this.settled = false;
       return true;
     }
+    this.settled = this.calm === 0 || this.level >= this.ceiling;
     return false;
   }
 }

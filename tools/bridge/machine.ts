@@ -8,14 +8,14 @@ import { chmodSync, closeSync, existsSync, fdatasync, fdatasyncSync, mkdtempSync
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
+import { overlay } from '../bootchain/bootarea.ts';
 import { AD5M_TWIN_MAGIC, HEADER_OFF } from './layout.ts';
 import { type Forward, nic } from './net.ts';
 import { makeStick } from './stick.ts';
 import { bySignals, ByQmp, type Control, isListed, ownDisk, socketBytes, SYSTEM, TAKEN, tiedQemu } from './system.ts';
 import { placeTwin, type TwinPlace } from './twin-place.ts';
 
-const ROOT = resolve(import.meta.dir, '../..');
-/** Boot partition of the stock eMMC layout, as in tests/display/boot.py. */
+/** Boot partition of the stock eMMC layout, as in tests/display/boot.ts. */
 const P1_OFFSET = 73728 * 512;
 /** Where the boot ROM looks for boot0, and its magic (docs/bootchain-own.md). */
 const BOOT0_OFFSETS = [8 * 1024, 128 * 1024];
@@ -65,6 +65,8 @@ export interface MachineOptions {
   emmc?: Emmc | undefined;
   /** The same of the transfer times of the eMMC and the heat of the processor. */
   timed?: boolean | undefined;
+  /** The same of the single-core processor speed (patch 0233). */
+  cpuSpeed?: boolean | undefined;
   /** What is on the USB stick that is in the port at power on (stick.ts). */
   usb?: readonly string[] | undefined;
   /** Write the console to console.log in `dir` too. QEMU writes it from the thread of the processors, which then waits for a busy disk. */
@@ -158,8 +160,8 @@ export function seedDisk(disk: string): void {
 /** The one that -M emmc= knows. The page has the same field in its note of a printer. */
 export const HS200 = 'hs200';
 export type Emmc = typeof HS200;
-type Made = Pick<MachineOptions, 'emmc' | 'timed'>;
-/** What a kept disk was made with, in a file beside it: {"emmc":"hs200","timed":true}. Those of v1.0.0 have none, those of v1.1.0 no `timed`. */
+type Made = Pick<MachineOptions, 'emmc' | 'timed' | 'cpuSpeed'>;
+/** What a kept disk was made with, in a file beside it: {"emmc":"hs200","timed":true,"cpuSpeed":true}. Those of v1.0.0 have none, v1.1.0 no `timed`, v1.2.0 no `cpuSpeed`. */
 export const madeWith = (disk: string): string => `${disk}.machine`;
 
 function madeOf(disk: string): Made {
@@ -172,7 +174,7 @@ function madeOf(disk: string): Made {
     // The same words as for a value that nobody knows.
   }
   const facts = made && typeof made === 'object' ? Object.entries(made) : [];
-  if (!facts.length || !facts.every(([k, v]) => k === 'emmc' && v === HS200 || k === 'timed' && v === true)) throw new Error(`${file} names a machine that this version does not know, or is damaged. If a newer version of the program made this printer, use that one.`);
+  if (!facts.length || !facts.every(([k, v]) => k === 'emmc' && v === HS200 || (k === 'timed' || k === 'cpuSpeed') && v === true)) throw new Error(`${file} names a machine that this version does not know, or is damaged. If a newer version of the program made this printer, use that one.`);
   return Object.fromEntries(facts) as Made;
 }
 
@@ -181,7 +183,7 @@ function madeOf(disk: string): Made {
  * flushes its card: qcow2 holds its tables in memory until QEMU ends, and an
  * abort left a file with mixed up contents. In a raw file every write is in place.
  */
-function makeKept(disk: string, image: string, qemuImg: string, { seed, emmc, timed }: MachineOptions, create: (file: string) => void): void {
+function makeKept(disk: string, image: string, qemuImg: string, { seed, emmc, timed, cpuSpeed }: MachineOptions, create: (file: string) => void): void {
   if (existsSync(disk)) {
     // The printer would stay dark, without a word.
     if (statSync(disk).size < statSync(image).size) throw new Error(`${disk} is cut off: it is smaller than the factory disk. Put a whole copy there, or start from the factory state with --reset.`);
@@ -204,7 +206,7 @@ function makeKept(disk: string, image: string, qemuImg: string, { seed, emmc, ti
     // It can hold the name and the key of a wireless network.
     chmodSync(part, 0o600);
     if (seed) seedDisk(part);
-    if (emmc || timed) writeFileSync(madeWith(disk), `${JSON.stringify({ emmc, ...(timed && { timed }) } satisfies Made)}\n`);
+    if (emmc || timed || cpuSpeed) writeFileSync(madeWith(disk), `${JSON.stringify({ emmc, ...(timed && { timed }), ...(cpuSpeed && { cpuSpeed }) } satisfies Made)}\n`);
     else rmSync(madeWith(disk), { force: true });
     renameSync(part, disk);
   } finally {
@@ -271,7 +273,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
   if (typeof o.boot === 'object' && 'area' in o.boot) {
     need(join(o.boot.area, 'layout.json'), 'Boot area (tools/bootchain/own/build.sh)');
     const { area } = o.boot;
-    make((file) => tool(['python3', join(ROOT, 'tools/bootchain/bootarea.py'), 'overlay', '--area', area, '--qemu-io', qemuIo, '--qemu-img', qemuImg, image, file]));
+    make((file) => overlay({ area, qemuIo, qemuImg, image, file }));
   } else {
     // The card model wants a power of two; the guest sees unused space.
     make((file) => tool([qemuImg, 'create', '-q', '-f', 'qcow2', '-F', 'raw', '-b', image, file, '8G']));
@@ -288,9 +290,9 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
     }
     args.push('-kernel', need(kernel, 'Kernel'), '-dtb', need(dtb!, 'Device tree'));
   }
-  const { emmc, timed } = o.keep ? madeOf(resolve(o.keep)) : o;
+  const { emmc, timed, cpuSpeed } = o.keep ? madeOf(resolve(o.keep)) : o;
   if (timed) args.push('-global', 't113-smhc.timing=on', '-global', 't113-ths.heat=on');
-  let machine = `ad5m,twin=${quote(twin)}${emmc ? `,emmc=${emmc}` : ''}`;
+  let machine = `ad5m,twin=${quote(twin)}${emmc ? `,emmc=${emmc}` : ''}${cpuSpeed ? ',cpu-speed=on' : ''}`;
   if (o.mcus) {
     const pick = (glob: string) => {
       const name = [...new Bun.Glob(glob).scanSync(need(o.mcus!, 'Controller images'))].sort().at(-1);
@@ -356,7 +358,7 @@ async function start(o: MachineOptions, { twin, usedBy, remove }: TwinPlace): Pr
       if (qemu.exitCode !== null || qemu.signalCode !== null) {
         await Promise.race([reading, Bun.sleep(10_000)]);
         if (o.keep && qemu.exitCode === TAKEN) throw new Error(`Another QEMU still uses ${resolve(o.keep)}. End it first: fuser "${resolve(o.keep)}" names its process.`);
-        const older = emmc && errors().includes("Property 'ad5m-machine.emmc' not found") ? 'v1.1.0' : timed && /Property 't113-(smhc.timing|ths.heat)' not found/.test(errors()) ? 'v1.2.0' : null;
+        const older = emmc && errors().includes("Property 'ad5m-machine.emmc' not found") ? 'v1.1.0' : timed && /Property 't113-(smhc.timing|ths.heat)' not found/.test(errors()) ? 'v1.2.0' : cpuSpeed && errors().includes("Property 'ad5m-machine.cpu-speed' not found") ? 'v1.3.0' : null;
         if (older) throw new Error(`${o.qemu} is older than ${older} and cannot run this printer. Leave --qemu out, or build the present one with scripts/build-native.sh.`);
         throw new Error(`QEMU exited with ${qemu.exitCode ?? qemu.signalCode}: ${errors()}`);
       }

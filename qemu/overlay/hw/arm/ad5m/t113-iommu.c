@@ -64,6 +64,17 @@ struct T113IommuView {
     unsigned master;
 };
 
+#define IOMMU_TLB_BITS 9
+#define IOMMU_TLB_SIZE (1u << IOMMU_TLB_BITS)
+#define IOMMU_TLB_MASK (IOMMU_TLB_SIZE - 1)
+
+typedef struct T113IommuTlbEntry {
+    uint64_t gen;
+    uint32_t iova;
+    uint32_t pa;
+    uint8_t perm;
+} T113IommuTlbEntry;
+
 struct T113IommuState {
     SysBusDevice parent_obj;
 
@@ -73,6 +84,10 @@ struct T113IommuState {
     AddressSpace dma_as;
     qemu_irq irq;
     uint32_t regs[0x1000 / 4];
+
+    /* Not migrated: rebuilt lazily after a load. */
+    uint64_t tlb_gen;
+    T113IommuTlbEntry tlb[IOMMU_TLB_SIZE];
 };
 
 /* IOMMU_INT_ERR_ADDR_REG0..8 for SUN8IW20; the data registers follow at 0x40 */
@@ -106,12 +121,22 @@ static void t113_iommu_fault(T113IommuState *s, unsigned master, int cause,
     t113_iommu_update_irq(s);
 }
 
+static void t113_iommu_tlb_flush(T113IommuState *s)
+{
+    if (++s->tlb_gen == 0) {
+        memset(s->tlb, 0, sizeof(s->tlb));
+        s->tlb_gen = 1;
+    }
+}
+
 static IOMMUTLBEntry t113_iommu_walk(T113IommuState *s, unsigned master,
                                      uint32_t iova, IOMMUAccessFlags flag)
 {
+    uint32_t page = iova & ~0xfffu;
+    T113IommuTlbEntry *ent = &s->tlb[(page >> 12) & IOMMU_TLB_MASK];
     IOMMUTLBEntry e = {
         .target_as = &s->dma_as,
-        .iova = iova & ~0xfffu,
+        .iova = page,
         .addr_mask = 0xfff,
         .perm = IOMMU_NONE,
     };
@@ -121,6 +146,11 @@ static IOMMUTLBEntry t113_iommu_walk(T113IommuState *s, unsigned master,
         e.iova = 0;
         e.addr_mask = UINT32_MAX;
         e.perm = IOMMU_RW;
+        return e;
+    }
+    if (ent->gen == s->tlb_gen && ent->iova == page && !(flag & ~ent->perm)) {
+        e.translated_addr = ent->pa;
+        e.perm = ent->perm;
         return e;
     }
     pde = address_space_ldl_le(&s->dma_as,
@@ -148,6 +178,10 @@ static IOMMUTLBEntry t113_iommu_walk(T113IommuState *s, unsigned master,
      * shows it. How the hardware uses PTE_READ is not known.
      */
     e.perm = IOMMU_ACCESS_FLAG(true, pte & PTE_WRITE);
+    ent->iova = page;
+    ent->pa = e.translated_addr;
+    ent->perm = e.perm;
+    ent->gen = s->tlb_gen;
     if (flag & ~e.perm) {
         t113_iommu_fault(s, master, master, iova, pte);
     }
@@ -176,6 +210,7 @@ static void t113_iommu_invalidate(T113IommuState *s)
     };
     int i;
 
+    t113_iommu_tlb_flush(s);
     for (i = 0; i < IOMMU_NUM_MASTERS; i++) {
         memory_region_notify_iommu(IOMMU_MEMORY_REGION(&s->view[i]), 0,
                                    event);
@@ -290,6 +325,7 @@ static void t113_iommu_init(Object *obj)
     T113IommuState *s = T113_IOMMU(obj);
     int i;
 
+    s->tlb_gen = 1;
     memory_region_init_io(&s->iomem, obj, &t113_iommu_ops, s, TYPE_T113_IOMMU,
                           sizeof(s->regs));
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
@@ -321,10 +357,17 @@ static const Property t113_iommu_properties[] = {
                      TYPE_MEMORY_REGION, MemoryRegion *),
 };
 
+static int t113_iommu_post_load(void *opaque, int version_id)
+{
+    t113_iommu_tlb_flush(opaque);
+    return 0;
+}
+
 static const VMStateDescription vmstate_t113_iommu = {
     .name = TYPE_T113_IOMMU,
     .version_id = 1,
     .minimum_version_id = 1,
+    .post_load = t113_iommu_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, T113IommuState, 0x1000 / 4),
         VMSTATE_END_OF_LIST()

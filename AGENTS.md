@@ -13,4 +13,5 @@ Read [docs/PLAN.md](docs/PLAN.md) first. It assigns file ownership; stay inside 
 - Commit small, working steps on your own branch. Do not push, merge to main, rebase shared branches, or touch other worktrees.
 - Writing style: short, factual, no em dashes, no filler, no exclamation marks. Comments state contracts and sources, not narration.
 - QEMU C follows QEMU style (4 spaces, 80 columns, qdev/QOM, `REG32`/`FIELD`, `vmstate` for every device). New files are GPL-2.0-or-later.
-- TypeScript is strict, run with Bun. No `any`, no `eval`, no CDN scripts.
+- Scripts and tests are TypeScript, run with Bun, or shell; no Python. The exceptions: `web/src/scene/model/build_printer.py` (runs in Blender); `tests/plant/guest_relay.py`, `tests/soc/klippy_query.py` and `tests/usb/guest_capture.py`, and the Python that tests type into the printer's shell (run in the printer); the scripts of `ad5m-decomp` that `tools/bootchain/build.sh` calls; the Python that Klipper and the builds of QEMU, OP-TEE and the base system need themselves. Ask before you add another.
+- TypeScript is strict. No `any`, no `eval`, no CDN scripts.

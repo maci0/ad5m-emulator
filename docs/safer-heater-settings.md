@@ -122,6 +122,6 @@ the old values from the tables back by hand.
 
 ## Source
 
-Test cases: `tests/plant/safety.py`, `tests/plant/ui_faults.py` and
-`tests/plant/sweep_runaway.py`. Results: [provenance.md](provenance.md),
+Test cases: `tests/plant/safety.ts`, `tests/plant/ui-faults.ts` and
+`tests/plant/sweep-runaway.ts`. Results: [provenance.md](provenance.md),
 2026-12-23.

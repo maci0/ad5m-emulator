@@ -1,0 +1,124 @@
+Subject: icount, target/arm: allow untimed loop charges under scaled CPU rates
+
+With cpu-speed=on (patch 0233), a lone awake Cortex-A7 core runs with
+icount_num = 2 * icount_den, which caused guest_fill32 (0210),
+guest_loop_walk (0211) and guest_loop_delay (0211) to bail out and
+icount_charge() (0164) to assert icount_num == icount_den.
+
+- icount_charge_limit(cpu, INT64_MAX) skips the clock read and allows
+  icount_num != icount_den; timed callers (end_ns != INT64_MAX) keep the
+  clock read and assert icount_num == icount_den.
+- icount_charge() drops the icount_num == icount_den assert because
+  icount_decr.u16.low holds instructions, scaled later by num/den in
+  icount_update_locked().
+- guest_fill32() and guest_loop_walk() remove the num != den bail-out.
+- guest_loop_delay() handles integer scales (num % den == 0, scale =
+  num / den, or 1 when num == den == 0) and multiplies the elapsed
+  instruction count in COUNT(i) by scale. Since num = scale * den,
+  ((executed + insns) * scale * den + rest) / den matches
+  icount_from_insns(executed) + insns * scale exactly.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -104,9 +104,11 @@
+  * guest, which then gets to the refill itself.
+  *
+  * The limit is the number of insns that can be charged so and end before the
+- * virtual time @end_ns. The caller is the thread of @cpu; the block that runs
+- * counts as executed. 0 without icount. Neither moves the clock, so an insn
+- * that may not do I/O can call them.
++ * virtual time @end_ns. With @end_ns == INT64_MAX the clock is not read and a
++ * scaled rate (icount_num != icount_den) is allowed; timed callers require
++ * icount_num == icount_den. The caller is the thread of @cpu; the block that
++ * runs counts as executed. 0 without icount. Neither moves the clock, so an
++ * insn that may not do I/O can call them.
+  */
+ int64_t icount_charge_limit(CPUState *cpu, int64_t end_ns);
+ void icount_charge(CPUState *cpu, int64_t insns);
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -291,6 +291,10 @@
+     if (cpu->icount_lead > 0) {
+         limit = MIN(limit, cpu->icount_lead - executed - 1);
+     }
++    if (end_ns == INT64_MAX) {
++        return limit > 0 ? limit : 0;
++    }
++    assert(cpu->icount_num == cpu->icount_den);
+     now = qatomic_read(&timers_state.qemu_icount_bias) +
+           icount_to_ns(qatomic_read(&timers_state.qemu_icount) + executed);
+     if (end_ns <= now || limit <= 0) {
+@@ -302,8 +306,6 @@
+ 
+ void icount_charge(CPUState *cpu, int64_t insns)
+ {
+-    /* An insn is a count here: not for a CPU with icount_set_cpu_rate(). */
+-    assert(cpu->icount_num == cpu->icount_den);
+     assert(insns >= 0 && insns <= cpu->neg.icount_decr.u16.low);
+     cpu->neg.icount_decr.u16.low -= insns;
+ }
+--- a/target/arm/tcg/guest-fill32.c
++++ b/target/arm/tcg/guest-fill32.c
+@@ -88,8 +88,7 @@
+     uint64_t val64;
+     uint8_t *host;
+ 
+-    if (cs->icount_num != cs->icount_den ||
+-        unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
++    if (unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
+         cs->neg.icount_decr.u16.high || env->condexec_bits ||
+         (p & 3) || (int32_t)r[3] < 2) {
+         return;
+--- a/target/arm/tcg/guest-loops.c
++++ b/target/arm/tcg/guest-loops.c
+@@ -117,8 +117,7 @@
+     int32_t size = 0, r0 = 0, r3 = 0, r4 = r[4], r7 = r[7];
+     uint8_t *host, *page, *slot;
+ 
+-    if (cs->icount_num != cs->icount_den ||
+-        unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
++    if (unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
+         cs->neg.icount_decr.u16.high || (r5 & 1)) {
+         return;
+     }
+@@ -246,11 +245,23 @@
+     uint32_t *r = env->regs, sp = r[13];
+     uint32_t f, g, h, w, v, p1, p2, p3, p4, p5, n, max, lo, hi;
+     int64_t limit, now;
+-    uint64_t cnt;
++    uint64_t cnt, scale;
+     uint8_t *host, *stack;
+ 
+-    if (cs->icount_num != cs->icount_den ||
+-        unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
++    if (cs->icount_den) {
++        if (cs->icount_num % cs->icount_den) {
++            return;
++        }
++        scale = cs->icount_num / cs->icount_den;
++        if (!scale) {
++            return;
++        }
++    } else if (cs->icount_num) {
++        return;
++    } else {
++        scale = 1;
++    }
++    if (unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
+         cs->neg.icount_decr.u16.high || (sp & 7) ||
+         (sp & 0xfff) < 16 || (sp & 0xfff) > 0xffc ||
+         arm_current_el(env) == 0 || arm_current_el(env) == 2 ||
+@@ -306,8 +317,9 @@
+     }
+     now = icount_catchup_now(cs);
+ 
+-#define COUNT(i) muldiv64(now + icount_to_ns(DELAY_READ +                     \
+-                                             (uint64_t)DELAY_INSNS * (i)),    \
++#define COUNT(i) muldiv64(now + icount_to_ns((DELAY_READ +                    \
++                                              (uint64_t)DELAY_INSNS * (i)) *  \
++                                             scale),                          \
+                           env_archcpu(env)->gt_cntfrq_hz,                     \
+                           NANOSECONDS_PER_SECOND)
+     if ((uint32_t)COUNT(0) - r[5] >= r[6] ||

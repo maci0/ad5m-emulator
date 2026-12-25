@@ -183,16 +183,17 @@ The motors keep their step times: with 0 and 200 the edges are at most 352 ns
 apart on the extruder (MCU suite), and whole prints with 200 pass
 `compare-motion.ts` (ledger).
 
-Of the 20 ticks in such a burst 18 are charged, not executed (patch 0164,
+The ticks of such a burst are charged, not executed (patches 0164 and 0179,
 `n32g455-tick.c`): the counters and registers get the values that the handler
 would leave, and its instructions come off the budget, so virtual time is the
-same. The first tick runs because its registers have to be known, the last one
-because it leaves the handler. A burst is also executed further when SysTick or
-another interrupt of the same or a higher priority is pending, when a counter of
+same. All 20 are charged, the last one up to the return of the handler. A burst
+is executed when SysTick or another interrupt of the same or a higher priority
+is pending, when interrupts are masked or `SEVONPEND` is set, when a counter of
 the handler reaches its limit, at the end of an icount slice, while accesses are
-traced and under a debugger. In a print 90 % of the ticks of the eboard and 89 %
-of those of the mainboard are charged. The handler is known by its code only.
-Before each charge the vector and the code are compared with what was recognised.
+traced and under a debugger. From a start through a whole print, 901
+virtual s, 99.6 % of the ticks of the mainboard and 98.8 % of those of the eboard
+are charged. The handler is known by its code only. Before each charge the vector
+and the code are compared with what was recognised.
 `-global n32g455-soc.tick-skip=off` runs every tick.
 
 A charge takes its instructions only from the part of the budget that the CPU
@@ -334,11 +335,48 @@ shown on both machines (-0.6 and -0.3 %, the second from -0.5 to +0.1).
 The spans are equal in time, not in work. In the print on perf-19 both versions print
 the same part, to about 1 mm of filament. On perf-1, perf-20 and perf-21 v1.2.0
 begins 3, 4 and 6 mm later and prints 41, 40 and 38 mm in its span, v1.1.0 43, 43 and
-42, so a part of these changes can come from the shift. v1.2.0 without the transfer
-times begins within 3.5 mm in the print and 2 s at the home screen of v1.1.0, and its
-gain is about the same. The two forms of v1.2.0 were not compared as a pair of their
-own, so this shows no cost of the transfer times. The start is not in the numbers:
-with them it takes 3.5 to 4 s of the printer's time longer.
+42. v1.2.0 without the transfer times begins within 3.5 mm in the print and 2 s at the
+home screen of v1.1.0, and its gain is about the same. The two forms of v1.2.0 were not
+compared as a pair of their own, so this shows no cost of the transfer times. The start
+is not in the numbers: with them it takes 3.5 to 4 s of the printer's time longer.
+
+A second series of 12 rounds shows what the shift is worth. v1.2.0 ran from its own
+machine and from one saved where v1.1.0 begins, to 0.4 mm on perf-1 and 0.1 mm on
+perf-21. Whole browser, print, against v1.1.0:
+
+| Browser, machine | From its own place | From the place of v1.1.0 | The place alone | v1.1.0 against itself |
+|---|---|---|---|---|
+| Chromium, perf-1 | -30.4 % (-33.3 to -29.4) | -28.6 % (-30.3 to -27.4) | +2.6 % (+1.9 to +5.7) | +3.5 % (+1.3 to +6.6) |
+| Firefox, perf-21 | -22.1 % (-22.5 to -20.8) | -23.5 % (-24.2 to -23.0) | -2.1 % (-2.8 to -0.9) | +1.2 % (-0.2 to +2.1) |
+
+The gain stands from the same place. The place is worth about 2 % of the processor time,
+with opposite signs on the two machines, so the first table is neither too good nor too
+bad as a whole. perf-20 was not repeated.
+
+## v1.2.0 against v1.3.0 in the browser
+
+CPU time per virtual second of the whole browser in the print, 20 virtual s after 4
+for warming up, random order, one run at a time, v1.2.0 (`4c72cd20`) twice in each
+round, against the final v1.3.0 PGO+LTO build (`231de6a6`) with and without
+`cpu-speed=on`, medians over rounds. All sides start at the same filament mark on
+each computer (`105` to `110` mm):
+
+| Page | Browser, machine | Rounds | v1.2.0, v1.3.0 | Change | Change without `cpu-speed` | v1.2.0 against itself | Guest thread: change | Wall time: change |
+|---|---|---:|---|---|---|---|---|---|
+| Print | Chromium, perf-19 | 12 | 1.078, 0.955 s | -12.1 % (-12.5 to -10.9) | -16.0 % (-16.4 to -15.4) | +0.3 % (-0.2 to +0.9) | -13.2 % (-13.7 to -11.9) | +0.3 % (+0.2 to +0.9) |
+| Print | Chromium, perf-30 | 12 | 1.128, 0.980 s | -12.5 % (-13.1 to -11.7) | -15.1 % (-16.1 to -14.3) | -0.2 % (-0.6 to +0.4) | -13.5 % (-14.2 to -12.9) | -1.8 % (-2.3 to -1.6) |
+| Print | Firefox, perf-29 | 10 | 1.416, 1.224 s | -14.5 % | -17.6 % | +0.0 % | -15.2 % | -9.4 % |
+| Print | Firefox, perf-3 | 10 | 1.375, 1.182 s | -14.2 % | -18.2 % | +0.9 % | -14.8 % | -6.7 % |
+
+The Firefox series stopped after 10 of 12 rounds when the rented machines were
+returned. The home screen and the start were not measured on the final build
+`231de6a6`. On the pre-`cpu-speed` PGO+LTO build (`72471fe8`, 4 machines, 24 rounds
+home, 12 rounds start), whole-browser CPU fell by 15.2 and 14.9 % on the home screen
+in Chromium and 15.7 and 14.8 % in Firefox, and wall time of the start fell by 14.4
+and 14.7 % in Chromium and 15.8 and 14.5 % in Firefox. Separately, stopping redraws
+of the 3D scene while the printer stands still cut whole-browser CPU on the idle home
+screen by 26.2 % in Chromium and 32.1 % in Firefox (6 paired rounds on one machine).
+Phones, WebKit, 5.1.9 and native speed were not measured.
 
 ## Misses of the per-CPU block cache
 

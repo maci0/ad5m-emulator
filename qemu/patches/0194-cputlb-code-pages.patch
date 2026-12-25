@@ -1,0 +1,298 @@
+Subject: accel/tcg: lookups of code leave the TLB alone
+
+Which blocks are looked up depends on the host: a loaded machine and one
+whose buffer of translated code was emptied translate again, a linked or
+compiled block is not looked up at all. Each lookup could fill an entry of the
+TLB or swap two, and a guest can notice which old entries are left. So a
+loaded machine could take another course than the run it was saved from.
+
+ - The pages of code get a direct-mapped table of their own, emptied with the
+   TLB. A walk still fills the TLB modes with which it reads the tables: those
+   hold physical addresses only.
+ - A store finds its entry among the victims also if the page holds code that
+   the host has translated.
+ - dacr_note_page() (patch 0117) takes a page once, not once per walk.
+
+What stays: an entry for a page of code can be out of date until the guest
+empties the TLB, as before, and whether it is there depends on the host.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/include/hw/core/cpu.h
++++ b/include/hw/core/cpu.h
+@@ -307,6 +307,20 @@
+ } CPUTLBDesc;
+ 
+ /*
++ * Where the code of a page is. Lookups of code go here and not to the TLB:
++ * how many there are depends on which blocks the host has translated, and the
++ * guest can notice which entries of the TLB are left.
++ */
++typedef struct CPUCodePage {
++    /* Page address, and the MMU index plus one below TARGET_PAGE_BITS. */
++    uint64_t key;
++    /* Valid if equal to code_flushes. */
++    uint64_t flushes;
++    uint8_t *host;
++    uint64_t ram_addr;
++} CPUCodePage;
++
++/*
+  * Data elements that are shared between all MMU modes.
+  */
+ typedef struct CPUTLBCommon {
+@@ -326,6 +340,12 @@
+     size_t full_flush_count;
+     size_t part_flush_count;
+     size_t elide_flush_count;
++    /* Only used by the thread of the CPU, or while that is stopped. */
++    CPUCodePage *code;
++    uint64_t code_flushes;
++    /* Spans all large pages of code since the last flush, -1 if none. */
++    vaddr code_large_addr;
++    vaddr code_large_mask;
+ } CPUTLBCommon;
+ 
+ /*
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -112,6 +112,25 @@
+     return (addr >> TARGET_PAGE_BITS) & size_mask;
+ }
+ 
++#define CODE_PAGES 1024
++
++static CPUCodePage *code_page(CPUState *cpu, vaddr addr)
++{
++    return &cpu->neg.tlb.c.code[(addr >> TARGET_PAGE_BITS) % CODE_PAGES];
++}
++
++/* The host address of code at @addr, or NULL if its page is not known. */
++static uint8_t *code_page_peek(CPUState *cpu, vaddr addr, int mmu_idx)
++{
++    CPUCodePage *e = code_page(cpu, addr);
++
++    if (e->key != ((addr & TARGET_PAGE_MASK) | (mmu_idx + 1)) ||
++        e->flushes != cpu->neg.tlb.c.code_flushes) {
++        return NULL;
++    }
++    return e->host + (addr & ~TARGET_PAGE_MASK);
++}
++
+ /* Find the TLB entry corresponding to the mmu_idx + address pair.  */
+ static inline CPUTLBEntry *tlb_entry(CPUState *cpu, uintptr_t mmu_idx,
+                                      vaddr addr)
+@@ -268,6 +287,29 @@
+     }
+ }
+ 
++/* For all MMU indexes: an entry too few only costs a walk. */
++static void code_pages_flush(CPUState *cpu)
++{
++    cpu->neg.tlb.c.code_flushes++;
++    cpu->neg.tlb.c.code_large_addr = -1;
++    cpu->neg.tlb.c.code_large_mask = -1;
++}
++
++/* True if @addr may be in a large page: its other blocks have to go too. */
++static bool code_pages_flush_page(CPUState *cpu, vaddr addr)
++{
++    CPUTLBCommon *c = &cpu->neg.tlb.c;
++
++    if (c->code_large_addr != -1 &&
++        (addr & c->code_large_mask) == c->code_large_addr) {
++        code_pages_flush(cpu);
++        return true;
++    }
++    /* Of another page or not, see code_pages_flush(). */
++    code_page(cpu, addr)->flushes = 0;
++    return false;
++}
++
+ static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
+ {
+     desc->n_used_entries = 0;
+@@ -333,6 +375,8 @@
+ 
+     /* All tlbs are initialized flushed. */
+     cpu->neg.tlb.c.dirty = 0;
++    cpu->neg.tlb.c.code = g_new0(CPUCodePage, CODE_PAGES);
++    code_pages_flush(cpu);
+ 
+     for (i = 0; i < NB_MMU_MODES; i++) {
+         tlb_mmu_init(&cpu->neg.tlb.d[i], cpu_tlb_fast(cpu, i), now,
+@@ -362,6 +406,7 @@
+         }
+     }
+     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
++    code_pages_flush(cpu);
+     tcg_flush_jmp_cache(cpu);
+ }
+ 
+@@ -369,6 +414,7 @@
+ {
+     int i;
+ 
++    g_free(cpu->neg.tlb.c.code);
+     qemu_spin_destroy(&cpu->neg.tlb.c.lock);
+     for (i = 0; i < NB_MMU_MODES; i++) {
+         CPUTLBDesc *desc = &cpu->neg.tlb.d[i];
+@@ -420,6 +466,7 @@
+ 
+     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+ 
++    code_pages_flush(cpu);
+     tcg_flush_jmp_cache(cpu);
+ 
+     if (to_clean == ALL_MMUIDX_BITS) {
+@@ -557,10 +604,11 @@
+                                              MMUIdxMap idxmap)
+ {
+     int mmu_idx;
+-    bool flush_all = false;
++    bool flush_all;
+ 
+     assert_cpu_is_self_or_stopped(cpu);
+ 
++    flush_all = code_pages_flush_page(cpu, addr);
+     qemu_spin_lock(&cpu->neg.tlb.c.lock);
+     /* The others have had no entry added since they were last flushed. */
+     idxmap &= cpu->neg.tlb.c.dirty;
+@@ -741,10 +789,12 @@
+ static void tlb_flush_range_by_mmuidx_async_0(CPUState *cpu,
+                                               TLBFlushRangeData d)
+ {
+-    bool flush_all = false;
++    /* The range may lie in a large page of code. */
++    bool flush_all = cpu->neg.tlb.c.code_large_addr != -1;
+     int mmu_idx;
+ 
+     assert_cpu_is_self_or_stopped(cpu);
++    code_pages_flush(cpu);
+ 
+     qemu_spin_lock(&cpu->neg.tlb.c.lock);
+     for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
+@@ -1329,7 +1379,8 @@
+         CPUTLBEntry *vtlb = &cpu->neg.tlb.d[mmu_idx].vtable[vidx];
+         uint64_t cmp = tlb_read_idx(vtlb, access_type);
+ 
+-        if (cmp == page) {
++        /* TLB_NOTDIRTY tells of translated blocks, not of the guest. */
++        if ((cmp & ~(uint64_t)TLB_NOTDIRTY) == page) {
+             /* Found entry in victim tlb, swap tlb and iotlb.  */
+             CPUTLBEntry tmptlb, *tlb = &cpu_tlb_fast(cpu, mmu_idx)->table[index];
+ 
+@@ -1540,6 +1591,57 @@
+ }
+ 
+ /*
++ * Walk the page table for code, or raise the fault. The TLB is left alone but
++ * for the modes in which the walk itself reads the tables: those hold physical
++ * addresses. False if the page is not plain memory.
++ */
++static bool code_page_fill(CPUState *cpu, vaddr addr, int mmu_idx,
++                           CPUCodePage *e)
++{
++    CPUTLBCommon *c = &cpu->neg.tlb.c;
++    CPUTLBEntryFull full;
++    MemoryRegionSection *section;
++    hwaddr xlat, sz = TARGET_PAGE_SIZE;
++    int prot;
++
++    /* It may flush, so nothing of @e is set before. */
++    if (!cpu->cc->tcg_ops->tlb_fill_align(cpu, &full, addr, MMU_INST_FETCH,
++                                          mmu_idx, 0, 1, false, 0)) {
++        g_assert_not_reached();
++    }
++    if (full.lg_page_size < TARGET_PAGE_BITS ||
++        (full.tlb_fill_flags & ~TLB_CHECK_ALIGNED)) {
++        return false;
++    }
++    if (full.lg_page_size > TARGET_PAGE_BITS) {
++        vaddr mask = -((vaddr)1 << full.lg_page_size);
++
++        if (c->code_large_addr == -1) {
++            c->code_large_addr = addr;
++        }
++        mask &= c->code_large_mask;
++        while ((c->code_large_addr ^ addr) & mask) {
++            mask <<= 1;
++        }
++        c->code_large_addr &= mask;
++        c->code_large_mask = mask;
++    }
++    prot = full.prot;
++    section = address_space_translate_for_iotlb(
++        cpu, cpu_asidx_from_attrs(cpu, full.attrs),
++        full.phys_addr & TARGET_PAGE_MASK, &xlat, &sz, full.attrs, &prot);
++    if (!(prot & PAGE_EXEC) || !(memory_region_is_ram(section->mr) ||
++                                 memory_region_is_romd(section->mr))) {
++        return false;
++    }
++    e->host = (uint8_t *)memory_region_get_ram_ptr(section->mr) + xlat;
++    e->ram_addr = qemu_ram_addr_from_host_nofail(e->host);
++    e->key = (addr & TARGET_PAGE_MASK) | (mmu_idx + 1);
++    e->flushes = c->code_flushes;
++    return true;
++}
++
++/*
+  * Return a ram_addr_t for the virtual address for execution.
+  *
+  * Return -1 if we can't translate and execute from an entire page
+@@ -1552,24 +1654,18 @@
+ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, vaddr addr,
+                                         void **hostp)
+ {
+-    CPUTLBEntryFull *full;
+-    void *p;
+-
+-    (void)probe_access_internal(env_cpu(env), addr, 1, MMU_INST_FETCH,
+-                                cpu_mmu_index(env_cpu(env), true), false,
+-                                hostp, &full, 0, false);
+-
+-    p = *hostp;
+-    if (p == NULL) {
+-        return -1;
+-    }
+-
+-    if (full->lg_page_size < TARGET_PAGE_BITS) {
+-        *hostp = NULL;
+-        return -1;
++    CPUState *cpu = env_cpu(env);
++    int mmu_idx = cpu_mmu_index(cpu, true);
++    CPUCodePage *e = code_page(cpu, addr);
++
++    *hostp = code_page_peek(cpu, addr, mmu_idx);
++    if (!*hostp) {
++        if (!code_page_fill(cpu, addr, mmu_idx, e)) {
++            return -1;
++        }
++        *hostp = e->host + (addr & ~TARGET_PAGE_MASK);
+     }
+-
+-    return qemu_ram_addr_from_host_nofail(p);
++    return e->ram_addr + (addr & ~TARGET_PAGE_MASK);
+ }
+ 
+ /* Load/store with atomicity primitives. */
+--- a/target/arm/ptw.c
++++ b/target/arm/ptw.c
+@@ -1258,9 +1258,17 @@
+ static void dacr_note_page(ARMCPU *cpu, ARMMMUIdx mmu_idx, uint32_t address,
+                            int domain, int lg_page_size)
+ {
++    int i;
++
+     if (domain != cpu->dacr_tlb.domain || regime_is_user(mmu_idx)) {
+         return;
+     }
++    /* How often code is looked up must not count. */
++    for (i = 0; i < MIN(cpu->dacr_tlb.n_pages, 8); i++) {
++        if (!((cpu->dacr_tlb.page[i] ^ address) & TARGET_PAGE_MASK)) {
++            return;
++        }
++    }
+     if (lg_page_size == TARGET_PAGE_BITS &&
+         cpu->dacr_tlb.n_pages < ARRAY_SIZE(cpu->dacr_tlb.page)) {
+         cpu->dacr_tlb.page[cpu->dacr_tlb.n_pages++] = address;

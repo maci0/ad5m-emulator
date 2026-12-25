@@ -13,12 +13,23 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
+#include "qemu/error-report.h"
 #include "qemu/module.h"
 #include "exec/icount.h"
 #include "hw/core/cpu.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/registerfields.h"
 #include "target/arm/cpu.h"
 #include "t113.h"
+
+OBJECT_DECLARE_SIMPLE_TYPE(T113CcuState, T113_CCU)
+
+struct T113CcuState {
+    T113RegsState parent_obj;
+
+    bool cpu_speed;             /* machine option, fixed at init */
+    bool saved_cpu_speed;       /* loaded from vmstate subsection */
+};
 
 REG32(PLL_CPUX, 0x000)
     FIELD(PLL_CPUX, N, 8, 8)
@@ -143,14 +154,18 @@ uint32_t t113_ccu_smhc_khz(T113RegsState *s, unsigned n)
            (FIELD_EX32(reg, SMHC0, M) + 1);
 }
 
-static void ccu_apply_cpu_clock(T113RegsState *s)
+static void ccu_apply_cpu_clock(T113CcuState *s)
 {
-    uint32_t khz = t113_ccu_cpu_khz(s);
+    uint32_t khz = t113_ccu_cpu_khz(T113_REGS(s));
     CPUState *cs;
 
     CPU_FOREACH(cs) {
         if (!arm_feature(cpu_env(cs), ARM_FEATURE_M)) {
-            icount_set_cpu_rate(cs, STOCK_CPU_KHZ, khz);
+            if (s->cpu_speed) {
+                icount_set_cpu_rates(cs, 2 * STOCK_CPU_KHZ, STOCK_CPU_KHZ, khz);
+            } else {
+                icount_set_cpu_rate(cs, STOCK_CPU_KHZ, khz);
+            }
         }
     }
 }
@@ -160,18 +175,91 @@ static void ccu_post_write(T113RegsState *s, hwaddr offset, uint32_t old,
 {
     if (offset == A_PLL_CPUX || offset == A_CPU_AXI ||
         offset == A_PLL_PERIPH0) {
-        ccu_apply_cpu_clock(s);
+        ccu_apply_cpu_clock(T113_CCU(s));
     }
 }
 
 static void ccu_reset_hold(Object *obj, ResetType type)
 {
-    ccu_apply_cpu_clock(T113_REGS(obj));
+    ccu_apply_cpu_clock(T113_CCU(obj));
 }
+
+/*
+ * Hardware power-on defaults (T113-S3 User Manual 3.2.5): PLLs disabled,
+ * CPU/AHB/APB0 on 24 MHz HOSC. Called by t113-brom.c in a full boot when
+ * boot0/loader programs the PLLs itself. Direct -kernel boot and older
+ * emulator loaders keep the post-boot defaults above.
+ */
+void t113_ccu_set_hw_reset(DeviceState *dev)
+{
+    static const struct {
+        uint32_t offset;
+        uint32_t value;
+    } hw[] = {
+        { 0x000, 0x00001000 },  /* PLL_CPUX off */
+        { 0x010, 0x00001000 },  /* PLL_DDR0 off */
+        { 0x020, 0x00006300 },  /* PLL_PERIPH0 off */
+        { 0x040, 0x00006203 },  /* PLL_VIDEO0 off */
+        { 0x048, 0x00006203 },  /* PLL_VIDEO1 off */
+        { 0x058, 0x00002301 },  /* PLL_VE off */
+        { 0x078, 0x00142a01 },  /* PLL_AUDIO0 off */
+        { 0x080, 0x00841a00 },  /* PLL_AUDIO1 off */
+        { 0x500, 0x00000001 },  /* CPU_AXI: HOSC 24 MHz */
+        { 0x510, 0x00000000 },  /* PSI_AHB: HOSC 24 MHz */
+        { 0x520, 0x00000000 },  /* APB0: HOSC 24 MHz */
+    };
+    T113RegsState *s = T113_REGS(dev);
+    unsigned i;
+
+    for (i = 0; i < ARRAY_SIZE(hw); i++) {
+        T113_REG(s, hw[i].offset) = hw[i].value;
+    }
+    ccu_apply_cpu_clock(T113_CCU(dev));
+}
+
+static int ccu_pre_save(void *opaque)
+{
+    T113CcuState *s = opaque;
+
+    s->saved_cpu_speed = s->cpu_speed;
+    return 0;
+}
+
+static int ccu_pre_load(void *opaque)
+{
+    T113CcuState *s = opaque;
+
+    s->saved_cpu_speed = false;
+    return 0;
+}
+
+static bool ccu_cpu_speed_needed(void *opaque)
+{
+    return T113_CCU(opaque)->cpu_speed;
+}
+
+static const VMStateDescription vmstate_ccu_cpu_speed = {
+    .name = "t113-regs/cpu-speed",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = ccu_cpu_speed_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(saved_cpu_speed, T113CcuState),
+        VMSTATE_END_OF_LIST()
+    }
+};
 
 static int ccu_post_load(void *opaque, int version_id)
 {
-    ccu_apply_cpu_clock(opaque);
+    T113CcuState *s = opaque;
+
+    if (s->saved_cpu_speed != s->cpu_speed) {
+        error_report("ad5m: cpu-speed mismatch (saved %s, running %s)",
+                     s->saved_cpu_speed ? "on" : "off",
+                     s->cpu_speed ? "on" : "off");
+        return -EINVAL;
+    }
+    ccu_apply_cpu_clock(s);
     return 0;
 }
 
@@ -180,12 +268,23 @@ static const VMStateDescription vmstate_ccu = {
     .name = TYPE_T113_REGS,
     .version_id = 1,
     .minimum_version_id = 1,
+    .pre_save = ccu_pre_save,
+    .pre_load = ccu_pre_load,
     .post_load = ccu_post_load,
     .fields = (const VMStateField[]) {
-        VMSTATE_VARRAY_UINT32(regs, T113RegsState, num_regs, 0,
-                              vmstate_info_uint32, uint32_t),
+        VMSTATE_VARRAY_UINT32(parent_obj.regs, T113CcuState,
+                              parent_obj.num_regs, 0, vmstate_info_uint32,
+                              uint32_t),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_ccu_cpu_speed,
+        NULL
     }
+};
+
+static const Property ccu_properties[] = {
+    DEFINE_PROP_BOOL("cpu-speed", T113CcuState, cpu_speed, false),
 };
 
 static void ccu_class_init(ObjectClass *oc, const void *data)
@@ -198,6 +297,7 @@ static void ccu_class_init(ObjectClass *oc, const void *data)
     c->pre_read = ccu_pre_read;
     c->post_write = ccu_post_write;
     DEVICE_CLASS(oc)->vmsd = &vmstate_ccu;
+    device_class_set_props(DEVICE_CLASS(oc), ccu_properties);
     RESETTABLE_CLASS(oc)->phases.hold = ccu_reset_hold;
 }
 
@@ -205,6 +305,7 @@ static const TypeInfo t113_ccu_types[] = {
     {
         .name = TYPE_T113_CCU,
         .parent = TYPE_T113_REGS,
+        .instance_size = sizeof(T113CcuState),
         .class_init = ccu_class_init,
     },
 };

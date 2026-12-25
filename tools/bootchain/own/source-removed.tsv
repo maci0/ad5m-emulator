@@ -1,5 +1,5 @@
 # Removed from uboot-src.zip before it is published. A path that ends in / is a
-# directory. source.py stops if a path matches nothing.
+# directory. source.ts stops if a path matches nothing.
 # board/sunxi/sunxi_challenge.c, which the vendor Makefile names, is not in the
 # archive to begin with.
 path	reason

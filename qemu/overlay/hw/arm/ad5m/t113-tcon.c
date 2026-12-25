@@ -63,6 +63,15 @@ struct T113TconState {
     bool running;
     int64_t frame_ns;   /* virtual time of line 0 of the current frame */
     uint32_t line;      /* line of the next timer event */
+
+    /* Cached timing parameters (not migrated). */
+    uint32_t total_lines;
+    uint32_t fetch_line;
+    uint32_t irq_line;
+    int64_t line_ns;
+    int64_t frame_len_ns;
+    int64_t fetch_ns;
+    int64_t irq_ns;
 };
 
 static uint32_t *tcon_lcd(T113TconState *s)
@@ -98,18 +107,6 @@ static int64_t tcon_lines_ns(T113TconState *s, uint32_t lines)
                     hz ? hz : DEFAULT_DCLK_HZ);
 }
 
-static uint32_t tcon_current_line(T113TconState *s)
-{
-    int64_t line_ns, now;
-
-    if (!s->running) {
-        return 0;
-    }
-    line_ns = tcon_lines_ns(s, 1);
-    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->frame_ns;
-    return MIN(MAX(now, 0) / MAX(line_ns, 1), tcon_total_lines(s) - 1);
-}
-
 static uint32_t tcon_fetch_line(T113TconState *s)
 {
     return FIELD_EX32(tcon_lcd(s)[R_TCON0_CTL], TCON0_CTL, START_DELAY);
@@ -120,25 +117,58 @@ static uint32_t tcon_irq_line(T113TconState *s)
     return FIELD_EX32(tcon_lcd(s)[R_GINT1], GINT1, TCON0_LINE);
 }
 
+static void tcon_cache_timing(T113TconState *s)
+{
+    s->total_lines = tcon_total_lines(s);
+    s->fetch_line = tcon_fetch_line(s);
+    s->irq_line = tcon_irq_line(s);
+    s->line_ns = tcon_lines_ns(s, 1);
+    s->frame_len_ns = tcon_lines_ns(s, s->total_lines);
+    s->fetch_ns = tcon_lines_ns(s, s->fetch_line);
+    s->irq_ns = tcon_lines_ns(s, s->irq_line);
+}
+
+static uint32_t tcon_current_line(T113TconState *s)
+{
+    int64_t line_ns, now;
+
+    if (!s->running) {
+        return 0;
+    }
+    line_ns = s->line_ns;
+    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->frame_ns;
+    return MIN(MAX(now, 0) / MAX(line_ns, 1), s->total_lines - 1);
+}
+
 /* First event after line "from" in this frame; the total means line 0. */
 static uint32_t tcon_next_line(T113TconState *s, uint32_t from)
 {
-    uint32_t total = tcon_total_lines(s);
-    uint32_t next = total;
+    uint32_t next = s->total_lines;
 
-    if (tcon_fetch_line(s) > from) {
-        next = MIN(next, tcon_fetch_line(s));
+    if (s->fetch_line > from) {
+        next = MIN(next, s->fetch_line);
     }
-    if (tcon_irq_line(s) > from) {
-        next = MIN(next, tcon_irq_line(s));
+    if (s->irq_line > from) {
+        next = MIN(next, s->irq_line);
     }
     return next;
+}
+
+static int64_t tcon_cached_ns(const T113TconState *s, uint32_t line)
+{
+    if (line == s->total_lines) {
+        return s->frame_len_ns;
+    }
+    if (line == s->fetch_line) {
+        return s->fetch_ns;
+    }
+    return s->irq_ns;
 }
 
 static void tcon_arm(T113TconState *s, uint32_t from)
 {
     s->line = tcon_next_line(s, from);
-    timer_mod(s->timer, s->frame_ns + tcon_lines_ns(s, s->line));
+    timer_mod(s->timer, s->frame_ns + tcon_cached_ns(s, s->line));
 }
 
 static void tcon_tick(void *opaque)
@@ -146,8 +176,8 @@ static void tcon_tick(void *opaque)
     T113TconState *s = opaque;
     uint32_t *r = tcon_lcd(s);
 
-    if (s->line >= tcon_total_lines(s)) {
-        int64_t frame = tcon_lines_ns(s, tcon_total_lines(s));
+    if (s->line >= s->total_lines) {
+        int64_t frame = s->frame_len_ns;
         int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
         s->frame_ns += frame;
@@ -158,10 +188,10 @@ static void tcon_tick(void *opaque)
         s->line = 0;
         r[R_GINT0] |= GINT_TCON0_VBLK;
     }
-    if (s->line == tcon_irq_line(s)) {
+    if (s->line == s->irq_line) {
         r[R_GINT0] |= GINT_TCON0_LINE;
     }
-    if (s->line == tcon_fetch_line(s) && s->de) {
+    if (s->line == s->fetch_line && s->de) {
         t113_de_frame_start(s->de);
     }
     tcon_update_irq(s);
@@ -171,9 +201,12 @@ static void tcon_tick(void *opaque)
 static void tcon_update_run(T113TconState *s)
 {
     uint32_t *r = tcon_lcd(s);
-    bool run = (r[R_GCTL] & R_GCTL_EN_MASK) &&
-               (r[R_TCON0_CTL] & R_TCON0_CTL_EN_MASK) &&
-               tcon_total_lines(s) > 1;
+    bool run;
+
+    tcon_cache_timing(s);
+    run = (r[R_GCTL] & R_GCTL_EN_MASK) &&
+          (r[R_TCON0_CTL] & R_TCON0_CTL_EN_MASK) &&
+          s->total_lines > 1;
 
     if (run == s->running) {
         if (run) {
@@ -303,6 +336,7 @@ static void tcon_clock_update(void *opaque, ClockEvent event)
 {
     T113TconState *s = opaque;
 
+    tcon_cache_timing(s);
     if (s->running) {
         s->frame_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         tcon_arm(s, 0);
@@ -319,6 +353,7 @@ static void t113_tcon_reset(DeviceState *dev)
     for (i = 0; i < TCON_BLOCKS; i++) {
         memset(s->block[i].regs, 0, sizeof(s->block[i].regs));
     }
+    tcon_cache_timing(s);
     tcon_update_irq(s);
 }
 
@@ -358,10 +393,17 @@ static const VMStateDescription vmstate_tcon_block = {
     },
 };
 
+static int t113_tcon_post_load(void *opaque, int version_id)
+{
+    tcon_cache_timing(opaque);
+    return 0;
+}
+
 static const VMStateDescription vmstate_t113_tcon = {
     .name = TYPE_T113_TCON,
     .version_id = 1,
     .minimum_version_id = 1,
+    .post_load = t113_tcon_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_STRUCT_ARRAY(block, T113TconState, TCON_BLOCKS, 1,
                              vmstate_tcon_block, T113TconBlock),

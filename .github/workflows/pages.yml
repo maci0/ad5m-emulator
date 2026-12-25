@@ -44,8 +44,8 @@ jobs:
           mkdir dist/opening
           tar -xf opening.tar -C dist/opening
         env:
-          URL: https://github.com/maci0/ad5m-emulator/releases/download/opening-2/opening.tar
-          SHA256: 74a0b5dd9a47484f2f153c2bb35b95a37ae6cb94301a171660408a8bd8627f7c
+          URL: https://github.com/maci0/ad5m-emulator/releases/download/opening-3/opening.tar
+          SHA256: 1fef2a18230c612b29b26d61a9f55b064808100d57c6ad6dc67d37a24f36c2de
       - name: Put the pinned base packs, the QEMU build and Forge-X into the site
         run: |
           bun tools/verify/packs.ts fetch dist --forge-x forge-x

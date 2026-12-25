@@ -15,9 +15,13 @@ const SCRATCH = resolve(import.meta.dir, '../../.scratch');
 
 let dir = '';
 const at = (name: string) => join(dir, name);
+/** Makes the files of the sockets at the paths of the arguments: the program takes a shorter directory if these are too long. */
+const SOCKETS = 'for a; do case $a in unix:*) p=${a#unix:};; socket,*) p=${a#*path=};; *) continue;; esac; : > "${p%%,*}"; done';
 /** A QEMU that makes its files as `script` says; it writes its arguments, one per line. */
 const fake = (script: string) => writeFileSync(at('qemu-system-arm'), `#!/bin/sh
-cd '${dir}'; printf '%s\\n' "$@" > args; : > qmp; : > console; twin=\${2#*twin=}; twin=\${twin%%,*}
+cd '${dir}'; printf '%s\\n' "$@" > args
+${SOCKETS}
+twin=\${2#*twin=}; twin=\${twin%%,*}
 ${script}; exec sleep 20
 `, { mode: 0o755 });
 const start = (more: Partial<MachineOptions> = {}) => startMachine({ image: at('image'), dir, qemu: at('qemu-system-arm'), boot: 'flash', iap: '', icount: 'off', ...more });
@@ -57,7 +61,7 @@ test('a clone in a long directory: the sockets get a path that Linux takes, and 
   const deep = at('d'.repeat(100));
   mkdirSync(deep);
   writeFileSync(at('qemu-system-arm'), `#!/bin/sh
-for a; do case $a in unix:*) p=\${a#unix:};; socket,*) p=\${a#*path=};; *) continue;; esac; : > "\${p%%,*}"; done
+${SOCKETS}
 twin=\${2#*twin=}; cat '${at('header')}' > "\${twin%%,*}"; exec sleep 20
 `, { mode: 0o755 });
   const machine = await start({ dir: deep });
@@ -181,11 +185,33 @@ test('a new machine has the transfer times if asked, and a kept one stays as it 
   expect(existsSync(madeWith(made))).toBe(false);
 }, 60_000);
 
-test('a QEMU from before v1.1.0 or v1.2.0 is named, with what to do', async () => {
+test('a new machine has the single-core processor speed if asked, and a kept one stays as it was made', async () => {
+  const machineOf = async (more: Partial<MachineOptions>) => {
+    await (await start(more)).stop();
+    const args = readFileSync(at('args'), 'utf8');
+    return [args.includes(',emmc=hs200'), args.includes('t113-ths.heat=on'), args.includes(',cpu-speed=on')];
+  };
+  expect(await machineOf({ emmc: 'hs200', timed: true, cpuSpeed: true })).toEqual([true, true, true]);
+  expect(await machineOf({ emmc: 'hs200', timed: true, cpuSpeed: false })).toEqual([true, true, false]);
+  // As v1.2.0 has left it.
+  const [old, made] = [at('kept-v120.img'), at('kept-v130.img')];
+  writeFileSync(old, Buffer.alloc(200 * 1024));
+  writeFileSync(madeWith(old), '{"emmc":"hs200","timed":true}\n');
+  expect(await machineOf({ keep: old, emmc: 'hs200', timed: true, cpuSpeed: true })).toEqual([true, true, false]);
+  expect(await machineOf({ keep: made, emmc: 'hs200', timed: true, cpuSpeed: true })).toEqual([true, true, true]);
+  expect(readFileSync(madeWith(made), 'utf8')).toBe('{"emmc":"hs200","timed":true,"cpuSpeed":true}\n');
+  truncateSync(made, 200 * 1024);
+  expect(await machineOf({ keep: made })).toEqual([true, true, true]);
+  rmSync(made);
+}, 60_000);
+
+test('a QEMU from before v1.1.0, v1.2.0 or v1.3.0 is named, with what to do', async () => {
   fake('echo "qemu-system-arm: Property \'ad5m-machine.emmc\' not found" >&2; exit 1');
   await expect(start({ emmc: 'hs200' })).rejects.toThrow(`${at('qemu-system-arm')} is older than v1.1.0 and cannot run this printer. Leave --qemu out, or build the present one with scripts/build-native.sh.`);
   fake('echo "qemu-system-arm: can\'t apply global t113-ths.heat=on: Property \'t113-ths.heat\' not found" >&2; exit 1');
   await expect(start({ emmc: 'hs200', timed: true })).rejects.toThrow('is older than v1.2.0 and cannot run this printer.');
+  fake('echo "qemu-system-arm: Property \'ad5m-machine.cpu-speed\' not found" >&2; exit 1');
+  await expect(start({ emmc: 'hs200', timed: true, cpuSpeed: true })).rejects.toThrow('is older than v1.3.0 and cannot run this printer.');
   // Any other end of QEMU keeps its own words.
   fake('echo "qemu-system-arm: no memory" >&2; exit 1');
   await expect(start({ emmc: 'hs200' })).rejects.toThrow('QEMU exited with 1: qemu-system-arm: no memory');

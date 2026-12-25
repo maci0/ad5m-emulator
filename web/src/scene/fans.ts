@@ -9,6 +9,7 @@ import { Ad5mFault } from '../twin/layout.gen';
 import type { TwinSnapshot } from '../twin/backend';
 import { FAN_RPM } from './dims';
 import { followPlain } from './plain';
+import type { InView } from './inview';
 import { type FanName, INERTIA, spin } from './rotor';
 
 export type FanDuty = Readonly<Record<FanName, number>>;
@@ -96,7 +97,7 @@ class Fan {
   private readonly blades: THREE.Mesh[] = [];
   private readonly blur = new THREE.Group();
   private readonly haze: THREE.MeshStandardMaterial;
-  private speed = 0;
+  speed = 0;
   private angle = 0;
 
   constructor(private readonly spec: FanSpec, private readonly name: FanName, private readonly rotor: THREE.Object3D, map: THREE.Texture) {
@@ -127,9 +128,14 @@ class Fan {
     rotor.add(this.blur);
   }
 
-  update(duty: number, dt: number): void {
+  /** Bring the speed `dt` seconds on; the rotor stays where it was drawn. */
+  follow(duty: number, dt: number): void {
     const n = Math.ceil(Math.min(dt, 5) / SPIN_S);
     for (let i = 0; i < n; i++) this.speed = spin(this.speed, duty, INERTIA[this.name], Math.min(dt, 5) / n);
+  }
+
+  update(duty: number, dt: number): void {
+    this.follow(duty, dt);
     this.angle = (this.angle + turnOf(this.rpm, this.spec.blades, dt)) % (2 * Math.PI);
     this.rotor.rotation[this.spec.axis] = this.spec.turn * this.angle;
   }
@@ -144,6 +150,22 @@ class Fan {
     this.haze.opacity = f * 0.85;
     for (const b of this.blades) b.visible = f < 0.99;
   }
+
+  /** Which of its meshes the next picture shows: blades that stand or turn, blades and disc, or the disc alone. */
+  get look(): number {
+    const f = blurOf(this.rpm);
+    return this.speed === 0 ? 0 : f === 0 ? 1 : f < 0.99 ? 2 : 3;
+  }
+
+  /** Have the picture tell whether the rotor is in it. */
+  watch(view: InView<FanName>): void {
+    this.rotor.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      // After all that may hide it, before the decals. The disc is transparent and comes later anyway.
+      if (o.renderOrder === 0) o.renderOrder = 1.5;
+      view.watch(o, this.name);
+    });
+  }
 }
 
 export class Fans {
@@ -152,6 +174,26 @@ export class Fans {
   constructor(part: (name: string) => THREE.Object3D) {
     const map = streaks();
     this.all = (Object.keys(FANS) as FanName[]).map((n) => [n, new Fan(FANS[n], n, part(FANS[n].part), map)] as const);
+  }
+
+  /** Tell `view` what belongs to each fan. */
+  watch(view: InView<FanName>): void {
+    for (const [, fan] of this.all) fan.watch(view);
+  }
+
+  /** Those that turn now. */
+  get turning(): FanName[] {
+    return this.all.filter(([, fan]) => fan.speed > 0).map(([name]) => name);
+  }
+
+  /** Changes when a fan starts, stops or trades its blades for the disc. */
+  get looks(): number[] {
+    return this.all.map(([, fan]) => fan.look);
+  }
+
+  /** `dt` seconds pass without a picture. */
+  rest(duty: FanDuty, dt: number): void {
+    for (const [name, fan] of this.all) fan.follow(duty[name], dt);
   }
 
   /** `dt` is 0 while the clock of the machine stands: then the fans stand as well. */

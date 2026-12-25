@@ -1,0 +1,40 @@
+Subject: tcg/wasm64: track sub offsets and widen run range in shared lookup
+
+Patch 0157 only tracks add/addco with constants in init_mem_access(), missing
+descending/negative offset sequences (sub/subbo, e.g. push or negative struct
+offsets), and stores MemAccess lo/hi as int8_t (limiting MAX_RUN_SPAN below
+128). Track sub/subbo with TEMP_CONST and widen lo/hi to int16_t.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -1136,8 +1136,8 @@
+     int8_t run;         /* number of the local, or -1 */
+     bool first;
+     uint8_t clear;      /* runs that a slow path here has to end */
+-    int8_t lo;          /* first: lowest and highest offset to look at */
+-    int8_t hi;
++    int16_t lo;         /* first: lowest and highest offset to look at */
++    int16_t hi;
+ } MemAccess;
+ 
+ typedef struct MemRun {
+@@ -1284,6 +1284,17 @@
+             }
+             nb_oargs = 1;
+             break;
++        case INDEX_op_sub:
++        case INDEX_op_subbo:
++            if (TCGOP_TYPE(op) == TCG_TYPE_I32 &&
++                arg_temp(op->args[2])->kind == TEMP_CONST) {
++                v = val[temp_idx(arg_temp(op->args[1]))];
++                v.ofs = (uint32_t)v.ofs - (uint32_t)arg_temp(op->args[2])->val;
++                val[temp_idx(arg_temp(op->args[0]))] = v;
++                continue;
++            }
++            nb_oargs = 1;
++            break;
+         case INDEX_op_qemu_ld:
+         case INDEX_op_qemu_st:
+             v = val[temp_idx(arg_temp(op->args[1]))];

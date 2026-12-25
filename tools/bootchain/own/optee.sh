@@ -10,7 +10,7 @@
 #                    (default ~/.cache/ad5m-emulator/bootchain)
 #   JOBS             parallel jobs (default 2)
 #
-# Needs git, make, patch and a python3 with pycryptodome, pyelftools and
+# Needs bun, git, make, patch and a python3 with pycryptodome, pyelftools and
 # cryptography. No vendor file is read; the result has to have the hash below.
 set -euo pipefail
 
@@ -44,7 +44,7 @@ MAKEFLAGS='' BUILD_JOBS=${JOBS:-2} OPTEE_STOCK_METADATA=1 \
     nice -n 10 "$files/tools/build/build-stock-optee.sh" \
     "$dl/optee-src.tar.gz" "$out" >/dev/null
 echo "$want  $out/artifacts/optee.bin" | sha256sum -c -
-python3 "$own/optee_licences.py" "$dl/optee-src.tar.gz" "$out" \
+bun "$own/optee-licences.ts" "$dl/optee-src.tar.gz" "$out" \
     "$tc/gcc53/bin/arm-linux-gnueabi-readelf" "$out/artifacts/licences.md"
-python3 "$own/optee_source.py" "$dl/optee-src.tar.gz" "$files" \
+bun "$own/optee-source.ts" "$dl/optee-src.tar.gz" "$files" \
     "$out/artifacts/optee-3.7.0-ad5m-decomp-${commit:0:8}.tar.bz2"

@@ -13,7 +13,7 @@
 //   --config    Klipper config files; a later one overrides an earlier one
 //   --mesh      bed mesh profile in those files that the print used
 //   --z-offset  SET_GCODE_OFFSET Z= at the start of the print
-//   --deposits  raw Ad5mDepRecord structs, from klippy-print.py
+//   --deposits  raw Ad5mDepRecord structs, from klippy-print.ts
 //
 // Every record is compared, travels too. Its place on the expected path is
 // looked for only within --tol-ms of its time, so a record cannot match another

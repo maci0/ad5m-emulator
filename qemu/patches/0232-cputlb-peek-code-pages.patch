@@ -1,0 +1,27 @@
+Subject: accel/tcg: tlb_peek_host() finds code in the table of code pages
+
+Since patch 0194 a lookup of code fills no entry of the TLB. The loops of
+patches 0210 and 0211 read their own code with tlb_peek_host() before they take
+a shortcut. They would find it only if the guest had read that page as data,
+and run round by round otherwise.
+
+Needs 0194 and 0210.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -141,8 +141,12 @@
+ void *tlb_peek_host(CPUState *cpu, vaddr addr, MMUAccessType type,
+                     int mmu_idx)
+ {
+-    CPUTLBEntry *e = tlb_entry(cpu, mmu_idx, addr);
++    CPUTLBEntry *e;
+ 
++    if (type == MMU_INST_FETCH) {
++        return code_page_peek(cpu, addr, mmu_idx);
++    }
++    e = tlb_entry(cpu, mmu_idx, addr);
+     if (tlb_read_idx(e, type) != (addr & TARGET_PAGE_MASK)) {
+         return NULL;
+     }

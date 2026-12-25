@@ -1,0 +1,252 @@
+Subject: target/arm, cputlb: fast-path ARMv7 short-descriptor walks and TLB fills
+
+Add an inline Phys_NS TLB lookup fast-path in S1_ptw_translate() and a
+single-stage ARMv7 non-LPAE NonSecure 4 KiB page / 1 MiB section fast-path
+in get_phys_addr_nogpc(), falling back for faults, non-client domains,
+supersections, 64 KiB pages, WXN/UWXN, LPAE, EL2, FCSE, and debug/AT.
+In tlb_set_page_full(), skip watchpoint scans when no watchpoints exist,
+skip victim-TLB page flushes before any eviction, and check emptiness
+before tlb_hit_page_anyprot().
+
+--- a/target/arm/ptw.c
++++ b/target/arm/ptw.c
+@@ -756,13 +756,35 @@
+         ptw->out_space = s2.f.attrs.space;
+     } else {
+ #ifdef CONFIG_TCG
++        int core_idx = arm_to_core_mmu_idx(s2_mmu_idx);
+         CPUTLBEntryFull *full;
+         int flags;
+ 
++        if (!regime_is_stage2(s2_mmu_idx)) {
++            CPUState *cs = env_cpu(env);
++            CPUTLBDescFast *fast = cpu_tlb_fast(cs, core_idx);
++            vaddr page = addr & TARGET_PAGE_MASK;
++            uintptr_t index = (page >> TARGET_PAGE_BITS) &
++                              (fast->mask >> CPU_TLB_ENTRY_BITS);
++            CPUTLBEntry *entry = &fast->table[index];
++            uintptr_t tlb_addr = qatomic_read(&entry->addr_read);
++
++            if (likely((tlb_addr & (TARGET_PAGE_MASK | TLB_FLAGS_MASK)) ==
++                       page)) {
++                full = &cs->neg.tlb.d[core_idx].fulltlb[index];
++                ptw->out_host = (void *)((uintptr_t)addr + entry->addend);
++                ptw->out_phys = full->phys_addr | (addr & ~TARGET_PAGE_MASK);
++                ptw->out_rw = full->prot & PAGE_WRITE;
++                pte_attrs = full->extra.arm.pte_attrs;
++                ptw->out_space = full->attrs.space;
++                ptw->out_be = regime_translation_big_endian(env, mmu_idx);
++                return true;
++            }
++        }
++
+         env->tlb_fi = fi;
+         flags = probe_access_full_mmu(env, addr, 0, MMU_DATA_LOAD,
+-                                      arm_to_core_mmu_idx(s2_mmu_idx),
+-                                      &ptw->out_host, &full);
++                                      core_idx, &ptw->out_host, &full);
+         env->tlb_fi = NULL;
+ 
+         if (unlikely(flags & TLB_INVALID_MASK)) {
+@@ -3829,6 +3851,147 @@
+     return true;
+ }
+ 
++#ifdef CONFIG_TCG
++static inline bool ptw_read_phys_ns(CPUState *cs, uint32_t addr, uint32_t *out)
++{
++    int core_idx = arm_to_core_mmu_idx(ARMMMUIdx_Phys_NS);
++    CPUTLBDescFast *fast = cpu_tlb_fast(cs, core_idx);
++    vaddr page = addr & TARGET_PAGE_MASK;
++    uintptr_t index = (page >> TARGET_PAGE_BITS) &
++                      (fast->mask >> CPU_TLB_ENTRY_BITS);
++    CPUTLBEntry *entry = &fast->table[index];
++    uintptr_t tlb_addr = qatomic_read(&entry->addr_read);
++
++    if (unlikely((tlb_addr & (TARGET_PAGE_MASK | TLB_FLAGS_MASK)) != page)) {
++        return false;
++    }
++    *out = ldl_le_p((const void *)((uintptr_t)addr + entry->addend));
++    return true;
++}
++
++/*
++ * Fast path for ARMv7 short-descriptor (non-LPAE) single-stage NonSecure
++ * 4 KiB page and 1 MiB section walks when L1/L2 PTEs hit the Phys_NS TLB.
++ * Returns false to fall back to the full walk for any other case.
++ */
++static bool get_phys_addr_v6_fast(CPUARMState *env, S1Translate *ptw,
++                                  uint32_t address, GetPhysAddrResult *result)
++{
++    ARMCPU *cpu = env_archcpu(env);
++    CPUState *cs = CPU(cpu);
++    ARMMMUIdx s1_idx = (ptw->in_mmu_idx == ARMMMUIdx_E10_0)
++        ? ARMMMUIdx_Stage1_E0 : ARMMMUIdx_Stage1_E1;
++    bool is_user = (s1_idx == ARMMMUIdx_Stage1_E0);
++    uint64_t sctlr, tcr;
++    uint32_t table, desc, mask, base_mask, dacr, domain, domain_prot;
++    uint32_t ap, xn, pxn = 0;
++    hwaddr phys_addr;
++    int maskshift, lg_page_size, prot_rw, user_rw, prot;
++
++    if (ptw->in_debug || ptw->in_at || ptw->in_space != ARMSS_NonSecure ||
++        !arm_feature(env, ARM_FEATURE_V7) || arm_feature(env, ARM_FEATURE_V8) ||
++        arm_feature(env, ARM_FEATURE_PMSA) || env->cp15.fcseidr_ns != 0) {
++        return false;
++    }
++    if (arm_feature(env, ARM_FEATURE_EL2) &&
++        !regime_translation_disabled(env, ARMMMUIdx_Stage2, ARMSS_NonSecure)) {
++        return false;
++    }
++    sctlr = regime_sctlr(env, s1_idx);
++    tcr = regime_tcr(env, s1_idx);
++    if (!(sctlr & SCTLR_M) || (sctlr & SCTLR_EE) || (tcr & TTBCR_EAE)) {
++        return false;
++    }
++    if (arm_feature(env, ARM_FEATURE_LPAE) &&
++        (sctlr & (SCTLR_WXN | SCTLR_UWXN))) {
++        return false;
++    }
++
++    maskshift = extract32(tcr, 0, 3);
++    mask = ~(((uint32_t)0xffffffffu) >> maskshift);
++    if (address & mask) {
++        if (tcr & TTBCR_PD1) {
++            return false;
++        }
++        table = regime_ttbr(env, s1_idx, 1) & 0xffffc000;
++    } else {
++        if (tcr & TTBCR_PD0) {
++            return false;
++        }
++        base_mask = ~((uint32_t)0x3fffu >> maskshift);
++        table = regime_ttbr(env, s1_idx, 0) & base_mask;
++    }
++    table |= (address >> 18) & 0x3ffc;
++    if (!ptw_read_phys_ns(cs, table, &desc)) {
++        return false;
++    }
++
++    dacr = env->cp15.dacr_ns;
++    if ((desc & 3) == 1) {
++        domain = (desc >> 5) & 0x0f;
++        domain_prot = (dacr >> (domain * 2)) & 3;
++        if (domain_prot != 1) {
++            return false;
++        }
++        if (cpu_isar_feature(aa32_pxn, cpu)) {
++            pxn = (desc >> 2) & 1;
++        }
++        table = (desc & 0xfffffc00) | ((address >> 10) & 0x3fc);
++        if (!ptw_read_phys_ns(cs, table, &desc) || (desc & 2) == 0) {
++            return false;
++        }
++        phys_addr = (desc & 0xfffff000) | (address & 0xfff);
++        ap = ((desc >> 4) & 3) | ((desc >> 7) & 4);
++        xn = desc & 1;
++        lg_page_size = 12;
++    } else if ((desc & 3) == 2 && !(desc & (1u << 18))) {
++        domain = (desc >> 5) & 0x0f;
++        domain_prot = (dacr >> (domain * 2)) & 3;
++        if (domain_prot != 1) {
++            return false;
++        }
++        phys_addr = (desc & 0xfff00000) | (address & 0x000fffff);
++        ap = ((desc >> 10) & 3) | ((desc >> 13) & 4);
++        xn = desc & (1 << 4);
++        pxn = desc & 1;
++        lg_page_size = 20;
++    } else {
++        return false;
++    }
++
++    if (sctlr & SCTLR_AFE) {
++        if ((ap & 1) == 0) {
++            return false;
++        }
++        prot_rw = simple_ap_to_rw_prot_is_user(ap >> 1, is_user);
++        user_rw = simple_ap_to_rw_prot_is_user(ap >> 1, true);
++    } else {
++        prot_rw = ap_to_rw_prot_is_user(env, s1_idx, ap, 1, is_user);
++        user_rw = ap_to_rw_prot_is_user(env, s1_idx, ap, 1, true);
++    }
++    prot = prot_rw;
++    if (is_user) {
++        if (!xn && (user_rw & PAGE_READ)) {
++            prot |= PAGE_EXEC;
++        }
++    } else if (!xn && !pxn && (prot_rw & PAGE_READ)) {
++        prot |= PAGE_EXEC;
++    }
++    if (ptw->in_prot_check & ~prot) {
++        return false;
++    }
++
++    result->f.attrs.space = ARMSS_NonSecure;
++    result->f.attrs.secure = false;
++    result->f.attrs.user = is_user;
++    result->f.phys_addr = phys_addr;
++    result->f.prot = prot;
++    result->f.lg_page_size = lg_page_size;
++    dacr_note_page(cpu, s1_idx, address, domain, lg_page_size);
++    return true;
++}
++#endif
++
+ static bool get_phys_addr_nogpc(CPUARMState *env, S1Translate *ptw,
+                                       vaddr address,
+                                       MMUAccessType access_type, MemOp memop,
+@@ -3838,6 +4001,13 @@
+     ARMMMUIdx mmu_idx = ptw->in_mmu_idx;
+     ARMMMUIdx s1_mmu_idx;
+ 
++#ifdef CONFIG_TCG
++    if ((mmu_idx == ARMMMUIdx_E10_0 || mmu_idx == ARMMMUIdx_E10_1) &&
++        get_phys_addr_v6_fast(env, ptw, address, result)) {
++        return true;
++    }
++#endif
++
+     /*
+      * The page table entries may downgrade Secure to NonSecure, but
+      * cannot upgrade a NonSecure translation regime's attributes
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -1103,8 +1103,9 @@
+         }
+     }
+ 
+-    wp_flags = cpu_watchpoint_address_matches(cpu, addr_page,
+-                                              TARGET_PAGE_SIZE);
++    wp_flags = unlikely(!QTAILQ_EMPTY(&cpu->watchpoints))
++        ? cpu_watchpoint_address_matches(cpu, addr_page, TARGET_PAGE_SIZE)
++        : 0;
+ 
+     index = tlb_index(cpu, mmu_idx, addr_page);
+     te = tlb_entry(cpu, mmu_idx, addr_page);
+@@ -1122,16 +1123,23 @@
+     tlb->c.dirty |= 1 << mmu_idx;
+ 
+     /* Make sure there's no cached translation for the new page.  */
+-    tlb_flush_vtlb_page_locked(cpu, mmu_idx, addr_page);
++    if (desc->vindex != 0) {
++        tlb_flush_vtlb_page_locked(cpu, mmu_idx, addr_page);
++    }
+ 
+     /*
+      * Only evict the old entry to the victim tlb if it's for a
+      * different page; otherwise just overwrite the stale data.
+      */
+-    if (!tlb_hit_page_anyprot(te, addr_page) && !tlb_entry_is_empty(te)) {
++    if (!tlb_entry_is_empty(te) && !tlb_hit_page_anyprot(te, addr_page)) {
+         unsigned vidx = desc->vindex++ % CPU_VTLB_SIZE;
+         CPUTLBEntry *tv = &desc->vtable[vidx];
+ 
++        /* Keep vindex non-zero once any victim slot has been populated. */
++        if (unlikely(desc->vindex == 0)) {
++            desc->vindex = CPU_VTLB_SIZE;
++        }
++
+         /* Evict the old entry into the victim tlb.  */
+         copy_tlb_helper_locked(tv, te);
+         desc->vfulltlb[vidx] = desc->fulltlb[index];

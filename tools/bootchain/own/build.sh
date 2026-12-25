@@ -24,7 +24,7 @@ if [[ ${1:-} == --optee && -f ${2:-} ]]; then
 fi
 [[ $# == 1 && $1 != -* ]] || { sed -n '5,18s/^# \?//p' "$0" >&2; exit 2; }
 missing=()
-for tool in bzip2 cc curl dtc make patch python3 xxd xz; do
+for tool in bun bzip2 cc curl dtc make patch xxd xz; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
 ((${#missing[@]} == 0)) || { echo "not installed: ${missing[*]}" >&2; exit 1; }
@@ -41,7 +41,7 @@ source "$here/fetch.sh"
 cut=u-boot-2018.05-fc662c13f3fd-cut.tar.bz2
 if [[ ! -f $dl/$cut ]]; then
     fetch uboot-src.zip
-    python3 -I "$own/source.py" "$dl/uboot-src.zip" "$dl/$cut"
+    bun "$own/source.ts" "$dl/uboot-src.zip" "$dl/$cut"
 fi
 fetch "$cut"
 toolchain gcc72.tar.xz
@@ -84,9 +84,9 @@ echo "building U-Boot, log in $work/u-boot.log"
     -o "$work/loader.elf" "$own/start.S" "$own/loader.c" -lgcc
 "${cross}objcopy" -O binary "$work/loader.elf" "$work/loader.bin"
 
-python3 "$here/bootarea.py" own --loader "$work/loader.bin" \
+bun "$here/bootarea.ts" own --loader "$work/loader.bin" \
     --uboot "$src/u-boot.bin" --env "$own/env.txt" --out "$out" \
     ${optee:+--optee "$optee"}
-python3 "$own/licences.py" "$src" "${cross}readelf" "$out/licences.md"
+bun "$own/licences.ts" "$src" "${cross}readelf" "$out/licences.md"
 [[ -z $optee ]] || cat "$(dirname "$optee")/licences.md" >>"$out/licences.md"
 sha256sum "$out"/{boot-area.bin,env.bin}

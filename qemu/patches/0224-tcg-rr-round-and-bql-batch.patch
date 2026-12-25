@@ -1,0 +1,370 @@
+Subject: tcg/rr: cut per-round overhead and batch BQL across CPUs in one round
+
+Rebase the cheaper icount round from 0177 (single deadline read per round,
+lockless empty work-list checks, skip replay_mutex bounce when replay is
+off, fast icount_account_warp_timer return, smp_mb after clearing exits,
+and keep icount_to_insns() in icount_prepare_first()). Also advance across
+back-to-back runnable CPUs within one catchup=on round without retaking
+the BQL when no work, debug stop, atomic step, or TB overflow occurred.
+The BQL is still taken once at the end of every round.
+
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -619,6 +619,13 @@
+ 
+     replay_async_events();
+ 
++    /* No idle time to account. The BQL is held. */
++    if (replay_mode == REPLAY_MODE_NONE &&
++        timers_state.vm_clock_warp_start == -1 &&
++        !timer_pending(timers_state.icount_warp_timer)) {
++        return;
++    }
++
+     /* warp clock deterministically in record/replay mode */
+     if (!replay_checkpoint(CHECKPOINT_CLOCK_WARP_ACCOUNT)) {
+         return;
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -114,6 +114,13 @@
+ /* used by tcg vcpu thread to calc icount budget */
+ int64_t icount_round(int64_t count);
+ 
++/*
++ * Counts the times that another thread than that of the CPUs made a timer of
++ * QEMU_CLOCK_VIRTUAL the next one. Raised after the timer is in its list and
++ * before the CPUs are kicked.
++ */
++extern unsigned icount_armed_outside;
++
+ /* if the CPUs are idle, start accounting real time to virtual clock. */
+ void icount_start_warp_timer(void);
+ void icount_account_warp_timer(void);
+--- a/system/cpu-timers.c
++++ b/system/cpu-timers.c
+@@ -266,6 +266,8 @@
+ {
+ }
+ 
++unsigned icount_armed_outside;
++
+ void qemu_timer_notify_cb(void *opaque, QEMUClockType type)
+ {
+     if (!icount_enabled() || type != QEMU_CLOCK_VIRTUAL) {
+@@ -289,6 +291,7 @@
+          * If we have no CPUs at all for some reason, we don't
+          * need to do anything.
+          */
++        qatomic_inc(&icount_armed_outside);
+         async_run_on_cpu(first_cpu, do_nothing, RUN_ON_CPU_NULL);
+     }
+ }
+--- a/accel/tcg/tcg-accel-ops-icount.h
++++ b/accel/tcg/tcg-accel-ops-icount.h
+@@ -12,7 +12,14 @@
+ 
+ void icount_handle_deadline(void);
+ void icount_prepare_for_run(CPUState *cpu, int64_t cpu_budget);
+-int64_t icount_percpu_budget(int cpu_count);
++/* Run the timers that are due. Returns the insns up to the next deadline. */
++int64_t icount_begin_round(void);
++int64_t icount_percpu_budget(int64_t limit, int cpu_count);
++/*
++ * As icount_prepare_for_run(), for a budget made from the return value of
++ * icount_begin_round(), if no CPU ran and this thread armed no timer since.
++ */
++void icount_prepare_first(CPUState *cpu, int64_t cpu_budget);
+ void icount_process_data(CPUState *cpu);
+ 
+ void icount_handle_interrupt(CPUState *cpu, int mask);
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -35,18 +35,11 @@
+ #include "tcg-accel-ops-icount.h"
+ #include "tcg-accel-ops-rr.h"
+ 
+-static int64_t icount_get_limit(void)
++/* @deadline: that of QEMU_CLOCK_VIRTUAL, just read */
++static int64_t icount_get_limit_from(int64_t deadline)
+ {
+-    int64_t deadline;
+-
+     if (replay_mode != REPLAY_MODE_PLAY) {
+         /*
+-         * Include all the timers, because they may need an attention.
+-         * Too long CPU execution may create unnecessary delay in UI.
+-         */
+-        deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
+-                                              QEMU_TIMER_ATTR_ALL);
+-        /*
+          * Realtime timers help with input. macOS, catchup=on: main loop only.
+          */
+ #ifndef CONFIG_DARWIN
+@@ -72,6 +65,17 @@
+     }
+ }
+ 
++static int64_t icount_get_limit(void)
++{
++    /*
++     * Include all the timers, because they may need an attention.
++     * Too long CPU execution may create unnecessary delay in UI.
++     */
++    return icount_get_limit_from(
++        replay_mode == REPLAY_MODE_PLAY ? 0 :
++        qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL, QEMU_TIMER_ATTR_ALL));
++}
++
+ static void icount_notify_aio_contexts(void)
+ {
+     if (icount_catchup_enabled()) {
+@@ -106,10 +110,31 @@
+     }
+ }
+ 
++/* icount_armed_outside when the deadline of this round was read */
++static unsigned round_armed;
++
++int64_t icount_begin_round(void)
++{
++    int64_t deadline;
++
++    if (replay_mode == REPLAY_MODE_NONE) {
++        round_armed = qatomic_load_acquire(&icount_armed_outside);
++        deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
++                                              QEMU_TIMER_ATTR_ALL);
++        if (deadline != 0) {
++            return icount_get_limit_from(deadline);
++        }
++        icount_notify_aio_contexts();
++        round_armed = qatomic_load_acquire(&icount_armed_outside);
++    } else {
++        icount_handle_deadline();
++    }
++    return icount_get_limit();
++}
++
+ /* Distribute the budget evenly across all CPUs */
+-int64_t icount_percpu_budget(int cpu_count)
++int64_t icount_percpu_budget(int64_t limit, int cpu_count)
+ {
+-    int64_t limit = icount_get_limit();
+     int64_t timeslice = limit / cpu_count;
+ 
+     if (timeslice == 0) {
+@@ -119,10 +144,33 @@
+     return timeslice;
+ }
+ 
+-void icount_prepare_for_run(CPUState *cpu, int64_t cpu_budget)
++static void icount_set_budget(CPUState *cpu, int64_t budget)
++{
++    int insns_left = MIN(0xffff, budget);
++
++    cpu->icount_budget = budget;
++    cpu->neg.icount_decr.u16.low = insns_left;
++    cpu->icount_extra = budget - insns_left;
++}
++
++void icount_prepare_first(CPUState *cpu, int64_t cpu_budget)
+ {
+-    int insns_left;
++    /*
++     * The kick for a timer that another thread armed since may be gone, see
++     * rr_clear_exit_requests(). For one armed after this look it is not.
++     */
++    if (replay_mode != REPLAY_MODE_NONE || cpu_budget == 0 ||
++        qatomic_read(&icount_armed_outside) != round_armed) {
++        icount_prepare_for_run(cpu, cpu_budget);
++        return;
++    }
++    g_assert(cpu->neg.icount_decr.u16.low == 0);
++    g_assert(cpu->icount_extra == 0);
++    icount_set_budget(cpu, icount_to_insns(cpu, cpu_budget));
++}
+ 
++void icount_prepare_for_run(CPUState *cpu, int64_t cpu_budget)
++{
+     /*
+      * These should always be cleared by icount_process_data after
+      * each vCPU execution. However u16.high can be raised
+@@ -133,11 +181,8 @@
+ 
+     replay_mutex_lock();
+ 
+-    cpu->icount_budget = icount_to_insns(cpu, MIN(icount_get_limit(),
+-                                                  cpu_budget));
+-    insns_left = MIN(0xffff, cpu->icount_budget);
+-    cpu->neg.icount_decr.u16.low = insns_left;
+-    cpu->icount_extra = cpu->icount_budget - insns_left;
++    icount_set_budget(cpu, icount_to_insns(cpu, MIN(icount_get_limit(),
++                                                    cpu_budget)));
+ 
+     if (cpu->icount_budget == 0) {
+         /*
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -148,6 +148,18 @@
+     return true;
+ }
+ 
++/*
++ * Work queued after this look without its lock is found after the next
++ * rr_clear_exit_requests(). thread_kicked is not used with one thread for all
++ * CPUs.
++ */
++static void rr_process_events(CPUState *cpu)
++{
++    if (cpu->stop || !cpu_work_list_empty(cpu)) {
++        qemu_process_cpu_events_common(cpu);
++    }
++}
++
+ static void rr_wait_io_event(void)
+ {
+     CPUState *cpu;
+@@ -160,7 +172,7 @@
+     rr_start_kick_timer();
+ 
+     CPU_FOREACH(cpu) {
+-        qemu_process_cpu_events_common(cpu);
++        rr_process_events(cpu);
+     }
+ }
+ 
+@@ -231,6 +243,13 @@
+     CPU_FOREACH(cpu) {
+         qatomic_set(&cpu->exit_request, false);
+     }
++    /*
++     * Pairs with the store-release of exit_request in cpu_exit(). Who queues
++     * work or arms a timer writes that first and exit_request after it. If the
++     * loop above took the request away, the reads of work_list and of
++     * icount_armed_outside after this see what it was for.
++     */
++    smp_mb();
+ }
+ 
+ /*
+@@ -355,7 +374,7 @@
+         }
+         CPU_FOREACH(cpu) {
+             current_cpu = cpu;
+-            qemu_process_cpu_events_common(cpu);
++            rr_process_events(cpu);
+         }
+         if (rr_any_stopped()) {
+             qemu_cond_wait_bql(first_cpu->halt_cond);
+@@ -424,8 +443,10 @@
+ 
+     while (1) {
+         /* Only used for icount_enabled() */
+-        int64_t cpu_budget = 0;
++        int64_t cpu_budget = 0, limit;
+         CPUState *lead = NULL, *turn = NULL;
++        /* cpu_budget still reaches to the next deadline. */
++        bool first = true;
+ 
+         if (cpu) {
+             /*
+@@ -465,9 +486,12 @@
+         }
+         rr_deal_with_unplugged_cpus();
+ 
+-        bql_unlock();
+-        replay_mutex_lock();
+-        bql_lock();
++        /* The main loop gets the BQL during each slice. */
++        if (replay_mode != REPLAY_MODE_NONE) {
++            bql_unlock();
++            replay_mutex_lock();
++            bql_lock();
++        }
+ 
+         if (icount_enabled()) {
+             /* Account partial waits to QEMU_CLOCK_VIRTUAL.  */
+@@ -476,7 +500,7 @@
+              * Run the timers here.  This is much more efficient than
+              * waking up the I/O thread and waiting for completion.
+              */
+-            icount_handle_deadline();
++            limit = icount_begin_round();
+ 
+             if (icount_catchup_enabled() &&
+                 (rr_any_stopped() || rr_repeat_due)) {
+@@ -495,7 +519,8 @@
+              * on a CPU would cost it the slice.
+              */
+             rr_clear_exit_requests();
+-            cpu_budget = icount_percpu_budget(lead ? 1 : rr_cpu_count());
++            cpu_budget = icount_percpu_budget(limit,
++                                              lead ? 1 : rr_cpu_count());
+         }
+ 
+         replay_mutex_unlock();
+@@ -530,19 +555,26 @@
+             if (rr_can_run(cpu)) {
+                 int excp;
+ 
+-                if (icount_catchup_enabled()) {
++                if (icount_catchup_enabled() && !cpu_work_list_empty(cpu)) {
+                     /*
+                      * Without leaving the round. A new memory map is such
+                      * work: the CPU must not run with the old one.
+                      */
++                    first = false;
+                     process_queued_cpu_work(cpu);
+                 }
+ 
+ resume:
+                 bql_unlock();
++resume_unlocked:
+                 if (icount_enabled()) {
+                     cpu->icount_idle_loop = false;
+-                    icount_prepare_for_run(cpu, left);
++                    if (first) {
++                        first = false;
++                        icount_prepare_first(cpu, left);
++                    } else {
++                        icount_prepare_for_run(cpu, left);
++                    }
+                     if (icount_catchup_enabled()) {
+                         /*
+                          * A timer that ran there may have changed the memory
+@@ -561,6 +593,36 @@
+                     /* After it: the rest is that of what has run. */
+                     left = icount_from_insns(cpu, left);
+                 }
++
++                /*
++                 * Under catchup=on, move directly to the next runnable CPU in
++                 * this round without dropping and retaking the BQL when there
++                 * is no pending work, debug stop, atomic step, or TB overflow.
++                 * The BQL is still taken once at the end of the round.
++                 */
++                if (icount_enabled() && icount_catchup_enabled() &&
++                    replay_mode == REPLAY_MODE_NONE && !lead &&
++                    excp != EXCP_DEBUG && excp != EXCP_ATOMIC &&
++                    !tb_buffer_was_full &&
++                    !(cpu->singlestep_flags & SSTEP_NOTIMER)) {
++                    CPUState *next = CPU_NEXT(cpu);
++
++                    while (next && rr_idle(next)) {
++                        next = CPU_NEXT(next);
++                    }
++                    if (next && rr_can_run(next) &&
++                        cpu_work_list_empty(next) &&
++                        !(next->singlestep_flags & SSTEP_NOTIMER)) {
++                        qatomic_set_mb(&rr_current_cpu, next);
++                        if (!qatomic_load_acquire(&next->exit_request)) {
++                            cpu = next;
++                            current_cpu = cpu;
++                            left = cpu_budget;
++                            goto resume_unlocked;
++                        }
++                        qatomic_set(&rr_current_cpu, cpu);
++                    }
++                }
+                 bql_lock();
+ 
+                 if (excp == EXCP_INTERRUPT && left > 0 &&

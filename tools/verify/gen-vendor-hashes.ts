@@ -100,7 +100,7 @@ function listFiles(dir: string): string[] {
     .sort();
 }
 
-/** Entries of a boot area without vendor content: bootarea.py makes them. */
+/** Entries of a boot area without vendor content: bootarea.ts makes them. */
 const OWN_ENTRIES = new Set(['sdmmc_arg']);
 
 /** Lists the parts of a boot area, each as a file of its own. */

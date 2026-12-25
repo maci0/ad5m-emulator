@@ -93,7 +93,7 @@ step_base() { "$here/enter.sh" "$work" /tools/stage-base.sh; }
 step_compose() {
     # The container has the same Python for every builder, and the target
     # paths in .pyc files do not name the work directory.
-    "$here/enter.sh" "$work" /tools/compose.py --work /work \
+    "$here/enter.sh" "$work" bun /tools/compose.ts --work /work \
         --out /work/rootfs
 }
 

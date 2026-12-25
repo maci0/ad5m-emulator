@@ -2,7 +2,7 @@
  * How hot do the heaters get at full power until verify_heater ends it?
  *
  * The constants of the heat model are estimates, so draw them from their
- * plausible ranges. sweep_runaway.py keeps the sets that fit what is known
+ * plausible ranges. sweep-runaway.ts keeps the sets that fit what is known
  * about a real unit; one source is the stock PID. Kp:Ki:Kd have the ratios of
  * Klipper's autotune (extras/pid_calibrate.py calc_pid), so period and swing of
  * the measured relay oscillation follow from them:

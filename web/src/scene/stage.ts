@@ -9,6 +9,8 @@ import firstUrl from './room/first.webp?inline';
 import woodUrl from './room/silver-oak-veneer-01.webp?url';
 import { type FanDuty, Fans } from './fans';
 import { APART, apartBy, LIFT, travel } from './explode';
+import { InView } from './inview';
+import type { FanName } from './rotor';
 import { boardTexture, chipTexture, doorText, powerMark, headerText, headLabel, hotendText, plateText, ratingPlate, spoolLabel, supplyLabel } from './decals';
 import { ChamberCamera, PICTURE, PLAIN_LOOK } from './chamber';
 import { DIMS, GLOW_FROM, KY, NOZZLE_Y } from './dims';
@@ -58,6 +60,8 @@ const ROOM_C = 21.5;
 const HEAT_ENDS = [60, 80, 120, 180, 240, 300, 400, 600] as const;
 /** The power button in the axes of the header, mm, as in model/build_printer.py. How far it goes in is a guess. */
 const BUTTON = { x: 151.5, z: 1.95, radius: 9.4, travel: 1 } as const;
+/** A held servo moves by some thousandths of a degree all the time. Less than this is not seen, degrees. */
+const SERVO_STEP = 0.05;
 const IN_FRONT: ReadonlySet<string> = new Set(['header']);
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
@@ -136,6 +140,7 @@ export class Stage {
   private stick!: THREE.Group;
   private chamber: ChamberCamera | null = null;
   private fans!: Fans;
+  private readonly inView: InView<FanName>;
   private supply: THREE.Object3D[] = [];
   private probe: THREE.WebGLRenderTarget | null = null;
   private probeKey = '';
@@ -197,7 +202,13 @@ export class Stage {
     this.led.shadow.radius = 5;
     this.led.shadow.autoUpdate = false;
     this.scene.add(this.key, this.key.target, this.rim, this.led, this.led.target);
-    canvas.addEventListener('webglcontextrestored', () => (this.stale = true));
+    this.inView = new InView(this.renderer.getContext() as WebGL2RenderingContext);
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.inView.reset();
+      this.stale = true;
+    });
+    // A browser may give up the picture of a page that nobody sees.
+    document.addEventListener('visibilitychange', () => (this.stale = true));
   }
 
   async load(onProgress: (f: number) => void): Promise<void> {
@@ -450,6 +461,7 @@ void main(){
 
     this.supply = this.part('psu').children.filter((o) => o instanceof THREE.Mesh);
     this.fans = new Fans((n) => this.part(n));
+    this.fans.watch(this.inView);
   }
 
   private findMesh(name: string): THREE.Mesh {
@@ -891,14 +903,15 @@ void main(){
     if (this.look) this.configure(this.look);
   }
 
-  /** The canvas takes its size with the next picture, see settle(). */
-  resize(w: number, h: number, dpr: number): void {
+  /** The canvas takes its size with the next picture, see settle(). False when it has that size already. */
+  resize(w: number, h: number, dpr: number): boolean {
     const { size } = this;
-    if (size.w === w && size.h === h && size.dpr === dpr) return;
+    if (size.w === w && size.h === h && size.dpr === dpr) return false;
     this.size = { w, h, dpr };
     this.stale = this.resized = true;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    return true;
   }
 
   /**
@@ -939,25 +952,59 @@ void main(){
 
   /**
    * Whether the picture would differ from the last one. `clock` is the machine
-   * time shown; the caller sets `stale` for what is not visible from here.
+   * time shown. It moves the fans, a motor that slips and the noise of the
+   * thermal view; the plastic has a changed() of its own. The caller sets `stale`
+   * for what is not visible from here.
    */
   changed(clock: number): boolean {
     const s = this.state;
     const c = this.camera;
-    const now = [
-      clock, ...c.position.toArray(), ...c.quaternion.toArray(), c.fov, c.aspect, c.near, this.explode,
-      ...s.pos, ...s.steps, s.filamentMm, ...this.spool.state, s.servoDeg, s.led, s.backlight, Number(s.power), Number(s.powerButton), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), Number(s.usbStick), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
-      ...(this.thermal ? Object.values(s.temp) : []),
+    if (!(Math.abs(s.servoDeg - this.servo) < SERVO_STEP)) this.servo = s.servoDeg;
+    const doorTo = s.doorClosed ? 0 : -1.95;
+    const lidTo = s.lidClosed ? 0 : -1.15;
+    const view = [
+      ...c.position.toArray(), ...c.quaternion.toArray(), c.fov, c.aspect, c.near, this.size.w, this.size.h,
+      this.explode, Number(this.bay), Number(this.thermal), this.seeThrough === 'door' ? 1 : this.seeThrough === 'lid' ? 2 : 0,
+      ...s.pos, Math.abs(doorTo - this.doorAngle) < 0.002 ? doorTo : Math.round(this.doorAngle * 100) / 100,
+      Math.abs(lidTo - this.lidAngle) < 0.002 ? lidTo : Math.round(this.lidAngle * 100) / 100,
+      Number(s.doorClosed), Number(s.lidClosed), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), Number(s.usbStick),
+      ...this.fans.looks,
     ];
-    const door = Math.abs((s.doorClosed ? 0 : -1.95) - this.doorAngle) + Math.abs((s.lidClosed ? 0 : -1.15) - this.lidAngle)
+    if (view.length !== this.view.length || view.some((v, i) => v !== this.view[i])) this.inView.invalidate();
+    this.view = view;
+    const now = [
+      ...c.position.toArray(), ...c.quaternion.toArray(), c.fov, c.aspect, c.near, this.explode,
+      ...s.pos, ...s.steps, s.filamentMm, ...this.spool.state.map((mm) => Math.round(mm * 100)), this.servo, s.led, s.backlight, Number(s.power), Number(s.powerButton), Number(s.filament), Number(s.hotendSensorLoose), Number(s.bedSensorLoose), Number(s.usbStick), s.stalled, Math.max(GLOW_FROM, Math.round(s.temp.hotend)), Number(s.doorClosed), Number(s.lidClosed),
+      ...this.fans.looks, ...(s.stalled === 0 ? [] : s.stepHz), ...(this.thermal ? Object.values(s.temp) : []),
+    ];
+    const runs = clock !== this.clock;
+    this.clock = clock;
+    const slips = s.stepHz.some((hz, i) => i < 3 && hz > 0 && (s.stalled & (1 << i)) !== 0);
+    const door = Math.abs(doorTo - this.doorAngle) + Math.abs(lidTo - this.lidAngle)
       + this.panes.reduce((sum, [name, pane]) => sum + Math.abs(Number(this.seeThrough === name) - pane.material.uniforms.uClear.value), 0);
-    const same = !this.stale && !(this.walls.whole && this.walls.sharp < 1) && door < 0.002 && now.length === this.drawn.length && now.every((v, i) => v === this.drawn[i]);
+    const stateSame = !this.stale && !(this.walls.whole && this.walls.sharp < 1) && door < 0.002 && now.length === this.drawn.length && now.every((v, i) => v === this.drawn[i]);
     this.drawn = now;
-    return !same;
+    const other = !stateSame || (runs && (this.thermal || slips));
+    const fan = !other && runs && this.inView.needs(this.fans.turning);
+    this.askView = fan && this.inView.wantsQuery;
+    return other || fan;
   }
+  /** Mark the cached fan visibility stale, for example after printed plastic changed. */
+  invalidateView(): void {
+    this.inView.invalidate();
+  }
+  /** `dt` seconds pass without a picture; `running` as for applyState(). */
+  rest(dt: number, running: boolean): void {
+    if (running) this.fans.rest(this.state.fan, dt);
+  }
+  private clock = NaN;
+  /** Angle of the servo that counts as shown, degrees. */
+  private servo = NaN;
   /** Set when something changed that changed() does not compare. */
   stale = true;
   private drawn: number[] = [];
+  private view: number[] = [];
+  private askView = false;
   private size = { w: 0, h: 0, dpr: 0 };
   private resized = false;
 
@@ -997,11 +1044,13 @@ void main(){
     return file;
   }
 
-  render(time: number): void {
-    this.stale = false;
-    if (this.shadowTick++ % this.shadowEvery === 0) this.led.shadow.needsUpdate = true;
+  render(time: number, allowQuery = true): void {
+    const shaded = this.shadowTick++ % this.shadowEvery === 0;
+    if (shaded) this.led.shadow.needsUpdate = true;
+    // The last picture before a rest has the shadows of what it shows.
+    this.stale = !shaded;
     this.post.time = time;
     this.renderer.info.reset();
-    this.post.render(this.scene, this.camera);
+    this.inView.during(() => this.post.render(this.scene, this.camera), this.askView && allowQuery);
   }
 }

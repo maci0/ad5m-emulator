@@ -1,4 +1,4 @@
-# sha256	file	bytes come from (parts are joined in order; own/source.py makes the -cut archive)
+# sha256	file	bytes come from (parts are joined in order; own/source.ts makes the -cut archive)
 2cb993eb5218ec53c9f35f8aa2435cc9e3fbee5873203149b2159509e9ef775b	boot0-src.tar.gz	https://codeload.github.com/szemzoa/sun8iw20_spl/tar.gz/aedc18e734ecc71262fb64f962f485a12e56981c
 d4233e9c0f3695b5adf2ec8bb385b9f0f8e4b2e87748704a22367511ecd8b0ec	uboot-src.zip	https://codeload.github.com/CamelShoko/longan-t113-u-boot-2018/zip/fc662c13f3fde9d8bda1a2ad3fc53ff827f92576
 d5d1508974759714fc5044d68aa8500fc7b639e084ff072e9ad77cfd3d226325	u-boot-2018.05-fc662c13f3fd-cut.tar.bz2	-

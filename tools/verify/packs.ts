@@ -3,7 +3,7 @@
 // this repository holds them and published-packs.json pins them by SHA-256.
 //
 //   packs.ts stage TAG OUT --sources DIR --public CLONE --commit COMMIT
-//                  --built COMMIT [--qemu WASM [--emmc hs200] [--timed]]
+//                  --built COMMIT [--qemu WASM [--emmc hs200] [--timed] [--cpu-speed]]
 //                  [--previous LIST] [--replaces RELEASE]... VERSION=DIR...
 //       copies the recipe and pack of every VERSION and the source archives in
 //       --sources to OUT, under the names the release needs, and writes
@@ -53,7 +53,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { FORGE_X } from '../../web/src/disk/installers.ts';
 import { machineIn, packDir, type PinnedFile, type PublishedPack, type PublishedPacks, type PublishedQemu, type PublishedRelease } from '../../web/src/disk/published.ts';
-import { emmcOf, timedOf } from '../../web/src/vm/power-on.ts';
+import { cpuSpeedOf, emmcOf, timedOf } from '../../web/src/vm/power-on.ts';
 
 const LIST = join(import.meta.dir, '../../web/src/disk/published-packs.json');
 const LICENCES = join(import.meta.dir, '../../web/src/licences/data.json');
@@ -95,7 +95,7 @@ export const packAsset = (version: string): string => `base-${version}.pack`;
 /** Names in the release and in the site, see web/src/vm. */
 export const QEMU_FILES = { js: 'qemu-system-arm.js', wasm: 'qemu-system-arm.wasm', bootloader: 'eboard_iap_64k.bin' } as const;
 /** In a QEMU that has the options of new printers. */
-export const QEMU_HAS = { emmc: 'emmc can only be hs200', timed: 't113-regs/ths-heat' } as const;
+export const QEMU_HAS = { emmc: 'emmc can only be hs200', timed: 't113-regs/ths-heat', cpuSpeed: 't113-regs/cpu-speed' } as const;
 const QEMU_PARTS = ['js', 'wasm', 'bootloader'] as const;
 
 /**
@@ -165,6 +165,7 @@ function checkRelease(list: PublishedRelease): void {
   if (list.qemu && !QEMU_PARTS.every((part) => pinned(list.qemu?.[part]))) throw new Error(`bad QEMU entry: ${JSON.stringify(list.qemu)}`);
   emmcOf(list.qemu);
   timedOf(list.qemu);
+  cpuSpeedOf(list.qemu);
   if (new Set(list.packs.map((p) => p.version)).size !== list.packs.length) throw new Error('a version is listed twice');
   if ((list.packs.length + list.sources.length > 0 || list.qemu) && (typeof list.release !== 'string' || !NAME.test(list.release))) throw new Error('files without a release');
   if (list.packs.length > 0 && list.sources.length === 0) throw new Error('packs without their source archives');
@@ -199,7 +200,7 @@ function checkSuccessors({ successors, ...list }: PublishedPacks): void {
     if (!old || !now) throw new Error(`no listed release has the emulator ${old ? to : from} of the successor ${JSON.stringify(s)}`);
     if (next.has(from)) throw new Error(`the emulator ${from} has two successors`);
     if (list.qemu && machineIn(machineDir(list.qemu)) === from) throw new Error(`the emulator ${from} of the present release has a successor`);
-    if (old.bootloader.sha256 !== now.bootloader.sha256 || old.emmc !== now.emmc || old.timed !== now.timed) throw new Error(`the emulator ${to} has another bootloader, eMMC mode or timing than ${from}, which it replaces`);
+    if (old.bootloader.sha256 !== now.bootloader.sha256 || old.emmc !== now.emmc || old.timed !== now.timed || old.cpuSpeed !== now.cpuSpeed) throw new Error(`the emulator ${to} has another bootloader, eMMC mode, timing or processor speed than ${from}, which it replaces`);
     next.set(from, to);
   }
   for (const from of next.keys()) {
@@ -222,7 +223,7 @@ export function checkPair(version: string, recipe: Uint8Array, pack: Uint8Array)
   if (r.local_only !== false) throw new Error('recipe is local_only and must not be published');
   // Left out if false. The recipe goes to the site byte for byte.
   for (const field of ['add_ons', 'forge_x_usb'] as const) if (r[field] !== undefined && typeof r[field] !== 'boolean') throw new Error(`recipe has ${field}: ${JSON.stringify(r[field])}, which is not true or false`);
-  // make_recipe.py names the package by its SHA-256, and the archive's address ends with the version.
+  // make-recipe.ts names the package by its SHA-256, and the archive's address ends with the version.
   if (!r.ota.sources.some(({ url }) => url.endsWith(`/Adventurer5MPro-${version}.tgz`))) throw new Error(`recipe is not for firmware ${version}`);
   let end = 0;
   for (const c of r.base.chunks) {
@@ -277,7 +278,7 @@ export interface Archives {
   macos: Map<string, string>;
 }
 
-/** As SOURCE in tools/image/component_list.py. Of a choice of licences the one that asks for less is taken. */
+/** As SOURCE in tools/image/component-list.ts. Of a choice of licences the one that asks for less is taken. */
 const asksForSource = (licence: string): boolean => licence.split(' OR ').every((one) => /\b(?:L?GPL-|MPL-2\.0|eCos-2\.0)/i.test(one));
 
 export function readArchives(data: string): Archives {
@@ -289,7 +290,7 @@ export function readArchives(data: string): Archives {
       if (group !== wanted || system !== undefined && !systems?.includes(system) || source.url === REPOSITORY) continue;
       if (group === 'pack' && ![licence, ...contains].some(asksForSource)) continue;
       if (!source.sha256) throw new Error(`${name}: source archive without SHA-256`);
-      // component_list.py --collect writes "_" too: GitHub renames files with a "+".
+      // component-list.ts --collect writes "_" too: GitHub renames files with a "+".
       found.set((source.file ?? source.url.split('/').at(-1)!).replaceAll('+', '_'), source.sha256);
     }
     if (found.size === 0 && system === undefined) throw new Error(`no source archive of group ${wanted} is listed`);
@@ -415,6 +416,8 @@ export interface Build {
   emmc?: string;
   /** New starts get PowerOn.timed. */
   timed?: boolean;
+  /** New starts get PowerOn.cpuSpeed. */
+  cpuSpeed?: boolean;
   /** The list before this release. Its releases stay on the site. */
   previous?: PublishedPacks;
   /** Releases of `previous` whose emulators this one replaces. */
@@ -500,10 +503,12 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
     bootloader: stagePart(join(dirname(wasm), QEMU_FILES.bootloader), QEMU_FILES.bootloader),
     ...(build.emmc !== undefined && { emmc: build.emmc }),
     ...(build.timed && { timed: true as const }),
+    ...(build.cpuSpeed && { cpuSpeed: true as const }),
   };
   const has = (text: string) => wasm !== undefined && readFileSync(wasm).includes(text);
   if (build.emmc !== undefined && !has(QEMU_HAS.emmc)) throw new Error('--emmc needs a QEMU that has the property');
   if (build.timed && !has(QEMU_HAS.timed)) throw new Error('--timed needs a QEMU that has the properties');
+  if (build.cpuSpeed && !has(QEMU_HAS.cpuSpeed)) throw new Error('--cpu-speed needs a QEMU that has the property');
   const sources = readdirSync(sourceDir).sort().map((name) => {
     const from = join(sourceDir, name);
     if (!statSync(from).isFile()) throw new Error(`not a file: ${from}`);
@@ -531,12 +536,12 @@ export function stagePacks(release: string, out: string, sourceDir: string, dirs
   return list;
 }
 
-const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM [--emmc hs200] [--timed]] [--previous LIST] [--replaces RELEASE]... VERSION=DIR...';
+const USAGE = 'usage: packs.ts machine | forge-x KEEP_DIR | fetch SITE_DIR [--forge-x KEEP_DIR] | stage TAG OUT --sources DIR --public CLONE --commit COMMIT --built COMMIT [--qemu WASM [--emmc hs200] [--timed] [--cpu-speed]] [--previous LIST] [--replaces RELEASE]... VERSION=DIR...';
 
 async function main(args: string[]): Promise<void> {
   const text = { type: 'string' } as const;
   const { values: v, positionals } = parseArgs({
-    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, emmc: text, timed: { type: 'boolean' }, previous: text, replaces: { ...text, multiple: true }, 'forge-x': text },
+    args, allowPositionals: true, options: { sources: text, public: text, commit: text, built: text, qemu: text, emmc: text, timed: { type: 'boolean' }, 'cpu-speed': { type: 'boolean' }, previous: text, replaces: { ...text, multiple: true }, 'forge-x': text },
   });
   const [cmd, a, b, ...dirs] = positionals;
   const archives = readArchives(readFileSync(LICENCES, 'utf8'));
@@ -561,7 +566,7 @@ async function main(args: string[]): Promise<void> {
     const list = stagePacks(a, b, v.sources, dirs.map((d) => {
       const i = d.indexOf('=');
       return [d.slice(0, i), d.slice(i + 1)];
-    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, emmc: v.emmc, timed: v.timed, replaces: v.replaces, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
+    }), { publicRepo: v.public, commit: v.commit, repo: join(import.meta.dir, '../..'), built: v.built, archives, wasm: v.qemu, emmc: v.emmc, timed: v.timed, cpuSpeed: v['cpu-speed'], replaces: v.replaces, previous: v.previous === undefined ? undefined : parsePacks(readFileSync(v.previous, 'utf8')) });
     console.log(`[packs] ${list.packs.length} packs and ${list.sources.length} source files in ${b}`);
     console.log(`[packs] earlier releases: ${list.earlier?.map((r) => r.release).join(', ') ?? 'none: links to their states and the printers that visitors have from them stop working'}`);
   } else {

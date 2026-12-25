@@ -17,7 +17,7 @@ export interface BaseChunkMeta {
   comp_sha256: string;
 }
 
-/** recipe.json, version 2. Written by tools/image/make_recipe.py. */
+/** recipe.json, version 2. Written by tools/image/make-recipe.ts. */
 export interface DiskRecipe {
   version: 2;
   sector_size: number;

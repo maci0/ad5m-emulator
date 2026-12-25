@@ -1,0 +1,273 @@
+Subject: target/arm: shortcut verified 32-bit 8-word Thumb fill loop
+
+Qt's 32-bit fill loop (qt_memfill32) accounts for 9.3% of Chromium print CPU
+and 54% of print guest instructions (65% of fills are 2-16 KiB, 28% > 16 KiB).
+Recognize the 21-instruction Thumb loop strictly by decoded opcode/register
+checks (never address or name), re-verify the live instruction bytes via
+tlb_peek_host() on every entry, and execute whole 32-byte rounds across
+plain writable TLB-hit RAM pages up to min(count - 1, icount_charge_limit()).
+
+Charge exact instructions with icount_charge(), never touch icount_extra or
+qemu_clock_get_ns(), update r0/r2/r3 and NF/ZF/CF/VF from the final adds r0,#4,
+and fall back cleanly for unaligned destinations, count < 2, code-page
+overlap, missing/MMIO/watchpoint/clean TLB entries, breakpoints, or CPU rate
+scaling (icount_num != icount_den).
+
+A block is shared between virtual addresses, so the helper gets the pc of the run,
+not that of the translation.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -119,6 +119,17 @@
+     return &cpu_tlb_fast(cpu, mmu_idx)->table[tlb_index(cpu, mmu_idx, addr)];
+ }
+ 
++void *tlb_peek_host(CPUState *cpu, vaddr addr, MMUAccessType type,
++                    int mmu_idx)
++{
++    CPUTLBEntry *e = tlb_entry(cpu, mmu_idx, addr);
++
++    if (tlb_read_idx(e, type) != (addr & TARGET_PAGE_MASK)) {
++        return NULL;
++    }
++    return (void *)((uintptr_t)addr + e->addend);
++}
++
+ /*
+  * Time for the window of tlb_mmu_resize_locked(). The guest can notice whether
+  * an entry is still there: while one CPU changes a page table and has not yet
+--- a/include/accel/tcg/probe.h
++++ b/include/accel/tcg/probe.h
+@@ -120,6 +120,13 @@
+  * Otherwise (TLB entry is for an I/O access, guest software
+  * TLB fill required, etc) return NULL.
+  */
++/*
++ * Return the host address of @addr if the TLB has its page and an access needs
++ * no slow path (no MMIO, watchpoint, dirty tracking, or invalid entry).
++ */
++void *tlb_peek_host(CPUState *cpu, vaddr addr, MMUAccessType type,
++                    int mmu_idx);
++
+ void *tlb_vaddr_to_host(CPUArchState *env, vaddr addr,
+                         MMUAccessType access_type, int mmu_idx);
+ 
+--- /dev/null
++++ b/target/arm/tcg/guest-fill32.c
+@@ -0,0 +1,151 @@
++/*
++ * Verified 32-bit Thumb fill loop executed in whole 32-byte rounds.
++ *
++ * The loop is matched strictly by decoded instruction semantics, never by
++ * address or name, and live guest bytes are re-verified via tlb_peek_host()
++ * on every entry. Only whole rounds fitting within plain writable RAM TLB
++ * entries and icount_charge_limit() are executed, charged via icount_charge().
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "cpu.h"
++#include "internals.h"
++#include "exec/icount.h"
++#include "exec/target_page.h"
++#include "qemu/bswap.h"
++#include "qemu/queue.h"
++#include "accel/tcg/probe.h"
++#include "helper.h"
++#include "guest-fill32.h"
++
++uint64_t guest_fill32_rounds, guest_fill32_calls;
++
++#define FILL32_INSNS 21
++#define FILL32_BYTES (FILL32_INSNS * 2)
++
++#define T16_ADDS_RI3(rd, rn, imm) \
++    (0x1c00u | ((imm) << 6) | ((rn) << 3) | (rd))
++#define T16_ADDS_I8(rd, imm)      (0x3000u | ((rd) << 8) | (imm))
++#define T16_SUBS_I8(rd, imm)      (0x3800u | ((rd) << 8) | (imm))
++#define T16_CMP_I8(rn, imm)       (0x2800u | ((rn) << 8) | (imm))
++#define T16_STR_RI(rt, rn, imm4)  \
++    (0x6000u | (((imm4) >> 2) << 6) | ((rn) << 3) | (rt))
++#define T16_IT(cond)              (0xbf08u | ((cond) << 4))
++#define T16_B(off)                \
++    (0xe000u | ((((uint32_t)(int32_t)(off)) >> 1) & 0x7ffu))
++
++static uint16_t code16(const uint8_t *p, unsigned idx)
++{
++    return lduw_le_p(p + idx * 2);
++}
++
++/*
++ * Match the 21-instruction Thumb-2 8-word fill loop (r0=dst, r1=val, r2=tmp,
++ * r3=count): stores 8 words (32 bytes), decrements r3, checks r3 > 0 with
++ * IT GT + addsgt r0,#4 / ble out, stores last 2 words with adds r0,#4, and
++ * branches back to head. All 42 bytes must lie inside one 4 KiB page.
++ */
++bool guest_fill32_match(const void *host, uint32_t pc)
++{
++    const uint8_t *p = host;
++    uint16_t ble;
++
++    if (!p || (pc & 1) || (pc & 0xfffu) > 0x1000u - FILL32_BYTES) {
++        return false;
++    }
++    ble = code16(p, 15);
++    return code16(p, 0) == T16_ADDS_RI3(2, 0, 4) &&
++           code16(p, 1) == T16_STR_RI(1, 0, 0) &&
++           code16(p, 2) == T16_ADDS_RI3(0, 2, 4) &&
++           code16(p, 3) == T16_STR_RI(1, 2, 0) &&
++           code16(p, 4) == T16_ADDS_RI3(2, 0, 4) &&
++           code16(p, 5) == T16_STR_RI(1, 0, 0) &&
++           code16(p, 6) == T16_ADDS_RI3(0, 2, 4) &&
++           code16(p, 7) == T16_STR_RI(1, 2, 0) &&
++           code16(p, 8) == T16_STR_RI(1, 0, 0) &&
++           code16(p, 9) == T16_ADDS_I8(0, 4) &&
++           code16(p, 10) == T16_SUBS_I8(3, 1) &&
++           code16(p, 11) == T16_STR_RI(1, 0, 0) &&
++           code16(p, 12) == T16_CMP_I8(3, 0) &&
++           code16(p, 13) == T16_IT(12) &&               /* GT */
++           code16(p, 14) == T16_ADDS_I8(0, 4) &&
++           (ble & 0xff00u) == 0xdd00u && (ble & 0x80u) == 0 &&
++           (ble & 0x7fu) != 0 &&                        /* forward ble */
++           code16(p, 16) == T16_STR_RI(1, 0, 0) &&
++           code16(p, 17) == T16_ADDS_I8(0, 4) &&
++           code16(p, 18) == T16_STR_RI(1, 0, 0) &&
++           code16(p, 19) == T16_ADDS_I8(0, 4) &&
++           code16(p, 20) == T16_B(-44);
++}
++
++void HELPER(guest_fill32)(CPUARMState *env, uint32_t pc, uint32_t mmu_idx)
++{
++    CPUState *cs = env_cpu(env);
++    uint32_t *r = env->regs;
++    uint32_t p = r[0], val = r[1], code_page = pc & ~0xfffu;
++    int64_t limit, max_icount, max_count, left, n = 0;
++    uint64_t val64;
++    uint8_t *host;
++
++    if (cs->icount_num != cs->icount_den ||
++        unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
++        cs->neg.icount_decr.u16.high || env->condexec_bits ||
++        (p & 3) || (int32_t)r[3] < 2) {
++        return;
++    }
++    limit = icount_charge_limit(cs, INT64_MAX);
++    max_icount = limit / FILL32_INSNS;
++    max_count = (int64_t)(int32_t)r[3] - 1;
++    left = MIN(max_icount, max_count);
++    if (left <= 0) {
++        return;
++    }
++    host = tlb_peek_host(cs, pc, MMU_INST_FETCH, mmu_idx);
++    if (!host || !guest_fill32_match(host, pc)) {
++        return;
++    }
++    val64 = (uint64_t)val | ((uint64_t)val << 32);
++    while (left > 0) {
++        uint32_t page = p & ~0xfffu;
++        uint32_t room = (0x1000u - (p & 0xfffu)) / 32u;
++        uint32_t chunk = (uint32_t)MIN(left, (int64_t)room);
++        uint32_t prev = p;
++        uint8_t *dst;
++
++        if (!chunk || page == code_page) {
++            break;
++        }
++        dst = tlb_peek_host(cs, p, MMU_DATA_STORE, mmu_idx);
++        if (!dst) {
++            break;
++        }
++        for (uint32_t i = 0; i < chunk * 4u; i++) {
++            stq_le_p(dst + i * 8u, val64);
++        }
++        p += chunk * 32u;
++        n += chunk;
++        left -= chunk;
++        if (p < prev) {
++            break;                                      /* 32-bit wrap */
++        }
++    }
++    if (!n) {
++        return;
++    }
++    /* Final executed insn of round is adds r0, #4 (outside IT block). */
++    {
++        uint32_t prev = p - 4u;
++
++        r[0] = p;
++        r[2] = p - 20u;
++        r[3] -= (uint32_t)n;
++        env->NF = p;
++        env->ZF = p;
++        env->CF = p < 4u;
++        env->VF = (prev ^ p) & ~(prev ^ 4u);
++    }
++    icount_charge(cs, n * FILL32_INSNS);
++    guest_fill32_rounds += n;
++    guest_fill32_calls++;
++}
+--- /dev/null
++++ b/target/arm/tcg/guest-fill32.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef TARGET_ARM_GUEST_FILL32_H
++#define TARGET_ARM_GUEST_FILL32_H
++
++extern uint64_t guest_fill32_rounds, guest_fill32_calls;
++
++/* True if @host holds the verified 21-instruction Thumb fill32 loop at @pc. */
++bool guest_fill32_match(const void *host, uint32_t pc);
++
++#endif
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -57,6 +57,7 @@
+ DEF_HELPER_1(idle_loop, i32, env)
+ DEF_HELPER_1(board_hook, void, env)
+ DEF_HELPER_2(board_hook_n, i32, env, i32)
++DEF_HELPER_3(guest_fill32, void, env, i32, i32)
+ DEF_HELPER_2(wfe, void, env, i32)
+ DEF_HELPER_2(wfit, void, env, i32)
+ DEF_HELPER_2(wfet, void, env, i32)
+--- a/target/arm/tcg/meson.build
++++ b/target/arm/tcg/meson.build
+@@ -72,6 +72,7 @@
+   'mve_helper.c',
+   'neon_helper.c',
+   'op_helper.c',
++  'guest-fill32.c',
+   'translate.c',
+   'translate-m-nocp.c',
+   'translate-mve.c',
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -22,6 +22,7 @@
+ #include "qemu/osdep.h"
+ 
+ #include "translate.h"
++#include "guest-fill32.h"
+ #include "translate-a32.h"
+ #define TCG_ADDRESS_BITS 32
+ #include "tcg/tcg-op-mem.h"
+@@ -6786,6 +6787,19 @@
+     if (check_il_uinj(dc)) {
+         return;
+     }
++    if (is_16bit && insn == 0x1d02 && dc->base.num_insns == 1 &&
++        !dc->sctlr_b && dc->be_data == MO_LE && !dc->condexec_mask &&
++        !dc->eci &&
++        (tb_cflags(dc->base.tb) & (CF_USE_ICOUNT | CF_COUNT_MASK |
++                                   CF_SINGLE_STEP)) == CF_USE_ICOUNT &&
++        guest_fill32_match(dc->base.host_addr[0], dc->pc_curr)) {
++        /* The block can run at another address than that of the translation. */
++        TCGv_i32 at = tcg_temp_new_i32();
++
++        gen_pc_plus_diff(dc, at, 0);
++        gen_helper_guest_fill32(tcg_env, at,
++                                tcg_constant_i32(get_mem_index(dc)));
++    }
+ 
+     if (dc->eci) {
+         /*

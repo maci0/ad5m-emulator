@@ -5,8 +5,8 @@
 # archive, whose c_helper.so is built for the printer; delete that file from the
 # copy and this script builds one for the host. KLIPPY_PYTHON needs cffi,
 # pyserial, greenlet, jinja2<3.1 and markupsafe<2.1.
-# home, print and probe run in guest_motion.py: a busy host cannot delay Klipper.
-# See klippy_e2e.py for the inputs; the defaults are the ones in docs/PLAN.md.
+# home, print and probe run in guest-motion.ts: a busy host cannot delay Klipper.
+# See rig.ts for the inputs; the defaults are the ones in docs/PLAN.md.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 scratch=$root/.scratch
@@ -30,10 +30,10 @@ export SAFETY_OUT=${SAFETY_OUT:-$scratch/safety}
 limit=${LIMIT:-1500}      # wall s for one scenario
 if [[ ${1:-} == safety || ${1:-} == tuned ]]; then
     export PERIOD_NS=${PERIOD_NS:-1000000}      # nothing homes here
-    mapfile -t cases < <(python3 "$root/tests/plant/safety.py" "$1")
+    mapfile -t cases < <(bun "$root/tests/plant/safety.ts" "$1")
     limit=3000
     set -- "${cases[@]}"
 fi
 [[ $# -gt 0 ]] || set -- bed hotend faults open sensors adxl
 printf '%s\n' "$@" | xargs -P "${PARALLEL:-3}" -I{} \
-    timeout "$limit" python3 "$root/tests/plant/klippy_e2e.py" {}
+    timeout "$limit" bun "$root/tests/plant/klippy-e2e.ts" {}

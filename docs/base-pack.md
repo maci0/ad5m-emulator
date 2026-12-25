@@ -13,7 +13,7 @@ of Bun and its libraries instead of copies.
 The table of components and "The C library" describe the packs of v1.1.0:
 root file system `rootfs.tar` `7096f3ae` and the boot area of
 `tools/bootchain/own` with OP-TEE (`36e26dbe`), both built from `c36820b`. Regenerate the table with
-`tools/image/component_list.py` when that changes.
+`tools/image/component-list.ts` when that changes.
 
 ## Release, step by step
 
@@ -26,26 +26,27 @@ to choose, output directories have to be new. The commands are for bash.
 
 Steps 1 to 4 and 7 need no file that is only on one computer, and no
 account: sources, toolchains and the official packages have public addresses. The
-two packages are at the addresses in `tools/image/make_recipe.py`, and
-`KNOWN_OTA_SHA256` in `tools/image/geometry.py` has their hashes. Step 6 needs a
+two packages are at the addresses in `tools/image/make-recipe.ts`, and
+`KNOWN_OTA_SHA256` in `tools/image/geometry.ts` has their hashes. Step 6 needs a
 commit with the same sources in a clone of the public repository; steps 8 to 11 need the right to write to
-that repository. Besides git, curl, Docker, Bun 1.5.0 and
-[uv](https://docs.astral.sh/uv/):
+that repository. Besides git, curl, Docker and Bun 1.5.0:
 
-- `tools/bootchain/own/build.sh`: a C compiler, bzip2, dtc, make, patch, python3,
-  xxd and xz.
+- `tools/bootchain/own/build.sh`: a C compiler, bzip2, dtc, make, patch, xxd
+  and xz.
 - `tools/bootchain/own/optee.sh`: git, make, patch, and a python3 with pycryptodome,
   pyelftools and cryptography.
-- `build_disk.py`: mtools, and e2fsprogs 1.47.1 or later with libarchive. Debian 13
+- `build-disk.ts`: mtools, and e2fsprogs 1.47.1 or later with libarchive. Debian 13
   has them as `e2fsprogs`, `libarchive13t64` and `mtools`. Ubuntu 24.04 has 1.47.0:
   run this command in a `debian:13` container there.
+- `licence-data.ts`: GNU tar, bzip2 and xz. It stops if `tar` is another one, as on macOS.
 
 Tried on 2026-12-24 in a clone of the public repository on Ubuntu 24.04 with 4
 cores and an empty cache: `rootfs.tar` `cd69da36` of v0.3.0 and `boot-area.bin` came out the same,
 the base system takes 65 minutes, QEMU 11. A pack from another computer can have
-another hash with the same content: the header of a gzip member depends on the version
-of Python. The version that mtools writes into the boot sector of `p1` is
-replaced by a fixed one.
+another hash with the same content: the gzip bytes depend on the version
+of Bun. Bun 1.5.0 gives the same ones on processors of AMD and Intel. The packs of
+v1.1.0 and before come from Python. The version that mtools writes into the boot sector
+of `p1` is replaced by a fixed one.
 
 1. Check that "Open before anything is published" has no open point.
 2. Commit everything. `BUILT=$(git rev-parse HEAD)`. Build from this commit:
@@ -53,16 +54,16 @@ replaced by a fixed one.
        tools/rootfs/build.sh $WORK           # $R/rootfs.tar
        tools/bootchain/own/optee.sh OPTEE     # OPTEE/artifacts: optee.bin and its source archive
        tools/bootchain/own/build.sh --optee OPTEE/artifacts/optee.bin AREA
-       wasm/build.sh                         # build/wasm/qemu-system-arm.{js,wasm}
+       RELEASE=1 wasm/build.sh               # build/wasm/qemu-system-arm.{js,wasm}, from an empty build/wasm
        scripts/build-iap.sh                  # build/iap/eboard_iap_64k.bin
        mkdir QEMU && cp build/wasm/qemu-system-arm.{js,wasm} build/iap/eboard_iap_64k.bin QEMU/
 
    If the hash of the bootloader is new, it needs a row in `tools/verify/reviewed-files.tsv`.
 3. Per firmware version `V` with its official package `OTA`:
 
-       uv run tools/image/build_disk.py --rootfs $R/rootfs.tar --ota OTA --ota-version V --boot-area AREA --out V.img
-       uv run tools/image/make_recipe.py --disk V.img --ota OTA --out-dir PACK/V --manifest $R/rootfs-manifest.tsv --boot-area AREA > sum-V.json
-       uv run tools/image/verify_recipe.py --disk V.img --recipe-dir PACK/V --ota OTA
+       bun tools/image/build-disk.ts --rootfs $R/rootfs.tar --ota OTA --ota-version V --boot-area AREA --out V.img
+       bun tools/image/make-recipe.ts --disk V.img --ota OTA --out-dir PACK/V --manifest $R/rootfs-manifest.tsv --boot-area AREA > sum-V.json
+       bun tools/image/verify-recipe.ts --disk V.img --recipe-dir PACK/V --ota OTA
        bun tools/verify/scan-artifact.ts PACK/V
 
 4. Collect the source archives in `SRC`, on the tree with everything merged that the
@@ -71,8 +72,8 @@ replaced by a fixed one.
 
        bun install --frozen-lockfile --cwd web   # has the licence text of Vite
        SOURCES="--sources $WORK/src-dl --sources $WORK/br-out/legal-info/sources --sources $D/upstream"
-       python3 tools/image/component_list.py --summary sum-5.2.0.json --components tools/rootfs/components.json $SOURCES --sources $D/bootchain --download $D/upstream --collect SRC > list.md
-       uv run tools/image/licence_data.py --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --download $D/upstream --collect SRC --check
+       bun tools/image/component-list.ts --summary sum-5.2.0.json --components tools/rootfs/components.json $SOURCES --sources $D/bootchain --download $D/upstream --collect SRC > list.md
+       bun tools/image/licence-data.ts --rootfs $R/rootfs.tar --components tools/rootfs/components.json $SOURCES --sources $D/bootchain/downloads --sources $D --download $D/upstream --collect SRC --check
 
    `--download` loads the archives that no build script leaves on the computer:
    those of Buildroot, dtc, glib, zlib 1.3.2, Emscripten, meshoptimizer and the
@@ -493,7 +494,7 @@ area and QEMU came from.
 | `recipe.json` | 77,035 | 77,035 |
 | `recipe.json` with gzip | 28,471 | 28,452 |
 
-`verify_recipe.py` finds no wrong sector in either, and the scanner passes both.
+`verify-recipe.ts` finds no wrong sector in either, and the scanner passes both.
 
 These are the packs of v0.1.0. Those for the second release, from
 `rootfs.tar` `730065a8` (built from `b8f16aa`) and the same boot area, have
@@ -557,6 +558,21 @@ recipe has the place of the random seed:
 Both pass the same two checks. `rootfs.tar`, OP-TEE, boot area and packs have the same
 bytes from two rented computers, the second one from a copy of the commit and
 public addresses only.
+
+Those for v1.3.0, from `rootfs.tar` `7096f3ae` and boot area `791d9d76` (`env.bin`
+`769097c2`) with OP-TEE (`7ccd7a54`), packed with Bun 1.5.0:
+
+| | 5.2.0 | 5.1.9 |
+|---|---:|---:|
+| Raw base data | 123,548,672 | 123,548,672 |
+| `base.pack` | 47,141,877 | 47,141,945 |
+| `recipe.json` | 79,260 | 79,260 |
+| `recipe.json` with gzip | 29,287 | 29,261 |
+| SHA-256 of `base.pack` | `5738a7bdbdd9` | `449ca188239d` |
+| SHA-256 of `recipe.json` | `60db4f1aa857` | `1f2eb4501a1d` |
+
+Both pass the same two checks. Boot area `791d9d76` and `env.bin` `769097c2` have the
+same bytes on this computer and on a rented one.
 
 Measured with the previous state of the pack in Chromium 161 and Firefox 162,
 with local files and a local server, three runs each, host load about 30:
@@ -640,7 +656,7 @@ listed blocks in it. 11 blocks of our U-Boot, each in both copies, are in the
 stock U-Boot too: clock and scaler tables and MMC messages from GPL-2.0 files.
 `derive-open-blocks.ts` takes them from the pinned build.
 
-The archive is ours: `tools/bootchain/own/source.py` makes it from
+The archive is ours: `tools/bootchain/own/source.ts` makes it from
 `uboot-src.zip` (30,928,349 bytes, `d4233e9c`), which holds files that must not
 be published. `REMOVED.tsv` in the archive lists the 256 files that are left
 out, with the reason. The build does not need them: `build.sh` with this archive
@@ -691,12 +707,12 @@ their notice beside the program. `tools/image/qemu-notices/` has one list per
 build, made from the records of the build itself, so it needs the directory
 `obj` of the build that made the published files, and its source tree:
 
-    python3 tools/image/qemu_notices.py files build/wasm/obj qemu-system-arm.js > .scratch/browser.list
-    python3 tools/image/qemu_notices.py text .scratch/qemu-11.2.0 .scratch/browser.list "Notices in the source files of the QEMU in the browser" build/wasm/qemu-system-arm.js build/wasm/qemu-system-arm.wasm > tools/image/qemu-notices/browser.txt
-    python3 tools/image/qemu_notices.py files build/bundle-qemu/obj qemu-system-arm qemu-img > .scratch/linux-x64.list
-    python3 tools/image/qemu_notices.py text .scratch/qemu-11.2.0 .scratch/linux-x64.list "Notices in the source files of qemu-system-arm and qemu-img for Linux" build/bundle-qemu/qemu-system-arm build/bundle-qemu/qemu-img > tools/image/qemu-notices/linux-x64.txt
+    bun tools/image/qemu-notices.ts files build/wasm/obj qemu-system-arm.js > .scratch/browser.list
+    bun tools/image/qemu-notices.ts text .scratch/qemu-11.2.0 .scratch/browser.list "Notices in the source files of the QEMU in the browser" build/wasm/qemu-system-arm.js build/wasm/qemu-system-arm.wasm > tools/image/qemu-notices/browser.txt
+    bun tools/image/qemu-notices.ts files build/bundle-qemu/obj qemu-system-arm qemu-img > .scratch/linux-x64.list
+    bun tools/image/qemu-notices.ts text .scratch/qemu-11.2.0 .scratch/linux-x64.list "Notices in the source files of qemu-system-arm and qemu-img for Linux" build/bundle-qemu/qemu-system-arm build/bundle-qemu/qemu-img > tools/image/qemu-notices/linux-x64.txt
 
-Then `licence_data.py` as in step 4. A notice that it does not know stops it. The
+Then `licence-data.ts` as in step 4. A notice that it does not know stops it. The
 lists name the SHA-256 of their program files, and a test of the licence page
 fails when others are published or pinned. For Windows and macOS the build directory
 is the `obj` of `scripts/build-port-qemu.sh`; their lists are texts of `qemu` in the
@@ -704,7 +720,7 @@ group `native-port`, named "Notices in the source files, SYSTEM", with `"list": 
 list; the source archives of that release have all these files with their notices.
 
 The release needs the complete source of all that is linked in, the group `native`
-of `tools/image/licence-sources.json`. `licence_data.py --collect` copies it, and
+of `tools/image/licence-sources.json`. `licence-data.ts --collect` copies it, and
 `stage` stops if one is missing. These come on top of the archives of the browser
 build:
 

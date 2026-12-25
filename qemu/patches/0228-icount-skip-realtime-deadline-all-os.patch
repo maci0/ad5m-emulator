@@ -1,0 +1,28 @@
+Subject: icount: skip realtime deadline across all hosts when align=on
+
+Patch 0169 stopped a late main loop from emptying vCPU slices under
+sleep=on,align=on on macOS only. On Linux native, scripts/port/late.ts
+reproduces 12.47x more locks (0.22 -> 0.06 virtual s/s) when the main
+loop wakes 24 ms late. Skip QEMU_CLOCK_REALTIME in icount_get_limit_from()
+on all hosts; realtime timers still run in the main loop between slices.
+
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -40,15 +40,9 @@
+ {
+     if (replay_mode != REPLAY_MODE_PLAY) {
+         /*
+-         * Realtime timers help with input. macOS, catchup=on: main loop only.
++         * Realtime timers run in the main loop between slices so a late main
++         * loop cannot starve vCPU slices with align=on on any host.
+          */
+-#ifndef CONFIG_DARWIN
+-        if (!icount_catchup_enabled()) {
+-            deadline = qemu_soonest_timeout(deadline,
+-                    qemu_clock_deadline_ns_all(QEMU_CLOCK_REALTIME,
+-                                               QEMU_TIMER_ATTR_ALL));
+-        }
+-#endif
+         /*
+          * Maintain prior (possibly buggy) behaviour where if no deadline
+          * was set (as there is no QEMU_CLOCK_VIRTUAL timer) or it is more than

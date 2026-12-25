@@ -1,0 +1,310 @@
+Subject: tcg/wasm64: cut dead env stores in leave-on-miss TBs
+
+In a TB compiled to leave on TLB misses (0158), follower accesses in a 0157
+shared lookup run have their miss branch removed and cannot fault, call MMIO,
+or read env. Any store to env at a non-negative offset that is completely
+overwritten by a later env store before any load of an overlapping range,
+non-follower guest memory access, helper call, label, branch, exit, or
+unknown-base memory op is dead when leave-on-miss is active.
+
+Record such dead stores as zero-resume WasmTBCut entries (sorted by position
+at TB end), keeping struct WasmTBCut and tcg/wasm64.c unchanged. TBs with
+many misses (h->misses >= MAX_MISSES) skip all cuts and keep every store.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -598,9 +598,123 @@
+     return offset;
+ }
+ 
++/*
++ * Pending stores to env (offset >= 0) not yet observed by a load, helper,
++ * non-follower guest access, label, branch, exit, or unknown-base memory op.
++ * Dead stores become zero-resume WasmTBCut entries applied only when 0158
++ * leave-on-miss activates for the TB.
++ */
++#define MAX_ENV_STORES 32
++typedef struct EnvStore {
++    intptr_t ofs;
++    uint32_t pos;
++    uint32_t len;
++    uint8_t size;
++} EnvStore;
++
++static __thread struct WasmTBCut *cuts;
++static __thread int cuts_cap;
++static __thread int n_cuts;
++static __thread bool tb_has_leave;
++static __thread EnvStore env_stores[MAX_ENV_STORES];
++static __thread int n_env_stores;
++
++static void cuts_ensure(int extra)
++{
++    if (n_cuts + extra > cuts_cap) {
++        cuts_cap = MAX(cuts_cap * 2, n_cuts + extra + 16);
++        cuts = g_renew(struct WasmTBCut, cuts, cuts_cap);
++    }
++}
++
++static void env_stores_clear(void)
++{
++    n_env_stores = 0;
++}
++
++static void env_stores_kill_overlap(intptr_t ofs, uint8_t size)
++{
++    int w = 0;
++
++    for (int i = 0; i < n_env_stores; i++) {
++        EnvStore *e = &env_stores[i];
++
++        if (ofs < e->ofs + e->size && e->ofs < ofs + size) {
++            continue;
++        }
++        env_stores[w++] = *e;
++    }
++    n_env_stores = w;
++}
++
++static void env_stores_record(intptr_t ofs, uint8_t size,
++                              uint32_t pos, uint32_t len)
++{
++    int w = 0;
++
++    for (int i = 0; i < n_env_stores; i++) {
++        EnvStore *e = &env_stores[i];
++
++        if (ofs <= e->ofs && e->ofs + e->size <= ofs + size) {
++            cuts_ensure(1);
++            cuts[n_cuts++] = (struct WasmTBCut) {
++                .pos = e->pos,
++                .len = e->len,
++                .resume = 0,
++                .depth = 0,
++            };
++            continue;
++        }
++        if (ofs < e->ofs + e->size && e->ofs < ofs + size) {
++            continue;
++        }
++        env_stores[w++] = *e;
++    }
++    if (w == MAX_ENV_STORES) {
++        memmove(&env_stores[0], &env_stores[1],
++                (MAX_ENV_STORES - 1) * sizeof(*env_stores));
++        w--;
++    }
++    env_stores[w++] = (EnvStore) {
++        .ofs = ofs, .pos = pos, .len = len, .size = size,
++    };
++    n_env_stores = w;
++}
++
++static uint8_t wasm_ldst_size(WasmInsn opc)
++{
++    switch (opc) {
++    case OPC_I64_LOAD8_U:
++    case OPC_I64_LOAD8_S:
++    case OPC_I64_STORE8:
++        return 1;
++    case OPC_I64_LOAD16_U:
++    case OPC_I64_LOAD16_S:
++    case OPC_I64_STORE16:
++        return 2;
++    case OPC_I64_LOAD32_U:
++    case OPC_I64_LOAD32_S:
++    case OPC_I64_STORE32:
++        return 4;
++    case OPC_I64_LOAD:
++    case OPC_I64_STORE:
++        return 8;
++    default:
++        return 0;
++    }
++}
++
+ static void tcg_wasm_out_ld(
+     TCGContext *s, WasmInsn opc, TCGReg val, TCGReg base, intptr_t offset)
+ {
++    uint8_t size = wasm_ldst_size(opc);
++
++    if (base == TCG_AREG0 && offset >= 0 && size) {
++        env_stores_kill_overlap(offset, size);
++    } else if (base != TCG_REG_CALL_STACK &&
++               !(base == TCG_AREG0 && size && offset + size <= 0)) {
++        env_stores_clear();
++    }
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(base));
+     offset = tcg_wasm_out_norm_ptr(s, offset);
+     tcg_wasm_out_op_ldst(s, opc, 0, offset);
+@@ -610,10 +724,22 @@
+ static void tcg_wasm_out_st(
+     TCGContext *s, WasmInsn opc, TCGReg val, TCGReg base, intptr_t offset)
+ {
++    uint32_t pos = sub_buf_len();
++    intptr_t orig_ofs = offset;
++    uint8_t size = wasm_ldst_size(opc);
++    bool track = (base == TCG_AREG0 && orig_ofs >= 0 && size != 0);
++
++    if (!track && base != TCG_REG_CALL_STACK &&
++        !(base == TCG_AREG0 && size && orig_ofs + size <= 0)) {
++        env_stores_clear();
++    }
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(base));
+     offset = tcg_wasm_out_norm_ptr(s, offset);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(val));
+     tcg_wasm_out_op_ldst(s, opc, 0, offset);
++    if (track) {
++        env_stores_record(orig_ofs, size, pos, sub_buf_len() - pos);
++    }
+ }
+ 
+ static void tcg_wasm_out_mov(TCGContext *s, TCGReg ret, TCGReg arg)
+@@ -746,6 +872,8 @@
+ {
+     LabelInfo *e = tcg_malloc(sizeof(LabelInfo));
+ 
++    env_stores_clear();
++
+     e->label = l->id;
+     e->order = labels_placed++;
+     QSIMPLEQ_INSERT_TAIL(&label_info, e, entry);
+@@ -1027,13 +1155,6 @@
+ 
+ static __thread MemAccess *mem_access;
+ 
+-/*
+- * What tcg_wasm_leave_on_miss() has to cut, see struct WasmTBCut. The depth
+- * is the number of labels placed until tcg_out_tb_end().
+- */
+-static __thread struct WasmTBCut *cuts;
+-static __thread int n_cuts;
+-
+ static void mem_run_end(MemRun *r, int n)
+ {
+     if (r->first >= 0 && r->last > r->first) {
+@@ -1108,8 +1229,9 @@
+     QTAILQ_FOREACH(op, &s->ops, link) {
+         n += op->opc == INDEX_op_qemu_ld || op->opc == INDEX_op_qemu_st;
+     }
+-    cuts = tcg_malloc(sizeof(*cuts) * (2 * n + 1));
+     n_cuts = 0;
++    tb_has_leave = false;
++    env_stores_clear();
+     mem_access = tcg_malloc(sizeof(*mem_access) * (n + 1));
+     memset(mem_access, 0, sizeof(*mem_access) * (n + 1));
+     if (n < 2) {
+@@ -1282,6 +1404,10 @@
+ 
+ static void cut_begin(const void *resume)
+ {
++    cuts_ensure(1);
++    if (resume) {
++        tb_has_leave = true;
++    }
+     cuts[n_cuts] = (struct WasmTBCut) {
+         .pos = sub_buf_len(),
+         .resume = (uintptr_t)resume,
+@@ -1375,6 +1501,9 @@
+     MemOp mop = get_memop(oi);
+     const MemAccess *ma = mem_access++;
+ 
++    if (!(ma->run >= 0 && !ma->first)) {
++        env_stores_clear();
++    }
+     tcg_wasm_out_mem_hit(s, addr_reg, oi, true, ma);
+     tcg_wasm_out_op_ldst(s, ld_insn[mop & MO_SSIZE], 0, 0);
+     tcg_wasm_out_mem_miss(s, ma, resume);
+@@ -1401,6 +1530,9 @@
+     MemOp size = get_memop(oi) & MO_SIZE;
+     const MemAccess *ma = mem_access++;
+ 
++    if (!(ma->run >= 0 && !ma->first)) {
++        env_stores_clear();
++    }
+     tcg_wasm_out_mem_hit(s, addr_reg, oi, false, ma);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(data_reg));
+     tcg_wasm_out_op_ldst(s, st_insn[size], 0, 0);
+@@ -2168,6 +2300,7 @@
+ static void tgen_brcond(TCGContext *s, TCGType type, TCGCond cond,
+                         TCGReg arg0, TCGReg arg1, TCGLabel *l)
+ {
++    env_stores_clear();
+     tgen_setcond_tci(s, type, cond, TCG_REG_TMP, arg0, arg1);
+     tcg_out_op_rl(s, INDEX_op_brcond, TCG_REG_TMP, l);
+     tcg_wasm_out_brcond(s, type, arg0, arg1, cond, l);
+@@ -2180,18 +2313,21 @@
+ 
+ static void tcg_out_br(TCGContext *s, TCGLabel *l)
+ {
++    env_stores_clear();
+     tcg_out_op_l(s, INDEX_op_br, l);
+     tcg_wasm_out_br(s, l);
+ }
+ 
+ static void tcg_out_exit_tb(TCGContext *s, uintptr_t arg)
+ {
++    env_stores_clear();
+     tcg_out_op_p(s, INDEX_op_exit_tb, (void *)arg);
+     tcg_wasm_out_exit_tb(s, arg);
+ }
+ 
+ static void tcg_out_goto_tb(TCGContext *s, int which)
+ {
++    env_stores_clear();
+     /* indirect jump method. */
+     tcg_out_op_p(s, INDEX_op_goto_tb, (void *)get_jmp_target_addr(s, which));
+     set_jmp_reset_offset(s, which);
+@@ -2206,6 +2342,7 @@
+ {
+     struct WasmTBHeader *h = (struct WasmTBHeader *)s->code_buf;
+ 
++    env_stores_clear();
+     tcg_out_op_r(s, INDEX_op_goto_ptr, a0);
+     h->ptr.pos = sub_buf_len();
+     h->ptr.depth = labels_placed;
+@@ -2230,6 +2367,7 @@
+ static void tcg_out_call(TCGContext *s, const tcg_insn_unit *func,
+                          const TCGHelperInfo *info)
+ {
++    env_stores_clear();
+     tcg_insn_unit_tci insn = 0;
+     unsigned which;
+ 
+@@ -2576,7 +2714,7 @@
+         tcg_wasm_out_op(s, OPC_END);
+         tcg_wasm_out_goto(s, TMP32_LOCAL_0_IDX);
+     }
+-    if (n_cuts) {
++    if (tb_has_leave) {
+         tcg_wasm_out_op(s, OPC_UNREACHABLE);
+         tcg_wasm_out_op(s, OPC_END);
+         tcg_wasm_out_leave(s);
+@@ -2592,7 +2730,7 @@
+     h->wasm_ptr = p;
+     memcpy(p, locals, sizeof(locals));
+     p += sizeof(locals);
+-    outer = labels_placed + tb_has_goto + (n_cuts > 0);
++    outer = labels_placed + tb_has_goto + (tb_has_leave ? 1 : 0);
+     for (int i = 0; i < outer; i++) {
+         *p++ = OPC_BLOCK;
+         *p++ = BLOCK_NORET;
+@@ -2621,6 +2759,16 @@
+ 
+     h->wasm_size = p - (uint8_t *)h->wasm_ptr;
+ 
++    for (int i = 1; i < n_cuts; i++) {
++        struct WasmTBCut key = cuts[i];
++        int j = i - 1;
++
++        while (j >= 0 && cuts[j].pos > key.pos) {
++            cuts[j + 1] = cuts[j];
++            j--;
++        }
++        cuts[j + 1] = key;
++    }
+     p = (uint8_t *)ROUND_UP((uintptr_t)p, __alignof__(*cuts));
+     h->cuts = (struct WasmTBCut *)p;
+     h->n_cuts = n_cuts;

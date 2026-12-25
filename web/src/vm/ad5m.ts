@@ -6,7 +6,7 @@ import { type DiskSource, openDisk } from './disk-source';
 import type { NotedPowerOn } from './power-on';
 import type { VmOptions } from './machine';
 
-export interface Ad5mOptions extends Pick<NotedPowerOn, 'emmc' | 'timed'> {
+export interface Ad5mOptions extends Pick<NotedPowerOn, 'emmc' | 'timed' | 'cpuSpeed'> {
   disk: DiskSource;
   /** Read from the disk if absent. Needed when the disk has stored changes: see readStoredBoot(). */
   boot?: BootFiles;
@@ -36,7 +36,7 @@ export const DEFAULT_ICOUNT = 'shift=0,sleep=on,catchup=on';
 export const CARD_BYTES = 8 * 2 ** 30;
 
 export async function ad5mMachine(
-  { disk, boot: known, direct: wanted, eboardBoot, still, startTime, emmc, timed, icount = DEFAULT_ICOUNT, extraArgs = [] }: Ad5mOptions,
+  { disk, boot: known, direct: wanted, eboardBoot, still, startTime, emmc, timed, cpuSpeed, icount = DEFAULT_ICOUNT, extraArgs = [] }: Ad5mOptions,
 ): Promise<Pick<VmOptions, 'args' | 'files' | 'disk'>> {
   const boot = known ?? await readBootFiles(await openDisk(disk));
   const direct = wanted ?? !boot.boot0;
@@ -53,6 +53,7 @@ export async function ad5mMachine(
     machine += ',mainboard-fw=/mainboard.bin,eboard-fw=/eboard.hex,eboard-boot=/eboard-boot.bin';
   }
   if (emmc === 'hs200') machine += ',emmc=hs200';
+  if (cpuSpeed) machine += ',cpu-speed=on';
   if (timed) options.push('-global', 't113-smhc.timing=on', '-global', 't113-ths.heat=on');
   // Else U-Boot draws it.
   if (direct && boot.logo) {

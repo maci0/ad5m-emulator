@@ -9,3 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libncurses-dev ca-certificates wget pkg-config gawk texinfo zlib1g-dev \
     libffi-dev libssl-dev \
     && rm -rf /var/lib/apt/lists/*
+# Runs compose.ts.
+RUN curl -fsSL --retry 5 -o /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip \
+    && echo "a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e  /tmp/bun.zip" | sha256sum -c - \
+    && unzip -qj /tmp/bun.zip -d /usr/local/bin && rm /tmp/bun.zip

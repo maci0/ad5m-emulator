@@ -1,0 +1,385 @@
+Subject: accel/tcg: pass TCGTBCPUState by pointer and inline TB QHT lookup
+
+Passing TCGTBCPUState by value caused a 16-byte load across 8- and 4-byte
+stores in tb_lookup() (store-to-load forward stall on x86_64). Pass it by
+const pointer instead.
+
+Expose QHT bucket layout in include/qemu/qht.h so tb_htable_lookup() can
+walk buckets inline without invoking tb_lookup_cmp() through a function
+pointer per matching hash. On Emscripten single-threaded TCG (0110), also
+skip the reader seqlock barriers since no concurrent QHT writers exist.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+--- a/include/qemu/qht.h
++++ b/include/qemu/qht.h
+@@ -10,6 +10,50 @@
+ #include "qemu/seqlock.h"
+ #include "qemu/thread.h"
+ #include "qemu/qdist.h"
++#include "qemu/rcu.h"
++
++/*
++ * Bucket layout exposed for specialized inline lookups without an indirect
++ * comparator callback (see tb_htable_lookup() in accel/tcg/cpu-exec.c).
++ */
++#define QHT_BUCKET_ALIGN 64
++#if HOST_LONG_BITS == 32
++#define QHT_BUCKET_ENTRIES 6
++#else
++#define QHT_BUCKET_ENTRIES 4
++#endif
++
++struct qht_bucket {
++    QemuSpin lock;
++    QemuSeqLock sequence;
++    uint32_t hashes[QHT_BUCKET_ENTRIES];
++    void *pointers[QHT_BUCKET_ENTRIES];
++    struct qht_bucket *next;
++} QEMU_ALIGNED(QHT_BUCKET_ALIGN);
++
++#define QHT_TSAN_BUCKET_LOCKS_BITS 4
++#define QHT_TSAN_BUCKET_LOCKS (1 << QHT_TSAN_BUCKET_LOCKS_BITS)
++
++struct qht_tsan_lock {
++    QemuSpin lock;
++} QEMU_ALIGNED(QHT_BUCKET_ALIGN);
++
++struct qht_map {
++    struct rcu_head rcu;
++    struct qht_bucket *buckets;
++    size_t n_buckets;
++    size_t n_added_buckets;
++    size_t n_added_buckets_threshold;
++#ifdef CONFIG_TSAN
++    struct qht_tsan_lock tsan_bucket_locks[QHT_TSAN_BUCKET_LOCKS];
++#endif
++};
++
++static inline
++struct qht_bucket *qht_map_to_bucket(const struct qht_map *map, uint32_t hash)
++{
++    return &map->buckets[hash & (map->n_buckets - 1)];
++}
+ 
+ typedef bool (*qht_cmp_func_t)(const void *a, const void *b);
+ 
+--- a/util/qht.c
++++ b/util/qht.c
+@@ -73,23 +73,6 @@
+ 
+ //#define QHT_DEBUG
+ 
+-/*
+- * We want to avoid false sharing of cache lines. Most systems have 64-byte
+- * cache lines so we go with it for simplicity.
+- *
+- * Note that systems with smaller cache lines will be fine (the struct is
+- * almost 64-bytes); systems with larger cache lines might suffer from
+- * some false sharing.
+- */
+-#define QHT_BUCKET_ALIGN 64
+-
+-/* define these to keep sizeof(qht_bucket) within QHT_BUCKET_ALIGN */
+-#if HOST_LONG_BITS == 32
+-#define QHT_BUCKET_ENTRIES 6
+-#else /* 64-bit */
+-#define QHT_BUCKET_ENTRIES 4
+-#endif
+-
+ enum qht_iter_type {
+     QHT_ITER_VOID,    /* do nothing; use retvoid */
+     QHT_ITER_RM,      /* remove element if retbool returns true */
+@@ -141,14 +124,6 @@
+  * If both ht->lock and b->lock are grabbed, ht->lock should always
+  * be grabbed first.
+  */
+-struct qht_bucket {
+-    QemuSpin lock;
+-    QemuSeqLock sequence;
+-    uint32_t hashes[QHT_BUCKET_ENTRIES];
+-    void *pointers[QHT_BUCKET_ENTRIES];
+-    struct qht_bucket *next;
+-} QEMU_ALIGNED(QHT_BUCKET_ALIGN);
+-
+ QEMU_BUILD_BUG_ON(sizeof(struct qht_bucket) > QHT_BUCKET_ALIGN);
+ 
+ /*
+@@ -160,37 +135,6 @@
+  *
+  * Note: this number must be a power of two for easy index computation.
+  */
+-#define QHT_TSAN_BUCKET_LOCKS_BITS 4
+-#define QHT_TSAN_BUCKET_LOCKS (1 << QHT_TSAN_BUCKET_LOCKS_BITS)
+-
+-struct qht_tsan_lock {
+-    QemuSpin lock;
+-} QEMU_ALIGNED(QHT_BUCKET_ALIGN);
+-
+-/**
+- * struct qht_map - structure to track an array of buckets
+- * @rcu: used by RCU. Keep it as the top field in the struct to help valgrind
+- *       find the whole struct.
+- * @buckets: array of head buckets. It is constant once the map is created.
+- * @n_buckets: number of head buckets. It is constant once the map is created.
+- * @n_added_buckets: number of added (i.e. "non-head") buckets
+- * @n_added_buckets_threshold: threshold to trigger an upward resize once the
+- *                             number of added buckets surpasses it.
+- * @tsan_bucket_locks: Array of striped locks to be used only under TSAN.
+- *
+- * Buckets are tracked in what we call a "map", i.e. this structure.
+- */
+-struct qht_map {
+-    struct rcu_head rcu;
+-    struct qht_bucket *buckets;
+-    size_t n_buckets;
+-    size_t n_added_buckets;
+-    size_t n_added_buckets_threshold;
+-#ifdef CONFIG_TSAN
+-    struct qht_tsan_lock tsan_bucket_locks[QHT_TSAN_BUCKET_LOCKS];
+-#endif
+-};
+-
+ /* trigger a resize when n_added_buckets > n_buckets / div */
+ #define QHT_NR_ADDED_BUCKETS_THRESHOLD_DIV 8
+ 
+@@ -302,12 +246,6 @@
+     seqlock_init(&b->sequence);
+ }
+ 
+-static inline
+-struct qht_bucket *qht_map_to_bucket(const struct qht_map *map, uint32_t hash)
+-{
+-    return &map->buckets[hash & (map->n_buckets - 1)];
+-}
+-
+ /* acquire all bucket locks from a map */
+ static void qht_map_lock_buckets(struct qht_map *map)
+ {
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -153,41 +153,24 @@
+ }
+ #endif /* CONFIG USER ONLY */
+ 
+-struct tb_desc {
+-    TCGTBCPUState s;
+-    CPUArchState *env;
+-    tb_page_addr_t page_addr0;
+-};
+-
+-static bool tb_lookup_cmp(const void *p, const void *d)
+-{
+-    const TranslationBlock *tb = p;
+-    const struct tb_desc *desc = d;
+-
+-    if ((tb_cflags(tb) & CF_PCREL || tb->pc == desc->s.pc) &&
+-        tb_page_addr0(tb) == desc->page_addr0 &&
+-        tb->cs_base == desc->s.cs_base &&
+-        tb->flags == desc->s.flags &&
+-        tb_cflags(tb) == desc->s.cflags) {
+-        /* check next page if needed */
++static inline bool tb_match_desc(const TranslationBlock *tb,
++                                 CPUArchState *env,
++                                 const TCGTBCPUState *s,
++                                 tb_page_addr_t page_addr0)
++{
++    if ((tb_cflags(tb) & CF_PCREL || tb->pc == s->pc) &&
++        tb_page_addr0(tb) == page_addr0 &&
++        tb->cs_base == s->cs_base &&
++        tb->flags == s->flags &&
++        tb_cflags(tb) == s->cflags) {
+         tb_page_addr_t tb_phys_page1 = tb_page_addr1(tb);
++
+         if (tb_phys_page1 == -1) {
+             return true;
+         } else {
+-            tb_page_addr_t phys_page1;
+-            vaddr virt_page1;
++            vaddr virt_page1 = TARGET_PAGE_ALIGN(s->pc);
++            tb_page_addr_t phys_page1 = get_page_addr_code(env, virt_page1);
+ 
+-            /*
+-             * We know that the first page matched, and an otherwise valid TB
+-             * encountered an incomplete instruction at the end of that page,
+-             * therefore we know that generating a new TB from the current PC
+-             * must also require reading from the next page -- even if the
+-             * second pages do not match, and therefore the resulting insn
+-             * is different for the new TB.  Therefore any exception raised
+-             * here by the faulting lookup is not premature.
+-             */
+-            virt_page1 = TARGET_PAGE_ALIGN(desc->s.pc);
+-            phys_page1 = get_page_addr_code(desc->env, virt_page1);
+             if (tb_phys_page1 == phys_page1) {
+                 return true;
+             }
+@@ -196,22 +179,82 @@
+     return false;
+ }
+ 
+-static TranslationBlock *tb_htable_lookup(CPUState *cpu, TCGTBCPUState s)
++static inline TranslationBlock *tb_qht_do_lookup(const struct qht_bucket *head,
++                                                 CPUArchState *env,
++                                                 const TCGTBCPUState *s,
++                                                 tb_page_addr_t page_addr0,
++                                                 uint32_t hash)
++{
++    const struct qht_bucket *b = head;
++
++    do {
++        for (int i = 0; i < QHT_BUCKET_ENTRIES; i++) {
++            if (qatomic_read(&b->hashes[i]) == hash) {
++                TranslationBlock *tb = qatomic_rcu_read(&b->pointers[i]);
++
++                if (likely(tb) &&
++                    likely(tb_match_desc(tb, env, s, page_addr0))) {
++                    return tb;
++                }
++            }
++        }
++        b = qatomic_rcu_read(&b->next);
++    } while (b);
++    return NULL;
++}
++
++#if !defined(EMSCRIPTEN) || defined(CONFIG_TCG_INTERPRETER)
++static __attribute__((noinline))
++TranslationBlock *tb_qht_lookup_slowpath(const struct qht_bucket *b,
++                                         CPUArchState *env,
++                                         const TCGTBCPUState *s,
++                                         tb_page_addr_t page_addr0,
++                                         uint32_t hash)
++{
++    unsigned int version;
++    TranslationBlock *ret;
++
++    do {
++        version = seqlock_read_begin(&b->sequence);
++        ret = tb_qht_do_lookup(b, env, s, page_addr0, hash);
++    } while (seqlock_read_retry(&b->sequence, version));
++    return ret;
++}
++#endif
++
++static TranslationBlock *tb_htable_lookup(CPUState *cpu,
++                                          const TCGTBCPUState *s)
+ {
++    CPUArchState *env = cpu_env(cpu);
+     tb_page_addr_t phys_pc;
+-    struct tb_desc desc;
++    const struct qht_map *map;
++    const struct qht_bucket *b;
+     uint32_t h;
+ 
+-    desc.s = s;
+-    desc.env = cpu_env(cpu);
+-    phys_pc = get_page_addr_code(desc.env, s.pc);
++    phys_pc = get_page_addr_code(env, s->pc);
+     if (phys_pc == -1) {
+         return NULL;
+     }
+-    desc.page_addr0 = phys_pc;
+-    h = tb_hash_func(phys_pc, (s.cflags & CF_PCREL ? 0 : s.pc),
+-                     s.flags, s.cs_base, s.cflags);
+-    return qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
++    h = tb_hash_func(phys_pc, (s->cflags & CF_PCREL ? 0 : s->pc),
++                     s->flags, s->cs_base, s->cflags);
++#if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
++    /* Single TCG thread (0110): no concurrent QHT writers. */
++    map = tb_ctx.htable.map;
++    b = qht_map_to_bucket(map, h);
++    return tb_qht_do_lookup(b, env, s, phys_pc, h);
++#else
++    unsigned int version;
++    TranslationBlock *ret;
++
++    map = qatomic_rcu_read(&tb_ctx.htable.map);
++    b = qht_map_to_bucket(map, h);
++    version = seqlock_read_begin(&b->sequence);
++    ret = tb_qht_do_lookup(b, env, s, phys_pc, h);
++    if (likely(!seqlock_read_retry(&b->sequence, version))) {
++        return ret;
++    }
++    return tb_qht_lookup_slowpath(b, env, s, phys_pc, h);
++#endif
+ }
+ 
+ /**
+@@ -228,24 +271,25 @@
+  *
+  * Returns: an existing translation block or NULL.
+  */
+-static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
++static inline TranslationBlock *tb_lookup(CPUState *cpu,
++                                          const TCGTBCPUState *s)
+ {
+     TranslationBlock *tb;
+     CPUJumpCache *jc;
+     uint32_t hash;
+ 
+     /* we should never be trying to look up an INVALID tb */
+-    tcg_debug_assert(!(s.cflags & CF_INVALID));
++    tcg_debug_assert(!(s->cflags & CF_INVALID));
+ 
+-    hash = tb_jmp_cache_hash_func(s.pc);
++    hash = tb_jmp_cache_hash_func(s->pc);
+     jc = cpu->tb_jmp_cache;
+ 
+     tb = qatomic_read(&jc->array[hash].tb);
+     if (likely(tb &&
+-               jc->array[hash].pc == s.pc &&
+-               tb->cs_base == s.cs_base &&
+-               tb->flags == s.flags &&
+-               tb_cflags(tb) == s.cflags)) {
++               jc->array[hash].pc == s->pc &&
++               tb->cs_base == s->cs_base &&
++               tb->flags == s->flags &&
++               tb_cflags(tb) == s->cflags)) {
+         goto hit;
+     }
+ 
+@@ -254,7 +298,7 @@
+         return NULL;
+     }
+ 
+-    jc->array[hash].pc = s.pc;
++    jc->array[hash].pc = s->pc;
+     qatomic_set(&jc->array[hash].tb, tb);
+ 
+ hit:
+@@ -262,7 +306,7 @@
+      * As long as tb is not NULL, the contents are consistent.  Therefore,
+      * the virtual PC has to match for non-CF_PCREL translations.
+      */
+-    assert((tb_cflags(tb) & CF_PCREL) || tb->pc == s.pc);
++    assert((tb_cflags(tb) & CF_PCREL) || tb->pc == s->pc);
+     return tb;
+ }
+ 
+@@ -396,7 +440,7 @@
+         cpu_loop_exit(cpu);
+     }
+ 
+-    tb = tb_lookup(cpu, s);
++    tb = tb_lookup(cpu, &s);
+     if (tb == NULL) {
+         return tcg_code_gen_epilogue;
+     }
+@@ -577,7 +621,7 @@
+          * Any breakpoint for this insn will have been recognized earlier.
+          */
+ 
+-        tb = tb_lookup(cpu, s);
++        tb = tb_lookup(cpu, &s);
+         if (tb == NULL) {
+             mmap_lock();
+             tb = tb_gen_code(cpu, s);
+@@ -972,7 +1016,7 @@
+                 break;
+             }
+ 
+-            tb = tb_lookup(cpu, s);
++            tb = tb_lookup(cpu, &s);
+             if (tb == NULL) {
+                 CPUJumpCache *jc;
+                 uint32_t h;

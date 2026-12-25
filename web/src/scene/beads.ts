@@ -142,6 +142,13 @@ function makeTemplate(): Template {
 }
 
 /**
+ * Longest time after it was laid in which plastic looks different, s. It stops
+ * shining at 95 °C, after less than three of the time constants in beadTemp(),
+ * of which the largest is 6 s. What falls lies after 1.4 s, see settled().
+ */
+const SETTLES = 18;
+
+/**
  * A print that came loose: what was laid before uLoose.x lies turned and
  * shifted, what comes after it finds nothing to hold on to and curls up on the
  * plate, until uLoose.y. Where a strand falls is not computed, only drawn.
@@ -474,6 +481,21 @@ export class PrintGrowth {
     return now - this.laid;
   }
 
+  /** Machine time from which nothing laid so far changes any more, s. */
+  private settled = -Infinity;
+  private revision = 0;
+  private readonly last = { now: NaN, revision: -1 };
+
+  /** Whether the plastic looks different at `now` than at the last call: laid, cooled, fallen, or another time shown. */
+  changed(now: number): boolean {
+    const { last, revision } = this;
+    const same = revision === last.revision && (now === last.now || (now > last.now && last.now >= this.settled));
+    Object.assign(last, { now, revision });
+    // Also without a picture: setLoose() and lies() go by it.
+    this.uniforms.uNow.value = now - this.base;
+    return !same;
+  }
+
   /** The part where it lies on the plate, also after it came loose; null while there is only the purge line. */
   lies(): Extent | null {
     const low = this.tall.x1 < this.tall.x0;
@@ -505,7 +527,10 @@ export class PrintGrowth {
   setLoose(on: boolean): void {
     const u = this.uniforms;
     if (!on) {
-      if (this.loose) u.uLoose.value.y = u.uNow.value;
+      if (this.loose) {
+        u.uLoose.value.y = u.uNow.value;
+        this.revision++;
+      }
       this.loose = null;
       return;
     }
@@ -522,6 +547,7 @@ export class PrintGrowth {
     u.uShift.value.set(0, 0, 1, 0);
     u.uLoose.value.set(u.uNow.value, 1e9, box.max.y);
     this.loose = { reach, yaw: 0, last: [NaN, NaN] };
+    this.revision++;
   }
 
   /** The nozzle, in the space of the beads, pushes a loose print while it is over it. */
@@ -571,7 +597,8 @@ export class PrintGrowth {
   clear(): void {
     this.source = [];
     this.loose = null;
-    this.laid = -Infinity;
+    this.laid = this.settled = -Infinity;
+    this.revision++;
     this.uniforms.uLoose.value.x = 1e9;
     for (const c of this.chunks) {
       this.group.remove(c.mesh);
@@ -653,6 +680,7 @@ export class PrintGrowth {
 
   add(r: TimedRecords): void {
     if (this.keeps) this.source.push(r);
+    this.revision++;
     for (let i = 0; i < r.count; i++) {
       this.at = i;
       const o = i * 6;
@@ -719,6 +747,7 @@ export class PrintGrowth {
       this.field.add(qx - nx * w * 0.36, qy - ny * w * 0.36, z);
     }
     this.laid = t;
+    this.settled = t + SETTLES;
     this.homed = false;
     const purged = this.beside(px, py, x, y);
     const v = dt > 0 ? len / dt : 0;

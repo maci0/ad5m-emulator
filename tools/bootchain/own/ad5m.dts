@@ -137,6 +137,7 @@
 
 		card0_boot_para {
 			card_line = <4>;
+			sdc_freq = <25>;
 			pinctrl-0 = <&sdc0_pins>;
 		};
 
