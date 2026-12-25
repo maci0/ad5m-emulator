@@ -2,13 +2,13 @@ Notices in the source files of the QEMU in the browser
 ======================================================
 
 QEMU as a whole is under the GNU General Public License, version 2. 262 of the
-1611 files that are compiled into this program have a licence that asks for its
+1615 files that are compiled into this program have a licence that asks for its
 notice to go with the program. Each text stands here once, as in the source,
 with the copyright lines and files under it. The source archive has all files.
 
 The program files, with their SHA-256:
-    qemu-system-arm.js f5bdca3cab608dcd2767173c2a79916329ee47e3ebd77aa3a36b6c958d2d4c16
-    qemu-system-arm.wasm 4c72cd204ce72953ffcc95d109c76636444266da4e10f5c8136a9fef0c1abfee
+    qemu-system-arm.js e29dbcc4da0c710bdbf38663b42b05571c301ab8b63e0eedaec1b5e6e53a63b3
+    qemu-system-arm.wasm 231de6a638e7229d2da7b0726e4ead70fe298446709621ce3bef66cb01dab579
 
 
 1. MIT, 232 files
