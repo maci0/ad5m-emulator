@@ -9,7 +9,7 @@ import { buildUsbStick } from '../../web/src/disk/usb-stick';
 import { ad5mMachine } from '../../web/src/vm/ad5m';
 import { storedMachine } from '../../web/src/vm/stored-machine';
 import { VmBridge } from '../../web/src/vm/bridge';
-import { resetDisk } from '../../web/src/vm/disk-store';
+import { lockStick } from '../../web/src/vm/disk-store';
 import type { StoreStart } from '../../web/src/vm/disk-worker';
 import { Vm } from '../../web/src/vm/machine';
 import type { Report, TestConfig, WireInput } from './run';
@@ -59,6 +59,22 @@ const stickImage = ({ name, size, bytes }: KeptStick) => buildUsbStick(
   [{ name, data: new Blob([new Uint8Array(size).map((_, i) => (i * 31) >> 8)]) }], new Date(2026, 0, 1), { bytes });
 const stickStore = (size: number): StoreStart => ({ id: STICK, size, kept: null });
 let kept: KeptStick | null = null;
+/** While the page holds this lock, an unplug leaves the writes of the stick for sendStick. */
+let freeStick = () => {};
+const LOCK_MS = 5000;
+/** A lock that was just given back can still count as taken for a moment, in Firefox. */
+async function holdStick(): Promise<void> {
+  for (const end = performance.now() + LOCK_MS; ;) {
+    try {
+      freeStick = await lockStick(STICK);
+      return;
+    } catch (e) {
+      if (performance.now() > end) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+const stickWrites = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-stick-writes', { create: true });
 const setUsbImage = Vm.prototype.setUsbImage;
 Vm.prototype.setUsbImage = function (image) { setUsbImage.call(this, image, kept ? stickStore(image.size) : undefined); };
 
@@ -68,6 +84,7 @@ const wasIn = location.search === '?resume' ? sessionStorage.getItem(STICK) : nu
 sessionStorage.removeItem(STICK);
 if (wasIn !== null) {
   kept = JSON.parse(wasIn) as KeptStick;
+  await holdStick();
   const { blob, size } = stickImage(kept);
   const start = Vm.start.bind(Vm);
   Vm.start = (o) => start({ ...o, prepare: (b) => {
@@ -85,7 +102,7 @@ async function sendStick(stick: KeptStick): Promise<void> {
     w.terminate();
     stickWorker = null;
   }
-  const dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks')).getDirectoryHandle(STICK);
+  const dir = await (await stickWrites()).getDirectoryHandle(STICK);
   await fetch('/export/stick', { method: 'POST', body: stickImage(stick).blob });
   for (const name of ['data', 'index']) {
     await fetch(`/export/${name}`, { method: 'POST', body: await (await dir.getFileHandle(name)).getFile() });
@@ -104,10 +121,14 @@ const saved = location.search === '?broken' ? found?.slice(0, found.length / 2) 
 if (location.search && !saved && !config.stored) log += '[page] no saved state\n';
 let stored = 0;
 const source = { kind: 'url' as const, url: '/disk', size: config.disk };
+const clock = Date.now;
+// storedMachine() starts a new printer at the time of the computer.
+if (config.startTime !== null) { const at = config.startTime; Date.now = () => at; }
 const lasting = config.stored && config.printer ? await storedMachine({
   moduleUrl: config.moduleUrl, disk: source, id: config.stored, version: 'test', icount: config.printer.icount,
   extraArgs: config.args, restore: location.search === '?resume', ...(files[0] ? { eboardBoot: files[0].data } : {}),
 }) : null;
+Date.now = clock;
 const machine = lasting ? lasting.options : config.printer
   ? await ad5mMachine({
     disk: source, startTime: new Date(config.startTime ?? Date.now()), icount: config.printer.icount, extraArgs: config.args,
@@ -226,7 +247,12 @@ async function report(): Promise<void> {
   }
   if (reply.do === 'plug' && reply.bytes !== undefined) {
     const stick: KeptStick = { name: reply.name ?? '', size: reply.size ?? 0, bytes: reply.bytes };
-    if (reply.keep) await resetDisk(STICK);
+    if (reply.keep) {
+      await holdStick();
+      await (await stickWrites()).removeEntry(STICK, { recursive: true }).catch((e: unknown) => {
+        if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
+      });
+    }
     kept = reply.keep ? stick : null;
     usb = await backend.plugUsb(stickImage(stick)).then(() => 'plugged', String);
   } else if (reply.do === 'plug') {
@@ -239,6 +265,7 @@ async function report(): Promise<void> {
     usb = await backend.unplugUsb().then(async () => {
       if (kept) await sendStick(kept);
       kept = null;
+      freeStick();
       return 'unplugged';
     }).catch(String);
   }
@@ -247,6 +274,18 @@ async function report(): Promise<void> {
     stopped = true;
   }
   if (reply.do === 'deposits') await fetch('/export/deposits', { method: 'POST', body: new Blob(deposits) });
+  if (reply.do === 'profraw') {
+    // The runtime of LLVM writes it to the module's file system, as default_SIGNATURE_0.profraw.
+    const { module } = (backend as unknown as { vm: { module: { ___llvm_profile_write_file(): number; FS: { readdir(path: string): string[]; readFile(path: string): Uint8Array } } } }).vm;
+    try {
+      const failed = module.___llvm_profile_write_file();
+      if (failed) throw new Error(`status ${failed}`);
+      const file = module.FS.readdir('/').find((f) => f.endsWith('.profraw'));
+      await fetch('/export/profraw', { method: 'POST', body: new Uint8Array(module.FS.readFile(`/${file}`)) });
+    } catch (e) {
+      log += `[page] no profile: ${e instanceof Error ? String(e) : JSON.stringify(e)}\n`;
+    }
+  }
   if (reply.do === 'restart') backend.send({ op: 'reset' });
   if (reply.do === 'retry') backend.retryDisk();
   if (reply.do === 'export') {

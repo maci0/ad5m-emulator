@@ -33,6 +33,8 @@ export interface PublishedQemu {
   emmc?: string;
   /** Every new start has PowerOn.timed. Missing: this QEMU does not know the properties. timedOf() refuses false; the list is JSON, whose type is boolean. */
   timed?: boolean;
+  /** Every new start has PowerOn.cpuSpeed. Missing: this QEMU does not know the property. cpuSpeedOf() refuses false. */
+  cpuSpeed?: boolean;
 }
 
 export interface PublishedRelease {

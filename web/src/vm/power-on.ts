@@ -18,13 +18,15 @@ export interface PowerOn {
   emmc?: EmmcMode | undefined;
   /** Transfers of the eMMC take time and the sensor in the processor follows its heat: the machine of v1.2.0. */
   timed?: true | undefined;
+  /** One awake Cortex-A7 core runs at its real speed (2 ns/insn at 1008 MHz): the machine of v1.3.0. */
+  cpuSpeed?: true | undefined;
 }
 /** In the note of a saved machine: as noted by v1.0.0, nothing. */
 export type NotedPowerOn = Partial<PowerOn>;
 
 /** Only these facts of something that has more. */
-export const powerOnOf = ({ direct = true, seed, emmc, timed }: NotedPowerOn): PowerOn =>
-  ({ direct, ...(seed !== undefined && { seed }), ...(emmc !== undefined && { emmc }), ...(timed !== undefined && { timed }) });
+export const powerOnOf = ({ direct = true, seed, emmc, timed, cpuSpeed }: NotedPowerOn): PowerOn =>
+  ({ direct, ...(seed !== undefined && { seed }), ...(emmc !== undefined && { emmc }), ...(timed !== undefined && { timed }), ...(cpuSpeed !== undefined && { cpuSpeed }) });
 
 export function noteOf(p: PowerOn): NotedPowerOn {
   const { direct, ...more } = powerOnOf(p);
@@ -32,10 +34,10 @@ export function noteOf(p: PowerOn): NotedPowerOn {
 }
 
 /** Of a parsed note; null if a fact is not one. */
-export function readPowerOn({ direct, seed, emmc, timed }: { direct?: unknown; seed?: unknown; emmc?: unknown; timed?: unknown }): NotedPowerOn | null {
+export function readPowerOn({ direct, seed, emmc, timed, cpuSpeed }: { direct?: unknown; seed?: unknown; emmc?: unknown; timed?: unknown; cpuSpeed?: unknown }): NotedPowerOn | null {
   if ((direct !== undefined && typeof direct !== 'boolean') || (seed !== undefined && !isSeed(seed)) || (emmc !== undefined && !isEmmcMode(emmc))) return null;
-  if ((timed !== undefined && timed !== true) || (seed !== undefined && direct !== false)) return null;
-  return { ...(direct !== undefined && { direct }), ...(seed !== undefined && { seed }), ...(emmc !== undefined && { emmc }), ...(timed !== undefined && { timed }) };
+  if ((timed !== undefined && timed !== true) || (cpuSpeed !== undefined && cpuSpeed !== true) || (seed !== undefined && direct !== false)) return null;
+  return { ...(direct !== undefined && { direct }), ...(seed !== undefined && { seed }), ...(emmc !== undefined && { emmc }), ...(timed !== undefined && { timed }), ...(cpuSpeed !== undefined && { cpuSpeed }) };
 }
 
 /** The mode in the entry of a release. Missing: its QEMU does not know the property and would refuse to start. Any other value is refused. */
@@ -49,6 +51,12 @@ export function emmcOf(qemu: { emmc?: unknown } | null | undefined): EmmcMode | 
 export function timedOf(qemu: { timed?: unknown } | null | undefined): true | undefined {
   if (qemu?.timed !== undefined && qemu.timed !== true) throw new Error('The entry of the emulator has an unknown value for its transfer times');
   return qemu?.timed;
+}
+
+/** The same of PowerOn.cpuSpeed. */
+export function cpuSpeedOf(qemu: { cpuSpeed?: unknown } | null | undefined): true | undefined {
+  if (qemu?.cpuSpeed !== undefined && qemu.cpuSpeed !== true) throw new Error('The entry of the emulator has an unknown value for its processor speed');
+  return qemu?.cpuSpeed;
 }
 
 export interface Start {
@@ -68,18 +76,21 @@ export interface Start {
   emmc?: EmmcMode | undefined;
   /** What the emulator has, for every new start: timedOf(). */
   timed?: true | undefined;
+  /** What the emulator has, for every new start: cpuSpeedOf(). */
+  cpuSpeed?: true | undefined;
 }
 
 /** A link and a saved machine start as they did, or not at all. */
-export function startFor({ repeat, saved, earlier = false, boot0, takes, kept, emmc, timed }: Start, make = newSeed): PowerOn {
+export function startFor({ repeat, saved, earlier = false, boot0, takes, kept, emmc, timed, cpuSpeed }: Start, make = newSeed): PowerOn {
   const known = repeat ?? saved;
   if (!known && earlier) return powerOnOf({});
-  if (!known) return powerOnOf({ direct: !boot0, seed: boot0 && takes && !kept ? make() : undefined, emmc: kept && !kept.emmc ? undefined : emmc, timed });
+  if (!known) return powerOnOf({ direct: !boot0, seed: boot0 && takes && !kept ? make() : undefined, emmc: kept && !kept.emmc ? undefined : emmc, timed, cpuSpeed });
   const p = powerOnOf(known);
   // Without the seed: the message can reach a log.
   if (p.seed !== undefined && !takes) throw new Error('The random seed does not belong to this disk. The link or the saved printer is damaged.');
   if (p.emmc !== undefined && p.emmc !== emmc) throw new Error('This emulator does not have the eMMC mode that the link or the saved printer names.');
   if (p.timed && !timed) throw new Error('This emulator does not have the transfer times that the link or the saved printer names.');
+  if (p.cpuSpeed && !cpuSpeed) throw new Error('This emulator does not have the processor speed that the link or the saved printer names.');
   if (repeat && !p.direct && !boot0) throw new Error('This disk has no boot loader to start from. The link is damaged.');
   return p;
 }

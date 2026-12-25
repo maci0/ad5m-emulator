@@ -1,6 +1,6 @@
 # Room and table
 
-Both originals are from Poly Haven under CC0 1.0 (`CC0-1.0.txt`). `pack.py`
+Both originals are from Poly Haven under CC0 1.0 (`CC0-1.0.txt`). `pack.ts`
 makes the files from them, with the hashes of the originals inside.
 
 | File | Size | Content |
@@ -9,7 +9,9 @@ makes the files from them, with the hashes of the originals inside.
 | `first.webp` | 2 kB | The same at 128 px. Stands there from the first picture on, inside the script |
 | `silver-oak-veneer-01.webp` | 57 kB | "Silver Oak Veneer 01" by Jenelle van Heerden, 1 m of the table top |
 
-`uv run web/src/scene/room/pack.py DIR` uses all processors for about a minute.
+`bun web/src/scene/room/pack.ts DIR` takes about 6 s. It makes the pixels
+that these files were packed from; in the backdrop 37 of 14 million values differ, by 1.
+Bun packs WebP with other settings, so new files have other bytes.
 A changed picture needs its new hash in `tools/verify/reviewed-files.tsv`.
 
 - `room.ts` draws the backdrop. Each line of sight ends on the floor or on a round

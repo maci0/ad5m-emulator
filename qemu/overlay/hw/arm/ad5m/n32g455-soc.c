@@ -104,6 +104,17 @@ static void n32g455_start_core(void *opaque)
     }
 }
 
+static void n32g455_cpu_reset(void *opaque)
+{
+    N32G455State *s = opaque;
+
+    if (s->skip_reset) {
+        return;
+    }
+    cpu_reset(CPU(s->armv7m.cpu));
+    n32g455_start_core(s);
+}
+
 static void n32g455_reset_work(CPUState *cs, run_on_cpu_data data)
 {
     N32G455State *s = data.host_ptr;
@@ -138,6 +149,7 @@ static void n32g455_reset_work(CPUState *cs, run_on_cpu_data data)
     device_cold_reset(DEVICE(&s->rcc));
     device_cold_reset(DEVICE(&s->armv7m.nvic));
     s->reset_pending = false;
+    s->reset_time_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     cpu_reset(cs);
     n32_rom_run(&s->rom, s->boot_rom);
     n32g455_start_core(s);
@@ -182,14 +194,20 @@ static void n32g455_set_boot0(void *opaque, int n, int level)
 }
 
 /*
- * Only the rising edge counts. The SoC model reports 0 both for a pin driven
- * low and for an input, which the pull-up on the board would keep high, so
- * the chip is not held in reset while the line is low.
+ * Only a real falling-then-rising pulse resets the chip. The board pull-up on
+ * PG13 keeps NRST high while the T113 pin is an input or in reset, so a T113
+ * watchdog reset does not pull NRST low.
  */
 static void n32g455_set_nrst(void *opaque, int n, int level)
 {
-    if (level) {
-        n32g455_reset_chip(opaque, N32_RESET_PIN);
+    N32G455State *s = opaque;
+
+    if (!level) {
+        s->nrst_low = true;
+    } else if (s->nrst_low) {
+        s->nrst_low = false;
+        s->nrst_edges++;
+        n32g455_reset_chip(s, N32_RESET_PIN);
     }
 }
 
@@ -450,6 +468,17 @@ static void n32g455_irq(N32G455State *s, void *dev, int n, int irq)
                        qdev_get_gpio_in(DEVICE(&s->armv7m), irq));
 }
 
+static int n32g455_reparent_sysbus(Object *child, void *opaque)
+{
+    BusState *bus = opaque;
+    DeviceState *dev = (DeviceState *)object_dynamic_cast(child, TYPE_DEVICE);
+
+    if (dev && dev->parent_bus == sysbus_get_default()) {
+        qdev_set_parent_bus(dev, bus, &error_abort);
+    }
+    return 0;
+}
+
 static void n32g455_realize(DeviceState *dev, Error **errp)
 {
     N32G455State *s = N32G455_SOC(dev);
@@ -483,7 +512,7 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
     }
     memory_region_add_subregion(&s->container, N32_SRAM_BASE, &s->sram);
 
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->flash), errp)) {
+    if (!qdev_realize(DEVICE(&s->flash), &s->bus, errp)) {
         return;
     }
     n32g455_map(s, &s->flash, 0, 0x40022000);
@@ -501,7 +530,7 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
 
     s->rcc.periph_reset = n32g455_periph_reset;
     s->rcc.periph_reset_opaque = s;
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->rcc), errp)) {
+    if (!qdev_realize(DEVICE(&s->rcc), &s->bus, errp)) {
         return;
     }
     n32g455_map(s, &s->rcc, 0, 0x40021000);
@@ -514,13 +543,13 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_bit(DEVICE(&s->armv7m), "enable-bitband", true);
     object_property_set_link(OBJECT(&s->armv7m), "memory",
                              OBJECT(&s->container), &error_abort);
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->armv7m), errp)) {
+    if (!qdev_realize(DEVICE(&s->armv7m), &s->bus, errp)) {
         return;
     }
     qdev_connect_gpio_out_named(DEVICE(&s->armv7m), "SYSRESETREQ", 0,
                                 qdev_get_gpio_in_named(dev, "reset-req", 0));
 
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->coretim), errp)) {
+    if (!qdev_realize(DEVICE(&s->coretim), &s->bus, errp)) {
         return;
     }
     memory_region_add_subregion_overlap(&s->armv7m.container, 0xe000e010,
@@ -533,7 +562,7 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
 
     s->gpio.af_changed = n32g455_af_changed;
     s->gpio.af_opaque = s;
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->gpio), errp)) {
+    if (!qdev_realize(DEVICE(&s->gpio), &s->bus, errp)) {
         return;
     }
     for (i = 0; i < N32_NUM_PORTS; i++) {
@@ -550,7 +579,7 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
         s->dma[i].as = &s->as;
         s->dma[i].kick = n32g455_dma_kick;
         s->dma[i].kick_opaque = s;
-        if (!sysbus_realize(SYS_BUS_DEVICE(&s->dma[i]), errp)) {
+        if (!qdev_realize(DEVICE(&s->dma[i]), &s->bus, errp)) {
             return;
         }
         n32g455_map(s, &s->dma[i], 0, dma_base[i]);
@@ -565,7 +594,7 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
         for (j = 0; j < N32_NUM_DMAS; j++) {
             s->usart[i].dma[j] = &s->dma[j];
         }
-        if (!sysbus_realize(SYS_BUS_DEVICE(&s->usart[i]), errp)) {
+        if (!qdev_realize(DEVICE(&s->usart[i]), &s->bus, errp)) {
             return;
         }
         n32g455_map(s, &s->usart[i], 0, usart_map[i].base);
@@ -578,7 +607,7 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
         s->tim[i].pwm = &s->pwm;
         s->tim[i].core = &s->coretim;
         s->tim[i].nvic = &s->armv7m.nvic;
-        if (!sysbus_realize(SYS_BUS_DEVICE(&s->tim[i]), errp)) {
+        if (!qdev_realize(DEVICE(&s->tim[i]), &s->bus, errp)) {
             return;
         }
         n32g455_map(s, &s->tim[i], 0, tim_map[i].base);
@@ -589,26 +618,26 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
         s->adc[i].index = i;
         s->adc[i].rcc = &s->rcc;
         s->adc[i].pins = s->analog;
-        if (!sysbus_realize(SYS_BUS_DEVICE(&s->adc[i]), errp)) {
+        if (!qdev_realize(DEVICE(&s->adc[i]), &s->bus, errp)) {
             return;
         }
         n32g455_map(s, &s->adc[i], 0, adc_base[i]);
     }
 
     for (i = 0; i < N32_NUM_SPIS; i++) {
-        if (!sysbus_realize(SYS_BUS_DEVICE(&s->spi[i]), errp)) {
+        if (!qdev_realize(DEVICE(&s->spi[i]), &s->bus, errp)) {
             return;
         }
         n32g455_map(s, &s->spi[i], 0, spi_base[i]);
     }
 
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->bkp), errp)) {
+    if (!qdev_realize(DEVICE(&s->bkp), &s->bus, errp)) {
         return;
     }
     n32g455_map(s, &s->bkp, 0, 0x40006c00);
     n32g455_map(s, &s->bkp, 1, 0x40007000);
 
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->iwdg), errp)) {
+    if (!qdev_realize(DEVICE(&s->iwdg), &s->bus, errp)) {
         return;
     }
     n32g455_map(s, &s->iwdg, 0, 0x40003000);
@@ -619,14 +648,20 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
     s->rom.flash = &s->flash.array;
     s->rom.reset = n32g455_rom_reset;
     s->rom.reset_opaque = s;
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->rom), errp)) {
+    if (!qdev_realize(DEVICE(&s->rom), &s->bus, errp)) {
         return;
     }
     s->usart[0].rom = &s->rom;
 
-    /* No image: this only registers the CPU for machine reset. */
-    armv7m_load_kernel(s->armv7m.cpu, NULL, 0, 0);
-    qemu_register_reset(n32g455_start_core, s);
+    /*
+     * armv7m_realize() places nvic, systick and bitband on main_system_bus.
+     * Move every descendant sysbus device onto s->bus so a T113 watchdog
+     * reset (skip_reset=true) does not reset NVIC or SysTick.
+     */
+    object_child_foreach_recursive(OBJECT(dev), n32g455_reparent_sysbus,
+                                   &s->bus);
+
+    qemu_register_reset(n32g455_cpu_reset, s);
 
     /* Guest insns charged under icount without being executed. */
     object_property_add_uint64_ptr(OBJECT(dev), "idle-skipped-insns",
@@ -634,6 +669,8 @@ static void n32g455_realize(DeviceState *dev, Error **errp)
                                    OBJ_PROP_FLAG_READ);
     object_property_add_uint64_ptr(OBJECT(dev), "ticks-skipped",
                                    &s->tick.skipped, OBJ_PROP_FLAG_READ);
+    object_property_add_uint32_ptr(OBJECT(dev), "nrst-edges",
+                                   &s->nrst_edges, OBJ_PROP_FLAG_READ);
     n32_tick_find(s);
     s->flash.relocked = n32g455_flash_relocked;
     s->flash.relocked_opaque = s;
@@ -655,6 +692,7 @@ static void n32g455_init(Object *obj)
     DeviceState *dev = DEVICE(obj);
     int i;
 
+    qbus_init(&s->bus, sizeof(s->bus), TYPE_SYSTEM_BUS, dev, "n32-bus");
     memory_region_init(&s->container, obj, "n32g455", UINT64_MAX);
 
     object_initialize_child(obj, "armv7m", &s->armv7m, TYPE_ARMV7M);
@@ -709,6 +747,26 @@ static int n32g455_post_load(void *opaque, int version_id)
     return 0;
 }
 
+static bool n32g455_nrst_needed(void *opaque)
+{
+    N32G455State *s = opaque;
+
+    return s->nrst_low || s->nrst_edges != 0 || s->reset_time_ns != 0;
+}
+
+static const VMStateDescription n32g455_vmstate_nrst = {
+    .name = TYPE_N32G455_SOC "/nrst",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = n32g455_nrst_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(nrst_low, N32G455State),
+        VMSTATE_UINT32(nrst_edges, N32G455State),
+        VMSTATE_INT64(reset_time_ns, N32G455State),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static const VMStateDescription n32g455_vmstate = {
     .name = TYPE_N32G455_SOC,
     .version_id = 1,
@@ -718,8 +776,88 @@ static const VMStateDescription n32g455_vmstate = {
         VMSTATE_BOOL(boot0, N32G455State),
         VMSTATE_BOOL(boot_rom, N32G455State),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &n32g455_vmstate_nrst,
+        NULL
     }
 };
+
+static bool n32g455_get_skip_reset(Object *obj, Error **errp)
+{
+    return N32G455_SOC(obj)->skip_reset;
+}
+
+static void n32g455_set_skip_reset(Object *obj, bool value, Error **errp)
+{
+    N32G455_SOC(obj)->skip_reset = value;
+}
+
+static void n32g455_get_uptime_ns(Object *obj, Visitor *v, const char *name,
+                                  void *opaque, Error **errp)
+{
+    N32G455State *s = N32G455_SOC(obj);
+    int64_t up = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->reset_time_ns;
+
+    visit_type_int64(v, name, &up, errp);
+}
+
+static void n32g455_reset_enter(Object *obj, ResetType type)
+{
+    N32G455State *s = N32G455_SOC(obj);
+    N32G455Class *nc = N32G455_SOC_GET_CLASS(obj);
+
+    if (s->skip_reset) {
+        return;
+    }
+    if (nc->parent_phases.enter) {
+        nc->parent_phases.enter(obj, type);
+    }
+    s->nrst_low = false;
+    s->nrst_edges = 0;
+    s->reset_time_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+}
+
+static void n32g455_reset_hold(Object *obj, ResetType type)
+{
+    N32G455State *s = N32G455_SOC(obj);
+    N32G455Class *nc = N32G455_SOC_GET_CLASS(obj);
+
+    if (s->skip_reset) {
+        return;
+    }
+    if (nc->parent_phases.hold) {
+        nc->parent_phases.hold(obj, type);
+    }
+}
+
+static void n32g455_reset_exit(Object *obj, ResetType type)
+{
+    N32G455State *s = N32G455_SOC(obj);
+    N32G455Class *nc = N32G455_SOC_GET_CLASS(obj);
+
+    if (s->skip_reset) {
+        return;
+    }
+    if (nc->parent_phases.exit) {
+        nc->parent_phases.exit(obj, type);
+    }
+}
+
+static void n32g455_reset_child_foreach(Object *obj,
+                                        ResettableChildCallback cb,
+                                        void *opaque, ResetType type)
+{
+    N32G455State *s = N32G455_SOC(obj);
+    N32G455Class *nc = N32G455_SOC_GET_CLASS(obj);
+
+    if (s->skip_reset) {
+        return;
+    }
+    if (nc->parent_child_foreach) {
+        nc->parent_child_foreach(obj, cb, opaque, type);
+    }
+}
 
 static const Property n32g455_properties[] = {
     DEFINE_PROP_STRING("bootloader", N32G455State, bootloader),
@@ -733,11 +871,23 @@ static const Property n32g455_properties[] = {
 static void n32g455_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
+    ResettableClass *rc = RESETTABLE_CLASS(klass);
+    N32G455Class *nc = N32G455_SOC_CLASS(klass);
 
     dc->realize = n32g455_realize;
     dc->vmsd = &n32g455_vmstate;
     dc->desc = "Nationstech N32G455 SoC";
     device_class_set_props(dc, n32g455_properties);
+    object_class_property_add_bool(klass, "skip-reset", n32g455_get_skip_reset,
+                                   n32g455_set_skip_reset);
+    object_class_property_add(klass, "uptime-ns", "int64", &int64_type_info,
+                              n32g455_get_uptime_ns, NULL, NULL, NULL);
+    resettable_class_set_parent_phases(rc, n32g455_reset_enter,
+                                       n32g455_reset_hold,
+                                       n32g455_reset_exit,
+                                       &nc->parent_phases);
+    nc->parent_child_foreach = rc->child_foreach;
+    rc->child_foreach = n32g455_reset_child_foreach;
     /* Reason: the board has to connect pins and own the CPU. */
     dc->user_creatable = false;
 }
@@ -1044,6 +1194,7 @@ static const TypeInfo n32g455_soc_types[] = {
         .parent = TYPE_SYS_BUS_DEVICE,
         .instance_size = sizeof(N32G455State),
         .instance_init = n32g455_init,
+        .class_size = sizeof(N32G455Class),
         .class_init = n32g455_class_init,
     }, {
         .name = TYPE_AD5M_MCU_MACHINE,

@@ -183,16 +183,17 @@ The motors keep their step times: with 0 and 200 the edges are at most 352 ns
 apart on the extruder (MCU suite), and whole prints with 200 pass
 `compare-motion.ts` (ledger).
 
-Of the 20 ticks in such a burst 18 are charged, not executed (patch 0164,
+The ticks of such a burst are charged, not executed (patches 0164 and 0179,
 `n32g455-tick.c`): the counters and registers get the values that the handler
 would leave, and its instructions come off the budget, so virtual time is the
-same. The first tick runs because its registers have to be known, the last one
-because it leaves the handler. A burst is also executed further when SysTick or
-another interrupt of the same or a higher priority is pending, when a counter of
+same. All 20 are charged, the last one up to the return of the handler. A burst
+is executed when SysTick or another interrupt of the same or a higher priority
+is pending, when interrupts are masked or `SEVONPEND` is set, when a counter of
 the handler reaches its limit, at the end of an icount slice, while accesses are
-traced and under a debugger. In a print 90 % of the ticks of the eboard and 89 %
-of those of the mainboard are charged. The handler is known by its code only.
-Before each charge the vector and the code are compared with what was recognised.
+traced and under a debugger. From a start through a whole print, 901
+virtual s, 99.6 % of the ticks of the mainboard and 98.8 % of those of the eboard
+are charged. The handler is known by its code only. Before each charge the vector
+and the code are compared with what was recognised.
 `-global n32g455-soc.tick-skip=off` runs every tick.
 
 A charge takes its instructions only from the part of the budget that the CPU
@@ -334,11 +335,23 @@ shown on both machines (-0.6 and -0.3 %, the second from -0.5 to +0.1).
 The spans are equal in time, not in work. In the print on perf-19 both versions print
 the same part, to about 1 mm of filament. On perf-1, perf-20 and perf-21 v1.2.0
 begins 3, 4 and 6 mm later and prints 41, 40 and 38 mm in its span, v1.1.0 43, 43 and
-42, so a part of these changes can come from the shift. v1.2.0 without the transfer
-times begins within 3.5 mm in the print and 2 s at the home screen of v1.1.0, and its
-gain is about the same. The two forms of v1.2.0 were not compared as a pair of their
-own, so this shows no cost of the transfer times. The start is not in the numbers:
-with them it takes 3.5 to 4 s of the printer's time longer.
+42. v1.2.0 without the transfer times begins within 3.5 mm in the print and 2 s at the
+home screen of v1.1.0, and its gain is about the same. The two forms of v1.2.0 were not
+compared as a pair of their own, so this shows no cost of the transfer times. The start
+is not in the numbers: with them it takes 3.5 to 4 s of the printer's time longer.
+
+A second series of 12 rounds shows what the shift is worth. v1.2.0 ran from its own
+machine and from one saved where v1.1.0 begins, to 0.4 mm on perf-1 and 0.1 mm on
+perf-21. Whole browser, print, against v1.1.0:
+
+| Browser, machine | From its own place | From the place of v1.1.0 | The place alone | v1.1.0 against itself |
+|---|---|---|---|---|
+| Chromium, perf-1 | -30.4 % (-33.3 to -29.4) | -28.6 % (-30.3 to -27.4) | +2.6 % (+1.9 to +5.7) | +3.5 % (+1.3 to +6.6) |
+| Firefox, perf-21 | -22.1 % (-22.5 to -20.8) | -23.5 % (-24.2 to -23.0) | -2.1 % (-2.8 to -0.9) | +1.2 % (-0.2 to +2.1) |
+
+The gain stands from the same place. The place is worth about 2 % of the processor time,
+with opposite signs on the two machines, so the first table is neither too good nor too
+bad as a whole. perf-20 was not repeated.
 
 ## Misses of the per-CPU block cache
 

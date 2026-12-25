@@ -53,7 +53,16 @@ struct T113PioState {
     uint32_t ext_valid[T113_PIO_BANKS]; /* pins something drives */
     uint32_t level[T113_PIO_BANKS];     /* resolved pin levels */
     uint32_t driven[T113_PIO_BANKS];    /* last "pin-out" levels */
+    uint32_t board_pull_up[T113_PIO_BANKS]; /* static board pull-up resistors */
 };
+
+void t113_pio_set_pull_up(DeviceState *pio, int pin)
+{
+    T113PioState *s = T113_PIO(pio);
+
+    g_assert(pin >= 0 && pin < PIO_PINS);
+    s->board_pull_up[pin / 32] |= 1u << (pin % 32);
+}
 
 static uint32_t *pio_reg(T113PioState *s, int bank, unsigned offset)
 {
@@ -80,7 +89,15 @@ static void pio_update_bank(T113PioState *s, int bank)
         bool was = extract32(old, n, 1);
         bool out, in, hit;
 
-        out = mux == MUX_OUTPUT ? extract32(s->latch[bank], n, 1) : pull == 1;
+        if (mux == MUX_OUTPUT) {
+            out = extract32(s->latch[bank], n, 1);
+        } else if (pull == 1) {
+            out = true;
+        } else if (pull == 2) {
+            out = false;
+        } else {
+            out = extract32(s->board_pull_up[bank], n, 1);
+        }
         in = out;
         if (mux != MUX_OUTPUT && extract32(s->ext_valid[bank], n, 1)) {
             in = extract32(s->ext[bank], n, 1);
@@ -202,11 +219,11 @@ static void pio_reset_enter(Object *obj, ResetType type)
     T113PioState *s = T113_PIO(obj);
     int bank, i;
 
-    /* External levels belong to whoever drives them and survive. */
+    /* External levels and board pull-ups belong to the board and survive. */
     memset(s->regs, 0, sizeof(s->regs));
     memset(s->latch, 0, sizeof(s->latch));
     memset(s->level, 0, sizeof(s->level));
-    memset(s->driven, 0, sizeof(s->driven));
+    memcpy(s->driven, s->board_pull_up, sizeof(s->driven));
     for (bank = 0; bank < T113_PIO_BANKS; bank++) {
         for (i = 0; i < 4; i++) {
             *pio_reg(s, bank, i * 4) = MUX_DISABLED * 0x11111111u;
@@ -220,7 +237,8 @@ static void pio_reset_hold(Object *obj, ResetType type)
     int i;
 
     for (i = 0; i < PIO_PINS; i++) {
-        qemu_set_irq(s->out[i], 0);
+        qemu_set_irq(s->out[i],
+                     extract32(s->board_pull_up[i / 32], i % 32, 1));
     }
     for (i = 0; i < T113_PIO_BANKS; i++) {
         pio_update_bank(s, i);
@@ -243,10 +261,44 @@ static void pio_init(Object *obj)
     qdev_init_gpio_in_named(dev, pio_set_input, "pin-in", PIO_PINS);
 }
 
+/*
+ * Saves written before board_pull_up existed stored driven=0 for idle inputs;
+ * restore the idle pull-up level so a later output-low write still emits a
+ * falling edge.
+ */
+static int pio_post_load(void *opaque, int version_id)
+{
+    T113PioState *s = opaque;
+    int bank, n;
+
+    for (bank = 0; bank < T113_PIO_BANKS; bank++) {
+        uint32_t mask = s->board_pull_up[bank];
+
+        for (n = 0; mask; n++, mask >>= 1) {
+            unsigned mux, pull;
+
+            if (!(mask & 1)) {
+                continue;
+            }
+            mux = extract32(*pio_reg(s, bank, n / 8 * 4), n % 8 * 4, 4);
+            pull = extract32(*pio_reg(s, bank, BANK_PULL + n / 16 * 4),
+                             n % 16 * 2, 2);
+            if (mux != MUX_OUTPUT && pull == 0) {
+                s->driven[bank] |= 1u << n;
+                if (!extract32(s->ext_valid[bank], n, 1)) {
+                    s->level[bank] |= 1u << n;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 static const VMStateDescription vmstate_pio = {
     .name = TYPE_T113_PIO,
     .version_id = 1,
     .minimum_version_id = 1,
+    .post_load = pio_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, T113PioState, PIO_SIZE / 4),
         VMSTATE_UINT32_ARRAY(latch, T113PioState, T113_PIO_BANKS),

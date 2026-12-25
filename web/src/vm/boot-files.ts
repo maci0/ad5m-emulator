@@ -1,11 +1,11 @@
 // Takes out of an eMMC image what the machine needs beside its disk: the
 // firmware of the two controller boards from the root file system, and for a
 // direct kernel boot the kernel, device tree and boot logo from the FAT
-// partition that U-Boot reads (tools/image/geometry.py, boot_uImage). Tells
+// partition that U-Boot reads (tools/image/geometry.ts, boot_uImage). Tells
 // whether the image has a boot0 to start from. Reads only.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { crc32 } from '../disk/local-image';
+import { crc32, MAX_DISK } from '../disk/local-image';
 import type { DiskRead } from './disk-ring';
 
 export interface BootFiles {
@@ -42,6 +42,16 @@ function join(parts: readonly Uint8Array[], size: number): Uint8Array {
   }
   return out;
 }
+
+/**
+ * For addresses that the image names itself. One outside of the emulated card is damage: the readers of a disk answer it
+ * with an error of their own or with no bytes. After the end of the image there are zeros, as for the guest.
+ */
+const within = (read: DiskRead, partition: string): DiskRead => async (offset, length) => {
+  if (offset + length > MAX_DISK) throw new Error(`Damaged address in the ${partition} partition`);
+  const data = await read(offset, length);
+  return data.length === length ? data : join([data], length);
+};
 
 function checkSize(size: number): void {
   if (size > MAX_FILE) throw new Error('A boot file in the image has an impossible size');
@@ -85,7 +95,8 @@ async function partitions(read: DiskRead): Promise<Map<string, number>> {
 }
 
 /** Files of a FAT16 or FAT32 root directory, by upper-case 8.3 name. */
-export async function openFat(read: DiskRead, base: number): Promise<(name: string) => Promise<Uint8Array | null>> {
+export async function openFat(disk: DiskRead, base: number): Promise<(name: string) => Promise<Uint8Array | null>> {
+  const read = within(disk, 'boot');
   const b = viewOf(await read(base, SECTOR));
   const sector = b.getUint16(11, true);
   const cluster = b.getUint8(13) * sector;
@@ -156,16 +167,20 @@ export class Ext4 {
     private readonly inodes: number,
   ) {}
 
-  static async open(read: DiskRead, base: number): Promise<Ext4> {
+  static async open(disk: DiskRead, base: number): Promise<Ext4> {
+    const read = within(disk, 'root');
     const s = viewOf(await read(base + 1024, 1024));
-    const block = 1024 << s.getUint32(24, true);
+    // 64 KiB is the largest block of ext4. A shift by more can also give 0 or less.
+    const shift = s.getUint32(24, true);
+    const block = 1024 << shift;
     const wide = (s.getUint32(96, true) & 0x80) !== 0;
     const inodeSize = s.getUint16(88, true);
     const perGroup = s.getUint32(40, true);
-    if (s.getUint16(56, true) !== 0xef53 || block > 65536 || inodeSize < 128 || perGroup === 0) {
+    const descSize = wide ? s.getUint16(254, true) : 32;
+    if (s.getUint16(56, true) !== 0xef53 || shift > 6 || inodeSize < 128 || perGroup === 0 || descSize < 32) {
       throw new Error('The root partition holds no ext4 file system');
     }
-    return new Ext4(read, base, block, perGroup, inodeSize, wide ? s.getUint16(254, true) : 32, s.getUint32(0, true));
+    return new Ext4(read, base, block, perGroup, inodeSize, descSize, s.getUint32(0, true));
   }
 
   private async inode(n: number): Promise<Inode> {

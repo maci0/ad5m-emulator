@@ -11,8 +11,8 @@ Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Resul
 | File | Content |
 |---|---|
 | `rootfs.tar` | root:root, sorted, fixed times |
-| `rootfs-manifest.tsv` | one row with SHA-256 per file, for `make_recipe.py --manifest` |
-| `files.json` | component and hash per file, for `check.py` |
+| `rootfs-manifest.tsv` | one row with SHA-256 per file, for `make-recipe.ts --manifest` |
+| `files.json` | component and hash per file, for `check.ts` |
 
 ## Sources
 
@@ -25,7 +25,7 @@ Needs Docker, git, curl and about 12 GB. `JOBS` and `CPUS` limit the load. Resul
 - `overlay/`: our own configuration files.
 - `manifest.tsv`: path globs with component, version, licence and source. The build fails on a file without a row and on a row without a file.
 - `components.json`: archive hashes, bundled code, licence texts and patches per component. GPL and LGPL components need their source offered; this is the list to link or host.
-- `make_manifest.py`: rewrites the last two after a version or package change. It reads the tree that `compose.py --list-only` leaves.
+- `make-manifest.ts`: rewrites the last two after a version or package change. It reads the tree that `compose.ts --list-only` leaves.
 - `vendor-blocks.tsv`: files that share 4 KiB blocks with vendor packages, because both contain the same open-source code. Input for the allowlist of the leak scanner.
 
 Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
@@ -37,14 +37,14 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 - `/bin/bash` is for add-ons, `/bin/sh` stays BusyBox (the factory has bash for both). It has its own readline and termcap built in: Buildroot's package would also link `wpa_cli` with readline, which is GPL-3.0-or-later.
 - `/usr/bin/python3`, `/usr/bin/python` and `/usr/lib/python3.7/site-packages` are for add-ons too. Forge-X copies modules there.
 - `opt/klipper/start.sh` starts klippy in the background and returns. firmwareExe calls it with `&` and does not care, the boot script of Forge-X waits for it.
-- `/opt/qt-4.8.6/lib/fonts/code2000.ttf` is a link to WenQuanYi Micro Hei. The factory file of that name is Microsoft YaHei. Arabic has no glyphs in WenQuanYi. The font maps ℃ and ℉ to empty glyphs, so `compose.py` builds both from its degree sign and letters; the shipped file differs from upstream in these two.
+- `/opt/qt-4.8.6/lib/fonts/code2000.ttf` is a link to WenQuanYi Micro Hei. The factory file of that name is Microsoft YaHei. Arabic has no glyphs in WenQuanYi. The font maps ℃ and ℉ to empty glyphs, so `compose.ts` builds both from its degree sign and letters; the shipped file differs from upstream in these two.
 - No `printer.cfg`, `printer.base.cfg` or `cacert.pem`: firmwareExe restores them from its own resources when they are missing.
-- `opt/config/Adventurer5M.json` is ours. It marks the first-run guide as done (`general.guide`), selects English and switches the camera off (`cameraInfo.cameraStatus`). firmwareExe adds its defaults for all other keys. Without the file it opens the guide and shows "Open camera error.", since its default for the camera is on. The file has exactly the bytes that `_patch_printer_config()` in `tools/image/build_disk.py` writes; otherwise `make_recipe.py` refuses it as unknown. A change of the neutral values there needs the same change here.
+- `opt/config/Adventurer5M.json` is ours. It marks the first-run guide as done (`general.guide`), selects English and switches the camera off (`cameraInfo.cameraStatus`). firmwareExe adds its defaults for all other keys. Without the file it opens the guide and shows "Open camera error.", since its default for the camera is on. The file has exactly the bytes that `patchPrinterConfig()` in `tools/image/build-disk.ts` writes; otherwise `make-recipe.ts` refuses it as unknown. A change of the neutral values there needs the same change here.
 - udevd exits on the stock kernel, which has no inotify; the factory system behaves the same. devtmpfs creates the device nodes, and firmwareExe listens for kernel uevents of USB sticks and mounts them itself.
 - Klipper is v0.11.0 with two changes, `patches/klipper/0001-move-like-the-factory.patch`: the lookahead time and the driver checks, as in the factory's Klipper, because both change how the machine moves. The other changes of the factory are listed in [Factory Klipper](#factory-klipper). firmwareExe replaces `virtual_sdcard.py` at every start, so the `.pyc` files are checked by source hash.
 - `c_helper.so` is the only part of `/opt` built with `-mfloat-abi=softfp`; the default of the 4.9.4 compiler is soft float. The factory uses the VFP unit in the same place. With soft float klippy needed up to 0.57 s of CPU time for one planning step, and the first print stopped with "Timer too close". The build stops if the library has no VFP code.
 - `/usr/lib/libpython3.7m.so.1.0` is a link to the one in `/opt`. The factory has a second libpython there, so `python3.7` starts in a shell without `LD_LIBRARY_PATH`.
-- BusyBox is 1.38.0 with one change, `patches/busybox/0001-touch-carry-seconds-over.patch`. firmwareExe orders its file lists by modification time and counts the seconds of `touch -d 202001010101.N` up without a carry. The factory's 1.29.3 carries them over; 1.38.0 refuses everything above 60, so from the 60th call on a file would no longer move to the top. No other call of the stock software gives a different result with 1.38.0. `check.py runs` tests the times.
+- BusyBox is 1.38.0 with one change, `patches/busybox/0001-touch-carry-seconds-over.patch`. firmwareExe orders its file lists by modification time and counts the seconds of `touch -d 202001010101.N` up without a carry. The factory's 1.29.3 carries them over; 1.38.0 refuses everything above 60, so from the 60th call on a file would no longer move to the top. No other call of the stock software gives a different result with 1.38.0. `check.ts runs` tests the times.
 - The root password is empty (`BR2_TARGET_GENERIC_ROOT_PASSWD=""`). The OTA contains an `/etc/shadow` with the vendor's password; an image that installs it has that password instead.
 - `sqlite3` and `ss` are there because the factory has them and Forge-X uses them, see [Commands of add-ons](#commands-of-add-ons). `lsblk` is there although the factory has none, see the same place.
 - BusyBox applets that the factory's 1.29.3 lacks are off, so that a script finds the same commands as on a printer. `seedrng` is the exception: our start runs it.
@@ -63,7 +63,7 @@ Licence texts are installed in `/usr/share/licenses/COMPONENT/`.
 
 ## Commands of add-ons
 
-Every external command in the scripts and programs of Forge-X 1.4.2 that run on the base system, and of the stock software, was compared with this system: present, options known, same output where it is read. `tests/usb/test_commands.py` runs the forms that matter.
+Every external command in the scripts and programs of Forge-X 1.4.2 that run on the base system, and of the stock software, was compared with this system: present, options known, same output where it is read. `tests/usb/commands.test.ts` runs the forms that matter.
 
 **`lsblk` is a deliberate difference from the printer.** Forge-X's `.shell/boot/usb_storage.sh` asks `lsblk -dnro FSTYPE DEVICE` for the file system of a stick and refuses the stick if the answer is empty. Neither the factory system nor Forge-X brings an `lsblk`, so its display should see no stick on a printer either. This is an error of Forge-X. We add the program of util-linux 2.41.5, whose archive and licence texts are here already for libblkid.
 
@@ -110,12 +110,12 @@ The factory's `/opt/klipper` compared with the v0.11.0 archive (`e02b72560206`).
 | `chelper/__init__.py` | The C helper is never compiled | The shipped `c_helper.so` is used even if the source is newer | No |
 | `extras/virtual_sdcard.py` | Accepts `.gx`, opens the name exactly as given, ignores bytes that are not UTF-8 | Needed to print the vendor's `.gx` files. firmwareExe writes this file at every start, so it is in effect here as well | No, firmwareExe writes it |
 
-`check.py klippy` tests that both changes are in the tree.
+`check.ts klippy` tests that both changes are in the tree.
 
 ## Checks
 
 ```sh
-tools/rootfs/check.py lay libs commands paths runs klippy hashes strings blocks \
+bun tools/rootfs/check.ts lay libs commands paths runs klippy hashes strings blocks \
     --out WORKDIR/rootfs --src WORKDIR/src-dl \
     --src WORKDIR/br-out/legal-info/sources \
     --src WORKDIR/vendor/buildroot/system \

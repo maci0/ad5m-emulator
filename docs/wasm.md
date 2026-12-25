@@ -46,6 +46,50 @@ browser. `CHECKS=1 wasm/build.sh` keeps them. The native builds, and so the test
 `tests/` that run one, keep both: a wrong cast is found there, where QEMU stops
 with a message. In the browser it would go on with wrong data.
 
+### A build with a profile
+
+`wasm/pgo.sh` records which parts of QEMU run most, as `wasm/profile.profdata`,
+with its SHA-256 in `wasm/profile.sha256`. It needs the saved machines of
+`wasm/bench/prepare.sh`. In a commit that has the second file `wasm/build.sh`
+optimises for the first, across files (LTO). The recording depends on the host's
+timing, so two of them are not the same file: for the same bytes the build needs the
+same profile. It holds names of QEMU's functions and numbers, nothing of the firmware.
+
+| `PROFILE` | `wasm/profile.sha256` holds a SHA-256 | No such file, or it holds `none` |
+|---|---|---|
+| not set | `wasm/profile.profdata`. If it is missing or has another sum, the script ends | No profile |
+| a path | That file, if it has the sum. Else the script ends | The script ends |
+| `none` | No profile | No profile |
+
+`wasm/build.sh tci` has no profile and needs `PROFILE=none` in such a commit. With
+another profile than before, `BUILD_DIR` has to be empty. The last line of the log says
+what was built. Compare the speed only of builds whose lines say the same:
+
+    .../build/wasm is built WITH the profile SHA256 and LTO, N functions do not fit
+    .../build/wasm is built WITHOUT a profile and LTO
+
+A profile of another source never makes the emulator wrong, only slower. A function
+whose control flow changed after the recording loses its counts, and the compiler
+says so. `wasm/build.sh` counts these functions, without stubs: they have the name of a
+real function, so its counts never fit them. A function that changed otherwise keeps
+the counts of its old form, and nothing tells. So record again when the patches or the
+overlay change, as the last step before a release. The recording and the build need
+the same `CHECKS`.
+
+For a release `wasm/profile.sha256` has to exist and to hold the SHA-256 or the word
+`none`: `RELEASE=1 wasm/build.sh` ends with an error without it, and at `PROFILE=none`
+if it holds a sum.
+
+`RELEASE=1 wasm/build.sh` wants an empty `BUILD_DIR`, and ends with an error and
+without output if any function does not fit. The limit is from three profiles, built
+with the source of `c8691564`:
+
+| Profile recorded from | Functions that do not fit |
+|---|---|
+| the same source | 0 |
+| `ab81b950`, an earlier state of the same patches (0192 missing, 0220 and 0242 more, four others different) | 11, one of them run 47 million times in the recording |
+| a source of 24 December, with the checks at casts | 1,125 |
+
 `qemu/patches/01xx` are the patches for this build. They also apply to the
 native build, whose code generator they do not touch. 0010 is needed for loading a
 saved machine: without it floating point is dead afterwards, native too.
@@ -80,11 +124,31 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0156 | A block or group has one exit to other blocks, not one per jump |
 | 0157 | Loads and stores at constant distances from one address, within 64 bytes, share one TLB lookup |
 | 0158 | Blocks that seldom miss the TLB are compiled without the calls for a miss. A miss leaves the function, and the interpreter goes on with that access |
-| 0164 | Of the 20 ticks in a burst of TIM4 (`burst-us=200`) 18 are charged, not executed, on both controllers: `n32g455-tick.c` writes what the handler would leave and takes its instructions off the budget. Before each charge the vector and all code of the handler are compared with what was recognised. A charge never moves the place where instructions are booked. `-global n32g455-soc.tick-skip=off` switches it off |
+| 0164 | The ticks in a burst of TIM4 (`burst-us=200`) are charged, not executed, on both controllers, with 0179 all 20 of a burst and the last one up to its return: `n32g455-tick.c` writes what the handler would leave and takes its instructions off the budget. Before each charge the vector and all code of the handler are compared with what was recognised. A charge never moves the place where instructions are booked. `-global n32g455-soc.tick-skip=off` switches it off |
 | 0169 | Only macOS compiles it: a late main loop does not empty the slices, see [native-qemu.md](native-qemu.md) |
+| 0179 | A board can name four more instructions of a controller at which its own function runs and may go on elsewhere. The first tick of a burst is charged from there |
 | 0186 | The TLBs of the A7 cores for a user and for the kernel of Linux have at least 4096 entries, see [Size of the TLB](#size-of-the-tlb) |
 | 0189 | The lead that a CPU gets at its idle loop does not depend on where instructions are booked, so not on the size or filling of the buffer of translated code. A recording of an older build does not match |
 | 0190 | The jump cache has 2^14 entries instead of 2^12, 256 KiB per CPU, in this build only |
+| 0192 | An SEV of an A7 core no longer wakes the controllers from WFE. No known controller firmware uses WFE. Which CPU runs next does not change |
+| 0193 | With `catchup=on` a request to the USB stick ends on the virtual clock, see [The USB stick](#the-usb-stick) |
+| 0194 | Lookups of code go to a table of their own, not to the TLB. A recording of an older build does not match, see [The TLB after a load](#the-tlb-after-a-load) |
+| 0202 | The search in the hash table of blocks compares in place, not through a function pointer |
+| 0210 | The 32-bit fill loop of Qt is recognised by its code, and whole rounds are done at once and charged |
+| 0211 | The walk through a free list of the SLOB allocator and the delay loop on CNTPCT are done in whole rounds and charged |
+| 0212 | In a block compiled without the calls for a miss (0158), a store to the CPU state that a later one overwrites before anything can read it is cut |
+| 0215 | A shared TLB lookup (0157) also follows an address made with a subtraction |
+| 0216 | Compiled code keeps the address below the CPU state in one local, so each access to it needs two instructions less |
+| 0221 | When the display clears its dirty bits, only TLBs that have entries in that range of memory are searched |
+| 0222 | A page walk of the short format with both table entries in the TLB, and the fill after it, take a short way |
+| 0223 | With `catchup=on` the clock of the host is read again only from a lead of 2 ms on, where it can matter |
+| 0224 | A round reads the next deadline once, and goes from one CPU to the next without the lock if nothing is queued |
+| 0225 | The 24 MHz counter is calculated with 64-bit numbers |
+| 0227 | A pending interrupt that CPSR masks, and a read of the generic counter, take no lock. The last system register looked up is kept |
+| 0228 | With `align=on` a slice does not end at the next timer of the host any more, on all systems. Nothing changes with `catchup=on` |
+| 0229 | The three dirty bits of a page are tested directly, and only until one is clear |
+| 0232 | The loops of 0210 and 0211 look for their code in the table of 0194 |
+| 0234 | Untimed loop charges (`guest_fill32`, `guest_loop_walk`, and integer-scaled `guest_loop_delay`) stay active under `cpu-speed=on` (patch 0233) |
 
 ## Browser requirements
 
@@ -333,15 +397,17 @@ ready but takes longer.
 A saved machine belongs to its `shift`.
 
 A run can be repeated: with the same disk, `-seed`, `-rtc base=` and the same
-inputs at the same virtual times, memory, registers and devices are the same,
-unless a USB stick was in, see [below](#the-usb-stick). What else the host
-decides, and why no case is known in which it changes the run, is in a table
-below. Inputs are taken on a tick of 5 ms and their times are noted, see
-`web/src/twin/command-ring.ts`. The pictures of the chamber camera are not noted.
+inputs at the same virtual times, memory, registers and devices are the same.
+Up to v1.2.0 a run with a USB stick in was an exception, see
+[below](#the-usb-stick). What else the host decides, and why no case is known in
+which it changes the run, is in a table below. Inputs are taken on a tick of
+5 ms and their times are noted, see `web/src/twin/command-ring.ts`. The
+pictures of the chamber camera are not noted.
 The page switches them on at every start, which changes nothing while the guest
 does not read the camera. A run cannot be repeated from the first picture on.
 
-A saved machine that is loaded goes on like one that was not saved. Its inputs
+A saved machine that is loaded goes on like one that was not saved, as far as
+tested. One case is not excluded, see [below](#the-tlb-after-a-load). Its inputs
 since power on are kept with it. A save does not hold the TLBs, and a guest can
 notice whether an old entry is still there. So every run empties them every 50 ms
 of virtual time, and the page stops a machine for a pause, a save or the state of
@@ -412,6 +478,54 @@ walked the table and found "read-only", and its next write faulted. CPU 1 never
 had an entry for this page, so its loss of one was not observed. By the source the
 operation empties the TLBs of all cores.
 
+### The TLB after a load
+
+The TLB of a loaded machine can differ from that of the run it was saved from.
+Both start empty, but two things of the host fill or empty them. The loaded one
+translates its code again and looks up its pages for that, which the other one
+does not; a buffer of translated code that is full at another moment does the
+same later. And the first picture after a load switches the dirty logging of the
+display on, which empties the TLBs once. In a trial build without both, no
+reading differed.
+
+Measured in v1.2.0 with a build that prints a hash of the TLBs of both A7 cores
+at each 50 ms point, before they are emptied (firmware 5.2.0, Chromium). 32
+machines were saved between 2 and 43 virtual s and in a print, loaded, and
+compared with the run that went on:
+
+- All 63 digests after a load were equal.
+- 24 of the 32 had another TLB at one point or more, at most at three in a row
+  (150 ms).
+- A guest notices a difference only if it uses an entry whose page table has
+  changed since. From power on to 24 s into a print that happened 8 times, all
+  between 17.10 and 17.25 virtual s: a program writes to a page that has just
+  become read-only, as in the table above. The `fork` itself was not traced here.
+  Four machines saved at 17.0 to 17.2 s went through these moments with equal TLBs.
+
+For another course, such a write has to fall into an interval in which the TLBs
+differ, and they have to differ in the entry of that page. That was not seen and
+is not excluded. By the rules quoted above a real core may do either, so neither
+course is wrong. They are only not the same.
+
+Patch 0194 and one line in `ad5m.c` take these influences of the host away:
+
+- A lookup of code goes to a table of 1,024 pages per CPU, which is emptied with
+  the TLB. Patch 0232 lets the loops of 0210 and 0211 find their code there.
+- The dirty logging of the display is on from the start. Its first picture, also
+  the first one after a load, switched it on and emptied the TLBs with that.
+- A store finds its entry among the victims of the TLB also if the page holds
+  translated code.
+- The list of pages that a DACR write removes (0117) takes a page once, not at
+  each walk.
+
+In builds of v1.2.0 with these changes no reading differed: 20 saves loaded, and
+blocks of at most 8 and 32 instructions. An entry in the table of code can be out
+of date until the guest empties the TLB, as one in the TLB could, and whether it is
+there depends on the host. Of 24 million uses in 50 virtual s none was out of date.
+
+The list of 0117 is part of the state and is filled differently now, so a digest
+of an older build differs from the first one on, and a run can take another course.
+
 ## The USB stick
 
 `_wasm_bridge_features()` of the module says what a build can do. Builds without
@@ -426,17 +540,16 @@ the function can do neither.
   turns 0 after the last write that was accepted, also when the stick is pulled
   during a write. What the guest had only in its own cache is lost, as with a
   real stick.
-- A run with a stick in can take another course when it is repeated, in v1.1.0
-  too. Two replays of one recording, with the same bytes on the stick, were equal
-  up to a restart with the stick in and differed 3 to 9 virtual seconds after it.
-  A read from the stick ends in a bottom half of the main loop
-  (`blk_aio_prwv()` in `block/block-backend.c`), which patch 0120 does not put
-  on virtual time, so the host decides when the printer gets its data. The eMMC
-  is not affected: it is read within the instruction of the CPU. What the printer
-  reads from the stick is right:
-  after installs of Forge-X from one, the files on the disk were those of the
-  package, except the few that the installation changes. The page makes no link
-  to a state after a stick was plugged in.
+- With `catchup=on` the machine waits for the image of the stick while the virtual
+  clock stands still, and the printer sees the end of the request on that clock
+  (patch 0193). So a run with a stick in can be repeated, if the stick has the
+  same bytes. Up to v1.2.0 the host decided when the printer got its data, and
+  replays differed. One case is as before: if the image is full and QEMU stops,
+  the repeated request ends at a time of the host. The page makes no link to a
+  state after a stick was plugged in: who opens it does not have the bytes.
+- A transfer from or to the stick takes the printer no time, which no real stick
+  does. `-global usb-storage.x-request-ns=` and `x-bytes-per-second=` can give it
+  one. They are 0 until a real stick has been measured.
 - An unplug waits for a worker that found no room, until `retry`.
 - Without `usb_stores` QEMU keeps up to 512 MiB of writes until the unplug.
 - A machine saved with the stick in has a section `ad5m-usb-stick`. It opens the
@@ -479,7 +592,7 @@ number, and earlier links are refused.
 
 ## How a printer was started
 
-Four facts beside the files, the clock and the inputs decide a run
+Five facts beside the files, the clock and the inputs decide a run
 (`web/src/vm/power-on.ts`). A link and the note of a saved printer say what that
 printer had, not what its release gives by default, and the page starts it so or
 refuses it.
@@ -490,6 +603,7 @@ refuses it.
 | Random seed | Bit 1, 32 bytes after the head | `"seed"`, 64 hex digits | No seed |
 | eMMC offers HS200 | Bit 2 | `"emmc": "hs200"` | High speed |
 | Transfers of the eMMC take time, and the sensor in the processor follows its heat | Bit 3 | `"timed": true` | No time, 45 °C |
+| One awake Cortex-A7 core runs at its real speed (2 ns/insn at 1008 MHz) | Bit 4 | `"cpuSpeed": true` | 1 ns/insn |
 
 Format 1 is the link of v1.0.0 and has none of them. A printer without any is
 still written like that. In format 2 a byte of flags follows the format number.
@@ -572,6 +686,17 @@ their QEMU does not have it.
 
 `n32g455-tim.burst-us=200` is set for the controllers. It bundles their 100 kHz
 ticks.
+
+## Processor speed
+
+A QEMU with the machine property `cpu-speed` (patch 0233, `t113-ccu.c`) runs a
+lone awake Cortex-A7 core at 2 ns per instruction at 1008 MHz and both awake
+cores at 1 ns each of the shared clock. The option is off by default in QEMU so
+v1.2.0 saved states load unchanged; a `t113-regs/cpu-speed` vmstate subsection
+refuses loading when saved and running settings differ. The `qemu` part of a
+release enables it for new starts and kept disks with `"cpuSpeed": true`,
+written by `packs.ts stage --cpu-speed`. Saved printers and links keep what
+they were started with, and are refused if their QEMU lacks it.
 
 ## Tests
 
@@ -660,10 +785,13 @@ with code in them.
 
     bun wasm/test/leave.ts BUILD CANDIDATE
 
-`tests/icount/test_repeat.py` runs a small guest while the clock of the host
+`tests/icount/repeat.test.ts` runs a small guest while the clock of the host
 stands still and while it jumps, with and without a save, and with and without
-pauses; `QEMU` names the native binary. `tests/disk/run.sh`
-runs `ad5m-chunk` on the host against stand-ins that answer late.
+pauses; `AD5M_QEMU` names the native binary. `bun test --timeout 90000
+tests/usb/stick-timing.test.ts` does it for each kind of request to the USB
+stick, with an image that answers at once and one that is late.
+`tests/disk/run.sh`
+runs `ad5m-chunk` on the host against stand-ins that answer late or not at all.
 
 The cost of one virtual second is compared from a saved machine:
 

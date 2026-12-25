@@ -4,7 +4,7 @@
  * One line per CPU on UART3:
  *   CPU <n> media <header word 0x28> cpsr <..> sctlr <..> scr <..>
  * Reading SCR is undefined outside the secure state, so a printed line also
- * proves that state. test_bootchain.py holds the assembled words:
+ * proves that state. bootchain.test.ts holds the assembled words:
  *   arm-none-eabi-as -march=armv7ve -o probe.o probe.S
  *   arm-none-eabi-objcopy -O binary probe.o probe.bin
  *

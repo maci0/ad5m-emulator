@@ -109,16 +109,15 @@ On macOS 15, the same part of the firmware, seconds per virtual second:
 | Apple M1 (virtual computer) | 2.2 and 2.8 |
 | Intel Core i7-8700B, not idle | 4.7 and 4.9 |
 
-With `align=on` a slice of the processor thread also ends at the next timer of the
-real time clock. The main loop runs those timers. While it is late, the slices are
-empty: the thread takes locks and runs nothing of the printer. Patch 0169 takes that
-end away in the build for macOS. From power on to the home screen of the firmware
+Up to v1.2.0 a slice of the processor thread with `align=on` also ended at the next
+timer of the real time clock. The main loop runs those timers. While it was late, the
+slices were empty: the thread took locks and ran nothing of the printer. Patch 0169
+took that end away in the build for macOS, patch 0228 in all. From power on to the home screen of the firmware
 5.2.0, 35 s of the machine, the program took 357 and 304 s without it and 67 and 63 s
 with it (Apple M1, virtual computer with 3 processors, macOS 15); 99 % of the slices
 were empty without it, 0.1 % with it. On a rented Linux computer the two builds
 took 57 and 60 s, and 58 and 58 s. `bun scripts/port/late.ts --qemu DIR --work DIR`
-tests it with a main loop that is made late; that test has only passed on Linux. On Linux and Windows the end is still
-there; to take it away needs a proof that the runs stay equal.
+tests it with a main loop that is made late; that test has only passed on Linux.
 
 Not tried on macOS: versions 13 and 14, a file downloaded with a browser
 (quarantine), a print.

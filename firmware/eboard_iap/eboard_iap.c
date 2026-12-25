@@ -6,7 +6,7 @@
  *
  * NOTE: This is a CLEAN-ROOM GCC drop-in replacement built from the documented
  * wire protocol and N32G455 register manual. The wire behaviour was matched to
- * black-box recordings of the factory bootloader (tests/mcu/iap_probe.py).
+ * black-box recordings of the factory bootloader (tests/mcu/iap-probe.ts).
  *
  * Protocol summary:
  *   - Flash layout: 0x08000000..0x0800FFFF (64 KiB IAP) | 0x08010000..0x0807FFFF (app)

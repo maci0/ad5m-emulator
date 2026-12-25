@@ -3,6 +3,4 @@ build/
 dist/
 node_modules/
 *.part
-__pycache__/
-*.pyc
 test-results/

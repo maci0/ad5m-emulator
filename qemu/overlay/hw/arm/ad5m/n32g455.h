@@ -273,6 +273,7 @@ void n32_tim_loaded(N32TimState *s);
  * INT64_MIN if that is not known.
  */
 int64_t n32_tim_burst_end(N32TimState *s);
+void n32_tim_burst_done(N32TimState *s);
 
 /* ---- SysTick and DWT ---- */
 #define TYPE_N32_CORETIM "n32g455-coretim"
@@ -367,7 +368,13 @@ struct N32SpiState {
  * The SoC maps nothing into the system address space.
  */
 #define TYPE_N32G455_SOC "n32g455-soc"
-OBJECT_DECLARE_SIMPLE_TYPE(N32G455State, N32G455_SOC)
+OBJECT_DECLARE_TYPE(N32G455State, N32G455Class, N32G455_SOC)
+
+struct N32G455Class {
+    SysBusDeviceClass parent_class;
+    ResettablePhases parent_phases;
+    ResettableChildForeach parent_child_foreach;
+};
 
 /* The tick handler of the image, see n32g455-tick.c. */
 typedef struct N32TickSkip {
@@ -381,8 +388,12 @@ typedef struct N32TickSkip {
     uint64_t skipped;           /* runs charged but not executed */
 } N32TickSkip;
 
+/* Entries of ARMCPU::board_hooks */
+enum { N32_HOOK_TICK };
+
 struct N32G455State {
     SysBusDevice parent_obj;
+    BusState bus;               /* child sysbus so machine reset can skip it */
     ARMv7MState armv7m;
     MemoryRegion container;
     MemoryRegion flash_alias;
@@ -406,8 +417,12 @@ struct N32G455State {
     N32PwmLine pwm;
     N32ResetCause reset_cause;
     bool reset_pending;
+    bool skip_reset;            /* set by machine reset during T113 watchdog */
     bool boot0;                 /* level of the pin */
     bool boot_rom;              /* its level at the last reset */
+    bool nrst_low;              /* NRST is currently held low */
+    uint32_t nrst_edges;        /* NRST rising edges that reset this chip */
+    int64_t reset_time_ns;      /* virtual time of last chip/cold reset */
 
     char *bootloader;
     char *app;

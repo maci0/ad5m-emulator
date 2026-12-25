@@ -26,7 +26,7 @@
 #define BDRV_SECTOR_SIZE 512
 #define coroutine_fn
 #define g_autofree
-#define g_malloc malloc
+#define g_malloc test_malloc
 #define g_malloc0(n) calloc(1, n)
 #define g_new0(t, n) ((t *)calloc(n, sizeof(t)))
 #define g_free free
@@ -43,6 +43,9 @@ typedef int QemuMutex;
 #define qemu_mutex_init(m) ((void)(m))
 #define qemu_mutex_destroy(m) ((void)(m))
 #define QEMU_LOCK_GUARD(m) ((void)(m))
+
+/* In test_chunk.c: a request holds 32 bits of an address. */
+void *test_malloc(size_t n);
 
 /* The worker, in test_chunk.c */
 void worker_notify(void);

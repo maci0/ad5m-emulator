@@ -83,6 +83,8 @@ extern const VMStateDescription vmstate_t113_regs;
 /* Clocks that the CCU registers select, in kHz; n is 0 to 2. 0: gated */
 uint32_t t113_ccu_cpu_khz(T113RegsState *ccu);
 uint32_t t113_ccu_smhc_khz(T113RegsState *ccu, unsigned n);
+/* Hardware power-on reset values (PLLs off, 24 MHz HOSC) for full boot. */
+void t113_ccu_set_hw_reset(DeviceState *ccu);
 /* The clock on the bus of an SMHC, in kHz; 0: none */
 uint32_t t113_smhc_card_khz(DeviceState *smhc);
 
@@ -90,6 +92,7 @@ uint32_t t113_smhc_card_khz(DeviceState *smhc);
 #define TYPE_T113_PIO       "t113-pio"
 #define T113_PIO_BANKS      7   /* A..G; A is not bonded out */
 #define T113_PIN(bank, n)   (((bank) - 'A') * 32 + (n))
+void t113_pio_set_pull_up(DeviceState *pio, int pin);
 
 #define TYPE_T113_CCU       "t113-ccu"
 #define TYPE_T113_DMAC      "t113-dmac"
@@ -130,10 +133,18 @@ struct T113SocState {
     DeviceState *uart[T113_NUM_UARTS];
     Chardev *uart_chr[T113_NUM_UARTS]; /* set by the board before realize */
     bool secure;                /* GIC with security states, likewise */
+    bool cpu_speed;             /* slow a lone A7 core to its real speed */
     uint32_t uart_cabled;       /* UARTs on a serial cable, likewise */
     DeviceState *twi[T113_NUM_TWIS]; /* NULL when not built */
     DeviceState *smhc[T113_NUM_SMHCS];
+    bool wdt_reset;             /* next system reset is T113-only (watchdog) */
 };
+
+/*
+ * Reset the T113-S3 SoC alone (watchdog / PSCI SYSTEM_RESET). Both N32G455
+ * controller boards and the printer plant stay running as on real hardware.
+ */
+void t113_soc_reset(T113SocState *soc);
 
 /*
  * Boot ROM and secure-only blocks, for a machine that starts from the eMMC

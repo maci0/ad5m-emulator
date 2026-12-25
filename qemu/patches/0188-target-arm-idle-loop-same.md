@@ -26,6 +26,6 @@ Not covered by the fix: the old block stays and the new image has its loop at an
 
 ## Tests
 
-`tests/mcu/test_mcu.py idle_new_code idle_debugger`: the ROM loader changes only the pages of `irq_poll()` and writes them back; a debugger does the same in the running board. Both fail without the patch.
+`tests/mcu/test-mcu.ts idle_new_code idle_debugger`: the ROM loader changes only the pages of `irq_poll()` and writes them back; a debugger does the same in the running board. Both fail without the patch.
 
 With the stock images nothing changes: a hash over each slice (CPU, counters and budget at the entry, instructions, lead and halt state of all CPUs, pending timers of the virtual clock) is equal with and without the patch, native with `catchup=on`, over 18 virtual seconds of a print, 14 of the home screen and the first 13 of a start, 2.4 million slices.

@@ -70,3 +70,32 @@ describe('QualityControl', () => {
   // Without it the edges of the printer fall apart into black dashes; software has the filter of post.ts for that.
   test('every level for a graphics card smooths its edges', () => expect(LEVELS.slice(1).filter((l) => l.samples === 0)).toEqual([]));
 });
+
+describe('settled', () => {
+  const feed = (q: QualityControl, ms: number) => {
+    let n = 0;
+    while (!q.settled && n < 5000) { q.frame(ms); n++; }
+    return n;
+  };
+
+  test('a fast card is measured until it has the best picture, then the page may rest', () => {
+    const q = new QualityControl(3);
+    expect(q.settled).toBe(false);
+    expect(feed(q, 16.7)).toBeLessThan(400);
+    expect(q.level).toBe(LEVELS.length - 1);
+    q.again();
+    expect(feed(q, 16.7)).toBe(45);
+  });
+
+  test('a slow one goes down first, and the simplified picture is not measured', () => {
+    const q = new QualityControl(3);
+    expect(feed(q, 30)).toBeLessThan(400);
+    expect(q.level).toBe(1);
+    const p = new QualityControl(3);
+    feed(p, 200);
+    expect(p.level).toBe(0);
+    p.again();
+    expect(p.settled).toBe(true);
+    expect(new QualityControl(0).settled).toBe(true);
+  });
+});

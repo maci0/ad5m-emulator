@@ -203,3 +203,59 @@ describe('PrintGrowth', () => {
     expect(u.uLoose.value.x).toBe(1e9);
   });
 });
+
+describe('changed', () => {
+  const rests = (g: PrintGrowth, from: number, s: number) => {
+    let n = 0;
+    for (let i = 0; i <= s * 10; i++) if (g.changed(from + i / 10)) n++;
+    return n;
+  };
+
+  test('each picture differs while plastic is laid and cools, none after that', () => {
+    const { g, end } = squares(3);
+    expect(rests(g, end - 5, 5)).toBe(51);
+    expect(rests(g, end, 17)).toBe(170);
+    g.changed(end + 30);
+    expect(rests(g, end + 30, 60)).toBe(0);
+  });
+
+  test('the plastic has stopped shining when it counts as at rest', () => {
+    // beadTemp() with the fan off and the thickest bead, from 300 °C in a chamber of 70 °C.
+    const tau = 5.5 * (0.4 + 2.2 * 0.31);
+    expect(70 + 230 * Math.exp(-18 / tau)).toBeLessThan(95);
+  });
+
+  test('new plastic, an earlier time, another print and a print that comes loose show', () => {
+    const { g, end } = squares(3);
+    const late = end + 100;
+    g.update(late, 30, camera, 800);
+    g.changed(late);
+    g.changed(late);
+    expect(g.changed(late)).toBe(false);
+    expect(g.changed(g.layers[0]!.tEnd)).toBe(true);
+    expect(g.changed(g.layers[0]!.tEnd)).toBe(false);
+    expect(g.changed(late)).toBe(true);
+    expect(g.changed(late + 1)).toBe(false);
+    g.setLoose(true);
+    expect(g.changed(late + 2)).toBe(true);
+    expect(g.changed(late + 3)).toBe(false);
+    g.setLoose(false);
+    expect(g.changed(late + 4)).toBe(true);
+    const kept = squares(2, true).g.kept()!;
+    g.restore(kept, late);
+    expect(g.changed(late + 5)).toBe(true);
+    g.clear();
+    expect(g.changed(late + 6)).toBe(true);
+    expect(g.changed(late + 7)).toBe(false);
+  });
+
+  test('a print that comes loose after a rest does so at the time of then', () => {
+    const { g, end } = squares(3);
+    g.update(end + 40, 30, camera, 800);
+    g.changed(end + 40);
+    g.changed(end + 400);
+    g.setLoose(true);
+    const { uLoose } = shift(g);
+    expect(uLoose.value.x + (g as unknown as { base: number }).base).toBeCloseTo(end + 400, 6);
+  });
+});

@@ -329,7 +329,7 @@
    "changes": [
     {
      "what": "build directory in one assert message replaced by slashes",
-     "path": "tools/rootfs/compose.py"
+     "path": "tools/rootfs/compose.ts"
     }
    ]
   },

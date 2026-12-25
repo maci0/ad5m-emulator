@@ -1,0 +1,446 @@
+Subject: target/arm: shortcut verified kernel SLOB walk and delay loops
+
+Port the verified A32 loop shortcuts (free-list walk and counter delay loop)
+onto the 0164/0189 icount contract and 0139 icount_catchup_now(). Loops are
+matched strictly by instruction bytes, never by address or symbol name, and
+their current guest bytes are re-read via tlb_peek_host() at every entry.
+
+Each call executes only whole rounds inside the current page and within
+icount_charge_limit(cs, INT64_MAX), charges exact instructions with
+icount_charge(), and never touches icount_extra, can_do_io, or
+qemu_clock_get_ns(). It falls back to translated code when CPU clock scaling
+(icount_num != icount_den), breakpoints, unaligned accesses, missing TLB
+entries, or stack/code page aliasing are present.
+
+A block is shared between virtual addresses, so the helper gets the pc of the run,
+not that of the translation. Where a read of CNTPCT would be a trap to EL2, the
+delay loop runs as it is. All of its code is looked up as code: if a function starts
+in the last word of a page that is readable but execute-never, the loop aborts in
+its first round, and no round may be charged before.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- /dev/null
++++ b/target/arm/tcg/guest-loops.c
+@@ -0,0 +1,350 @@
++/*
++ * Verified A32 guest loops executed in whole rounds inside a helper.
++ *
++ * Loops are recognized strictly by instruction bytes, never by address or
++ * name, and current guest code is re-verified via tlb_peek_host() on every
++ * entry. Only whole rounds fitting within the current page and
++ * icount_charge_limit() are executed, charged via icount_charge(). All
++ * uncertain cases fall back cleanly to the translated head block.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "cpu.h"
++#include "internals.h"
++#include "exec/icount.h"
++#include "exec/target_page.h"
++#include "qemu/bswap.h"
++#include "qemu/queue.h"
++#include "qemu/timer.h"
++#include "accel/tcg/probe.h"
++#include "helper.h"
++#include "guest-loops.h"
++
++uint64_t guest_loop_rounds[2], guest_loop_calls[2];
++
++static uint32_t code32(const void *p)
++{
++    return ldl_le_p(p);
++}
++
++static uint32_t branch_to(uint32_t insn, uint32_t pc)
++{
++    return pc + 8 + (uint32_t)((int32_t)(insn << 8) >> 6);
++}
++
++/*
++ * Free-list walk inside one page (Linux SLOB allocator pattern): entries are
++ * 16-bit signed size or negated offset in 16-bit units. Ends on a large-enough
++ * entry, page boundary, or list tail. 30 instructions per round.
++ */
++static bool walk_offsets(const uint8_t *host, uint32_t pc, uint32_t *k)
++{
++    static const uint32_t head[] = {
++        0xe1d560f0, 0xe3560001, 0xb3a06001, 0xe35b0000, 0x10854001, 0x10044002,
++        0x1044400a, 0x10447005, 0x11a070c7, 0xe0870008, 0xe1560000,
++    };
++    static const uint32_t next[] = {
++        0xe1d030f0, 0xe3c02eff, 0xe3c2200f, 0xe3530000, 0xa1d000f2, 0xb2633000,
++        0xb6bf0073, 0xe0820080, 0xe12fff1e,
++    };
++    uint32_t page = pc & ~0xfffu, a, f;
++    const uint8_t *base = host - (pc & 0xfff);
++
++    if ((pc & 3) || (pc & 0xfff) > 0x1000 - 48 ||
++        memcmp(host, head, sizeof(head))) {
++        return false;
++    }
++    if ((code32(host + 44) >> 24) != 0xba) {              /* blt */
++        return false;
++    }
++    a = branch_to(code32(host + 44), pc + 44);
++    if ((a & ~0xfffu) != page || (a & 0xfff) > 0x1000 - 36) {
++        return false;
++    }
++    host = base + (a & 0xfff);
++    *k = code32(host + 4) & 0xfff;
++    if (code32(host) != 0xe1a00005 ||                     /* mov r0, r5 */
++        code32(host + 4) != (0xe58d2000 | *k) ||          /* str r2, [sp, k] */
++        (code32(host + 8) >> 24) != 0xeb ||
++        code32(host + 12) != 0xe7ebe050 ||                /* ubfx lr, r0 */
++        code32(host + 16) != 0xe1a0c005 ||                /* mov ip, r5 */
++        code32(host + 20) != 0xe35e0000 ||                /* cmp lr, 0 */
++        code32(host + 24) != (0xe59d2000 | *k) ||         /* ldr r2, [sp, k] */
++        code32(host + 28) != 0x11a05000 ||                /* movne r5, r0 */
++        (code32(host + 32) >> 24) != 0x1a ||              /* bne head */
++        branch_to(code32(host + 32), a + 32) != pc || (*k & 3)) {
++        return false;
++    }
++    f = branch_to(code32(host + 8), a + 8);
++    return (f & ~0xfffu) == page && (f & 0xfff) <= 0x1000 - 36 &&
++           !memcmp(base + (f & 0xfff), next, sizeof(next));
++}
++
++/* Counter delay loop reading CNTPCT through two indirect function pointers. */
++static bool delay_head(const uint8_t *host, uint32_t pc)
++{
++    static const uint32_t body[] = {
++        0xe3500000, 0x059d3000, 0x13a03000, 0xe0433005, 0xe1530006,
++    };
++
++    return !(pc & 3) && (pc & 0xfff) <= 0x1000 - 36 &&
++           code32(host) == 0xe1a0000d && (code32(host + 4) >> 24) == 0xeb &&
++           !memcmp(host + 8, body, sizeof(body)) &&
++           (code32(host + 28) >> 24) == 0x2a &&           /* bcs: out */
++           branch_to(code32(host + 28), pc + 28) != pc &&
++           (code32(host + 32) >> 24) == 0xea &&           /* b head */
++           branch_to(code32(host + 32), pc + 32) == pc;
++}
++
++int guest_loop_find(const void *host, uint32_t pc)
++{
++    uint32_t k;
++
++    if (!host || (pc & 3)) {
++        return 0;
++    }
++    return walk_offsets(host, pc, &k) ? 1 : delay_head(host, pc) ? 2 : 0;
++}
++
++#define WALK_INSNS 30
++
++void HELPER(guest_loop_walk)(CPUARMState *env, uint32_t pc, uint32_t mmu_idx)
++{
++    CPUState *cs = env_cpu(env);
++    uint32_t *r = env->regs, r5 = r[5], ip = 0, lr = 0, at, k;
++    int64_t limit, max, n = 0;
++    int32_t size = 0, r0 = 0, r3 = 0, r4 = r[4], r7 = r[7];
++    uint8_t *host, *page, *slot;
++
++    if (cs->icount_num != cs->icount_den ||
++        unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
++        cs->neg.icount_decr.u16.high || (r5 & 1)) {
++        return;
++    }
++    limit = icount_charge_limit(cs, INT64_MAX);
++    max = limit / WALK_INSNS;
++    if (max <= 0) {
++        return;
++    }
++    host = tlb_peek_host(cs, pc, MMU_INST_FETCH, mmu_idx);
++    if (!host || !walk_offsets(host, pc, &k)) {
++        return;
++    }
++    at = r[13] + k;
++    if ((at & 3) || ((at ^ r5) & ~0xfffu) == 0 ||
++        ((at ^ pc) & ~0xfffu) == 0) {
++        return;
++    }
++    page = tlb_peek_host(cs, r5 & ~0xfffu, MMU_DATA_LOAD, mmu_idx);
++    slot = tlb_peek_host(cs, at, MMU_DATA_STORE, mmu_idx);
++    if (!page || !slot || !tlb_peek_host(cs, at, MMU_DATA_LOAD, mmu_idx)) {
++        return;
++    }
++    while (n < max) {
++        int32_t s = (int16_t)lduw_le_p(page + (r5 & 0xfff)), t4 = r4, t7 = r7;
++        int32_t v, off, z = s < 1 ? 1 : s;
++        uint32_t to;
++
++        if (r[11]) {
++            t4 = ((r5 + r[1]) & r[2]) - r[10];
++            t7 = (int32_t)(t4 - r5) >> 1;
++        }
++        if (z >= (int32_t)(t7 + r[8])) {
++            break;                              /* large enough: not our case */
++        }
++        if (s >= 0) {
++            if ((r5 & 0xfff) == 0xffe) {
++                break;                          /* crosses page */
++            }
++            v = s;
++            off = (int16_t)lduw_le_p(page + (r5 & 0xfff) + 2);
++        } else {
++            v = -s;
++            off = (int16_t)v;
++        }
++        to = (r5 & ~0xfffu) + ((uint32_t)off << 1);
++        if (!(to & 0xfff)) {
++            break;                              /* list tail */
++        }
++        r4 = t4, r7 = t7, size = z, r3 = v, r0 = to, ip = r5, lr = to & 0xfff;
++        r5 = to;
++        n++;
++        if ((to ^ ip) & ~0xfffu) {
++            break;
++        }
++    }
++    if (!n) {
++        return;
++    }
++    stl_le_p(slot, r[2]);
++    r[0] = r0, r[3] = r3, r[4] = r4, r[5] = r5, r[6] = size, r[7] = r7;
++    r[12] = ip, r[14] = lr;
++    env->NF = env->ZF = lr;
++    env->CF = 1;
++    env->VF = 0;
++    icount_charge(cs, n * WALK_INSNS);
++    guest_loop_rounds[0] += n;
++    guest_loop_calls[0]++;
++}
++
++#define DELAY_INSNS 28
++/* Instructions after head block entry through the CNTPCT read. */
++#define DELAY_READ 14
++
++static bool peek32(CPUState *cs, uint32_t mmu_idx, uint32_t addr, uint32_t *v)
++{
++    void *p = (addr & 3) ? NULL :
++              tlb_peek_host(cs, addr, MMU_DATA_LOAD, mmu_idx);
++
++    if (p) {
++        *v = code32(p);
++    }
++    return p != NULL;
++}
++
++/* As a fetch: the page may be readable and not executable. */
++static bool insn32(CPUState *cs, uint32_t mmu_idx, uint32_t pc, uint32_t *v)
++{
++    void *p = (pc & 3) ? NULL :
++              tlb_peek_host(cs, pc, MMU_INST_FETCH, mmu_idx);
++
++    if (p) {
++        *v = code32(p);
++    }
++    return p != NULL;
++}
++
++static bool code_is(CPUState *cs, uint32_t mmu_idx, uint32_t pc,
++                    const uint32_t *code, int n)
++{
++    void *p = ((pc & 3) || (pc & 0xfff) > 0x1000 - 4 * n) ? NULL :
++              tlb_peek_host(cs, pc, MMU_INST_FETCH, mmu_idx);
++
++    return p && !memcmp(p, code, 4 * n);
++}
++
++/* As gt_counter_access() for a read of CNTPCT, not from EL0. */
++static bool cntpct_readable(CPUARMState *env)
++{
++    return arm_current_el(env) != 1 || !arm_is_el2_enabled(env) ||
++           (env->cp15.cnthctl_el2 & 1);
++}
++
++void HELPER(guest_loop_delay)(CPUARMState *env, uint32_t pc, uint32_t mmu_idx)
++{
++    static const uint32_t get[] = { 0xe5933000, 0xe3530000 };
++    static const uint32_t call1[] = {
++        0xe92d4010, 0xe1a04000, 0xe5933000, 0xe12fff33, 0xe5840000, 0xe3a00000,
++        0xe8bd8010,
++    };
++    static const uint32_t call2[] = {
++        0xe92d4010, 0xe5933000, 0xe12fff33, 0xe8bd8010,
++    };
++    static const uint32_t read[] = { 0xf57ff06f, 0xec510f0e, 0xe12fff1e };
++    CPUState *cs = env_cpu(env);
++    uint32_t *r = env->regs, sp = r[13];
++    uint32_t f, g, h, w, v, p1, p2, p3, p4, p5, n, max, lo, hi;
++    int64_t limit, now;
++    uint64_t cnt;
++    uint8_t *host, *stack;
++
++    if (cs->icount_num != cs->icount_den ||
++        unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
++        cs->neg.icount_decr.u16.high || (sp & 7) ||
++        (sp & 0xfff) < 16 || (sp & 0xfff) > 0xffc ||
++        arm_current_el(env) == 0 || arm_current_el(env) == 2 ||
++        !cntpct_readable(env)) {
++        return;
++    }
++    limit = icount_charge_limit(cs, INT64_MAX);
++    if (limit < DELAY_INSNS) {
++        return;
++    }
++    max = limit / DELAY_INSNS;
++    host = tlb_peek_host(cs, pc, MMU_INST_FETCH, mmu_idx);
++    if (!host || !delay_head(host, pc)) {
++        return;
++    }
++    f = branch_to(code32(host + 4), pc + 4);
++    if (!insn32(cs, mmu_idx, f, &w) || (w & 0xfffff000) != 0xe59f3000 ||
++        !code_is(cs, mmu_idx, f + 4, get, 2) ||
++        !insn32(cs, mmu_idx, f + 12, &v) || (v >> 24) != 0x0a ||
++        !code_is(cs, mmu_idx, f + 16, call1, 7)) {
++        return;
++    }
++    p1 = f + 8 + (w & 0xfff);
++    if (!peek32(cs, mmu_idx, p1, &p2) ||
++        !peek32(cs, mmu_idx, p2, &p3) || !p3 ||
++        !peek32(cs, mmu_idx, p3, &g)) {
++        return;
++    }
++    if (!insn32(cs, mmu_idx, g, &w) || (w & 0xfffff000) != 0xe59f3000 ||
++        !code_is(cs, mmu_idx, g + 4, call2, 4)) {
++        return;
++    }
++    p4 = g + 8 + (w & 0xfff);
++    if (!peek32(cs, mmu_idx, p4, &p5) ||
++        !peek32(cs, mmu_idx, p5, &h) ||
++        !code_is(cs, mmu_idx, h, read, 3)) {
++        return;
++    }
++    /* Ensure stack writes [sp-16, sp+3] cannot alias verified code or ptrs. */
++    {
++        uint32_t sp_page = (sp - 16) & ~0xfffu;
++        if (sp_page == (pc & ~0xfffu) || sp_page == (f & ~0xfffu) ||
++            sp_page == (g & ~0xfffu) || sp_page == (h & ~0xfffu) ||
++            sp_page == (p1 & ~0xfffu) || sp_page == (p2 & ~0xfffu) ||
++            sp_page == (p3 & ~0xfffu) || sp_page == (p4 & ~0xfffu) ||
++            sp_page == (p5 & ~0xfffu)) {
++            return;
++        }
++    }
++    stack = tlb_peek_host(cs, sp - 16, MMU_DATA_STORE, mmu_idx);
++    if (!stack || !tlb_peek_host(cs, sp - 16, MMU_DATA_LOAD, mmu_idx)) {
++        return;
++    }
++    now = icount_catchup_now(cs);
++
++#define COUNT(i) muldiv64(now + icount_to_ns(DELAY_READ +                     \
++                                             (uint64_t)DELAY_INSNS * (i)),    \
++                          env_archcpu(env)->gt_cntfrq_hz,                     \
++                          NANOSECONDS_PER_SECOND)
++    if ((uint32_t)COUNT(0) - r[5] >= r[6] ||
++        COUNT(max) - COUNT(0) > UINT32_MAX / 2) {
++        return;
++    }
++    lo = 0;
++    hi = max;
++    while (hi - lo > 1) {
++        uint32_t mid = lo + (hi - lo) / 2;
++
++        if ((uint64_t)((uint32_t)COUNT(0) - r[5]) + COUNT(mid) - COUNT(0) <
++            r[6]) {
++            lo = mid;
++        } else {
++            hi = mid;
++        }
++    }
++    n = lo + 1;
++    cnt = COUNT(lo);
++#undef COUNT
++
++    stl_le_p(stack, sp);                        /* inner push: r4, lr */
++    stl_le_p(stack + 4, f + 32);
++    stl_le_p(stack + 8, r[4]);
++    stl_le_p(stack + 12, pc + 8);
++    stl_le_p(stack + 16, (uint32_t)cnt);
++    v = (uint32_t)cnt - r[5];
++    r[0] = 0;
++    r[1] = cnt >> 32;
++    r[3] = v;
++    r[14] = g + 16;
++    w = v - r[6];
++    env->NF = env->ZF = w;
++    env->CF = v >= r[6];
++    env->VF = (v ^ r[6]) & (v ^ w);
++    icount_charge(cs, (int64_t)n * DELAY_INSNS);
++    guest_loop_rounds[1] += n;
++    guest_loop_calls[1]++;
++}
+--- /dev/null
++++ b/target/arm/tcg/guest-loops.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef TARGET_ARM_GUEST_LOOPS_H
++#define TARGET_ARM_GUEST_LOOPS_H
++
++extern uint64_t guest_loop_rounds[2], guest_loop_calls[2];
++
++/* Loop shape whose head is at @pc, @host its code: 0 none, 1 walk, 2 delay. */
++int guest_loop_find(const void *host, uint32_t pc);
++
++#endif
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -58,6 +58,8 @@
+ DEF_HELPER_1(board_hook, void, env)
+ DEF_HELPER_2(board_hook_n, i32, env, i32)
+ DEF_HELPER_3(guest_fill32, void, env, i32, i32)
++DEF_HELPER_3(guest_loop_walk, void, env, i32, i32)
++DEF_HELPER_3(guest_loop_delay, void, env, i32, i32)
+ DEF_HELPER_2(wfe, void, env, i32)
+ DEF_HELPER_2(wfit, void, env, i32)
+ DEF_HELPER_2(wfet, void, env, i32)
+--- a/target/arm/tcg/meson.build
++++ b/target/arm/tcg/meson.build
+@@ -73,6 +73,7 @@
+   'neon_helper.c',
+   'op_helper.c',
+   'guest-fill32.c',
++  'guest-loops.c',
+   'translate.c',
+   'translate-m-nocp.c',
+   'translate-mve.c',
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -22,6 +22,7 @@
+ #include "qemu/osdep.h"
+ 
+ #include "translate.h"
++#include "guest-loops.h"
+ #include "guest-fill32.h"
+ #include "translate-a32.h"
+ #define TCG_ADDRESS_BITS 32
+@@ -6673,6 +6674,26 @@
+     dc->pc_curr = pc;
+     insn = arm_ldl_code(env, &dc->base, pc, dc->sctlr_b);
+     dc->insn = insn;
++    if ((insn == 0xe1d560f0 || insn == 0xe1a0000d) &&
++        dc->base.num_insns == 1 && !dc->sctlr_b && dc->be_data == MO_LE &&
++        !dc->condexec_mask &&
++        (tb_cflags(dc->base.tb) & (CF_USE_ICOUNT | CF_COUNT_MASK |
++                                   CF_SINGLE_STEP)) == CF_USE_ICOUNT) {
++        int loop = guest_loop_find(dc->base.host_addr[0], pc);
++
++        if (loop) {
++            /* As for guest_fill32: where it runs, not where it was found. */
++            TCGv_i32 at = tcg_temp_new_i32();
++            TCGv_i32 idx = tcg_constant_i32(get_mem_index(dc));
++
++            gen_pc_plus_diff(dc, at, 0);
++            if (loop == 1) {
++                gen_helper_guest_loop_walk(tcg_env, at, idx);
++            } else {
++                gen_helper_guest_loop_delay(tcg_env, at, idx);
++            }
++        }
++    }
+     dc->base.pc_next = pc + 4;
+     disas_arm_insn(dc, insn);
+ 

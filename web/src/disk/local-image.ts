@@ -10,7 +10,7 @@ import type { DiskResolver } from "./resolver";
 
 const SECTOR = 512;
 /** Size of the emulated card. */
-const MAX_DISK = 8 * 1024 ** 3;
+export const MAX_DISK = 8 * 1024 ** 3;
 /** Holds the MBR, the GPT header and 128 entries of 128 bytes. */
 const HEAD_SIZE = 34 * SECTOR;
 const WRITE_SIZE = 4 << 20;

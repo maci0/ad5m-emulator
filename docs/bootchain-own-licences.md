@@ -1,6 +1,6 @@
 # Source files of the published boot area
 
-Written by `tools/bootchain/own/licences.py` during the build. The U-Boot
+Written by `tools/bootchain/own/licences.ts` during the build. The U-Boot
 files are links to the unchanged source at commit `fc662c13f3fd`; the
 changes are in `u-boot.patch`.
 
@@ -683,7 +683,7 @@ changes are in `u-boot.patch`.
 
 ## OP-TEE
 
-Written by `tools/bootchain/own/optee_licences.py`. optee_os 3.7.0 with the
+Written by `tools/bootchain/own/optee-licences.ts`. optee_os 3.7.0 with the
 [patches and files of ad5m-decomp](https://github.com/maci0/ad5m-decomp/tree/ae6640a3bdf45433b723dfb6fa3a4b0652950b20/vendor/optee). Those were rewritten
 from the program in the printer until the result was the same, byte for byte.
 A licence line in these files comes from the owner of that repository, not from

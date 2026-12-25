@@ -1,0 +1,255 @@
+Subject: arm, tcg: skip BQL for masked IRQs and counter reads, cache cp lookup
+
+When CPU_INTERRUPT_HARD or CPU_INTERRUPT_FIQ is masked by CPSR.I/F in
+AArch32 EL0/EL1 without EL2/EL3 routing overrides, cpu_handle_interrupt()
+can return without taking the BQL. Mark generic counter registers
+(CNTPCT*/CNTVCT*) with ARM_CP_NO_BQL so HELPER(get_cp_reg64) avoids the
+BQL while keeping ARM_CP_IO for icount I/O TB termination. Add a 1-entry
+per-CPU cp_regs lookup cache for TCG cp helpers.
+
+--- a/include/accel/tcg/cpu-ops.h
++++ b/include/accel/tcg/cpu-ops.h
+@@ -193,6 +193,8 @@
+     void (*do_interrupt)(CPUState *cpu);
+     /** @cpu_exec_interrupt: Callback for processing interrupts in cpu_exec */
+     bool (*cpu_exec_interrupt)(CPUState *cpu, int interrupt_request);
++    /** @cpu_irq_masked: Return true if all pending IRQs are definitely masked */
++    bool (*cpu_irq_masked)(CPUState *cpu, int interrupt_request);
+     /** @cpu_exec_reset: Callback for reset in cpu_exec.  */
+     void (*cpu_exec_reset)(CPUState *cpu);
+     /**
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -809,5 +809,15 @@
+ #else
+     if (unlikely(cpu_test_interrupt(cpu, ~0))) {
++        const TCGCPUOps *tcg_ops = cpu->cc->tcg_ops;
++        int ir = qatomic_read(&cpu->interrupt_request);
++
++        if (replay_mode == REPLAY_MODE_NONE &&
++            !(cpu->singlestep_flags & SSTEP_NOIRQ) &&
++            tcg_ops->cpu_irq_masked &&
++            tcg_ops->cpu_irq_masked(cpu, ir)) {
++            goto check_exit;
++        }
++
+         bql_lock();
+         if (cpu_test_interrupt(cpu, CPU_INTERRUPT_DEBUG)) {
+             cpu_reset_interrupt(cpu, CPU_INTERRUPT_DEBUG);
+@@ -876,5 +886,6 @@
+         bql_unlock();
+     }
++check_exit:
+ #endif /* !CONFIG_USER_ONLY */
+ 
+     /*
+--- a/target/arm/cpregs.h
++++ b/target/arm/cpregs.h
+@@ -154,5 +154,10 @@
+      */
+     ARM_CP_FPMR                  = 1 << 23,
++    /*
++     * Flag: readfn accesses only vCPU state or lock-free clocks, so
++     * HELPER(get_cp_reg64) can skip the BQL while keeping ARM_CP_IO.
++     */
++    ARM_CP_NO_BQL                = 1 << 24,
+ };
+ 
+ /*
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -983,5 +983,8 @@
+     /* Coprocessor information */
+     GHashTable *cp_regs;
++    /* 1-entry cache for runtime cp_regs lookups in TCG helpers. */
++    uint32_t last_cp_key;
++    const struct ARMCPRegInfo *last_cp_ri;
+     /* For marshalling (mostly coprocessor) register state between the
+      * kernel and QEMU (for KVM) and between two QEMUs (for migration),
+      * we use these arrays.
+--- a/target/arm/internals.h
++++ b/target/arm/internals.h
+@@ -1254,5 +1254,11 @@
+  */
+ bool arm_cpu_exec_interrupt(CPUState *cs, int interrupt_request);
++
++/**
++ * arm_cpu_irq_masked(): Return true when pending IRQs are masked without
++ * needing the BQL (AArch32 EL0/EL1 HARD/FIQ only).
++ */
++bool arm_cpu_irq_masked(CPUState *cs, int interrupt_request);
+ 
+ /**
+  * arm_cpu_update_virq: Update CPU_INTERRUPT_VIRQ bit in cs->interrupt_request
+--- a/target/arm/cpu-irq.c
++++ b/target/arm/cpu-irq.c
+@@ -169,5 +169,39 @@
+ }
+ 
++bool arm_cpu_irq_masked(CPUState *cs, int interrupt_request)
++{
++    CPUARMState *env = cpu_env(cs);
++
++    if (interrupt_request & ~(CPU_INTERRUPT_HARD | CPU_INTERRUPT_FIQ)) {
++        return false;
++    }
++    if (arm_feature(env, ARM_FEATURE_M) ||
++        arm_feature(env, ARM_FEATURE_AARCH64) ||
++        arm_current_el(env) > 1 ||
++        (env->cp15.hcr_el2 & HCR_TGE)) {  /* implies IMO and FMO */
++        return false;
++    }
++    if (interrupt_request & CPU_INTERRUPT_FIQ) {
++        if ((arm_feature(env, ARM_FEATURE_EL3) &&
++             (env->cp15.scr_el3 & SCR_FIQ)) ||
++            (arm_feature(env, ARM_FEATURE_EL2) &&
++             (env->cp15.hcr_el2 & HCR_FMO)) ||
++            !(env->daif & PSTATE_F)) {
++            return false;
++        }
++    }
++    if (interrupt_request & CPU_INTERRUPT_HARD) {
++        if ((arm_feature(env, ARM_FEATURE_EL3) &&
++             (env->cp15.scr_el3 & SCR_IRQ)) ||
++            (arm_feature(env, ARM_FEATURE_EL2) &&
++             (env->cp15.hcr_el2 & HCR_IMO)) ||
++            !(env->daif & PSTATE_I)) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ bool arm_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
+ {
+     CPUARMState *env = cpu_env(cs);
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -2639,5 +2639,6 @@
+     .pointer_wrap = aprofile_pointer_wrap,
+     .cpu_exec_interrupt = arm_cpu_exec_interrupt,
++    .cpu_irq_masked = arm_cpu_irq_masked,
+     .leaving_halt = arm_cpu_leaving_halt,
+     .cpu_exec_reset = cpu_reset,
+     .do_interrupt = arm_cpu_do_interrupt,
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -2383,22 +2383,24 @@
+     /* The counter itself */
+     { .name = "CNTPCT", .cp = 15, .crm = 14, .opc1 = 0,
+-      .access = PL0_R, .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R,
++      .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .accessfn = gt_pct_access,
+       .readfn = gt_cnt_read,
+     },
+     { .name = "CNTPCT_EL0", .state = ARM_CP_STATE_AA64,
+       .opc0 = 3, .opc1 = 3, .crn = 14, .crm = 0, .opc2 = 1,
+-      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .accessfn = gt_pct_access, .readfn = gt_cnt_read,
+     },
+     { .name = "CNTVCT", .cp = 15, .crm = 14, .opc1 = 1,
+-      .access = PL0_R, .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R,
++      .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .accessfn = gt_vct_access,
+       .readfn = gt_virt_cnt_read,
+     },
+     { .name = "CNTVCT_EL0", .state = ARM_CP_STATE_AA64,
+       .opc0 = 3, .opc1 = 3, .crn = 14, .crm = 0, .opc2 = 2,
+-      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .accessfn = gt_vct_access, .readfn = gt_virt_cnt_read,
+     },
+     /* Comparison value, indicating when the timer goes off */
+@@ -2485,22 +2489,24 @@
+ static const ARMCPRegInfo gen_timer_ecv_cp_reginfo[] = {
+     { .name = "CNTVCTSS", .cp = 15, .crm = 14, .opc1 = 9,
+-      .access = PL0_R, .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R,
++      .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .accessfn = gt_vct_access,
+       .readfn = gt_virt_cnt_read,
+     },
+     { .name = "CNTVCTSS_EL0", .state = ARM_CP_STATE_AA64,
+       .opc0 = 3, .opc1 = 3, .crn = 14, .crm = 0, .opc2 = 6,
+-      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .accessfn = gt_vct_access, .readfn = gt_virt_cnt_read,
+     },
+     { .name = "CNTPCTSS", .cp = 15, .crm = 14, .opc1 = 8,
+-      .access = PL0_R, .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R,
++      .type = ARM_CP_64BIT | ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .accessfn = gt_pct_access,
+       .readfn = gt_cnt_read,
+     },
+     { .name = "CNTPCTSS_EL0", .state = ARM_CP_STATE_AA64,
+       .opc0 = 3, .opc1 = 3, .crn = 14, .crm = 0, .opc2 = 5,
+-      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .accessfn = gt_pct_access, .readfn = gt_cnt_read,
+     },
+ };
+@@ -2574,6 +2580,6 @@
+     { .name = "CNTVCTSS_EL0", .state = ARM_CP_STATE_AA64,
+       .opc0 = 3, .opc1 = 3, .crn = 14, .crm = 0, .opc2 = 6,
+-      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO,
++      .access = PL0_R, .type = ARM_CP_NO_RAW | ARM_CP_IO | ARM_CP_NO_BQL,
+       .readfn = gt_virt_cnt_read,
+     },
+ };
+@@ -8064,5 +8070,6 @@
+     }
+ 
++    cpu->last_cp_ri = NULL;
+     g_hash_table_insert(cpu->cp_regs, (gpointer)(uintptr_t)key, r);
+ }
+ 
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -1101,10 +1101,26 @@
+ }
+ 
++static inline const ARMCPRegInfo *lookup_cp_reg_cached(ARMCPU *cpu,
++                                                       uint32_t key)
++{
++    const ARMCPRegInfo *ri = cpu->last_cp_ri;
++
++    if (likely(ri && cpu->last_cp_key == key)) {
++        return ri;
++    }
++    ri = get_arm_cp_reginfo(cpu->cp_regs, key);
++    if (likely(ri)) {
++        cpu->last_cp_key = key;
++        cpu->last_cp_ri = ri;
++    }
++    return ri;
++}
++
+ const void *HELPER(access_check_cp_reg)(CPUARMState *env, uint32_t key,
+                                         uint32_t syndrome, uint32_t isread)
+ {
+     ARMCPU *cpu = env_archcpu(env);
+-    const ARMCPRegInfo *ri = get_arm_cp_reginfo(cpu->cp_regs, key);
++    const ARMCPRegInfo *ri = lookup_cp_reg_cached(cpu, key);
+     CPAccessResult res = CP_ACCESS_OK;
+     int target_el;
+     uint32_t excp;
+@@ -1275,6 +1290,6 @@
+ {
+     ARMCPU *cpu = env_archcpu(env);
+-    const ARMCPRegInfo *ri = get_arm_cp_reginfo(cpu->cp_regs, key);
++    const ARMCPRegInfo *ri = lookup_cp_reg_cached(cpu, key);
+ 
+     assert(ri != NULL);
+     return ri;
+@@ -1373,6 +1388,6 @@
+     uint64_t res;
+ 
+-    if (ri->type & ARM_CP_IO) {
++    if ((ri->type & (ARM_CP_IO | ARM_CP_NO_BQL)) == ARM_CP_IO) {
+         bql_lock();
+         res = ri->readfn(env, ri);
+         bql_unlock();

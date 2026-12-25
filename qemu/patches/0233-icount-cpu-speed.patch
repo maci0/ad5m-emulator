@@ -1,0 +1,196 @@
+Subject: icount: pick between two CPU rates by awake peers
+
+On a dual-core T113-S3, one busy Cortex-A7 core runs at half the speed
+of both cores sharing the clock (2 ns/insn alone vs 1 ns/insn with both
+awake at 1008 MHz). icount_set_cpu_rates(cpu, alone, both, den) gives a
+CPU two numerators over one denominator; rr_cpu_thread_fn() picks
+between them before each slice (after rr_idle() and queued work, before
+resume:) and falls back to the BQL path on patch 0224's lockless next-CPU
+shortcut only when the rate actually changes. Controllers keep no pair
+and run at one count per instruction. When icount_set_cpu_rate() is used
+instead, behaviour is identical to patch 0144.
+
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -189,7 +189,8 @@
+ 
+ void icount_set_cpu_rate(CPUState *cpu, uint32_t num, uint32_t den)
+ {
+-    if (cpu->icount_num == num && cpu->icount_den == den) {
++    if (cpu->icount_num == num && cpu->icount_den == den &&
++        !cpu->icount_num_alone) {
+         return;
+     }
+     if (icount_enabled()) {
+@@ -198,6 +199,8 @@
+     }
+     seqlock_write_lock(&timers_state.vm_clock_seqlock,
+                        &timers_state.vm_clock_lock);
++    cpu->icount_num_alone = 0;
++    cpu->icount_num_both = 0;
+     cpu->icount_num = num;
+     cpu->icount_den = den;
+     if (timers_state.icount_rest >= den) {
+@@ -211,6 +214,51 @@
+     }
+ }
+ 
++void icount_set_cpu_rates(CPUState *cpu, uint32_t alone, uint32_t both,
++                          uint32_t den)
++{
++    uint32_t num;
++
++    if (cpu->icount_num_alone == alone && cpu->icount_num_both == both &&
++        cpu->icount_den == den) {
++        return;
++    }
++    if (icount_enabled()) {
++        /* What has run counts at the old rate. */
++        icount_get_raw();
++    }
++    num = (cpu->icount_num_alone &&
++           cpu->icount_num == cpu->icount_num_alone) ? alone : both;
++    seqlock_write_lock(&timers_state.vm_clock_seqlock,
++                       &timers_state.vm_clock_lock);
++    cpu->icount_num_alone = alone;
++    cpu->icount_num_both = both;
++    cpu->icount_num = num;
++    cpu->icount_den = den;
++    if (timers_state.icount_rest >= den) {
++        timers_state.icount_rest = 0;
++    }
++    seqlock_write_unlock(&timers_state.vm_clock_seqlock,
++                         &timers_state.vm_clock_lock);
++    if (icount_enabled() && cpu->running) {
++        /* The slice was measured for the old rate. */
++        cpu_exit(cpu);
++    }
++}
++
++void icount_set_cpu_rate_num(CPUState *cpu, uint32_t num)
++{
++    g_assert(!cpu->running);
++    if (cpu->icount_num == num) {
++        return;
++    }
++    seqlock_write_lock(&timers_state.vm_clock_seqlock,
++                       &timers_state.vm_clock_lock);
++    cpu->icount_num = num;
++    seqlock_write_unlock(&timers_state.vm_clock_seqlock,
++                         &timers_state.vm_clock_lock);
++}
++
+ /* Return the virtual CPU time, based on the instruction counter.  */
+ int64_t icount_get(void)
+ {
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -205,6 +205,29 @@
+  * the main CPU thread loop so that we can fairly distribute the instruction
+  * count across CPUs. Idle CPUs use none of it.
+  */
++/*
++ * Numerator for @cpu among CPUs configured with icount_set_cpu_rates().
++ * Only the awake count of those CPUs matters; controllers have no pair.
++ */
++static uint32_t rr_rate_wanted(CPUState *cpu)
++{
++    CPUState *other;
++
++    CPU_FOREACH(other) {
++        if (other != cpu && other->icount_num_alone && !rr_idle(other)) {
++            return cpu->icount_num_both;
++        }
++    }
++    return cpu->icount_num_alone;
++}
++
++static void rr_pick_cpu_rate(CPUState *cpu)
++{
++    if (cpu->icount_num_alone) {
++        icount_set_cpu_rate_num(cpu, rr_rate_wanted(cpu));
++    }
++}
++
+ static int rr_cpu_count(void)
+ {
+     int cpu_count = 0;
+@@ -563,6 +586,13 @@
+                     first = false;
+                     process_queued_cpu_work(cpu);
+                 }
++                /*
++                 * Before resume:, so a full code buffer never changes the
++                 * rate in the middle of a slice.
++                 */
++                if (icount_enabled()) {
++                    rr_pick_cpu_rate(cpu);
++                }
+ 
+ resume:
+                 bql_unlock();
+@@ -612,7 +642,9 @@
+                     }
+                     if (next && rr_can_run(next) &&
+                         cpu_work_list_empty(next) &&
+-                        !(next->singlestep_flags & SSTEP_NOTIMER)) {
++                        !(next->singlestep_flags & SSTEP_NOTIMER) &&
++                        (!next->icount_num_alone ||
++                         next->icount_num == rr_rate_wanted(next))) {
+                         qatomic_set_mb(&rr_current_cpu, next);
+                         if (!qatomic_load_acquire(&next->exit_request)) {
+                             cpu = next;
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -67,6 +67,15 @@
+  * time with the shift alone.
+  */
+ void icount_set_cpu_rate(CPUState *cpu, uint32_t num, uint32_t den);
++/*
++ * Two numerators over one denominator: @alone while no other CPU with a
++ * pair is awake, @both otherwise. The loop of the CPUs picks between
++ * them before each slice. icount_set_cpu_rate() clears the pair.
++ */
++void icount_set_cpu_rates(CPUState *cpu, uint32_t alone, uint32_t both,
++                          uint32_t den);
++/* Pick the numerator of a pair between slices (BQL held). */
++void icount_set_cpu_rate_num(CPUState *cpu, uint32_t num);
+ /* The instructions executed by all CPUs: the raw value without a rate */
+ int64_t icount_get_insns(void);
+ /* Counts that @insns more instructions of @cpu make, rounded down */
+--- a/include/hw/core/cpu.h
++++ b/include/hw/core/cpu.h
+@@ -479,6 +479,8 @@
+  * @icount_lead: Instructions this CPU may still execute ahead of its turn.
+  * @icount_num: see icount_set_cpu_rate(), 0 for one count per instruction.
+  * @icount_den: likewise.
++ * @icount_num_alone: see icount_set_cpu_rates(), 0 without a pair.
++ * @icount_num_both: likewise.
+  * @icount_idle_loop: Halted in a loop that could as well be charged.
+  * @cpu_ases: Pointer to array of CPUAddressSpaces (which define the
+  *            AddressSpaces this CPU has)
+@@ -550,6 +552,8 @@
+     int64_t icount_lead;
+     uint32_t icount_num;
+     uint32_t icount_den;
++    uint32_t icount_num_alone;
++    uint32_t icount_num_both;
+     bool icount_idle_loop;
+     uint64_t random_seed;
+     sigjmp_buf jmp_env;
+--- a/stubs/icount.c
++++ b/stubs/icount.c
+@@ -26,6 +26,13 @@
+ void icount_set_cpu_rate(CPUState *cpu, uint32_t num, uint32_t den)
+ {
+ }
++void icount_set_cpu_rates(CPUState *cpu, uint32_t alone, uint32_t both,
++                          uint32_t den)
++{
++}
++void icount_set_cpu_rate_num(CPUState *cpu, uint32_t num)
++{
++}
+ void icount_start_warp_timer(void)
+ {
+     abort();

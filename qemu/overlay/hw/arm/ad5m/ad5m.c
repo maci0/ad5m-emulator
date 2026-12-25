@@ -40,6 +40,7 @@
 #include "hw/sd/sd.h"
 #include "system/address-spaces.h"
 #include "system/blockdev.h"
+#include "system/reset.h"
 #include "system/system.h"
 #include "target/arm/cpu.h"
 #include <libfdt.h>
@@ -84,6 +85,7 @@ struct Ad5mMachineState {
     Notifier refresh;
 #endif
     bool idle_skip;
+    bool cpu_speed;
 };
 
 /*
@@ -192,12 +194,18 @@ static void ad5m_modify_dtb(const struct arm_boot_info *info, void *fdt)
  * PG13 (GPIO 205) is NRST and PG14 (GPIO 206) BOOT0 of the mainboard MCU:
  * chip_hardware_reset() and chip_enter_isp_status() in the stock flasher
  * NationsCommand.
+ *
+ * Board pulls (guessed from NationsCommand and N32G455 datasheet, not checked
+ * on a schematic): NRST has an external pull-up so PG13 as an input or in
+ * T113 reset keeps the mainboard running; BOOT0 has a pull-down (0) so normal
+ * boots start from flash.
  */
 static void ad5m_wire_mainboard_isp(Ad5mMachineState *m)
 {
     DeviceState *mcu = DEVICE(object_resolve_path_component(OBJECT(m),
                                                             "mainboard"));
 
+    t113_pio_set_pull_up(m->soc->pio, T113_PIN('G', 13));
     qdev_connect_gpio_out_named(m->soc->pio, "pin-out", T113_PIN('G', 13),
                                 qdev_get_gpio_in_named(mcu, "nrst", 0));
     qdev_connect_gpio_out_named(m->soc->pio, "pin-out", T113_PIN('G', 14),
@@ -267,6 +275,11 @@ static void ad5m_init(MachineState *machine)
     object_property_add_child(OBJECT(machine), "soc", OBJECT(m->soc));
     memory_region_add_subregion(get_system_memory(), T113_DRAM_BASE,
                                 machine->ram);
+    /*
+     * As t113-de.c does for its first picture. Switched on in the middle of a
+     * run it empties the TLBs, and a loaded machine would do that once more.
+     */
+    memory_region_set_log(machine->ram, true, DIRTY_MEMORY_VGA);
     t113_mmio_add(machine->ram, "dram", T113_DRAM_BASE, false);
     m->soc->uart_chr[1] = ad5m_chardev(m->str[STR_SERIAL1]);
     m->soc->uart_chr[3] = serial_hd(0);
@@ -287,6 +300,7 @@ static void ad5m_init(MachineState *machine)
      */
     emmc = drive_get(IF_SD, 0, 0);
     m->soc->secure = emmc && !machine->kernel_filename;
+    m->soc->cpu_speed = m->cpu_speed;
     qdev_realize_and_unref(DEVICE(m->soc), NULL, &error_fatal);
 
     ad5m_create_emmc(m);
@@ -371,6 +385,16 @@ static void ad5m_set_idle_skip(Object *obj, bool value, Error **errp)
     AD5M_MACHINE(obj)->idle_skip = value;
 }
 
+static bool ad5m_get_cpu_speed(Object *obj, Error **errp)
+{
+    return AD5M_MACHINE(obj)->cpu_speed;
+}
+
+static void ad5m_set_cpu_speed(Object *obj, bool value, Error **errp)
+{
+    AD5M_MACHINE(obj)->cpu_speed = value;
+}
+
 static void ad5m_machine_instance_init(Object *obj)
 {
     AD5M_MACHINE(obj)->idle_skip = true;
@@ -383,6 +407,45 @@ static void ad5m_machine_finalize(Object *obj)
     for (i = 0; i < STR_COUNT; i++) {
         g_free(AD5M_MACHINE(obj)->str[i]);
     }
+}
+
+/*
+ * Watchdog resets (r-wdt and wdt) still pass through qemu_system_reset() so
+ * the browser page (wasm_reset in patch 0120) counts restarts, checks changed
+ * boot files and keeps the icount reset point repeatable. Both N32G455 boards
+ * keep running; power cuts (plant.c), QMP system_reset and page resets stay
+ * full cold starts because soc->wdt_reset is false.
+ */
+static void ad5m_machine_reset(MachineState *machine, ResetType type)
+{
+    Ad5mMachineState *m = AD5M_MACHINE(machine);
+    bool wdt = m->soc->wdt_reset;
+
+    m->soc->wdt_reset = false;
+    if (wdt && type == RESET_TYPE_COLD) {
+        static const char * const boards[] = { "mainboard", "eboard" };
+        int i;
+
+        for (i = 0; i < ARRAY_SIZE(boards); i++) {
+            Object *mcu = object_resolve_path_component(OBJECT(m), boards[i]);
+
+            if (mcu) {
+                object_property_set_bool(mcu, "skip-reset", true,
+                                         &error_abort);
+            }
+        }
+        qemu_devices_reset(type);
+        for (i = 0; i < ARRAY_SIZE(boards); i++) {
+            Object *mcu = object_resolve_path_component(OBJECT(m), boards[i]);
+
+            if (mcu) {
+                object_property_set_bool(mcu, "skip-reset", false,
+                                         &error_abort);
+            }
+        }
+        return;
+    }
+    qemu_devices_reset(type);
 }
 
 static void ad5m_machine_class_init(ObjectClass *oc, const void *data)
@@ -404,6 +467,7 @@ static void ad5m_machine_class_init(ObjectClass *oc, const void *data)
 
     mc->desc = "FlashForge Adventurer 5M Pro (Allwinner T113-S3)";
     mc->init = ad5m_init;
+    mc->reset = ad5m_machine_reset;
     /* Two Cortex-A7 and room for the two Cortex-M4 boards. */
     mc->min_cpus = mc->max_cpus = mc->default_cpus = 4;
     mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-a7");
@@ -426,6 +490,10 @@ static void ad5m_machine_class_init(ObjectClass *oc, const void *data)
                                    ad5m_set_idle_skip);
     object_class_property_set_description(oc, "idle-skip",
         "Halt the controller boards in their idle loop (default on)");
+    object_class_property_add_bool(oc, "cpu-speed", ad5m_get_cpu_speed,
+                                   ad5m_set_cpu_speed);
+    object_class_property_set_description(oc, "cpu-speed",
+        "Slow a lone Cortex-A7 core to its real speed (default off)");
 }
 
 static const TypeInfo ad5m_machine_types[] = {

@@ -38,7 +38,7 @@ also have TCP 8080: the pictures, for `GET /?action=stream` only.
 
 The stock firmware calls vendor services. Start it only with
 `-nic user,model=emac,restrict=on`, as `scripts/run-native.sh --net` and
-`tests/bootchain/network.py` do. Forward ports only from 127.0.0.1:
+`tests/bootchain/network.ts` do. Forward ports only from 127.0.0.1:
 `hostfwd=tcp:127.0.0.1:8899-:8899`.
 
 The machine connects a network only when the option names the model `emac`. The
@@ -46,7 +46,7 @@ network QEMU adds when there is no option at all has a way out, and stays
 unconnected.
 
 With `restrict=on` the DHCP answer has no router and no name server, so the
-firmware sends nothing beyond its own network. For the proof, `network.py
+firmware sends nothing beyond its own network. For the proof, `network.ts
 --route` gives the guest both. Stock root file system, 200 virtual seconds
 after login, all packets captured:
 
@@ -77,7 +77,7 @@ visible this way.
 
 ## Tests
 
-`tests/soc/test_emac.py`: registers, MDIO, both DMA directions, filter,
+`tests/soc/emac.test.ts`: registers, MDIO, both DMA directions, filter,
 interrupts, migration, and random registers, descriptors and frames.
-`tests/bootchain/network.py`: a whole boot with the port in use. With the taps in
+`tests/bootchain/network.ts`: a whole boot with the port in use. With the taps in
 its help text it switches Ethernet on and probes TCP 8898 and 8899.

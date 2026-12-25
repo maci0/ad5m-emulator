@@ -28,6 +28,8 @@ typedef uint32_t u32;
 
 #define PB_CFG0		REG(0x02000030)
 #define PF_CFG0		REG(0x020000f0)
+#define CCU(off)	REG(0x02001000 + (off))
+#define PLL_LOCK	(1u << 28)
 #define UART_BGR	REG(0x0200190c)
 #define SMHC0_CLK	REG(0x02001830)
 #define SMHC_BGR	REG(0x0200184c)
@@ -121,6 +123,25 @@ static void uart_init(void)
 	UART3(0x08) = 0x05;				/* FIFOs on; keys received so far stay */
 }
 
+static void clock_init(void)
+{
+	/* Match boot0 PLL/bus setup (BSP drivers/clk/sunxi-ng/ccu-sun8iw20.c). */
+	CCU(0x000) = 0xf8002900u;	/* PLL_CPUX 1008 MHz */
+	poll((uintptr_t)&CCU(0x000), PLL_LOCK, "PLL_CPUX");
+	CCU(0x010) = 0xf8004100u;	/* PLL_DDR0 1584 MHz (792 MHz DDR3) */
+	poll((uintptr_t)&CCU(0x010), PLL_LOCK, "PLL_DDR0");
+	CCU(0x020) = 0xf8216300u;	/* PLL_PERIPH0 1200 MHz (2x) */
+	poll((uintptr_t)&CCU(0x020), PLL_LOCK, "PLL_PERIPH0");
+	CCU(0x040) = 0xc8006203u;	/* PLL_VIDEO0 */
+	CCU(0x048) = 0xc8006203u;	/* PLL_VIDEO1 */
+	CCU(0x058) = 0xc8002301u;	/* PLL_VE */
+	CCU(0x078) = 0xc8142a01u;	/* PLL_AUDIO0 */
+	CCU(0x080) = 0xc8841a00u;	/* PLL_AUDIO1 */
+	CCU(0x500) = 0x03000301u;	/* CPU_AXI: PLL_CPUX 1008 MHz */
+	CCU(0x510) = 0x03000002u;	/* PSI_AHB: 200 MHz */
+	CCU(0x520) = 0x03000102u;	/* APB0: 100 MHz */
+}
+
 static void dram_init(void)
 {
 	DRAM_CTL(DRAM_PIR) = 1;
@@ -163,9 +184,15 @@ static void card_init(void)
 	command(CMD_RESP | CMD_LONG | CMD_CRC | 2, 0);
 	command(R1 | 3, 1 << 16);
 	command(R1 | 7, 1 << 16);
-
-	SMHC(SMHC_CLKDIV) = 1u << 16;			/* 24 MHz */
+	/* Switch eMMC to 4-bit bus width (EXT_CSD[183] BUS_WIDTH = 1) and 25 MHz. */
+	command(R1 | 6, 0x03b70100u);
+	SMHC(SMHC_CTYPE) = 1;				/* 4 data lines */
+	SMHC0_CLK = (1u << 31) | (1u << 24) | (1u << 8) | 11u; /* 600 / 2 / 12 = 25 MHz */
+	SMHC(SMHC_CLKDIV) = 1u << 16;
 	SMHC(SMHC_CMD) = CMD_START | CMD_CLOCK | CMD_WAIT;
+	for (i = 0; SMHC(SMHC_CMD) & CMD_START; i++)
+		if (i == POLL_LIMIT)
+			die("eMMC clock");
 }
 
 static void read_card(uint32_t sector, void *to, uint32_t bytes)
@@ -264,6 +291,7 @@ uint64_t load(void)
 
 	uart_init();
 	put("\r\nad5m-emulator loader\r\n");
+	clock_init();
 	dram_init();
 	card_init();
 	if (!read_package(UBOOT_START_SECTOR_IN_SDMMC) &&
@@ -282,7 +310,11 @@ uint64_t load(void)
 	uboot->boot_data.dram_scan_size = DRAM_MIB;
 	uboot->boot_data.boot_package_size =
 		((const sbrom_toc1_head_info_t *)SCRATCH)->valid_len;
+#ifdef OPTEE
+	uboot->boot_data.secureos_exist = 1;
+#else
 	uboot->boot_data.secureos_exist = 0;
+#endif
 	uboot->boot_data.monitor_exist = 0;
 	put(first == entry ? "starting U-Boot\r\n" : "starting OP-TEE\r\n");
 	return (uint64_t)entry << 32 | first;

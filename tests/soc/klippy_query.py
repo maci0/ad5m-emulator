@@ -1,4 +1,4 @@
-"""Print klippy's state and temperatures. full_stack.py runs it in the guest."""
+"""Print klippy's state and temperatures. full-stack.ts runs it in the guest."""
 import json
 import socket
 

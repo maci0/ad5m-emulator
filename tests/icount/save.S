@@ -2,7 +2,7 @@
  * Prints on UART3 a dot, and 2 s of virtual time later whether a TLB entry of
  * before is still there: K for kept, E for evicted. An architecture may do
  * both. A machine that was saved in between has to print the same as one that
- * was not. Assembled as said in tlb.S; test_repeat.py holds the words.
+ * was not. Assembled as said in tlb.S; repeat.test.ts holds the words.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */

@@ -360,6 +360,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(T113WdtState, T113_WDT)
 struct T113WdtState {
     T113RegsState parent_obj;
 
+    T113SocState *soc;
     QEMUTimer timer;
 };
 
@@ -394,13 +395,22 @@ static void wdt_update_irq(T113RegsState *s)
                          T113_REG(s, WDT_IRQ_STA) & 1);
 }
 
+static void wdt_trigger_reset(T113WdtState *w)
+{
+    if (get_watchdog_action() == WATCHDOG_ACTION_RESET && w->soc) {
+        t113_soc_reset(w->soc);
+    } else {
+        watchdog_perform_action();
+    }
+}
+
 static void wdt_expired(void *opaque)
 {
     T113RegsState *s = opaque;
 
-    /* CFG bits 1:0: 1 = reset the whole system, 2 = interrupt only. */
+    /* CFG bits 1:0: 1 = reset the T113 SoC, 2 = interrupt only. */
     if ((T113_REG(s, WDT_CFG) & 3) == 1) {
-        watchdog_perform_action();
+        wdt_trigger_reset(T113_WDT(s));
     } else {
         T113_REG(s, WDT_IRQ_STA) |= 1;
         wdt_update_irq(s);
@@ -422,7 +432,7 @@ static void wdt_post_write(T113RegsState *s, hwaddr offset, uint32_t old,
         break;
     case WDT_SRST:
         if (written >> 16 == WDT_KEY && (written & 1)) {
-            watchdog_perform_action();
+            wdt_trigger_reset(T113_WDT(s));
         }
         break;
     case WDT_CTRL:
@@ -459,11 +469,17 @@ static const VMStateDescription vmstate_wdt = {
     }
 };
 
+static const Property wdt_properties[] = {
+    DEFINE_PROP_LINK("soc", T113WdtState, soc, TYPE_T113_SOC,
+                     T113SocState *),
+};
+
 static void wdt_class_init(ObjectClass *oc, const void *data)
 {
     T113RegsClass *c = T113_REGS_CLASS(oc);
 
     DEVICE_CLASS(oc)->vmsd = &vmstate_wdt;
+    device_class_set_props(DEVICE_CLASS(oc), wdt_properties);
     c->size = 0x20;
     c->rules = wdt_rules;
     c->num_rules = ARRAY_SIZE(wdt_rules);

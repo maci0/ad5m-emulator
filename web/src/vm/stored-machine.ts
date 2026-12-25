@@ -30,6 +30,8 @@ export interface StoredMachineOptions {
   emmc?: EmmcMode | undefined;
   /** This emulator has PowerOn.timed: for every start but that of a link or a saved machine. */
   timed?: true | undefined;
+  /** This emulator has PowerOn.cpuSpeed: for every start but that of a link or a saved machine. */
+  cpuSpeed?: true | undefined;
   /** See Start in power-on.ts. */
   earlier?: boolean;
   icount?: string;
@@ -121,7 +123,7 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
     ...(o.extraArgs && { extraArgs: o.extraArgs }),
   };
   // The time and the content of the disk are not part of the name: the note has the one, the moment stands for the other.
-  const keyOf = async ({ direct, emmc, timed }: PowerOn, module = o.moduleUrl) => await stateKey(module, [o.id, ...(await ad5mMachine({ ...plain, direct, emmc, timed, startTime: new Date(0), boot: NO_BOOT })).args]);
+  const keyOf = async ({ direct, emmc, timed, cpuSpeed }: PowerOn, module = o.moduleUrl) => await stateKey(module, [o.id, ...(await ad5mMachine({ ...plain, direct, emmc, timed, cpuSpeed, startTime: new Date(0), boot: NO_BOOT })).args]);
   const last = o.restore && !o.repeat ? await keptState().catch(() => null) : null;
   let saved = last && await loadState(await keyOf(powerOnOf(last), o.savedBy));
   // It needs the stored disk that belongs to it.
@@ -140,11 +142,11 @@ async function open(o: StoredMachineOptions, canStore: boolean, free: () => void
   const finger = saved && (saved.note.finger ?? (typeof before === 'object' ? fingerAfter(before) : null) ?? null);
   let boot = store ? await readStoredBoot(o.disk, { ...store, ...(moment && { returnTo: moment }) }, o.on) : null;
   const base = boot ?? await readBootFiles(await openDisk(o.disk));
-  const start = startFor({ repeat: o.repeat, saved: saved?.note ?? null, earlier: o.earlier ?? false, boot0: base.boot0, takes: takesSeed(o.disk), kept, emmc: o.emmc, timed: o.timed });
-  const { direct, seed, emmc, timed } = start;
+  const start = startFor({ repeat: o.repeat, saved: saved?.note ?? null, earlier: o.earlier ?? false, boot0: base.boot0, takes: takesSeed(o.disk), kept, emmc: o.emmc, timed: o.timed, cpuSpeed: o.cpuSpeed });
+  const { direct, seed, emmc, timed, cpuSpeed } = start;
   const key = await keyOf(start);
   const disk: DiskSource = { ...o.disk, ...(seed !== undefined && { seed }) };
-  const parts = (b: BootFiles) => ad5mMachine({ ...plain, disk, direct, emmc, timed, startTime: new Date(startTime), boot: b });
+  const parts = (b: BootFiles) => ad5mMachine({ ...plain, disk, direct, emmc, timed, cpuSpeed, startTime: new Date(startTime), boot: b });
   const first = await parts(base);
   // An emulator without the mode does not take it from the printer.
   const noted = known ? known.emmc : emmc;

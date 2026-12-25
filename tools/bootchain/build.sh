@@ -3,7 +3,7 @@
 # packages (U-Boot, OP-TEE, device tree) and the U-Boot environment.
 #
 # Usage: tools/bootchain/build.sh OUT_DIR
-#   OUT_DIR gets boot-area.bin, env.bin and layout.json (see bootarea.py).
+#   OUT_DIR gets boot-area.bin, env.bin and layout.json (see bootarea.ts).
 #
 #   AD5M_DECOMP      checkout of ad5m-decomp, only cloned from
 #                    (default ~/Projects/ad5m-decomp)
@@ -97,6 +97,6 @@ sha256sum -c - <<EOF
 6c8985dc584a50782267ff6a01fa8e886901ab5e48c550a0a2055dfd806628d7  $work/board/env.bin
 EOF
 
-python3 "$here/bootarea.py" pack --boot0 "$work/boot0/artifacts/boot0.bin" \
+bun "$here/bootarea.ts" pack --boot0 "$work/boot0/artifacts/boot0.bin" \
     --toc1 "$work/toc1.bin" --toc1-backup "$work/toc1-backup.bin" \
     --env "$work/board/env.bin" --out "$out"

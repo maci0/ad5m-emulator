@@ -1,0 +1,51 @@
+Subject: target/arm: avoid 128-bit division for 24 MHz generic timer
+
+At 24 MHz (T113 HOSC), 24000000 / 1000000000 reduces to 3 / 125.
+Use exact 64-bit arithmetic in gt_get_countervalue() and gt_recalc_timer()
+within overflow bounds (194+ years), falling back to muldiv64 otherwise.
+Avoids __udivti3 on every CNTPCT/CNTVCT read (4% of native start).
+
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -1562,12 +1562,29 @@
+     }
+ }
+ 
++static inline uint64_t gt_ns_to_ticks(uint64_t hz, uint64_t ns)
++{
++    /* 24 MHz / 1 GHz = 3 / 125; exact without 128-bit div up to 194 years. */
++    if (likely(hz == 24000000 && ns <= UINT64_MAX / 3)) {
++        return (ns * 3) / 125;
++    }
++    return muldiv64(ns, hz, NANOSECONDS_PER_SECOND);
++}
++
++static inline uint64_t gt_ticks_to_ns_round_up(uint64_t hz, uint64_t ticks)
++{
++    if (likely(hz == 24000000 && ticks <= (UINT64_MAX - 2) / 125)) {
++        return (ticks * 125 + 2) / 3;
++    }
++    return muldiv64_round_up(ticks, NANOSECONDS_PER_SECOND, hz);
++}
++
+ uint64_t gt_get_countervalue(CPUARMState *env)
+ {
+     ARMCPU *cpu = env_archcpu(env);
+ 
+-    return muldiv64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), cpu->gt_cntfrq_hz,
+-                    NANOSECONDS_PER_SECOND);
++    return gt_ns_to_ticks(cpu->gt_cntfrq_hz,
++                          qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+ }
+ 
+ static void gt_update_gicv5_ppi(CPUARMState *env, int timeridx, bool level)
+@@ -1763,8 +1780,7 @@
+         } else {
+             /* Rounded up, so that the count has reached nexttick by then. */
+             timer_mod_ns(cpu->gt_timer[timeridx],
+-                         muldiv64_round_up(nexttick, NANOSECONDS_PER_SECOND,
+-                                           cpu->gt_cntfrq_hz));
++                         gt_ticks_to_ns_round_up(cpu->gt_cntfrq_hz, nexttick));
+         }
+         trace_arm_gt_recalc(timeridx, nexttick);
+     } else {

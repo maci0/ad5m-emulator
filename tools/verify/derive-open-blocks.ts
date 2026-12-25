@@ -55,8 +55,12 @@ function builtTables(release: Release, files: Record<string, string>, sections =
 
 const KLIPPER_TMC = 'klipper-e02b725602067a2cd098a62be9a4bb10fc74a9bd/klippy/extras/tmc.py';
 const LINARO_LIBRARIES = ['libc', 'libm'].map((name) => `gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/arm-linux-gnueabi/libc/lib/${name}-2.21.so`);
-/** The present one, and that of the releases machine-2 to machine-4, whose packs stay on the site. */
-const OWN_AREAS = ['36e26dbe39f855cb0bcac64f7fd06c08acc43e52b0ff3c363603314660584bc6', '6772dca924205d5e6716af433fc678510b356affff436910d2bc7d47236e7462'];
+/** The present one, and those of earlier releases whose packs stay on the site. */
+const OWN_AREAS = [
+  '791d9d763a57991e87f485b985f063bcfd6bc376912c62f617cbcfde13ef0c05',
+  '36e26dbe39f855cb0bcac64f7fd06c08acc43e52b0ff3c363603314660584bc6',
+  '6772dca924205d5e6716af433fc678510b356affff436910d2bc7d47236e7462',
+];
 
 /**
  * OP-TEE in the present area, built from public sources by tools/bootchain/own/optee.sh.

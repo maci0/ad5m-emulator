@@ -1,0 +1,35 @@
+Subject: target/arm: SEV sets the event register only where it is heard
+
+HELPER(sev) set the event register of every CPU of the machine. An SEV of a
+Cortex-A7 core so woke the Cortex-M4 cores of the two controllers from WFE. On
+the printer these are three chips that share only serial lines. The register is
+part of a saved machine.
+
+Now it is set for the CPU itself and for CPUs with the same memory map. All
+other CPUs are still kicked: that ends the slice, so the order of the CPUs does
+not change.
+
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -26,6 +26,7 @@
+ #include "cpu-features.h"
+ #include "accel/tcg/cpu-loop.h"
+ #include "accel/tcg/probe.h"
++#include "system/memory.h"
+ #include "cpregs.h"
+ 
+ #define SIGNBIT (uint32_t)0x80000000
+@@ -557,7 +558,12 @@
+ 
+     CPU_FOREACH(cs) {
+         ARMCPU *target_cpu = ARM_CPU(cs);
+-        target_cpu->env.event_register = true;
++
++        /* The controllers of the board have a memory map of their own. */
++        if (cs->as->root == self->as->root) {
++            target_cpu->env.event_register = true;
++        }
++        /* All of them: this ends the slice, and with it who runs next. */
+         if (cs != self) {
+             qemu_cpu_kick(cs);
+         }

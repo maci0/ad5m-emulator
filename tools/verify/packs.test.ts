@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { machineIn, packDir, publishedFirmware, type PublishedPacks, publishedWasm, successorOf } from '../../web/src/disk/published.ts';
+import { TOP as OPTEE_TOP } from '../bootchain/own/optee-source.ts';
 import { type Archives, type Build, checkPublicCommit, download, fetchPacks, MAX_SITE, machineDir, machineEnv, ownSource, parsePacks, readArchives, stagePacks } from './packs.ts';
 
 let dir = '';
@@ -292,9 +293,8 @@ describe('packs', () => {
     // The archive that tools/bootchain/own/build.sh builds from.
     const pins = readFileSync(join(import.meta.dir, '../bootchain/sources.tsv'), 'utf8');
     expect(pins).toContain(`${found.boot.get('u-boot-2018.05-fc662c13f3fd-cut.tar.bz2')}\tu-boot-2018.05-fc662c13f3fd-cut.tar.bz2\t`);
-    // Its name has the commit that optee_source.py takes the files from.
-    const [, top] = /^TOP = "(.+)"$/m.exec(readFileSync(join(import.meta.dir, '../bootchain/own/optee_source.py'), 'utf8'))!;
-    expect(found.boot.get(`${top}.tar.bz2`)).toBe('74ab4d3691899f98133d3bdaa825cc5febb15d4633a50026c512edc3634158e0');
+    // Its name has the commit that optee-source.ts takes the files from.
+    expect(found.boot.get(`${OPTEE_TOP}.tar.bz2`)).toBe('74ab4d3691899f98133d3bdaa825cc5febb15d4633a50026c512edc3634158e0');
     expect(found.boot.size).toBe(2);
     expect(() => readArchives(data.replace(/"sha256": "e115[0-9a-f]+"/, '"other": ""'))).toThrow('libfdt: source archive without SHA-256');
   });
@@ -429,7 +429,7 @@ describe('packs', () => {
     expect(() => stage('packs-6', { replaces: ['packs-1'], wasm: undefined })).toThrow('--replaces packs-1: needs --qemu');
     for (const out of ['packs-5', 'packs-6']) expect(existsSync(at(out, 'published-packs.json'))).toBe(false);
     writeFileSync(at('vm', 'eboard_iap_64k.bin'), 'boot 2');
-    expect(() => stage('packs-7', { replaces: ['packs-1'] })).toThrow('has another bootloader, eMMC mode or timing than');
+    expect(() => stage('packs-7', { replaces: ['packs-1'] })).toThrow('has another bootloader, eMMC mode, timing or processor speed than');
   });
 
   test('a release with HS200 and transfer times replaces no emulator without them, and keeps the declarations before it', async () => {
@@ -446,7 +446,7 @@ describe('packs', () => {
     expect(next.earlier!.map((r) => [r.qemu?.emmc, r.qemu?.timed])).toEqual([[undefined, undefined], [undefined, undefined]]);
     expect(await successorOf(machineDir(old.qemu!), next)).toBe(machineDir(repaired.qemu!));
     for (const [out, more] of [['packs-4', both], ['packs-5', { ...both, timed: false }], ['packs-6', { ...both, emmc: undefined }]] as const)
-      expect(() => stage(out, { ...more, replaces: ['packs-2'] })).toThrow('has another bootloader, eMMC mode or timing than');
+      expect(() => stage(out, { ...more, replaces: ['packs-2'] })).toThrow('has another bootloader, eMMC mode, timing or processor speed than');
     // Between two that have both it is allowed.
     writeFileSync(at('vm', 'qemu-system-arm.wasm'), 'repaired: ad5m: emmc can only be hs200 t113-regs/ths-heat');
     expect(stage('packs-7', { ...both, previous: next, replaces: ['packs-3'] }).successors).toHaveLength(2);

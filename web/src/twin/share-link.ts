@@ -46,7 +46,9 @@ const FLAG_SEED = 2;
 const FLAG_HS200 = 4;
 /** Bit 3: eMMC transfer times and the sensor's heat, the machine of v1.2.0. One of them alone would need a bit of its own. */
 const FLAG_TIMED = 8;
-const FLAGS = FLAG_BOOT0 | FLAG_SEED | FLAG_HS200 | FLAG_TIMED;
+/** Bit 4: one awake Cortex-A7 core runs at its real speed (2 ns/insn at 1008 MHz), the machine of v1.3.0. */
+const FLAG_CPU_SPEED = 16;
+const FLAGS = FLAG_BOOT0 | FLAG_SEED | FLAG_HS200 | FLAG_TIMED | FLAG_CPU_SPEED;
 const TICK_NS = 5_000_000n;
 /** A day of virtual time. */
 const MAX_TICKS = 24 * 3600 * 200;
@@ -90,7 +92,7 @@ function ticks(ns: bigint): number {
 
 export function pack(m: SharedMachine): Uint8Array {
   if (m.seed !== undefined && (!isSeed(m.seed) || m.direct)) throw new Error('No seed for a link');
-  const flags = (m.direct ? 0 : FLAG_BOOT0) | (m.seed === undefined ? 0 : FLAG_SEED) | (m.emmc === undefined ? 0 : FLAG_HS200) | (m.timed ? FLAG_TIMED : 0);
+  const flags = (m.direct ? 0 : FLAG_BOOT0) | (m.seed === undefined ? 0 : FLAG_SEED) | (m.emmc === undefined ? 0 : FLAG_HS200) | (m.timed ? FLAG_TIMED : 0) | (m.cpuSpeed ? FLAG_CPU_SPEED : 0);
   const out: number[] = [...(flags === 0 ? [FORMAT_FIRST] : [FORMAT, flags]), ...bytesOf(m.machine, 6), ...bytesOf(m.recipe, 6), ...versionBytes(m.version)];
   const seconds = m.startTime / 1000;
   for (let i = 4; i >= 0; i--) out.push(Math.floor(seconds / 256 ** i) % 256);
@@ -160,6 +162,7 @@ export function unpack(whole: Uint8Array): SharedMachine {
     machine: hex(b.subarray(1, 7)), recipe: hex(b.subarray(7, 13)), version: b.subarray(13, 16).join('.'), startTime: seconds * 1000,
     direct: (flags & FLAG_BOOT0) === 0, ...(seeded && { seed: hex(b.subarray(HEAD, HEAD + SEED_BYTES)) }), ...((flags & FLAG_HS200) !== 0 && { emmc: 'hs200' as const }),
     ...((flags & FLAG_TIMED) !== 0 && { timed: true as const }),
+    ...((flags & FLAG_CPU_SPEED) !== 0 && { cpuSpeed: true as const }),
     filament: `#${hex(b.subarray(21, 24))}`, digest: hex(b.subarray(24, 56)), until: BigInt(until) * TICK_NS, inputs,
   };
 }

@@ -316,7 +316,9 @@ from the first line.
   two lines differ from a real printer's. OP-TEE is built from public sources and
   has the same bytes as the printer's, see [bootchain-own.md](bootchain-own.md).
 - Any key stops U-Boot at its own prompt if it comes before "Starting kernel".
-  `boot` goes on. The printer waits 3 s for that key, ours does not wait.
+  `boot` goes on. U-Boot waits 3 s for that key, as on the printer. Disks up to
+  v1.2.0 do not wait. A page skips these seconds during the start, so press the key
+  at once.
   In the browser the first start shows its console only after U-Boot has ended.
   There, open the tab "USB stick", press "Restart the printer", go to "Console"
   and type.
@@ -876,7 +878,7 @@ OP-TEE and U-Boot, see [bootchain.md](bootchain.md).
 |---|---|---|
 | `shift=0,sleep=on,align=on` | Virtual time follows executed instructions and does not run ahead of the wall clock | Default of `run-native.sh` and `live.ts` |
 | `shift=1,sleep=on,align=on` | The same with half the instructions per virtual second | A slower host |
-| `shift=1,sleep=off` | As fast as the host can, idle time is skipped | Tests; default of `full_stack.py` |
+| `shift=1,sleep=off` | As fast as the host can, idle time is skipped | Tests; default of `full-stack.ts` |
 | `off` | Virtual time is the wall clock. On a busy host Klipper can miss its 5 s limit for the connection to a controller; the display then shows "E0120: Restarted" | Boot without controller boards |
 
 - `shift=N`: one instruction takes 2^N ns. `shift=0` gives 1000 M and `shift=1`
@@ -958,10 +960,10 @@ it follow room, clock and load. Results are under
 
 ## Unattended runs
 
-`tests/soc/full_stack.py` runs the stock software until a virtual time and
+`tests/soc/full-stack.ts` runs the stock software until a virtual time and
 judges it:
 
-    tests/soc/full_stack.py --kernel uImage --dtb sunxi.dtb --disk DISK.img \
+    bun tests/soc/full-stack.ts --kernel uImage --dtb sunxi.dtb --disk DISK.img \
         --mcus CONTROL_DIR --iap build/iap/eboard_iap_64k.bin \
         --until 300 --limit 900 --query 60 --shot 290 --out .scratch/run
 
@@ -981,10 +983,10 @@ The header of the script lists the files it writes. `deposits.bin` goes to
 
 ## Installing from a USB stick
 
-`tests/usb/install.py` installs packages one after another, each as a visitor
+`tests/usb/install.ts` installs packages one after another, each as a visitor
 does it: stick in, power on, install, stick out, power off and on.
 
-    AD5M_MCU_DIR=CONTROL_DIR tests/usb/install.py DISK.img .scratch/install \
+    AD5M_MCU_DIR=CONTROL_DIR bun tests/usb/install.ts DISK.img .scratch/install \
         Adventurer5MPro-5.1.9.tgz
 
 It prints a line per step and saves a picture. The disk is not changed; the
@@ -998,7 +1000,7 @@ For Forge-X see [above](#forge-x).
 
 `tests/usb/stick-page.mjs` does a stock update on the built page in Chromium.
 
-`tests/usb/cut.py` resets the printer at random moments while it writes, and
+`tests/usb/cut.ts` resets the printer at random moments while it writes, and
 checks the journal and both ext4 partitions with e2fsck after each reset. With
 `--looks 700` it checks copies of the disk made while the printer writes, which
 finds a torn write sooner. It needs a file system with reflinks.
@@ -1007,5 +1009,5 @@ finds a torn write sooner. It needs a file system with reflinks.
 
 The kernel once stopped printing at about 3.2 s of its own time, in a run
 without `-icount`. The cause is not known. It did not come back in about 80
-boots. `tests/soc/stall_hunt.py` boots repeatedly and saves the CPU state when
+boots. `tests/soc/stall-hunt.ts` boots repeatedly and saves the CPU state when
 the console stays quiet.

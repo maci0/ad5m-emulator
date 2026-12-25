@@ -3,7 +3,7 @@
 # Copyright 2026 Marcel W. Wysocki
 #
 # Commands of the base system in the forms that Forge-X 1.4.2 and the stock
-# scripts use. Run by test_commands.py inside the machine, as root.
+# scripts use. Run by commands.test.ts inside the machine, as root.
 #
 # usage: commands.sh STICK_PARTITION FSTYPE
 #

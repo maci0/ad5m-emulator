@@ -4,7 +4,7 @@
 licence is unclear: our own loader and environment, and U-Boot from the GPL
 source the stock one was built from. No vendor file is read. `OUT` has the
 layout of `tools/bootchain/build.sh` (`boot-area.bin`, `env.bin`,
-`layout.json`), so `tools/image/build_disk.py --boot-area OUT` takes both. With
+`layout.json`), so `tools/image/build-disk.ts --boot-area OUT` takes both. With
 `--optee FILE` it has OP-TEE too, see below. It
 also gets `licences.md`; the committed copy is
 [bootchain-own-licences.md](bootchain-own-licences.md).
@@ -23,11 +23,16 @@ keeps its own `boot0`, OP-TEE and U-Boot, and the machine treats it as before.
 
 ## Loader
 
-`loader.c` and `start.S`, about 1.5 KB. It sets up UART3, gives the DRAM
-controller its start command, reads the package from the eMMC by CPU access,
-checks its sum, copies U-Boot to its address and jumps. Its sources are named in
-the file; nothing comes from `lib-dram/` or from the other files without a clear
-licence.
+`loader.c` and `start.S`, about 2 KB. It sets up UART3, programs the CCU PLLs
+and bus dividers from the T113 hardware power-on reset state (24 MHz HOSC up to
+1008 MHz CPU, 1200 MHz PERIPH0 2x, 200 MHz AHB, 100 MHz APB0), gives the DRAM
+controller its start command, switches eMMC to 4-bit 25 MHz, reads the package
+from the eMMC by CPU access, checks its sum, sets `secureos_exist = 1` when
+built with OP-TEE, copies U-Boot to its address and jumps. Its sources are
+named in the file; nothing comes from `lib-dram/` or from the other files
+without a clear licence. The header carries `ad5m-ccu-init` at offset `0x40` so
+`t113-brom.c` knows to start the CCU at its hardware reset defaults while
+keeping post-boot defaults for `-kernel` direct boot and older disks.
 
 **It works only in the emulator.** It programs no DRAM timing. A real board
 would not get past it.
@@ -81,6 +86,13 @@ The patch also:
 
 - compiles the write, verify and erase code of the flashing mode only with that
   mode (`cmd/sunxi_flash.c`, `sdmmc.c`),
+- waits for `sunxi_get_lcd_op_finished()` with WFI inside `env_load()` before
+  loading the environment, so `bootlogo.bmp` is on screen during the 3 s
+  `bootdelay` as on the printer,
+- prints the stock USB-burn probe lines and sleeps 800 ms with WFI in
+  `board_late_init()` without flashing,
+- runs eMMC at 4-bit 25 MHz (`HSSDR52/SDR25`) and suppresses expected SD-probe
+  CMD8/CMD55 timeout messages,
 - makes `bootm KERNEL - FDT` use the device tree it is given. The vendor's
   `bootm` ignores that argument and passes U-Boot's own copy. The stock
   environment works because it loads `sunxi.dtb` over that copy, at an address
@@ -100,19 +112,40 @@ no flashing over USB and no NAND.
 
 ### Environment
 
-`env.txt` is ours, apart from `setargs_mmc`, `boot_dsp0` and `boot_uImage`. The
-hardware tuning of Forge-X compares those three with the lines that Forge-X
-publishes in `.bin/tools/overclocking/profiles/source/stock-uboot.env`, and refuses
-any other text. They are an interface, taken from there. `bootcmd` runs them in this
-order; the tool saves its own start in its place. `bootr` starts the DSP on the
-printer. Here the line ends there without a message, since the partition is empty.
-`fw_printenv` and `fw_setenv` in the base system reach the same environment at p2
-and p3.
+`env.txt` carries the 26 non-personal variables of the stock environment
+(personal fields `mac`, `wifi_mac`, `bt_mac`, `specialstr` stay empty, and
+`earlycon` matches the stock `0x05000000` address). `setargs_mmc`, `boot_dsp0`
+and `boot_uImage` are an interface: the hardware tuning of Forge-X compares
+those three with the lines that Forge-X publishes in
+`.bin/tools/overclocking/profiles/source/stock-uboot.env`, and refuses any
+other text. `bootcmd` runs them in this order; the tool saves its own start in
+its place. `bootr` is a stub in both stock and own U-Boot (`CONFIG_XTENSA_DSP`
+is unset). `fw_printenv` and `fw_setenv` in the base system reach the same
+environment at p2 and p3.
 
-`bootdelay` is 0, on the printer 3: the wait is only for a key, and in a browser it
-took about half a minute. Any key sent since power on stops U-Boot at its prompt,
-so none is lost. While it waits for the panel it sleeps (WFI) between the ticks of
-its timer.
+`bootdelay` is 3, as on the printer: U-Boot waits 3 s for a key. Any key sent since
+power on stops it at its prompt too, so none is lost. Disks up to v1.2.0 have 0 and
+do not wait.
+
+A delay of 1 ms or more, and the wait for the panel, sleep (WFI) until U-Boot's own
+timer ends them. The vendor's `__udelay` reads the ARM counter in a loop, and an
+emulator pays for each read. The loop still runs after the sleep, so no delay is
+shorter than before. The sleep is left out where interrupts are off or both timers
+are in use.
+
+| `reset` at U-Boot's prompt to "Starting kernel", 5.1.9 | `bootdelay` 0 | `bootdelay` 3 |
+|---|---:|---:|
+| Chromium, the vendor's loop | 2.6 to 3.8 s | 61.2 to 63.1 s |
+| Chromium, now | 1.4 to 2.5 s | 1.6 to 1.7 s |
+| Firefox, now | 1.4 to 2.6 s | 1.7 to 2.0 s |
+
+Two or three starts each on one rented computer, with the emulator of v1.1.1. The
+page skips the time in which the processor sleeps until Klipper is ready, so the
+3 s pass on the printer's clock and hardly on the visitor's. Three starts each in
+turns in Chromium, from power on to "The printer is ready": 1:46, 1:46 and 1:48
+with 0, and 1:49, 1:49 and 1:46 with 3. The native emulator with
+`shift=0,sleep=on,align=on` waits in real time: 3.5 s from the question to the
+kernel.
 
 ### Console
 
@@ -137,15 +170,18 @@ except for the durations in two lines "bytes read in".
 
 ### Reserved memory
 
-U-Boot adds two entries to the device tree that Linux gets: the tree itself and the
-picture on the display. The regions of the secure firmware are in `sunxi.dtb`. The
-tuning tool refuses a tree with another entry in that range, with "The live RAM
-reservations differ". The picture has the same size as on the printer; its address
-is that of our U-Boot, because it follows from the size of the program.
+U-Boot adds two entries to the device tree that Linux gets: the tree itself and
+the picture on the display. The regions of the secure firmware are in
+`sunxi.dtb`. The tuning tool refuses a tree with another entry in that range,
+with "The live RAM reservations differ". `CONFIG_SUNXI_MALLOC_LEN` is set to
+`0x369b000` so the 1,536,000 B boot logo buffer lands at `0x448ee000`
+(`/memreserve/ 0x448ee000 0x177000`, `disp_reserve=1536000,0x448ee000`,
+`boot_fb0="448ee000,..."`), matching the stock U-Boot and accepted by Forge-X's
+`t113-profilectl` RAM check.
 
 ## Licences
 
-`licences.py` runs at the end of each build. It takes the source files from the
+`licences.ts` runs at the end of each build. It takes the source files from the
 debug information of the linked U-Boot, and the headers and other files that they
 include from the compiler's dependency files. It ends the build when one of the
 files above is among them, or when a file has a notice that the script does not know.
@@ -157,7 +193,7 @@ files above is among them, or when a file has a notice that the script does not 
 - No prebuilt object is linked, libgcc neither.
 - Publishing the binary needs its source next to it: the cut archive below and
   `tools/bootchain/own/`.
-- `optee_licences.py` does the same for OP-TEE. Its files are under BSD-2-Clause,
+- `optee-licences.ts` does the same for OP-TEE. Its files are under BSD-2-Clause,
   BSD-3-Clause, Apache-2.0, ISC, MIT-CMU, in the public domain (`bget.c`) and, for the division routines in the standby
   program, GPL-2.0-or-later. Each keeps its own.
 - OP-TEE has the public half of the test key `keys/default_ta.pem` of optee_os in
@@ -167,7 +203,7 @@ Checked in the source files, not legal advice.
 
 ## Source archive
 
-`uboot-src.zip` (`d4233e9c`) must not be published as it is. `source.py` makes
+`uboot-src.zip` (`d4233e9c`) must not be published as it is. `source.ts` makes
 `u-boot-2018.05-fc662c13f3fd-cut.tar.bz2` (`d5d15089`) from it, and `build.sh`
 builds from that. If the cut archive is not in the cache, `build.sh` makes it;
 with it, the original is not needed. The same input gives the same bytes (Python
@@ -193,32 +229,32 @@ How the 13,734 files were searched:
 
 - **Binaries under any name:** by content, every file with control characters.
   40 files.
-- **Notices:** the phrases of `NOTICE` in `source.py`, such as "proprietary software of", "authorized license
+- **Notices:** the phrases of `NOTICE` in `source.ts`, such as "proprietary software of", "authorized license
   from" and "not be distributed", on the text without comment marks and line
   breaks. With the binaries 155 files. Seven matches in the cut archive do not
-  restrict the file; `source.py` names them with the reason. 21 files that are
+  restrict the file; `source.ts` names them with the reason. 21 files that are
   not UTF-8 were searched for Chinese notices: none.
 - **Firmware as numbers:** 704 number tables in C, header and device tree files,
   decoded to bytes and read by entropy and by name. 649 remain: checksum and
   cipher tables, display, pin and clock tables, logos under the GPL.
 
-The first two run in `source.py` each time; it writes nothing if one finds a
-file that the table does not name. `tests/bootchain/test_source.py` has the
+The first two run in `source.ts` each time; it writes nothing if one finds a
+file that the table does not name. `tests/bootchain/source.test.ts` has the
 control: the known files are found in the original, and planted samples too. The
 number tables were searched once, by a script that is not in this repository,
 with the 15 Intel microcode files as control; firmware in a small table or in
 another form can be missed.
-`source.py --find ARCHIVE` lists the matches. `hdmi2/hdmi_core/api/hdcp.c` has
+`source.ts --find ARCHIVE` lists the matches. `hdmi2/hdmi_core/api/hdcp.c` has
 number constants under a GPL-2.0 notice and stays.
 
-`optee_source.py` makes `optee-3.7.0-ad5m-decomp-ae6640a3.tar.bz2` (`74ab4d36`,
+`optee-source.ts` makes `optee-3.7.0-ad5m-decomp-ae6640a3.tar.bz2` (`74ab4d36`,
 4,610,345 bytes): optee_os as released and unpacked, and the 122 files of
 `ad5m-decomp` that the build uses. It runs the same searches for binaries and
 notices. The build works from this archive alone, plus the compiler.
 
 ## Checks
 
-`tests/bootchain/test_bootchain.py OwnBoot` with `AD5M_DISK` and `AD5M_OWN_AREA`
+`bun test tests/bootchain/bootchain.test.ts -t "our boot chain"` with `AD5M_DISK` and `AD5M_OWN_AREA`
 compares the logo on the screen with `bootlogo.bmp`, boots to login, reboots to a
 second login, stops U-Boot with an early key, lets the watchdog bite and powers off.
 It takes areas with and without OP-TEE.

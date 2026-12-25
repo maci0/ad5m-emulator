@@ -131,7 +131,7 @@ const FILE = 5_000_001;
 const md5 = createHash('md5').update(new Uint8Array(FILE).map((_, i) => (i * 31) >> 8)).digest('hex');
 const usbSteps: Step[] = [1, 2].flatMap((n) => [
   { name: `stick plugged, ${n}`, send: () => ({ do: 'plug', name: 'square.gcode', size: FILE }), until: (r) => outcome(r, 'plugged') },
-  // The UI may have mounted it already, with these options (tests/usb/test_usb.py).
+  // The UI may have mounted it already, with these options (tests/usb/stick.test.ts).
   shell(`stick read, ${n}`, 'for i in 1 2 3 4 5 6 7 8 9; do [ -b /dev/sda1 ] && break; sleep 1; done; sleep 3; ' +
     'grep -q " /media " /proc/mounts || mount -t vfat -o codepage=936,iocharset=utf8 /dev/sda1 /media; ' +
     'md5sum /media/*; echo EN""D', new RegExp(`${md5}[^]*\\nEND`)),

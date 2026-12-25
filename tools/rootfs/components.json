@@ -528,7 +528,7 @@
   },
   {
    "applies_to": "gcc-runtime: libstdc++.so.6.0.20",
-   "path": "tools/rootfs/compose.py",
+   "path": "tools/rootfs/compose.ts",
    "change": "build directory in one assert message replaced by slashes",
    "url": "https://github.com/maci0/ad5m-emulator"
   },

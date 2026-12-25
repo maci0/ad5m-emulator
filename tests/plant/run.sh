@@ -17,4 +17,4 @@ printf '%s\n' "${cases[@]}" |
     xargs -P 4 -I{} nice -n 10 timeout 60 "$out/test_models" {}
 ${CC:-cc} -shared -fPIC -O2 -Wall -Wextra -I"$root/qemu/overlay/include" \
     -o "$out/vclock.so" "$root/tests/plant/vclock.c"
-python3 "$root/tests/plant/test_vclock.py" "$out/vclock.so"
+VCLOCK=$out/vclock.so bun test "$root/tests/plant/vclock.test.ts"

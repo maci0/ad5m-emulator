@@ -58,13 +58,14 @@ test('a version brings only the native files that the table gives it, with the s
 
 test('a native QEMU that refuses the options of new printers is not staged', () => {
   const made = (text: string) => new TextEncoder().encode(text);
-  const good = made('ad5m: emmc can only be hs200 or legacy t113-regs/ths-heat');
+  const good = made('ad5m: emmc can only be hs200 or legacy t113-regs/ths-heat t113-regs/cpu-speed');
   expect(checkOptions('q', good)).toBe(good);
-  expect(() => checkOptions('q', made('ad5m: emmc can only be hs200'))).toThrow('q lacks the option timed');
-  expect(() => checkOptions('q', made('t113-regs/ths-heat'))).toThrow('q lacks the option emmc');
-  const at = (release: string) => JSON.stringify({ 'linux-x64': { ...LINUX, release: 'v1.2.0' }, 'macos-x64': { ...LINUX, release } });
-  for (const release of ['v1.2.0', 'v1.10.0']) expect(() => checkRelease(at(release))).not.toThrow();
-  expect(() => checkRelease(at('v1.1.0'))).toThrow('the native QEMU for macos-x64 is that of v1.1.0');
+  expect(() => checkOptions('q', made('ad5m: emmc can only be hs200 t113-regs/ths-heat'))).toThrow('q lacks the option cpuSpeed');
+  expect(() => checkOptions('q', made('ad5m: emmc can only be hs200 t113-regs/cpu-speed'))).toThrow('q lacks the option timed');
+  expect(() => checkOptions('q', made('t113-regs/ths-heat t113-regs/cpu-speed'))).toThrow('q lacks the option emmc');
+  const at = (release: string) => JSON.stringify({ 'linux-x64': { ...LINUX, release: 'v1.3.0' }, 'macos-x64': { ...LINUX, release } });
+  for (const release of ['v1.3.0', 'v1.10.0']) expect(() => checkRelease(at(release))).not.toThrow();
+  expect(() => checkRelease(at('v1.2.0'))).toThrow('the native QEMU for macos-x64 is that of v1.2.0');
 });
 
 test('the server for the trial leads to the version and gives only files of the directory', async () => {

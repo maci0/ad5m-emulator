@@ -44,7 +44,7 @@ BR2_TARGET_LOCALTIME="Etc/UTC"
 # The visitor's OTA supplies ffstartup-arm, NationsCommand, IAPCommand, play,
 # zip, ntpclient, iwlist and wifi_reconnect, so no replacement is built.
 # Klipper and its Python are built by stage-python.sh. The files of
-# tools/rootfs/overlay are installed by compose.py.
+# tools/rootfs/overlay are installed by compose.ts.
 BR2_PACKAGE_BUSYBOX=y
 BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="/tools/busybox.fragment"
 BR2_PACKAGE_EUDEV=y

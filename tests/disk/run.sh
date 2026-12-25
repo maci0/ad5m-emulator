@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build block/ad5m-chunk.c for the host and compare what the guest reads with
-# what it wrote, while the worker of the page answers at once or late.
+# what it wrote, while the worker of the page answers at once, late or not at all.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 src=${QEMU_SRC:-$("$root/scripts/qemu-prepare.sh")}
@@ -21,5 +21,5 @@ ${CC:-cc} -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter \
     -fsanitize=undefined -fno-sanitize-recover=undefined \
     -I"$root/tests/disk/shim" -I"$inc" \
     "$root/tests/disk/test_chunk.c" -o "$inc/test_chunk"
-printf '%s\n' backwards 1 2 3 |
+printf '%s\n' backwards answers 1 2 3 |
     xargs -P 4 -I{} nice -n 10 timeout 100 "$inc/test_chunk" {}

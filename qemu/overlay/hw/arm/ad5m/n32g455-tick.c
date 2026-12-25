@@ -2,15 +2,19 @@
  * The 100 kHz tick of TIM4 in both stock images, ff_tim4_init() in
  * ff_loadcell_tvoc.c. With burst-us its interrupts come one after the other,
  * and the handler does the same each time: it takes the update flag and adds 1
- * to two or three counters. From the second one of a burst on, this charges the
- * insns of all but the last and writes what they would have left behind.
+ * to two or three counters. At the first one of a burst this charges the insns
+ * of all of them up to the last, bx lr, and writes what they would have left
+ * behind. The handler uses no register that it did not set, but for r3, which it
+ * puts on the stack.
  *
  * The result is the same to the bit, virtual time included. That holds because
  *  - the CPU executes the code below and nothing else: it is in the handler,
- *    no other exception could preempt or follow it, no timer is due;
+ *    no other exception could preempt it or come between two of them, no timer
+ *    is due;
  *  - none of the counters gets to its limit, where the handler does more;
  *  - the timer has a burst to deliver and no new update event comes.
- * If any of this is not sure, the handler runs.
+ * If that is not sure for all ticks of the burst, it is done for as many as it
+ * is sure for, and the handler runs.
  *
  * The handler is looked for after a reset, a load and the end of a flash write.
  * That finds its place, no more: each time before anything is charged, the
@@ -45,6 +49,7 @@
 #define TICK_BASE 0x40000800
 #define TICK_INSNS 45
 #define TICK_INSNS_FLAG 8           /* more with *flag set */
+#define TICK_RETURN 42              /* bx lr in count */
 
 /* A wide branch in the code, whose target is compared by itself. */
 #define BRANCH 0xf000, 0xd000
@@ -126,7 +131,8 @@ static bool code_is_kept(N32G455State *s, const uint8_t *flash)
                       4 * (NVIC_INTERNAL_VECTORS + TICK_IRQ);
 
     if (vector > N32_FLASH_SIZE - 4 ||
-        ldl_le_p(flash + vector) != (s->armv7m.cpu->board_hook_pc | 1)) {
+        ldl_le_p(flash + vector) !=
+        ((N32_FLASH_BASE + s->tick.code[0].at) | 1)) {
         return false;
     }
     for (int i = 0; i < ARRAY_SIZE(s->tick.code); i++) {
@@ -186,8 +192,11 @@ static void set_sram_l(N32G455State *s, uint32_t addr, uint32_t val)
     address_space_stl_le(&s->as, addr, val, MEMTXATTRS_UNSPECIFIED, NULL);
 }
 
-/* At the first insn of the handler, nothing of it executed yet. */
-static void n32_tick_skip(void *opaque)
+/*
+ * At the first insn of the handler, nothing of it executed yet. True: the CPU
+ * goes on at the last one. The hook is not called under a debugger.
+ */
+static bool n32_tick_skip(void *opaque)
 {
     N32G455State *s = opaque;
     N32TickSkip *t = &s->tick;
@@ -198,65 +207,78 @@ static void n32_tick_skip(void *opaque)
     const uint8_t *sram = memory_region_get_ram_ptr(&s->sram);
     const uint8_t *flash = memory_region_get_ram_ptr(&s->flash.array);
     uint32_t val[3], sp = env->regs[13], insns = TICK_INSNS, res;
-    int64_t n;
-    bool flag;
+    int64_t n, room = INT64_MAX;
+    bool flag, all;
 
     if (!tim->owed || env->v7m.exception != NVIC_INTERNAL_VECTORS + TICK_IRQ) {
-        return;
-    }
-    /* A debugger is shown every tick. */
-    if (cpu_single_stepping(cs) || !QTAILQ_EMPTY(&cs->breakpoints) ||
-        !QTAILQ_EMPTY(&cs->watchpoints)) {
-        return;
+        return false;
     }
     BQL_LOCK_GUARD();
 
-    /* The registers that a whole run of the handler leaves. */
-    val[2] = sram_l(s, t->count[2]);
-    if (env->regs[0] != TICK_BASE || env->regs[1] != t->limit[2] ||
-        env->regs[2] != val[2] || env->regs[3] != t->count[2] ||
-        env->regs[14] < 0xffffffe0 || env->v7m.mpu_ctrl[M_REG_NS] ||
+    if (env->regs[14] < 0xffffffe0 || env->v7m.mpu_ctrl[M_REG_NS] ||
         !in_sram(s, sp, 4) || !in_sram(s, sp - 8, 4)) {
-        return;
+        return false;
+    }
+    /*
+     * With SEVONPEND each tick that becomes pending ends the slice of the CPU.
+     * With the others the next tick may not come. Only a fault handler between
+     * the entry of this exception and its first insn could set them.
+     */
+    if ((env->v7m.scr[M_REG_NS] & R_V7M_SCR_SEVONPEND_MASK) ||
+        env->v7m.primask[M_REG_NS] || env->v7m.faultmask[M_REG_NS] ||
+        env->v7m.basepri[M_REG_NS] ||
+        !nvic->vectors[NVIC_INTERNAL_VECTORS + TICK_IRQ].enabled) {
+        return false;
     }
     /* What else is pending comes after the burst. */
     if (nvic->vectpending && nvic->vectpending_prio <=
         nvic->vectors[NVIC_INTERNAL_VECTORS + TICK_IRQ].prio) {
-        return;
+        return false;
     }
     val[0] = sram_l(s, t->count[0]);
     val[1] = sram_l(s, t->count[1]);
+    val[2] = sram_l(s, t->count[2]);
     flag = sram[t->flag - N32_SRAM_BASE];
     if (flag) {
         insns += TICK_INSNS_FLAG;
     }
-    n = icount_charge_limit(cs, n32_tim_burst_end(tim)) / insns;
-    n = MIN(n, tim->owed);
     for (int i = 0; i < 3; i++) {
         if (i == 1 && !flag) {
             continue;
         }
         if (val[i] >= t->limit[i]) {
-            return;
+            return false;
         }
-        n = MIN(n, t->limit[i] - val[i]);
+        room = MIN(room, t->limit[i] - val[i]);
     }
+    /* All that the timer owes and the one that it has flagged, or fewer. */
+    n = icount_charge_limit(cs, n32_tim_burst_end(tim));
+    all = tim->owed < room && n >= (tim->owed + 1LL) * insns - 1;
+    n = all ? tim->owed + 1LL : MIN(MIN(n / insns, tim->owed), room);
     /* The handler reads STS, DINTEN and STS and writes STS. */
     if (n <= 0 || !code_is_kept(s, flash) ||
         !ad5m_twin_skip(&tim->iomem, 3 * n, n)) {
-        return;
+        return false;
     }
 
-    tim->owed -= n;
+    if (all) {
+        n32_tim_burst_done(tim);
+    } else {
+        tim->owed -= n;
+    }
     set_sram_l(s, t->count[0], val[0] + n);
     if (flag) {
         set_sram_l(s, t->count[1], val[1] + n);
     }
     val[2] += n;
     set_sram_l(s, t->count[2], val[2]);
-    set_sram_l(s, sp - 8, env->regs[3]);
+    /* What the tick before the last of them left in r3. */
+    set_sram_l(s, sp - 8, n > 1 ? t->count[2] : env->regs[3]);
     set_sram_l(s, sp - 4, env->regs[14]);
+    env->regs[0] = TICK_BASE;
+    env->regs[1] = t->limit[2];
     env->regs[2] = val[2];
+    env->regs[3] = t->count[2];
 
     /* cmp r2, r1 */
     res = val[2] - t->limit[2];
@@ -264,8 +286,13 @@ static void n32_tick_skip(void *opaque)
     env->CF = val[2] >= t->limit[2];
     env->VF = (val[2] ^ t->limit[2]) & (val[2] ^ res);
 
-    icount_charge(cs, n * insns);
+    /* The last insn, bx lr, runs: it leaves the exception. */
+    icount_charge(cs, n * insns - all);
     t->skipped += n;
+    if (all) {
+        env->regs[15] = N32_FLASH_BASE + t->code[3].at + TICK_RETURN;
+    }
+    return all;
 }
 
 /*
@@ -275,20 +302,15 @@ static void n32_tick_skip(void *opaque)
  */
 void n32_tick_find(N32G455State *s)
 {
-    ARMCPU *cpu = s->armv7m.cpu;
     const uint8_t *flash = memory_region_get_ram_ptr(&s->flash.array);
+    uint32_t pc = 0;
 
-    cpu->board_hook_pc = 0;
-    cpu->board_hook = n32_tick_skip;
-    cpu->board_hook_opaque = s;
-    if (!s->tick_skip) {
-        return;
-    }
-    for (uint32_t at = 0; at < N32_FLASH_SIZE - 256; at += 4) {
+    for (uint32_t at = 0; s->tick_skip && at < N32_FLASH_SIZE - 256; at += 4) {
         if (lduw_le_p(flash + at) == tick_code[0] &&
             find_tick_at(s, flash, at)) {
-            cpu->board_hook_pc = N32_FLASH_BASE + at;
-            return;
+            pc = N32_FLASH_BASE + at;
+            break;
         }
     }
+    arm_set_board_hook(s->armv7m.cpu, N32_HOOK_TICK, pc, n32_tick_skip, s);
 }

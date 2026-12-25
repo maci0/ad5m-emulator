@@ -1,4 +1,4 @@
-"""Connect klippy's API socket to the console. guest_motion.py runs it in the
+"""Connect klippy's API socket to the console. guest-motion.ts runs it in the
 guest: one JSON object per line in, and out behind the mark @K."""
 import os
 import select

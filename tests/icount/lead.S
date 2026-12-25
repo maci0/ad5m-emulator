@@ -2,7 +2,7 @@
  * For a board of ad5m-mcus: a tick of SysTick every PERIOD clocks, in which it
  * notes how late it is, works, and goes back to the idle loop of Klipper. Two
  * boards tick at nearly the same time. Which of them goes first is up to their
- * leads, and shows in the times. test_repeat.py puts the numbers and the work
+ * leads, and shows in the times. repeat.test.ts puts the numbers and the work
  * behind it. Assembled as said in tlb.S, with -mcpu=cortex-m4.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later

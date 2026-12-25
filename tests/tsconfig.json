@@ -1,0 +1,20 @@
+{
+  "extends": "../tools/tsconfig.json",
+  "compilerOptions": {
+    "typeRoots": ["../tools/node_modules/@types"]
+  },
+  "include": [
+    "*.ts",
+    "bootchain/**/*.ts",
+    "display/**/*.ts",
+    "icount/**/*.ts",
+    "image/**/*.ts",
+    "lib/**/*.ts",
+    "mcu/**/*.ts",
+    "plant/**/*.ts",
+    "rootfs/**/*.ts",
+    "soc/**/*.ts",
+    "tuning/**/*.ts",
+    "usb/**/*.ts"
+  ]
+}

@@ -8,7 +8,7 @@
 # 2026-12-25 menu.state was the settings page.
 # Usage: wasm/bench/prepare.sh      about 20 minutes, mostly the way to the print
 # Output: .scratch/speed/{test.img,menu.state,settings.state,print.state}
-# Needs bun, node, sfdisk, debugfs and python3. The files stay local.
+# Needs bun, node, sfdisk and debugfs. The files stay local.
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
@@ -35,32 +35,7 @@ const files = await l.getFiles(l.openSource(), version, dir);
 console.log(await l.getDisk(files, dir));
 TS
     bun "$out/disk.ts" "$root" "$root/$out" "$version"
-    # The tests ask klippy on the console, so root gets no password.
-    python3 -I - "$out" "$version" <<'PY'
-import json, os, re, subprocess, sys
-out, version = sys.argv[1:]
-# libext2fs takes the time of its stamps from here (e2fsprogs 1.47). A recording
-# needs the same bytes, so test.img must not depend on when it was made. The
-# value is the start time of wasm/test/repeat.ts.
-os.environ['E2FSPROGS_FAKE_TIME'] = '1798027200'
-part = f'{out}/test.img.part'
-run = lambda *a, **k: subprocess.run(a, check=True, capture_output=True,
-                                     text=True, **k).stdout
-run('cp', '--sparse=always', f'{out}/disk-{version}.img', part)
-table = json.loads(run('sfdisk', '-J', part))['partitiontable']
-root, = [p for p in table['partitions'] if p.get('name') == 'rootfs']
-fs = f"{part}?offset={root['start'] * table.get('sectorsize', 512)}"
-old = run('debugfs', '-R', 'cat /etc/shadow', fs)
-new = re.sub(r'^root:[^:]*:', 'root::', old, flags=re.M)
-with open(f'{out}/shadow', 'w') as f:
-    f.write(new)
-run('debugfs', '-w', '-f', '-', fs, input=(
-    f'cd /etc\nrm shadow\nwrite {out}/shadow shadow\n'
-    'sif shadow mode 0100600\nsif shadow uid 0\nsif shadow gid 0\n'))
-if run('debugfs', '-R', 'cat /etc/shadow', fs) != new:
-    sys.exit('the disk was not changed')
-run('mv', part, f'{out}/test.img')
-PY
+    bun wasm/bench/no-password.ts "$out/disk-$version.img" "$out/test.img"
 fi
 
 # NAME, EXTRA of printer.ts, page that the state has to show

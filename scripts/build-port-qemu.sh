@@ -6,6 +6,8 @@
 # windows-x64 is a cross build and needs docker. Both macOS targets are built on
 # Apple silicon, macos-x64 as a cross build with the same tools. They need Xcode's command line tools and, from Homebrew:
 # bash bison coreutils flock gpatch meson ninja pkgconf.
+# The gnubin directory of coreutils has to be in front in PATH: realpath of macOS
+# has no --relative-to.
 # Also makes OUTPUT/maths, scripts/port/probe/maths.c with the same functions; its
 # output has to be scripts/port/probe/expected.txt.
 # JOBS caps the compiler (default 8, or what the computer has), CPUS the
@@ -90,7 +92,7 @@ if [[ $target == macos-* ]]; then
         chmod +x "$prefix/pkg-config"
         touch "$prefix/$recipe"
     fi
-    rel=$(python3 -c 'import os, sys; print(os.path.relpath(*map(os.path.realpath, sys.argv[1:])))' "$src" "$obj")
+    rel=$(realpath --relative-to="$obj" "$src")
     cd "$obj"
     # -S: no table of the object files. It has their full paths, and the UUID of
     # the program is a hash over it. The names of the functions stay.

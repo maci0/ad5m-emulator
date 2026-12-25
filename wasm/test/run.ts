@@ -69,6 +69,8 @@ export type Command =
   | { do: 'export'; after: number; fresh: boolean }
   /** Send the deposition records to onExport. */
   | { do: 'deposits' }
+  /** Send the profile of a build with -fprofile-generate to onExport as `profraw`. */
+  | { do: 'profraw' }
   | { do: 'pause' } | { do: 'resume' } | { do: 'shot' } | { do: 'save'; keep?: boolean; /** Although a stick is in: the page refuses that. */ stick?: boolean } | { do: 'reload'; broken?: boolean }
   /** Send an empty line and time the answer. */
   | { do: 'ping' }
@@ -141,6 +143,7 @@ async function source(path: string): Promise<Response> {
 /** Resolves to true if onReport stopped the run, false at the time limit. */
 export async function runVm(o: RunOptions): Promise<boolean> {
   let finish: (ok: boolean) => void = () => {};
+  let exported = false;
   const finished = new Promise<boolean>((r) => { finish = r; });
   const disk = o.disk ? Bun.file(o.disk) : null;
   const config: TestConfig = {
@@ -155,7 +158,7 @@ export async function runVm(o: RunOptions): Promise<boolean> {
     hostname: '127.0.0.1',
     async fetch(req) {
       const { pathname } = new URL(req.url);
-      if (pathname === '/config') return Response.json(config);
+      if (pathname === '/config') return Response.json(exported ? { ...config, replay: null } : config);
       if (pathname === '/report') {
         const r = o.onReport(await req.json() as Report);
         if (r === 'stop') finish(true);
@@ -172,6 +175,7 @@ export async function runVm(o: RunOptions): Promise<boolean> {
       }
       if (pathname === '/stick' && o.stick) return new Response(Bun.file(o.stick));
       if (pathname.startsWith('/export/')) {
+        if (pathname === '/export/data' || pathname === '/export/index') exported = true;
         o.onExport?.(pathname.slice(8), new Uint8Array(await req.arrayBuffer()));
         return new Response('');
       }

@@ -1,0 +1,131 @@
+Subject: tcg/wasm64: cache env base for negative offsets in a local
+
+Under -sMEMORY64=2, every env load/store emits i32.wrap_i64, and every
+negative env offset (CPUTLBDescFast mask/table, icount_decr, can_do_io)
+also emits i32.const -ofs and i32.add because Wasm memory offsets are
+unsigned. Add one i32 local (WASM_ENV_LOW_IDX = 22) initialized once at
+function entry to (uint32_t)env - sizeof(CPUNegativeOffsetState) and use
+it with non-negative biased offsets in tcg_wasm_out_ld(),
+tcg_wasm_out_st(), and tcg_wasm_out_env_ld32().
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/tcg/wasm64.h
++++ b/tcg/wasm64.h
+@@ -36,9 +36,12 @@
+ #define WASM_TB_LOCALS {                                    \
+         2,         /* groups */                             \
+         14, 0x7e,  /* i64: TCG_REG_R0..R13 */               \
+-        6, 0x7f,   /* i32: 2 temporaries, 4 of shared lookups */ \
++        7, 0x7f,   /* i32: 2 temporaries, 4 lookup runs, 1 env base */ \
+     }
+ 
++/* Local holding (uint32_t)env - sizeof(CPUNegativeOffsetState) */
++#define WASM_ENV_LOW_IDX 22
++
+ /* Function type of a TB: (env, stack) -> exit code */
+ #define WASM_TYPE_TB 0
+ 
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -1330,6 +1330,16 @@
+  *   end loop { tbn }
+  * end
+  */
++static void put_env_low_init(WasmBuf *b)
++{
++#if defined(WASM64_MEMORY64_2)
++    /* local.get 0; i32.wrap_i64; i32.const -bias; i32.add; local.set 22 */
++    buf_put(b, (uint8_t[]) { 0x20, 0, 0xa7, 0x41 }, 4);
++    buf_sleb(b, -(int32_t)sizeof(CPUNegativeOffsetState));
++    buf_put(b, (uint8_t[]) { 0x6a, 0x21, WASM_ENV_LOW_IDX }, 3);
++#endif
++}
++
+ static void put_group(WasmBuf *code, const struct TBGroup *g)
+ {
+     static const uint8_t locals[] = WASM_TB_LOCALS;
+@@ -1337,6 +1347,7 @@
+ 
+     b.len = 0;
+     buf_put(&b, locals, sizeof(locals));
++    put_env_low_init(&b);
+     buf_put(&b, (uint8_t[]) { 0x03, 0x40 }, 2);           /* loop */
+     for (int i = 1; i < g->n; i++) {
+         buf_put(&b, (uint8_t[]) { 0x02, 0x40 }, 2);       /* block */
+@@ -1376,8 +1387,16 @@
+             exit_target(queue[i], EXIT_PTR) == queue[i]) {
+             put_group(&code, &g);
+         } else {
+-            buf_leb(&code, queue[i]->wasm_size);
+-            buf_put(&code, queue[i]->wasm_ptr, queue[i]->wasm_size);
++            static const uint8_t locals[] = WASM_TB_LOCALS;
++            static WasmBuf single;
++
++            single.len = 0;
++            buf_put(&single, locals, sizeof(locals));
++            put_env_low_init(&single);
++            buf_put(&single, (uint8_t *)queue[i]->wasm_ptr + sizeof(locals),
++                    queue[i]->wasm_size - sizeof(locals));
++            buf_leb(&code, single.len);
++            buf_put(&code, single.data, single.len);
+         }
+         for (int k = 1; k < g.n; k++) {
+             g.tb[k]->counter = 0;
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -715,8 +715,17 @@
+                !(base == TCG_AREG0 && size && offset + size <= 0)) {
+         env_stores_clear();
+     }
+-    tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(base));
+-    offset = tcg_wasm_out_norm_ptr(s, offset);
++#if defined(WASM64_MEMORY64_2)
++    if (base == TCG_AREG0 &&
++        offset >= -(intptr_t)sizeof(CPUNegativeOffsetState)) {
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, WASM_ENV_LOW_IDX);
++        offset += (intptr_t)sizeof(CPUNegativeOffsetState);
++    } else
++#endif
++    {
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(base));
++        offset = tcg_wasm_out_norm_ptr(s, offset);
++    }
+     tcg_wasm_out_op_ldst(s, opc, 0, offset);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_SET, REG_IDX(val));
+ }
+@@ -733,8 +742,17 @@
+         !(base == TCG_AREG0 && size && orig_ofs + size <= 0)) {
+         env_stores_clear();
+     }
+-    tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(base));
+-    offset = tcg_wasm_out_norm_ptr(s, offset);
++#if defined(WASM64_MEMORY64_2)
++    if (base == TCG_AREG0 &&
++        offset >= -(intptr_t)sizeof(CPUNegativeOffsetState)) {
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, WASM_ENV_LOW_IDX);
++        offset += (intptr_t)sizeof(CPUNegativeOffsetState);
++    } else
++#endif
++    {
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(base));
++        offset = tcg_wasm_out_norm_ptr(s, offset);
++    }
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(val));
+     tcg_wasm_out_op_ldst(s, opc, 0, offset);
+     if (track) {
+@@ -1336,6 +1354,14 @@
+ /* Push the 32 bit field at env + @ofs, which may be negative. */
+ static void tcg_wasm_out_env_ld32(TCGContext *s, intptr_t ofs)
+ {
++#if defined(WASM64_MEMORY64_2)
++    if (ofs >= -(intptr_t)sizeof(CPUNegativeOffsetState)) {
++        tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, WASM_ENV_LOW_IDX);
++        tcg_wasm_out_op_ldst(s, OPC_I32_LOAD, 0,
++                             ofs + (intptr_t)sizeof(CPUNegativeOffsetState));
++        return;
++    }
++#endif
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(TCG_AREG0));
+     ofs = tcg_wasm_out_norm_ptr(s, ofs);
+     tcg_wasm_out_op_ldst(s, OPC_I32_LOAD, 0, ofs);

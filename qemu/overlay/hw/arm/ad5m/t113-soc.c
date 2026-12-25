@@ -87,6 +87,7 @@
 #include "hw/arm/boot.h"
 #include "net/net.h"
 #include "system/address-spaces.h"
+#include "system/runstate.h"
 #include "system/system.h"
 #include "target/arm/gtimer.h"
 #include "t113.h"
@@ -423,11 +424,18 @@ static void soc_create_wdt(T113SocState *s)
 {
     DeviceState *dev = soc_new(s, TYPE_T113_WDT, "wdt");
 
+    object_property_set_link(OBJECT(dev), "soc", OBJECT(s), &error_fatal);
     soc_realize(dev);
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, 0x020500a0, 1);
     t113_mmio_add(sysbus_mmio_get_region(SYS_BUS_DEVICE(dev), 0), "wdt",
                   0x020500a0, false);
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, soc_spi(s, 63));
+}
+
+void t113_soc_reset(T113SocState *soc)
+{
+    soc->wdt_reset = true;
+    qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
 }
 
 /*
@@ -506,6 +514,9 @@ static void soc_create_blocks(T113SocState *s)
         if (object_property_find(OBJECT(dev), "ccu")) {
             object_property_set_link(OBJECT(dev), "ccu", OBJECT(s->ccu),
                                      &error_fatal);
+        }
+        if (s->cpu_speed && !strcmp(soc_blocks[i].name, "ccu")) {
+            qdev_prop_set_bit(dev, "cpu-speed", true);
         }
         soc_place(s, dev, soc_blocks[i].name, soc_blocks[i].base,
                   soc_blocks[i].spi, soc_blocks[i].stub);
