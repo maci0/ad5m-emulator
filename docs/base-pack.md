@@ -380,7 +380,8 @@ brings only the program begins with step 1 here.
 7. Right after that push the commit to the public `main`, with packs together with
    the commit of the list (steps 10 to 12 of the packs), so that nobody meets a line
    that does not work yet. Then run the line of the README for each system in a new
-   home directory, without `AD5M_RELEASES`.
+   home directory, without `AD5M_RELEASES`, and `try-native.ts` with only the installed
+   program: it then loads everything from the public release.
 
 ### The order for v1.1.0
 
@@ -459,7 +460,7 @@ can have other bytes. `.github/tools-macos-*.txt` has the versions that made the
 files; the log shows the difference.
 
 - `try-program.ts`: install script, page of `--browser`, update and rollback while
-  it runs, end.
+  it runs, end. For a release that is not public yet it takes the directory with its files.
 - `try-native.ts`: the official firmware reaches its home screen, mounts the stick,
   writes to its disk, ends at Ctrl-C, starts again from that disk, ends when its window
   is closed, and starts a third time.

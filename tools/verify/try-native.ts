@@ -7,9 +7,10 @@
 // at the end, also after a failure: it holds the firmware. Prints no content of
 // it. Used by .github/workflows/bundles.yml.
 //
-// Usage: bun tools/verify/try-native.ts PROGRAM DIR
+// Usage: bun tools/verify/try-native.ts PROGRAM [DIR]
 //
-//   DIR  the native QEMU under its names in the release (pin-native.ts)
+//   DIR  the native QEMU under its names in the release (pin-native.ts), with new
+//        packs also these. Without DIR the program loads all from its public release.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { dlopen, FFIType } from 'bun:ffi';
@@ -239,13 +240,13 @@ async function session(program: string, args: string[], event: Event, during: (r
 }
 
 async function main([first, native]: string[]): Promise<void> {
-  if (!first || !native) throw new Error('usage: try-native.ts PROGRAM DIR');
+  if (!first) throw new Error('usage: try-native.ts PROGRAM [DIR]');
   console.log(`${systemName()}, ${cpus().length} processors ${cpus()[0]?.model ?? ''}, ${(totalmem() / 2 ** 30).toFixed(0)} GB`);
   const program = join(home, `ad5m-emulator${windows ? '.exe' : ''}`);
   copyFileSync(resolve(first), program);
   const version = Bun.spawnSync([program, '--version'], { env, timeout: 60_000 }).stdout.toString().trim().replace('ad5m-emulator ', '');
-  const server = serveRelease(resolve(native), version, 0, () => {});
-  env['AD5M_RELEASES'] = `http://127.0.0.1:${server.port}`;
+  const server = native === undefined ? undefined : serveRelease(resolve(native), version, 0, () => {});
+  env['AD5M_RELEASES'] = server ? `http://127.0.0.1:${server.port}` : '';
   const print = join(home, 'a print, ä.gcode');
   writeFileSync(print, 'G28\nG1 X10 Y10 F3000\n');
 
@@ -291,7 +292,7 @@ async function main([first, native]: string[]): Promise<void> {
     console.log(`    a whole disk check in that start: ${now === checked ? 'no' : `yes, partition and time ${checked} -> ${now}`}`);
     checked = now;
   }
-  await server.stop(true);
+  await server?.stop(true);
 }
 
 let failed = false;

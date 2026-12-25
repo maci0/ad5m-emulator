@@ -517,6 +517,17 @@ describe('file formats', () => {
     expect(await types('a.txt', Buffer.from('A line of plain words that says nothing of note.\n'.repeat(400)))).toEqual([]);
   });
 
+  test('executables of macOS and Windows are looked into like those of Linux', async () => {
+    const pe = (at: number) => { const d = Buffer.alloc(256); d.write('MZ'); d.writeUInt32LE(at, 60); d.write('PE', 128); return d; };
+    for (const head of [Buffer.from('cffaedfe0c000001', 'hex'), Buffer.from('cffaedfe07000001', 'hex'), pe(128)]) {
+      expect(await types('exe', head)).toEqual([]);
+      const zlib = await types('exe', Buffer.concat([head, deflateSync(lateBlock), Buffer.alloc(9)]));
+      expect(zlib.join()).toMatch(/^fail block-4k exe#zlib@\d+ 1 blocks/);
+    }
+    const unknown = ['fail file-type exe unknown file type, cannot be looked into'];
+    for (const bad of [pe(129), pe(0xffffffff), pe(128).subarray(0, 60), Buffer.from('cffaedfe0b000001', 'hex')]) expect(await types('exe', bad)).toEqual(unknown);
+  });
+
   test('zlib streams inside other files are decoded, xz and bzip2 streams fail', async () => {
     const inElf = (data: Uint8Array) => Buffer.concat([Buffer.from('\x7fELF\x01\0'), data, Buffer.alloc(9)]);
     for (const level of [1, 6, 9]) {

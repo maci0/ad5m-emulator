@@ -56,6 +56,12 @@ export function fileType(path: string, d: Buffer): { type: FileType; name: strin
   const head = ascii(d, 0, 12);
   if (head.startsWith('\0asm')) return { type: 'plain', name: 'WebAssembly' };
   if (head.startsWith('\x7fELF')) return { type: 'plain', name: 'ELF' };
+  // Mach-O with 64 bits, for x86-64 or ARM64.
+  if (/^\xcf\xfa\xed\xfe[\x07\x0c]\0\0\x01/.test(head)) return { type: 'plain', name: 'Mach-O' };
+  if (head.startsWith('MZ') && d.length >= 64) {
+    const at = d.readUInt32LE(60);
+    if (ascii(d, at, at + 4) === 'PE\0\0') return { type: 'plain', name: 'PE' };
+  }
   if (d.subarray(0, 8).equals(PNG_MAGIC)) return { type: 'container', name: 'PNG' };
   if (d.subarray(0, 4).equals(ZIP_MAGIC)) return { type: 'container', name: 'zip' };
   if (head.startsWith('\x1f\x8b\x08')) return { type: 'container', name: 'gzip' };

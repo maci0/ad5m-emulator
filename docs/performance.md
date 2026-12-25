@@ -238,11 +238,68 @@ print ran faster than real time, 1.12 virtual seconds per second before and 1.19
 after, to make up time lost by the loading.
 
 The comparison of the code before each charge takes 0.2 % of the native guest
-thread on the home screen and at most 0.05 % in a print (call stacks, two
+thread on the settings page and at most 0.05 % in a print (call stacks, two
 machines). Its share in the browser is not measured.
 
 Proposal 1 is dropped: with bursts, exception stacking is in 1.6 % (idle) and
 1.3 % (print) of the samples.
+
+## v1.0.0 against v1.1.0 in the browser
+
+CPU time per virtual second of the whole browser with everything that differs
+between the versions, 12 rounds in random order, one run at a time, v1.0.0 twice in
+each round, 20 virtual s after 4 for warming up, medians with the 95 % interval.
+Each version runs with its own page sources and QEMU, from a machine that it saved
+itself in the same way. v1.1.0 runs with `emmc=hs200`. Both have the disk of v1.1.0,
+so the packs of v1.0.0 are not in this. The home screen was saved before any touch.
+The print is at layer z 1.20 in both, the filament 2 to 3 mm apart:
+
+| Page | Browser, machine | v1.0.0, v1.1.0 | Change | v1.0.0 against itself | Guest thread: change | Wall time: change |
+|---|---|---|---|---|---|---|
+| Home screen | Chromium, perf-20 | 1.022, 0.683 s | -33.1 % (-34.8 to -30.1) | -2.0 % (-5.3 to +4.4) | -36.4 % (-37.8 to -33.6) | -4.3 % (-4.9 to -3.0) |
+| Home screen | Chromium, perf-21 | 0.873, 0.604 s | -30.1 % (-32.4 to -29.5) | -0.2 % (-2.9 to +2.9) | -33.6 % (-35.4 to -32.9) | -1.1 % (-1.4 to -0.6) |
+| Home screen | Firefox, perf-20 | 1.136, 0.754 s | -34.6 % (-36.7 to -30.6) | -1.1 % (-4.3 to +4.8) | -37.3 % (-39.3 to -33.7) | -5.5 % (-6.5 to -3.8) |
+| Home screen | Firefox, perf-21 | 1.074, 0.713 s | -33.8 % (-34.8 to -32.9) | -0.4 % (-2.6 to +1.6) | -37.1 % (-38.0 to -35.9) | -4.0 % (-4.6 to -3.3) |
+| Print | Chromium, perf-19 | 2.424, 2.001 s | -18.4 % (-22.2 to -14.6) | +3.3 % (-0.5 to +5.9) | -19.4 % (-22.7 to -15.5) | -19.3 % (-22.7 to -15.5) |
+| Print | Chromium, perf-20 | 2.324, 1.967 s | -15.2 % (-19.1 to -11.7) | -1.0 % (-2.7 to +0.8) | -16.4 % (-20.2 to -13.0) | -16.4 % (-20.1 to -13.0) |
+| Print | Firefox, perf-1 | 3.032, 2.520 s | -15.5 % (-19.9 to -12.5) | +1.6 % (-3.4 to +8.1) | -16.1 % (-20.3 to -13.1) | -16.0 % (-20.3 to -13.1) |
+| Print | Firefox, perf-19 | 2.781, 2.305 s | -17.7 % (-19.2 to -16.5) | +0.7 % (-4.1 to +3.8) | -18.1 % (-19.6 to -17.1) | -18.0 % (-19.5 to -17.0) |
+
+The home screen runs at almost real time in both versions, so its wall time hardly
+changes. The print is slower than real time on all these machines.
+
+## v1.0.0 against v1.1.0 on Linux
+
+CPU time per virtual second of the whole QEMU process, 12 rounds in random order,
+one run at a time, v1.0.0 twice in each round, medians with the 95 % interval of
+the median over the rounds. v1.0.0 is the published program with the parts that it
+downloads. v1.1.0 has the published QEMU in a program built from `78f430d`, before
+the release. Each run is a first start without options on a new printer, firmware
+5.2.0, no page open, so HS200 and the other build options of v1.1.0 are in the
+difference. Three rented computers of the same kind, 4 processors of an "Intel Xeon
+Processor", 4 rounds on each:
+
+| Page | Computer | v1.0.0, v1.1.0 | Change | v1.0.0 against itself | Rounds |
+|---|---|---|---|---|---|
+| Home screen | all | 0.447, 0.202 s | -55.2 % (-57.2 to -53.1) | -7.2 % (-12.1 to +2.1) | 12 |
+| Home screen | nat-2 | 0.471, 0.197 s | -55.6 % (-64.5 to -45.2) | -9.6 % (-13.5 to +9.9) | 4 |
+| Home screen | nat-3 | 0.438, 0.191 s | -56.3 % (-57.8 to -53.3) | -1.2 % (-6.0 to +4.4) | 4 |
+| Home screen | nat-4 | 0.428, 0.216 s | -53.9 % (-55.6 to -47.7) | -15.9 % (-26.5 to +4.3) | 4 |
+| Print | all | 0.896, 0.647 s | -26.6 % (-29.1 to -24.8) | +0.4 % (-2.1 to +4.8) | 8 |
+| Print, all rounds | all | 0.905, 0.669 s | -26.6 % (-28.8 to -22.9) | 0.0 % (-3.1 to +1.5) | 12 |
+| Print, all rounds | nat-2 | 0.943, 0.683 s | -23.5 % (-40.7 to -14.6) | -1.0 % (-4.0 to +2.0) | 4 |
+| Print, all rounds | nat-3 | 0.885, 0.632 s | -27.1 % (-33.1 to -24.8) | +0.2 % (-2.1 to +4.8) | 4 |
+| Print, all rounds | nat-4 | 0.910, 0.704 s | -27.1 % (-29.1 to -15.0) | -3.7 % (-21.4 to +8.2) | 4 |
+
+With 4 rounds the interval is the lowest and the highest round. The home screen is
+idle, from 90 to 150 s after it first stands still: before that both versions run
+faster than real time to make up for the start. The print is the first file of the
+printer, from 100 to 250 mm of filament. In four of its rounds a run of v1.0.0 was
+more than 2 % off real time; the row with 8 rounds leaves them out, as fixed
+beforehand. v1.1.0 kept real time in all of them. At the home screen v1.0.0 differs
+from itself by up to 27 % in a round, so the change there is about half, not a
+number to the percent. No comparison of this kind was made on macOS, which v1.0.0
+did not have, or on Windows.
 
 ## Misses of the per-CPU block cache
 
