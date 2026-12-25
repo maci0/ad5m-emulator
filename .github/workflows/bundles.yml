@@ -1,8 +1,9 @@
-# Builds ad5m-emulator on systems that we do not have, and tries it there. Runs
-# only for a push to trial/bundles. It releases nothing. The QEMU is built here too and
-# must have the bytes that tools/native-parts.json pins. For the native machine
-# the program loads the official firmware into the temporary directory of the
-# runner, which is deleted at the end; it is in no artifact, cache or log.
+# Tries ad5m-emulator with the files of a release that is still a draft: packs,
+# native QEMU and bootloader. Runs only for a push to trial/bundles. It releases
+# nothing. The program is built from this commit, with the list of the draft in
+# web/src/disk/published-packs.json. It loads the official firmware into the
+# temporary directory of the runner; neither that nor a file of the draft is in
+# an artifact, cache or log.
 # Computers with macOS are few, so the jobs for Linux and Windows do not wait for them.
 name: Trial of the program
 on:
@@ -12,57 +13,29 @@ on:
 permissions:
   contents: read
 
+env:
+  # The id of the draft. .github/draft.sums has SHA-256 and name of each file that the trial loads.
+  DRAFT: '496714615'
+
 concurrency:
   group: trial-bundles
   cancel-in-progress: true
 
 jobs:
-  qemu:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { system: linux-x64, build: scripts/build-bundle-qemu.sh, out: build/bundle-qemu }
-          - { system: windows-x64, build: scripts/build-port-qemu.sh windows-x64, out: build/port-qemu/windows-x64 }
-    name: QEMU for ${{ matrix.system }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
-      - run: ${{ matrix.build }}
-      - name: They are the pinned files
-        run: |
-          bun tools/verify/pin-native.ts v1.1.0 build/native-parts "${{ matrix.system }}=${{ matrix.out }}"
-          git diff --exit-code tools/native-parts.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qemu-${{ matrix.system }}
-          path: build/native-parts/
-          if-no-files-found: error
-          retention-days: 7
-
   program:
-    needs: qemu
-    # Also if the QEMU for one system failed. For that system the download below fails.
-    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, system: linux-x64 }
+          - { os: ubuntu-24.04, system: linux-x64, exe: '' }
           - { os: windows-2025, system: windows-x64, exe: .exe }
-    name: ${{ matrix.system }}
+    name: program for ${{ matrix.system }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &program
       # The files inside the program are those of git, to the byte.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,242 +44,160 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.5.0
-      - name: The QEMU for this system
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: qemu-${{ matrix.system }}
-          path: build/native-parts
-      # Until the version is raised for the release. Then this changes nothing.
-      - name: The version
-        run: |
-          sed -i 's/"version": "[0-9.]*"/"version": "1.1.0"/' tools/package.json
-      - run: scripts/build-local.sh
-      - name: The same with a higher version
-        run: |
-          sed -i 's/"version": "[0-9.]*"/"version": "99.0.0"/' tools/package.json
-          OUT="build/next/ad5m-emulator${{ matrix.exe }}" scripts/build-local.sh
-      - name: Install, start, update, end
-        if: ${{ !cancelled() }}
-        run: bun tools/verify/try-program.ts "build/ad5m-emulator${{ matrix.exe }}" "build/next/ad5m-emulator${{ matrix.exe }}"
-      - name: A new printer to the home screen, then twice the kept one
-        if: ${{ !cancelled() }}
-        timeout-minutes: 45
-        env:
-          TMPDIR: ${{ runner.temp }}
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-        run: bun tools/verify/try-native.ts "build/ad5m-emulator${{ matrix.exe }}" build/native-parts
-      - name: Tests of what differs by system
-        if: ${{ !cancelled() }}
-        run: |
-          bun test --timeout 60000 tools/lock.test.ts tools/places.test.ts tools/sparse.test.ts tools/install-ps1.test.ts 2>&1 | tee "$RUNNER_TEMP/tests.log"
-          # In Windows a skipped test is an installer that nobody tried.
-          if [ "$RUNNER_OS" = Windows ] && grep '^(skip)' "$RUNNER_TEMP/tests.log"; then exit 1; fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: ad5m-emulator-${{ matrix.system }}
-          path: build/ad5m-emulator${{ matrix.exe }}
-          if-no-files-found: error
-          retention-days: 7
-
-  # The published v1.0.0 and this program take turns with one printer.
-  exchange:
-    needs: program
-    # Also if Windows failed. Without the program its download fails.
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { made: v1.0.0 }
-          - { made: v1.1.0, order: --new-first }
-    name: a printer of ${{ matrix.made }} in both versions
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: qemu-linux-x64
-          path: release
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: ad5m-emulator-linux-x64
-          path: release
-      - name: The files under their names in the release
-        run: |
-          cd release
-          mv ad5m-emulator ad5m-emulator-linux-x64
-          # An artifact does not keep the mark of a program.
-          chmod +x ad5m-emulator-linux-x64
-          sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS"
-          mv "$RUNNER_TEMP/SHA256SUMS" .
-      - run: bun tools/verify/try-move.ts release/ad5m-emulator-linux-x64 "$RUNNER_TEMP/home" ${{ matrix.order }}
-      - name: Delete the firmware
-        if: always()
-        run: rm -rf "${RUNNER_TEMP:?}/home"
-
-  # Makes QEMU and program for both processors: scripts/build-port-qemu.sh builds for Intel only on Apple silicon, and
-  # Homebrew has no ready packages for Intel any more.
-  macos:
-    name: macos-arm64
-    runs-on: macos-15
-    timeout-minutes: 120
-    env:
-      # The Xcode that made the pinned files. The runner has several, and its default can change.
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-    steps:
-      - name: The compiler is that of the pinned files
-        run: |
-          xcodebuild -version
-          clang --version | tee "$RUNNER_TEMP/clang"
-          grep -qF 'clang-1700.0.13.5' "$RUNNER_TEMP/clang"
-          test "$(xcrun --show-sdk-version)" = 15.5
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
-      # Only for the builds: the trials use what a Mac has. If this step fails or runs out of time, Homebrew is the reason.
-      - name: Tools from Homebrew, and Bun for Intel
+      - name: GNU tools from Homebrew
+        if: runner.os == 'macOS'
         timeout-minutes: 10
         run: |
-          brew install bash bison coreutils findutils flock gnu-sed gpatch grep meson ninja pkgconf
-          gnu=
-          for name in coreutils findutils gnu-sed grep; do gnu=$(brew --prefix "$name")/libexec/gnubin:$gnu; done
+          brew install bash coreutils findutils grep gnu-sed
+          gnu=$(brew --prefix)/bin:
+          for name in coreutils findutils grep gnu-sed; do gnu=$(brew --prefix "$name")/libexec/gnubin:$gnu; done
           echo "GNU=$gnu" >>"$GITHUB_ENV"
-          echo "FOR_QEMU=$(brew --prefix bison)/bin:$(brew --prefix coreutils)/libexec/gnubin:" >>"$GITHUB_ENV"
+      - name: Bun for Intel
+        if: runner.os == 'macOS'
+        run: |
           /usr/bin/arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-darwin-x64-baseline.zip
           echo '4a680c67c2534ead464546ef32f541a74de6559790ff9876e029e937d0dfc4ec  bun.zip' | shasum -a 256 -c
           unzip -q bun.zip
-          test "$(bun-darwin-x64-baseline/bun -p process.arch)" = x64
           echo "BUN_INTEL=$RUNNER_TEMP/bun-darwin-x64-baseline/bun" >>"$GITHUB_ENV"
-      - name: QEMU for both processors
+      - name: The program, and the same with a higher version
         run: |
-          export PATH="$FOR_QEMU$PATH"
-          for t in macos-arm64 macos-x64; do
-            scripts/build-port-qemu.sh $t >"$RUNNER_TEMP/$t.log" 2>&1 || { tail -n 80 "$RUNNER_TEMP/$t.log"; exit 1; }
-          done
-      # Homebrew's tools have no pinned version. A difference is only told: other bytes stop the next step.
-      - name: The tools, beside those of the pinned files
-        run: |
-          "$(brew --prefix bison)/bin/bison" --version | head -n 1
-          for t in macos-arm64 macos-x64; do
-            diff ".github/tools-$t.txt" "build/port-qemu/$t/tools.txt" && echo "$t: the same tools" || echo "::warning::$t: other tools, see the log"
-          done
-      - name: They are the pinned files
-        run: |
-          for t in macos-arm64 macos-x64; do
-            bun tools/verify/pin-native.ts v1.1.0 "build/native-$t" "$t=build/port-qemu/$t"
-          done
-          git diff --exit-code tools/native-parts.json
-      - name: The program for both processors, and the same with a higher version
-        id: program
-        run: |
-          export PATH="$GNU$PATH"
-          mkdir -p build/intel build/intel-next
-          sed -i 's/"version": "[0-9.]*"/"version": "1.1.0"/' tools/package.json
+          export PATH="${GNU:-}$PATH"
+          test "$(bun -p 'require("./tools/package.json").version')" = 1.1.0
           scripts/build-local.sh
-          COMPILE_BUN="$BUN_INTEL" OUT=build/intel/ad5m-emulator scripts/build-local.sh
-          sed -i 's/"version": "[0-9.]*"/"version": "99.0.0"/' tools/package.json
-          OUT=build/next/ad5m-emulator scripts/build-local.sh
-          COMPILE_BUN="$BUN_INTEL" OUT=build/intel-next/ad5m-emulator scripts/build-local.sh
-          codesign --verify --verbose build/ad5m-emulator build/intel/ad5m-emulator
-          for f in build/intel/ad5m-emulator build/intel-next/ad5m-emulator; do test "$(lipo -archs "$f")" = x86_64; done
+          if [ -n "${BUN_INTEL:-}" ]; then COMPILE_BUN="$BUN_INTEL" OUT=build/intel/ad5m-emulator scripts/build-local.sh; fi
+          sed 's/"version": "[0-9.]*"/"version": "99.0.0"/' tools/package.json >"$RUNNER_TEMP/package.json"
+          cp "$RUNNER_TEMP/package.json" tools/package.json
+          OUT="build/next/ad5m-emulator${{ matrix.exe }}" scripts/build-local.sh
+          if [ -n "${BUN_INTEL:-}" ]; then
+            COMPILE_BUN="$BUN_INTEL" OUT=build/intel-next/ad5m-emulator scripts/build-local.sh
+            codesign --verify --verbose build/ad5m-emulator build/intel/ad5m-emulator
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qemu-macos-arm64
-          path: build/native-macos-arm64/
+          name: ad5m-emulator-${{ matrix.system }}
+          path: build/ad5m-emulator${{ matrix.exe }}
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qemu-macos-x64
-          path: build/native-macos-x64/
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ad5m-emulator-macos-arm64
-          path: build/ad5m-emulator
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'macOS'
         with:
           name: ad5m-emulator-macos-x64
           path: build/intel/ad5m-emulator
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'macOS'
         with:
           name: next-macos-x64
           path: build/intel-next/ad5m-emulator
           if-no-files-found: error
           retention-days: 1
       - name: Install, start, update, end
-        run: bun tools/verify/try-program.ts build/ad5m-emulator build/next/ad5m-emulator
-      - name: A new printer to the home screen, then twice the kept one
-        if: ${{ !cancelled() && steps.program.outcome == 'success' }}
-        timeout-minutes: 45
-        env:
-          TMPDIR: ${{ runner.temp }}
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-        run: bun tools/verify/try-native.ts build/ad5m-emulator build/native-macos-arm64
-      - name: Tests of what differs by system
-        if: ${{ !cancelled() && steps.program.outcome == 'success' }}
-        run: bun test --timeout 60000 tools/lock.test.ts tools/places.test.ts tools/sparse.test.ts
+        run: bun tools/verify/try-program.ts "build/ad5m-emulator${{ matrix.exe }}" "build/next/ad5m-emulator${{ matrix.exe }}"
 
-  # The files from above on a Mac with an Intel processor, without the tools of the build.
-  intel:
-    needs: macos
-    # Also if a trial on Apple silicon failed. Without the files the download fails.
+  program-macos:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, system: macos-arm64, exe: '' }
+    name: program for ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps: *program
+
+  # Only a token that may write sees a draft. So these two jobs have no action that takes the token by itself, build
+  # nothing, and only the step that loads the files has the token. The files go into no artifact: that would be public.
+  packs:
+    needs: program
     if: ${{ !cancelled() }}
-    name: macos-x64 on Intel
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, system: linux-x64, exe: '', bun: bun-linux-x64, sum: a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e, sha: sha256sum }
+          - { os: windows-2025, system: windows-x64, exe: .exe, bun: bun-windows-x64, sum: a0d14cdac6a3b97cb232fa0786fd371f2634241067e3e6b7f0ed73dcb3054511, sha: sha256sum }
+    name: files of the draft, ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps: &packs
+      - name: This commit, and Bun
+        run: |
+          mkdir release
+          git -c core.autocrlf=false clone -q --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" tree
+          git -C tree -c core.autocrlf=false -c advice.detachedHead=false checkout -q "$GITHUB_SHA"
+          curl -fsSL --retry 3 -o bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/${{ matrix.bun }}.zip"
+          echo "${{ matrix.sum }} *bun.zip" | ${{ matrix.sha }} -c
+          # The Git Bash of Windows runners has no unzip; the tar of Windows reads zip.
+          if [ "$RUNNER_OS" = Windows ]; then "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf bun.zip; else unzip -q bun.zip; fi
+          cd "${{ matrix.bun }}" && { cygpath -w "$PWD" 2>/dev/null || pwd; } >>"$GITHUB_PATH"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: ad5m-emulator-macos-x64
-          path: build
+          name: ad5m-emulator-${{ matrix.system }}
+          path: program
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: matrix.system == 'macos-x64'
         with:
           name: next-macos-x64
-          path: build/next
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: qemu-macos-x64
-          path: build/native-parts
-      # An artifact does not keep the mark of a program.
-      - run: |
-          chmod +x build/ad5m-emulator build/next/ad5m-emulator
-          codesign --verify --verbose build/ad5m-emulator
-      - name: Install, start, update, end
-        run: bun tools/verify/try-program.ts build/ad5m-emulator build/next/ad5m-emulator
-      - name: A new printer to the home screen, then twice the kept one
+          path: next
+      - name: Install, start, update, end on Intel
+        if: matrix.system == 'macos-x64'
+        run: |
+          chmod +x program/ad5m-emulator next/ad5m-emulator
+          bun tree/tools/verify/try-program.ts program/ad5m-emulator next/ad5m-emulator
+      - name: The files of the draft
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tree/.github/draft.sh "$DRAFT" tree/.github/draft.sums release
+      - name: The program under its name in the release
+        run: |
+          mv "program/ad5m-emulator${{ matrix.exe }}" "release/ad5m-emulator-${{ matrix.system }}${{ matrix.exe }}"
+          # An artifact does not keep the mark of a program.
+          chmod +x release/ad5m-emulator-*
+          (cd release && ${{ matrix.sha }} -- * >../SHA256SUMS) && mv SHA256SUMS release/
+      - name: A new printer to the home screen, then twice the kept one
         timeout-minutes: 45
         env:
           TMPDIR: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: bun tools/verify/try-native.ts build/ad5m-emulator build/native-parts
-      - name: Tests of what differs by system
-        if: ${{ !cancelled() }}
-        run: bun test --timeout 60000 tools/lock.test.ts tools/places.test.ts tools/sparse.test.ts
+        run: bun tree/tools/verify/try-native.ts "release/ad5m-emulator-${{ matrix.system }}${{ matrix.exe }}" release
+      - name: A printer of v1.0.0 in both versions
+        if: ${{ !cancelled() && matrix.system == 'linux-x64' }}
+        run: bun tree/tools/verify/try-move.ts release/ad5m-emulator-linux-x64 "$RUNNER_TEMP/old"
+      - name: A printer of v1.1.0 in both versions
+        if: ${{ !cancelled() && matrix.system == 'linux-x64' }}
+        run: bun tree/tools/verify/try-move.ts release/ad5m-emulator-linux-x64 "$RUNNER_TEMP/new" --new-first
+      - name: Delete the firmware
+        if: always()
+        run: rm -rf "${RUNNER_TEMP:?}/old" "${RUNNER_TEMP:?}/new"
+
+  packs-macos:
+    needs: program-macos
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, system: macos-arm64, exe: '', bun: bun-darwin-aarch64, sum: f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67, sha: shasum -a 256 }
+          - { os: macos-15-intel, system: macos-x64, exe: '', bun: bun-darwin-x64-baseline, sum: 4a680c67c2534ead464546ef32f541a74de6559790ff9876e029e937d0dfc4ec, sha: shasum -a 256 }
+    name: files of the draft, ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps: *packs
