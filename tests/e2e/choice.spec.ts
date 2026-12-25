@@ -1189,3 +1189,73 @@ test('"Power" without a printer opens the start panel, and Escape closes it', as
     await expect(page.locator('#dock')).toBeVisible();
   }
 });
+
+test('an emulator that stands is told over the picture on every screen, with a button for a new start', async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('Escape');
+  /** As the page sees a machine whose emulator stands. */
+  const stand = (stands: 'start' | 'run' | null) => page.evaluate((stands) => {
+    const { machine } = window as unknown as { machine: { onChange(): void } };
+    const steps = ['The kernel runs', 'The printer is ready'].map((name) => ({ name, at: null }));
+    const disk = { id: 'x', recipe: 'r', stores: true, shared: false, startedOnce: true, forgeX: null, software: null, bytes: 1, full: false, onChange: null };
+    Object.defineProperty(machine, 'disk', { configurable: true, value: disk });
+    Object.assign(machine, { progress: () => ({ doing: 'Starting the emulator', trouble: null, waited: 70, steps, own: null, shown: false, still: null, installs: false, direct: true, forgeX: false, done: false, restored: null, off: false, ended: null, stands }) });
+    machine.onChange();
+  }, stands);
+  const notice = page.getByRole('alert').filter({ hasText: 'The emulator stands still' });
+  const go = notice.getByRole('button', { name: 'Start again' });
+  for (const [width, height] of [[1920, 1080], [1366, 768], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const panel of [false, true]) {
+      if (await page.locator('#start').isVisible() !== panel) await (panel ? real(page).click() : page.keyboard.press('Escape'));
+      await stand('run');
+      await expect(notice).toContainText('what it was doing, for example a print, is lost. Its disk stays in this browser');
+      const lies = await notice.evaluate((e) => {
+        const [b, view] = [e.getBoundingClientRect(), document.querySelector('#view')!.getBoundingClientRect()];
+        const inside = (r: DOMRect) => r.left >= view.left && r.right <= view.right && r.top >= view.top && r.bottom <= Math.min(view.bottom, innerHeight);
+        const button = e.querySelector('button')!;
+        const at = button.getBoundingClientRect();
+        // The first and the last line, and the button, are on top.
+        const free = [[b.left + b.width / 2, b.top + 3], [b.left + b.width / 2, b.bottom - 3], [at.left + at.width / 2, at.top + at.height / 2]]
+          .every(([x, y]) => e.contains(document.elementFromPoint(x!, y!)));
+        return { inside: inside(b) && inside(at), whole: e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth, free };
+      });
+      expect(lies, `${width}x${height}, panel ${panel}`).toEqual({ inside: true, whole: true, free: true });
+      await expect(real(page)).toHaveText(/^Real firmware stands still/);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${width}-${panel ? 'panel' : 'picture'}.png` });
+      // It goes on by itself.
+      await stand(null);
+      await expect(notice).toBeHidden();
+    }
+  }
+  await stand('start');
+  await go.focus();
+  await page.evaluate(() => Object.assign(window, { same: true }));
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => 'same' in window).catch(() => true), { timeout: 60_000 }).toBe(false);
+  await expect(page.locator('#start')).toBeVisible({ timeout: 60_000 });
+});
+
+for (const [name, later] of [['goes on by itself', false], ['waits for the visitor, if the printer ran since', true]] as const) {
+  test(`after an emulator that stood, the saved printer ${name}`, async ({ page }) => {
+    const { saved, now } = await withRealState(page);
+    const files = await withFiles(page);
+    if (!later) await page.evaluate(async ([id, size]) => {
+      const dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('ad5m-disks')).getDirectoryHandle(id);
+      const out = await (await dir.getFileHandle('index')).createWritable({ keepExistingData: true });
+      await out.truncate(size);
+      await out.close();
+    }, [PRINTER.id, saved + 16] as const);
+    await page.evaluate(() => history.replaceState({ choose: true, resume: true }, ''));
+    await page.reload();
+    const panel = page.locator('#start');
+    if (later) {
+      await expect(panel).toContainText('what was written or installed after it is lost', { timeout: 60_000 });
+      await expect(panel).not.toContainText('Downloading');
+      expect(await indexSize(page)).toBe(now);
+    } else {
+      await expect(panel).toContainText('Downloading firmware 5.1.9', { timeout: 60_000 });
+    }
+    files.go();
+  });
+}

@@ -90,11 +90,12 @@ export interface Told {
 const stuck = (t: Trouble | null | undefined | false): boolean => !!t && t.state !== 'again';
 
 /** `rate`: speed and clock of the machine that is shown. `load`: the state of the firmware picker. */
-export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> & Partial<Pick<Progress, 'trouble' | 'off' | 'installs'>>) | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
+export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progress, 'done' | 'ended' | 'waited' | 'steps'> & Partial<Pick<Progress, 'trouble' | 'off' | 'installs' | 'stands'>>) | null, rate: { x: number; atNs: bigint } | null, load: PickerState | null): Told {
   const [x, at] = rate ? [`${rate.x.toFixed(2)}×`, `, ${clock(seconds(rate.atNs))}`] : ['', ''];
   const share = p && p.steps.filter((q) => q.at !== null).length / p.steps.length;
   const live = s.source === 'live';
   if (live && s.ended) return { brief: ['stopped', '', ''], act: 'Start again', share: null };
+  if (p?.stands) return { brief: ['stands still', '', ''], act: p.done ? 'Save or stop' : 'Progress', share: p.done ? null : share };
   if (live && p?.off) return { brief: ['switched off', '', ''], act: 'Save or stop', share: null };
   // The panel can be shut, and nothing goes on without the visitor.
   if (stuck(p?.ended === null ? !p.done && p.trouble : load && 'trouble' in load ? load.trouble : null)) return { brief: ['waiting', ' for a file', ''], act: 'Progress', share };
@@ -113,8 +114,8 @@ export function told(s: Pick<OpeningState, 'source' | 'ended'>, p: (Pick<Progres
 export const leaveText = (kept: boolean, savable: boolean, link = false): string =>
   `${link ? 'The address now holds a link to another printer. Opening it switches this one off.' : 'This switches the printer off.'} ${kept ? 'Its disk stays in this browser. What it does at the moment, for example a print, is lost' : 'Nothing of it is kept'}${savable ? ', unless you save it first' : ''}.`;
 
-/** State of the page's history entry: open the start panel after a reload, and start this firmware with the pack of this recipe; or show the recording without asking. */
-interface Choose { choose?: true; start?: string; recipe?: string | null; watch?: true }
+/** State of the page's history entry: open the start panel after a reload, and go on with the saved printer or start this firmware with the pack of this recipe; or show the recording without asking. */
+interface Choose { choose?: true; resume?: true; start?: string; recipe?: string | null; watch?: true }
 
 /** Beside the button that starts firmware from the offered pack: what that means for the printers here that have it. */
 export function aboutStart(version: string, printers: readonly Printer[]): string | null {
@@ -125,6 +126,8 @@ export function aboutStart(version: string, printers: readonly Printer[]): strin
   return goesOn ? `Your printer with firmware ${firmwareName(version, goesOn.software)} goes on with its disk as you left it.` : `This starts a new printer. ${kept}`;
 }
 
+/** For the end of an emulator that stands: the worker of its disk gets 5 s to finish a write. */
+const END_MS = 6000;
 /** How long a start waits for what is known of the printers here. */
 const LOOK_MS = 3000;
 
@@ -262,13 +265,14 @@ export class SourceBar {
     this.named.ariaHidden = 'true';
     this.waiting.hidden = true;
     const boot = (this.boot = machine && new BootView(machine));
+    if (boot) boot.onAgain = () => void this.startAgain();
     if (boot) boot.onWatch = () => this.onWatch?.();
     const packs = this.packs = new PackFinder();
     this.saved = machine && new SavedView(machine, undefined, packs);
     this.disks = machine && new DisksView(machine, () => this.show(true), undefined, packs);
     if (this.disks) panel.before(this.disks.full);
     if (this.saved) this.disks?.full.append(this.saved.drop);
-    if (boot) panel.before(boot.notice);
+    if (boot) panel.before(boot.notice, boot.stands);
     this.share = machine && place && new ShareView(machine, place, () => this.show(true));
     if (this.share) label.after(this.share.line);
     this.ended.className = 'ended stopped';
@@ -403,7 +407,8 @@ export class SourceBar {
     const after = history.state as Choose | null;
     if (after?.choose || after?.watch) history.replaceState(null, '');
     this.asked = after?.watch === true;
-    if (after?.start !== undefined) this.run(after.start, after.recipe ?? null);
+    if (after?.resume) this.resume();
+    else if (after?.start !== undefined) this.run(after.start, after.recipe ?? null);
     else if (after?.choose || this.share?.opened) this.show(true);
     // A reload, another address or a closed tab ends the printer. The browser asks in its own words.
     addEventListener('beforeunload', (e) => {
@@ -461,6 +466,20 @@ export class SourceBar {
       if (mine) return this.goOn(mine);
       // Not a new printer in place of one that cannot be told yet, or that only a newer page can start. The panel says so.
       if (this.disks?.of(which).some((p) => p.base === 'unread' || p.base === 'newer') !== true) void picker.download(which, picker.stored()?.version === which);
+    })();
+    this.show(true);
+    if (this.sources?.picker.state().phase !== 'choose') return;
+    const go = this.next;
+    this.next = null;
+    go();
+  }
+
+  /** Goes on with the saved printer, which the visitor has asked for before this page was loaded again. */
+  private resume(): void {
+    this.next = () => void (async () => {
+      await this.saved?.refresh();
+      // If another tab ran the printer since, the panel says what that would cost, and waits.
+      if (this.sources?.picker.state().phase === 'choose' && this.saved?.next) await this.saved.resume();
     })();
     this.show(true);
     if (this.sources?.picker.state().phase !== 'choose') return;
@@ -596,6 +615,24 @@ export class SourceBar {
     if (this.share?.opening) return { text: 'Open the link again', go: () => location.reload() };
     const s = this.sources?.picker.state();
     return s?.phase === 'ready' && s.way === 'official' ? { text: `Start firmware ${s.version} again`, go: () => this.reload({ choose: true, ...(s.version !== null && { start: s.version, recipe: this.recipe }) }) } : null;
+  }
+
+  /** For an emulator that stands: ends it, which gives its disk back, and starts the same on a new page. */
+  private async startAgain(): Promise<void> {
+    const { machine } = this;
+    const p = machine?.progress();
+    if (!machine || !p) return;
+    const link = this.share?.opening === true;
+    const s = this.sources?.picker.state();
+    const official = s?.phase === 'ready' && s.way === 'official';
+    const next: Choose = !official ? { choose: true }
+      : p.stands === 'start' && p.restored ? { choose: true, resume: true }
+      : { choose: true, ...(s.version !== null && { start: s.version, recipe: this.recipe }) };
+    this.going = true;
+    // The new page ends what is left after that.
+    await Promise.race([machine.stop(), new Promise((r) => setTimeout(r, END_MS))]);
+    if (link) location.reload();
+    else this.reload(next);
   }
 
   /** Another source needs a new page. The address of a link or of a start is left behind. */

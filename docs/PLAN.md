@@ -188,7 +188,7 @@ The 3D printer must look like the real Adventurer 5M Pro: same parts, lights, ma
 | G6 safety | stock config, heater on, no help from us: a thermistor that opens or comes loose ends in Klipper's "not heating at expected rate" shutdown, within 30 s at the target and within 215 s before or during heating, at full power until then. A loose sensor that still warms delays this (404 s measured). With the heater off an open thermistor causes no shutdown. The stock UI refuses to heat or print below about -10 °C, shown on the full machine; after the shutdown for a loose sensor it shows no message |
 | G7 browser | the same machine boots in headless Chromium; virtual/wall ratio measured and shown |
 | G9 full boot | from reset with no `-kernel`: `boot0`, OP-TEE and U-Boot messages on the console, boot logo in the framebuffer, then G1 and G2 on the same run |
-| G8 public | Pages site live; a scan of the deployed artifact finds no vendor file hashes |
+| G8 public | Pages site live; a scan of the deployed artifact finds no vendor file hashes, but for the Forge-X package that the owner approved ([base-pack.md](base-pack.md#forge-x-on-the-site)) |
 
 G1, G2 and G3 passed on 2026-12-22 in the native build. G4, G5 and G9 passed on
 2026-12-23 in the native build with the stock root file system, and on the same day

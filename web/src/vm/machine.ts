@@ -24,9 +24,11 @@ export interface VmOptions {
   store?: StoreStart;
   /** Result of Vm.saveState() from a machine with the same arguments. */
   resumeFrom?: Uint8Array;
+  /** QEMU calls into the page for a file, as it does all the time while it starts. */
+  onFileCall?: () => void;
   /** Called before QEMU starts. */
   prepare?: (bridge: VmBridge) => void;
-  /** Ends the download of the module. */
+  /** Ends the start: the download of the module, or QEMU while it begins. */
   signal?: AbortSignal;
   onProgress?: (label: string, done: number, total: number) => void;
   /** QEMU's own messages, one line at a time. */
@@ -56,12 +58,28 @@ interface QemuModule {
     readFile(path: string): Uint8Array;
     unlink(path: string): void;
     mkdirTree(path: string): void;
-  };
+  } & Record<typeof FILE_CALLS[number], (...args: unknown[]) => unknown>;
   _wasm_bridge(): number;
   /** Missing in earlier builds, which links still load. */
   _wasm_bridge_features?(): number;
   _wasm_bridge_stop(): void;
 }
+/** The system calls of Emscripten's script go through these. */
+const FILE_CALLS = ['open', 'close', 'read', 'write', 'llseek', 'stat', 'getStream'] as const;
+
+/** Tells `on` about every file call of QEMU. The threads make them on the main thread. */
+function hearFiles(fs: QemuModule['FS'], on: () => void): void {
+  for (const name of FILE_CALLS) {
+    const real = fs[name];
+    // An earlier build, for a link, can lack one.
+    if (typeof real !== 'function') continue;
+    fs[name] = (...args) => {
+      on();
+      return real.apply(fs, args);
+    };
+  }
+}
+
 type InstantiateDone = (instance: WebAssembly.Instance, module: WebAssembly.Module) => void;
 type Factory = (init: Record<string, unknown>) => Promise<QemuModule>;
 
@@ -252,8 +270,16 @@ export class Vm {
     const { default: create } = await import(/* @vite-ignore */ js) as { default: Factory };
     let disk: Worker | null = null;
     let bridge: VmBridge | null = null;
+    let begun: QemuModule | null = null;
+    let cancel = () => {};
     // The factory's promise never settles if instantiation fails.
     const module = await new Promise<QemuModule>((resolve, reject) => {
+      cancel = () => {
+        // Its threads would keep the memory, and the disk its worker.
+        begun?._wasm_bridge_stop();
+        reject(o.signal?.reason);
+      };
+      o.signal?.addEventListener('abort', cancel);
       create({
         arguments: [...o.args, ...(o.resumeFrom ? ['-incoming', `file:${STATE_FILE}`] : [])],
         mainScriptUrlOrBlob: js,
@@ -276,11 +302,13 @@ export class Vm {
         },
         onExit: (code: number) => o.onExit?.(`exit code ${code}`),
         preRun: [(m: QemuModule) => {
+          begun = m;
           for (const f of o.files ?? []) {
             m.FS.mkdirTree(f.path.slice(0, f.path.lastIndexOf('/')) || '/');
             m.FS.writeFile(f.path, f.data);
           }
           if (o.resumeFrom) m.FS.writeFile(STATE_FILE, o.resumeFrom);
+          if (o.onFileCall) hearFiles(m.FS, o.onFileCall);
           // Before main(): opening the machine can already read the disk.
           const memory = m.wasmMemory.buffer;
           bridge = new VmBridge(memory, m._wasm_bridge(), m._wasm_bridge_features?.() ?? 0);
@@ -294,7 +322,7 @@ export class Vm {
     }).catch(async (e: unknown) => {
       if (disk) await stopDisk(disk);
       throw e;
-    });
+    }).finally(() => o.signal?.removeEventListener('abort', cancel));
     if (!bridge) throw new Error('QEMU started without its bridge');
     const vm = new Vm(module, bridge, disk, o);
     // A machine is saved in the paused state. QEMU obeys once it is loaded.

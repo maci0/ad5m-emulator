@@ -1,13 +1,14 @@
 // The live pictures of the chamber camera and what they mean for a link. QEMU
 // is a stand-in: a bridge and a twin region without a machine behind them.
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { afterEach, expect, type Mock, spyOn, test } from 'bun:test';
+import { afterEach, expect, jest, type Mock, spyOn, test } from 'bun:test';
 import { BridgeWord as W, VmBridge } from '../vm/bridge';
 import { BrowserMachine } from '../ui/machine';
 import { Vm, type VmOptions } from '../vm/machine';
 import {
   AD5M_CMD_RECORD_SIZE, AD5M_TWIN_ABI, AD5M_TWIN_MAGIC, Ad5mCmdOp as Op, Ad5mCmdRecordLayout as Cmd, Ad5mInput, Ad5mTwinHeaderLayout as Header, Ad5mTwinStateLayout as State,
 } from './layout.gen';
+import { STANDS_MS } from './standstill';
 import { WasmBackend, type WasmBackendOptions } from './wasm-backend';
 
 const BRIDGE = 1024;
@@ -477,3 +478,82 @@ test('a restart with other boot files keeps the switches, the faults and the tra
   word(next, State.cmd_tail)[0] = sent.length;
   await until(() => shown()[1] === 0);
 });
+
+/** With the timers and the clock of the test. */
+async function held(work: (step: (ms: number) => Promise<void>) => Promise<void>): Promise<void> {
+  jest.useFakeTimers();
+  try {
+    await work(async (ms) => {
+      jest.advanceTimersByTime(ms);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+  } finally {
+    for (const b of backends.splice(0)) void b.dispose();
+    jest.useRealTimers();
+  }
+}
+const SECOND = 1000;
+
+test('an emulator that stands before its machine runs is told, one that is only slow is not', () => held(async (step) => {
+  let o: VmOptions | undefined;
+  // As with the fault: QEMU has begun, and nothing more comes.
+  spies.push(spyOn(Vm, 'start').mockImplementation((options) => {
+    o = options;
+    return new Promise(() => {});
+  }));
+  const backend = new WasmBackend({ moduleUrl: 'none', args: [], resumeFrom: new Uint8Array(1) });
+  backends.push(backend);
+  void backend.start();
+  // The download and the compiler have limits of their own, or none.
+  await step(20 * STANDS_MS);
+  expect(backend.stands).toBe(false);
+  o!.prepare!(new Machine().bridge);
+  for (const sign of [() => o!.onFileCall!(), () => o!.onLog!('a line'), () => o!.onDiskRead!(1), () => o!.onDiskLoaded!(1)]) {
+    await step(STANDS_MS - 2 * SECOND);
+    expect(backend.stands).toBe(false);
+    sign();
+  }
+  await step(STANDS_MS + SECOND);
+  expect([backend.stands, backend.status().phase]).toEqual([true, 'loading']);
+  // It goes on by itself.
+  o!.onFileCall!();
+  await step(SECOND);
+  expect(backend.stands).toBe(false);
+}));
+
+test('a running machine whose clock stands is told; a paused one, and one that waits for its disk, is not', () => held(async (step) => {
+  const { backend, machine } = await start({});
+  const { words, clocks } = machine;
+  await step(SECOND);
+  expect(backend.status().phase).toBe('running');
+  for (let n = 0; n < 5; n++) {
+    clocks[Clock.vtime]! += 1n;
+    await step(STANDS_MS - 2 * SECOND);
+  }
+  expect(backend.stands).toBe(false);
+  machine.running = false;
+  await step(20 * STANDS_MS);
+  expect([backend.stands, backend.status().phase]).toEqual([false, 'paused']);
+  // QEMU does not take the order.
+  backend.resume();
+  await step(STANDS_MS + SECOND);
+  expect(backend.stands).toBe(true);
+  words[W.ctl] = 0;
+  machine.running = true;
+  await step(SECOND);
+  expect(backend.stands).toBe(false);
+
+  // One slot for reads, asked for, and the one for writes.
+  const RING = 40960;
+  const ring = new Uint32Array(machine.memory, RING, 16);
+  ring[1] = 1;
+  words[W.diskAddr] = RING;
+  for (const slot of [4, 10]) {
+    ring[slot] = 1;
+    await step(20 * STANDS_MS);
+    expect(backend.stands).toBe(false);
+    ring[slot] = 0;
+  }
+  await step(STANDS_MS + SECOND);
+  expect(backend.stands).toBe(true);
+}));

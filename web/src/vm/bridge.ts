@@ -68,6 +68,7 @@ export class VmBridge {
   get running(): boolean { return this.word(BridgeWord.running) !== 0; }
   get twinAddress(): number { return this.word(BridgeWord.twinAddr); }
   get diskAddress(): number { return this.word(BridgeWord.diskAddr); }
+  get usbAddress(): number { return this.word(BridgeWord.usbAddr); }
   /** How often the machine was reset since QEMU began. It pauses after each. */
   get resets(): number { return this.word(BridgeWord.resets); }
   /** Before QEMU starts: the disk worker takes writes. */
@@ -90,6 +91,14 @@ export class VmBridge {
   get rtimeNs(): bigint { return this.clock(Bridge64.rtimeNs); }
   /** Guest instructions executed; 0 without -icount. */
   get icount(): bigint { return this.clock(Bridge64.icount); }
+
+  /** QEMU has not taken the last pause(), resume(), quit() or save() yet. Its main loop looks at least every 100 ms. */
+  get orderWaits(): boolean { return this.word(BridgeWord.ctl) !== 0; }
+  /** Changes when anything of the machine has moved. */
+  get signs(): string {
+    return [BridgeWord.running, BridgeWord.ctl, BridgeWord.save, BridgeWord.digest, BridgeWord.resets, BridgeWord.outHead, BridgeWord.inTail, BridgeWord.diskAddr, BridgeWord.usbAddr]
+      .map((i) => this.word(i)).concat(Number(this.vtimeNs), Number(this.icount)).join();
+  }
 
   private control(op: number): void {
     Atomics.store(this.words, BridgeWord.ctl, op);

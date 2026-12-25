@@ -21,6 +21,8 @@
 //   cut       the .wasm stops in the middle the first time
 //   busy      each file answers 503 twice
 //   gone      the files are not there any more
+//   stands    it begins, reads the first sector of its disk, writes to it, and
+//             then nothing in it moves any more: see emulator.js
 //
 // The package of sticks.html, as /packages/CASE/NAME:
 //   ok        it comes
@@ -31,7 +33,7 @@
 //   gone      the site does not have it
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -106,7 +108,7 @@ function emulator(req: IncomingMessage, res: ServerResponse, next: () => void): 
   if (name === 'busy' && times < 3) return void res.writeHead(503).end();
   const wasm = file.endsWith('.wasm');
   if (name === 'silent' && wasm && times === 1) return;
-  const body = Buffer.from(EMULATOR[file as keyof typeof EMULATOR]);
+  const body = name === 'stands' && file.endsWith('.js') ? readFileSync(new URL('./emulator.js', import.meta.url)) : Buffer.from(EMULATOR[file as keyof typeof EMULATOR]);
   if (req.headers.range) {
     const from = Number(/^bytes=(\d+)-/.exec(req.headers.range)?.[1]);
     return void res.writeHead(206, { 'content-range': `bytes ${from}-${body.length - 1}/${body.length}` }).end(body.subarray(from));

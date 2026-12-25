@@ -141,7 +141,7 @@ const KEY = 'ad5m-emulator-saved';
 /** The view of the saved state on a page whose printer runs, or has not been started yet. */
 const view = (page: Page, runs: boolean) => page.evaluate(([on, words]) => {
   const machine = {
-    shown: on, earlier: false, progress: () => (on ? { done: true, ended: null } : null), build: async () => 'b', disk: null,
+    shown: on, earlier: false, progress: () => (on ? { done: true, stands: null, ended: null } : null), build: async () => 'b', disk: null,
     dropSaved: () => { document.body.dataset.dropped = '1'; },
     save: async (what: object) => {
       const about = { ...words, ...what, at: Date.now() };

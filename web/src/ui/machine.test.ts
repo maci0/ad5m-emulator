@@ -4,7 +4,7 @@ import type { PickedDisk } from '../disk/recipe-disk';
 import type { BackendStatus, TwinBackend, TwinSnapshot } from '../twin/backend';
 import { Ad5mBootStage, Ad5mInput } from '../twin/layout.gen';
 import type { StateDigest } from '../twin/wasm-backend';
-import { imageText, longText, startingText } from './boot';
+import { imageText, longText, standsText, startingText } from './boot';
 import { BrowserMachine, type Loading, type Maker, fromPowerOn, type Machine, type Made, obstacle, type SharedRun, unfit } from './machine';
 
 const DISK: PickedDisk = { kind: 'blob', blob: new Blob() };
@@ -632,4 +632,54 @@ test('a printer that waits for its disk is not saved, and says why', async () =>
   trouble(null, () => {});
   expect(f.calls).toEqual([]);
   expect((await m.save(WHAT)).bytes).toBe(61);
+});
+
+test('an emulator that stands is told in each phase, goes away by itself, and cannot be saved', async () => {
+  const f = fake();
+  const { m, look } = page(async () => f.made);
+  const stands = (on: boolean) => Object.assign(f.machine, { stands: on });
+  let changes = 0;
+  void m.start(DISK);
+  await settle();
+  look();
+  expect(m.progress()!.stands).toBe(null);
+  stands(true);
+  look();
+  expect(m.progress()!.stands).toBe('start');
+  stands(false);
+  look();
+  expect(m.progress()!.stands).toBe(null);
+  f.run(Ad5mBootStage.AD5M_STAGE_KLIPPER);
+  f.show(home());
+  look();
+  look();
+  expect(m.progress()!.done).toBe(true);
+  // Also when nothing else is looked at any more.
+  m.onChange = () => { changes++; };
+  stands(true);
+  look();
+  expect([m.progress()!.stands, changes]).toEqual(['run', 1]);
+  await expect(m.save(WHAT)).rejects.toThrow('its emulator stands still');
+  // The printer restarts with other boot files, as another machine.
+  f.load(0, 1);
+  look();
+  expect(m.progress()!.stands).toBe('restart');
+});
+
+test('the message about a standing emulator says what is kept and what is lost', () => {
+  const kept = { stores: true, shared: false, recipe: 'a' };
+  const say = (stands: 'start' | 'restart' | 'run', restored: boolean | null, disk: Parameters<typeof standsText>[1]) => standsText({ stands, restored }, disk);
+  expect(say('start', null, kept)).toContain('its disk stays in this browser as it is.');
+  expect(say('start', true, kept)).toContain('The saved state stays as it is, and the printer goes on from it.');
+  expect(say('start', null, { ...kept, stores: false })).toContain('so nothing is lost.');
+  expect(say('start', null, null)).toContain('so nothing is lost.');
+  expect(say('start', null, { stores: false, shared: true, recipe: 'a' })).toMatch(/repeated from its beginning\.$/);
+  expect(say('run', null, { stores: false, shared: true, recipe: 'a' })).toMatch(/What was done after it is lost\.$/);
+  for (const phase of ['run', 'restart'] as const) {
+    expect(say(phase, null, kept)).toContain('only what it was writing at that moment can be missing.');
+    expect(say(phase, true, kept)).toContain('The saved state stays too.');
+    expect(say(phase, null, { ...kept, stores: false })).toContain('Nothing of it is kept.');
+    expect(say(phase, null, kept).includes('is lost')).toBe(phase === 'run');
+  }
+  expect(say('start', null, { ...kept, recipe: null })).toContain('Your image then has to be chosen again.');
 });

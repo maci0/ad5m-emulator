@@ -843,7 +843,7 @@ async function run(): Promise<void> {
   // tools/local.ts sends the page with this name.
   locally.hidden = local.hidden = native || 'AD5M_LOCAL' in globalThis;
   requestAnimationFrame(frame);
-  if (import.meta.env.DEV) Object.assign(window, { applyQuality, chamberPicture, sound, stage, growth, rig, line, twin, quality, go, SHOTS, link, setRoom, setThermal, dock });
+  if (import.meta.env.DEV) Object.assign(window, { machine, applyQuality, chamberPicture, sound, stage, growth, rig, line, twin, quality, go, SHOTS, link, setRoom, setThermal, dock });
 }
 
 run().catch((e: unknown) => {

@@ -4,7 +4,8 @@
 
 import type { FatRead } from '../disk/fat32';
 import type { UsbImage } from '../disk/usb-stick';
-import { BridgeFeature, TimeRatio } from '../vm/bridge';
+import { BridgeFeature, TimeRatio, type VmBridge } from '../vm/bridge';
+import { diskAsked } from '../vm/disk-ring';
 import { canStoreDisks, clearSticks, lockStick } from '../vm/disk-store';
 import type { Moment } from '../disk/changes';
 import { type SavedState, Vm, type VmOptions } from '../vm/machine';
@@ -19,6 +20,7 @@ import {
   AD5M_MMIO_DESC_SIZE, AD5M_MMIO_REGIONS, AD5M_TWIN_MAGIC, Ad5mFeature, Ad5mInput, Ad5mTwinStateLayout as State,
 } from './layout.gen';
 import { TwinReader } from './reader';
+import { LOOK_MS, Standstill } from './standstill';
 
 const PUMP_MS = 16;
 /** QEMU takes inputs and stops on multiples of this virtual time. */
@@ -123,6 +125,12 @@ export class WasmBackend implements TwinBackend {
   private reader: TwinReader | null = null;
   private commands: CommandRing | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** From before QEMU starts until its machine ends. */
+  private watch: ReturnType<typeof setInterval> | null = null;
+  /** See `stands`. */
+  private still = false;
+  /** Calls, messages and lines of QEMU, which are all that moves before the machine runs. */
+  private heard = 0;
   private st: BackendStatus = { phase: 'idle' };
   private latest: TwinSnapshot | null = null;
   private readonly ratio = new TimeRatio();
@@ -178,12 +186,14 @@ export class WasmBackend implements TwinBackend {
     try {
       const vm = await Vm.start({
         ...this.options,
+        ...this.listeners(),
         onProgress: (label, done, total) => this.setStatus({ phase: 'loading', label, done, total }),
         prepare: (b) => {
           if (this.options.replay) b.stopAt(TICK_NS, false);
           if (this.options.logParts) b.logParts();
           // Changes nothing in the machine until a picture is put.
           if (this.options.chamberPicture) b.setLivePictures(true);
+          if (run === this.run && !this.disposed) this.watchOver(b);
         },
         signal: this.abort.signal,
         onExit: (reason) => {
@@ -206,7 +216,40 @@ export class WasmBackend implements TwinBackend {
     }
   }
 
+  /** Whether nothing of the emulator moves any more, although it should. Ends if it goes on by itself. */
+  get stands(): boolean { return this.still; }
+
+  /** Those of the options, which also show that something moves. */
+  private listeners(): Pick<VmOptions, 'onFileCall' | 'onLog' | 'onDiskRead' | 'onDiskLoaded' | 'onDiskStored'> {
+    const { onLog, onDiskRead, onDiskLoaded, onDiskStored } = this.options;
+    return {
+      onFileCall: () => { this.heard++; },
+      onLog: (line) => { this.heard++; onLog?.(line); },
+      onDiskRead: (bytes) => { this.heard++; onDiskRead?.(bytes); },
+      onDiskLoaded: (bytes) => { this.heard++; onDiskLoaded?.(bytes); },
+      onDiskStored: (bytes) => { this.heard++; onDiskStored?.(bytes); },
+    };
+  }
+
+  private watchOver(bridge: VmBridge): void {
+    this.endWatch();
+    const standstill = new Standstill();
+    this.watch = setInterval(() => {
+      // A worker can wait for the network, for the visitor or for a slow disk.
+      const asked = [bridge.diskAddress, bridge.usbAddress].some((ring) => ring !== 0 && diskAsked(bridge.memory, ring));
+      const due = (this.st.phase === 'loading' || bridge.running || bridge.orderWaits) && !asked;
+      this.still = standstill.look({ now: performance.now(), visible: globalThis.document?.visibilityState !== 'hidden', due, signs: `${bridge.signs},${this.heard}` });
+    }, LOOK_MS);
+  }
+
+  private endWatch(): void {
+    if (this.watch !== null) clearInterval(this.watch);
+    this.watch = null;
+    this.still = false;
+  }
+
   private fail(message: string): void {
+    this.endWatch();
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     if (!this.disposed && this.st.phase !== 'error') this.setStatus({ phase: 'error', message });
@@ -426,6 +469,7 @@ export class WasmBackend implements TwinBackend {
     this.obstacle ??= 'restart';
     this.renewed = true;
     this.vm = null;
+    this.endWatch();
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     this.reader = null;
@@ -599,6 +643,7 @@ export class WasmBackend implements TwinBackend {
   /** Settles when the machine has stopped and no longer reads its disk. */
   async dispose(): Promise<void> {
     this.abort.abort();
+    this.endWatch();
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     const vm = this.vm;

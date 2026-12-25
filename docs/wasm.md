@@ -213,6 +213,39 @@ the emulator. Its limits:
 `coi-sw.js` is loaded by the browser, without these limits. If it does not come,
 the page says that isolation is missing and to reload.
 
+## An emulator that stands
+
+A thread of QEMU that calls into the page, for a file or for a new thread, can miss
+the end of that call and then waits for ever. It is a race in `proxying.c` of
+Emscripten 5.0.2 (repaired upstream, PR 26582). There is no error, and neither the
+page nor the thread can be woken: only a new load of the emulator helps.
+
+`web/src/twin/standstill.ts` looks every 500 ms, from the moment before QEMU starts
+until it ends. Any of these counts as movement: a call for a file, a line of QEMU, a
+message of the disk worker, its console, clock, instructions, run state and saves.
+
+- Not counted: a hidden page, a paused machine, and QEMU waiting for the disk
+  worker, which can wait for the network or for room. A look counts for 1 s at most,
+  so a computer that slept has not been silent.
+- Loading and compiling the emulator come before and have no such limit.
+- A paused machine has an empty `ctl`. An order that QEMU does not take stays there,
+  which tells a standing emulator from a paused one.
+- The message goes away when anything moves. A printer in this state cannot be saved.
+- "Start again" ends the threads and the disk worker, which finishes its write, closes
+  its files and gives the lock back. Then the page is loaded again.
+
+The limit is 30 s. Longest time without movement on a rented computer with 4 cores,
+Chrome 157, v1.1.0, firmware 5.2.0, one look being 0.5 s:
+
+| | 4 cores | two browsers on one core |
+|---|---|---|
+| Fresh start to its first step | 0 | 0.3 and 1.0 s, step after 23 s |
+| Until the printer is ready, and saved | 0, ready after 116 s | 0.3 and 1.0 s, ready after 340 s |
+| Two starts from the saved state, and 8 s more | 0 | 0.1 to 1.0 s |
+| Switched off with its button, 12 s | 0 | not measured |
+
+Firefox, Safari and phones were not measured.
+
 ## The disk
 
 What the printer writes is stored in OPFS while it runs, one set of changes per

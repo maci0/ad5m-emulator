@@ -315,6 +315,9 @@ from the first line.
   has the same bytes as the printer's, see [bootchain-own.md](bootchain-own.md).
 - Any key stops U-Boot at its own prompt if it comes before "Starting kernel".
   `boot` goes on. The printer waits 3 s for that key, ours does not wait.
+  In the browser the first start shows its console only after U-Boot has ended.
+  There, open the tab "USB stick", press "Restart the printer", go to "Console"
+  and type.
 - `poweroff` typed in Linux halts the system, and the machine stays on, as on the
   printer. The power button switches it off.
 - An image of your own starts from its own boot loader, or directly with the
@@ -322,6 +325,11 @@ from the first line.
 - A state that was saved, or a link that was made, before 2026-12-25 has the
   kernel started directly, without U-Boot.
 - The recording has the console text of the whole start, from the first line too.
+- In rare cases the emulator stands still for good, also in a printer that runs.
+  After 30 s without any movement the page says so over the picture. "Start again"
+  ends the emulator and starts the same once more on a new page: a saved printer
+  from its saved state, a link from its beginning, any other printer from power on
+  with its kept disk. An image of your own has to be chosen again.
 
 ### Display and power button
 
@@ -338,6 +346,12 @@ from the first line.
   "Restart the printer".
 - Forge-X does not ask: one press switches the printer off at once, also during
   a print.
+- "Shutdown" in Fluidd (three dots, "Host") does the same. Forge-X's display has
+  no entry for it.
+- Forge-X lowers the pin that cuts the supply first and calls `sync` and
+  `poweroff` after it. Here the supply goes 0.1 s after the pin, so the file
+  systems are not unmounted, and the next start replays their journals. How long
+  the real board holds on is not known.
 - Without a running printer the button opens the start panel. A native machine that
   has ended is started again in the terminal.
 - A state saved with v0.3.0 or earlier goes on in the emulator of that

@@ -42,3 +42,28 @@ test('a page that is older than its site asks to be loaded again', async ({ page
   await expect(page.getByRole('heading')).toHaveText(/^The start waits for a file: /);
   await expect(page.locator('.boot-steps')).not.toContainText(/is starting|Loading the emulator|two minutes/);
 });
+
+test('an emulator that stands is told, and a new start ends it and gets its disk', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'stands');
+  const lines = () => page.evaluate(() => (window as unknown as { lines: string[] }).lines);
+  await expect.poll(lines, { timeout: 40_000 }).toEqual(['read 0', 'written']);
+  const notice = page.getByRole('alert').filter({ hasText: 'The emulator stands still' });
+  await page.clock.runFor(25_000);
+  await expect(notice).toBeHidden();
+  await page.clock.runFor(7000);
+  await expect(notice).toContainText('The printer had not begun to run, and its disk stays in this browser as it is.');
+  await expect(page.getByRole('heading')).toHaveText(/^The start stands still: 0:3\d$/);
+  const locks = () => page.evaluate(async () => (await navigator.locks.query()).held!.map((l) => l.name));
+  expect(await locks()).toEqual(['ad5m-disk-stands']);
+
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Start again' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  // With the lock, the files and the last write of the one before.
+  await expect.poll(async () => {
+    await page.clock.runFor(200);
+    return lines();
+  }, { timeout: 40_000 }).toEqual(['read 0', 'written', 'stopped', 'read 1', 'written']);
+  await expect(page.locator('#said')).toHaveText('ended');
+});

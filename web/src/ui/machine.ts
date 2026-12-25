@@ -54,6 +54,8 @@ const READY_NS = 15_000_000_000n;
 export interface Machine extends Omit<TwinBackend, 'dispose'>, Omit<UsbPort, 'snapshot'> {
   /** Settles when the disk is no longer read. */
   dispose(): Promise<void>;
+  /** See WasmBackend. */
+  readonly stands: boolean;
   /** After DiskUse.full. */
   retryDisk(): void;
   /** Its disk keeps the state of this moment for a saved machine, or of none. */
@@ -178,6 +180,9 @@ interface Attempt {
   repeats: boolean;
   /** It has switched itself off and can be switched on. */
   off: boolean;
+  /** A machine has run in it. */
+  ran: boolean;
+  stands: Progress['stands'];
   /** When and why it stopped by itself after it was shown. */
   ended: { at: number; why: string } | null;
 }
@@ -206,6 +211,8 @@ export interface Progress {
   restored: boolean | null;
   /** The printer has switched itself off. Its power button starts it again. */
   off: boolean;
+  /** The emulator stands and may never go on: before the printer ran, while it restarts, or while it runs. Else null. */
+  stands: 'start' | 'restart' | 'run' | null;
   /** Why the shown machine stopped by itself, or null. Nothing here changes after that. */
   ended: string | null;
 }
@@ -261,6 +268,7 @@ export class BrowserMachine {
       done: finished(a) || a.off,
       off: a.off,
       restored: a.wanted && a.made ? a.made.restored : null,
+      stands: a.stands,
       ended: a.ended?.why ?? null,
     };
   }
@@ -301,6 +309,7 @@ export class BrowserMachine {
     const { machine, read, keep, disk } = a.made;
     // The emulator would wait for its disk before it writes anything.
     if (disk.full) throw new Error('it stands still, because this browser has no room for its disk. Make room first');
+    if (a.stands) throw new Error('its emulator stands still');
     if (a.trouble) throw new Error('it stands still until a part of its disk has come');
     try {
       const state = await read();
@@ -314,7 +323,7 @@ export class BrowserMachine {
   /** `restore`: go on from the saved state if it belongs to this disk, else start from power on. `emulator` as in Maker.make(). */
   async start(disk: PickedDisk, restore = false, version: string | null = null, shared: SharedRun | null = null, emulator: string | null = null): Promise<void> {
     await this.stop();
-    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, installs: false, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, off: false, ended: null };
+    const mine: Attempt = { machine: null, made: null, wanted: restore, since: this.now(), seen: [], boards: 0n, installs: false, doing: 'Loading the emulator', abort: new AbortController(), making: Promise.resolve(), trouble: null, shown: false, timer: null, shared, emulator, same: null, repeats: true, off: false, ran: false, stands: null, ended: null };
     this.attempt = mine;
     this.failure = this.cut = null;
     this.own = disk.kind === 'blob';
@@ -371,6 +380,7 @@ export class BrowserMachine {
     const heard = machine.onStatus((s) => {
       if (s.phase !== 'running') return;
       heard();
+      mine.ran = true;
       if (this.attempt === mine) this.onRun?.(machine);
     });
   }
@@ -450,9 +460,15 @@ export class BrowserMachine {
       if (cut) this.cut = mine.shown ? CUT : CUT_UNSEEN;
       if (!mine.shown) return this.fail(mine, cut ? `${st.message.replace(/\.?$/, '.')} ${CUT_UNSEEN}` : st.message);
       if (mine.timer !== null) clearInterval(mine.timer);
+      mine.stands = null;
       mine.ended ??= { at: this.now(), why: st.message };
       this.onChange?.();
       return;
+    }
+    const stands = !machine.stands ? null : st.phase !== 'loading' ? 'run' : mine.ran ? 'restart' : 'start';
+    if (stands !== mine.stands) {
+      mine.stands = stands;
+      this.onChange?.();
     }
     const s = st.phase === 'loading' ? null : machine.snapshot();
     const stage = s?.bootStage ?? 0;
@@ -467,7 +483,7 @@ export class BrowserMachine {
     }
     const steps = stepsOf(mine);
     // The printer restarted: its start is followed from the beginning.
-    if (mine.off || (mine.seen.length > 0 && stage < steps[Math.min(mine.seen.length, steps.length) - 1]![0])) Object.assign(mine, { off: false, seen: [], installs: false, since: this.now(), wanted: false, boards: s!.vtimeNs });
+    if (mine.off || (mine.seen.length > 0 && stage < steps[Math.min(mine.seen.length, steps.length) - 1]![0])) Object.assign(mine, { off: false, seen: [], installs: false, since: this.now(), wanted: false, boards: s?.vtimeNs ?? 0n });
     if (finished(mine)) {
       const { repeats } = mine;
       mine.repeats = typeof mine.made?.run.history() !== 'string';

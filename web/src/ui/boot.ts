@@ -4,7 +4,7 @@
 
 import type { Trouble } from '../fetch-bytes';
 import { button, clock } from './controls';
-import type { BrowserMachine, Progress } from './machine';
+import type { BrowserMachine, DiskUse, Progress } from './machine';
 
 /** Against the real printer, whose clock runs like ours. */
 export const speedText = (x: number): string => `${x.toFixed(2)} times the real speed`;
@@ -55,6 +55,43 @@ class Hindrance {
   }
 }
 
+/** What is said of an emulator that stands, and what a new start costs. `disk`: that of the machine, once it is made. */
+export function standsText(p: Pick<Progress, 'restored'> & { stands: NonNullable<Progress['stands']> }, disk: Pick<DiskUse, 'stores' | 'shared' | 'recipe'> | null): string {
+  const lead = 'The emulator stands still: nothing in it has moved for 30 seconds. If it goes on by itself, this message goes away. If not, start again.';
+  const image = disk?.recipe === null ? ' Your image then has to be chosen again.' : '';
+  if (disk?.shared && !p.restored) return `${lead} The run of the link is then repeated from its beginning.${p.stands === 'start' ? '' : ' What was done after it is lost.'}`;
+  if (p.stands === 'start') return `${lead} ${p.restored ? 'The saved state stays as it is, and the printer goes on from it.' : disk?.stores ? 'The printer had not begun to run, and its disk stays in this browser as it is.' : 'The printer had not begun to run, so nothing is lost.'}${image}`;
+  const kept = disk?.stores ? 'Its disk stays in this browser, as after a power cut: only what it was writing at that moment can be missing.' : 'Nothing of it is kept.';
+  return `${lead} ${p.stands === 'run' ? 'The printer then starts from power on, and what it was doing, for example a print, is lost. ' : ''}${kept}${p.restored ? ' The saved state stays too.' : ''}${image}`;
+}
+
+/** Over the picture, also while the machine starts out of sight: nothing else would lead to the button. */
+class Standing {
+  readonly root = document.createElement('div');
+  private readonly text = document.createElement('p');
+  private readonly go: HTMLButtonElement;
+
+  constructor(again: () => void) {
+    this.root.className = 'ended standing';
+    this.root.setAttribute('role', 'alert');
+    this.root.hidden = true;
+    this.go = button('Start again', () => {
+      // Its end can take some seconds.
+      this.go.disabled = true;
+      again();
+    });
+    this.go.className = 'go';
+    this.root.append(this.text, this.go);
+  }
+
+  show(words: string | null): void {
+    // It stays until the page is left.
+    if (this.go.disabled) return;
+    this.root.hidden = words === null;
+    if (words !== null && this.text.textContent !== words) this.text.textContent = words;
+  }
+}
+
 export class BootView {
   readonly list = document.createElement('section');
   private readonly watch: HTMLButtonElement;
@@ -70,6 +107,11 @@ export class BootView {
   private readonly waits: Hindrance;
   private readonly over: Hindrance;
   readonly notice: HTMLElement;
+  private readonly standing = new Standing(() => this.onAgain?.());
+  /** Belongs beside `notice`. */
+  readonly stands = this.standing.root;
+  /** The visitor wants a new start in place of an emulator that stands. */
+  onAgain: (() => void) | null = null;
   /** The visitor asked for the start, and the machine shows. */
   onWatch: (() => void) | null = null;
 
@@ -101,16 +143,18 @@ export class BootView {
     // The words above the list tell a try that goes on by itself.
     this.waits.show(p?.shown || hinders?.state === 'again' ? null : hinders);
     this.over.show(p?.shown ? hinders : null, 'The printer stands still, because a part of its disk does not come. ');
+    this.standing.show(p?.stands ? standsText({ ...p, stands: p.stands }, this.machine.disk) : null);
     if (!p) return;
     const doing = hinders?.state === 'again' ? hinders.text.replace(/\.$/, '') : p.doing;
     /** Nothing goes on before the visitor does something. */
     const stands = !p.done && hinders !== null && hinders.state !== 'again';
     this.steps.hidden = p.restored === true || p.off;
-    this.note.hidden = (p.restored === true && !p.off) || stands;
+    this.note.hidden = (p.restored === true && !p.off) || stands || p.stands !== null;
     this.own.hidden = p.ended !== null || (p.done && p.restored !== false) || (stands && p.own === null && p.restored !== false);
     this.title.textContent = p.ended !== null ? `Its start, until it stopped after ${clock(p.waited)}`
       : p.off ? 'The printer is switched off'
       : p.done ? (p.restored ? 'The saved printer goes on' : 'The printer has started')
+      : p.stands ? `The start stands still: ${clock(p.waited)}`
       : stands ? `The start waits for a file: ${clock(p.waited)}` : `The printer ${p.installs ? 'installs a package' : 'is starting'}: ${clock(p.waited)}`;
     this.note.textContent = stands ? '' : p.off ? 'Its power button starts it again.' : p.done || p.ended !== null ? 'Times by your clock, not by the printer\'s.' : [this.machine.own && p.direct !== null ? imageText(p.direct) : '', startingText(p)].filter(Boolean).join(' ');
     if (this.note.textContent === '') this.note.hidden = true;

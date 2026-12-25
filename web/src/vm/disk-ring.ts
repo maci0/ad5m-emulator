@@ -20,6 +20,17 @@ type WaitAsync = (array: Int32Array, index: number, value: number) =>
   { async: false; value: string } | { async: true; value: Promise<string> };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** Whether QEMU waits for an answer from the worker of this ring. */
+export function diskAsked(memory: ArrayBufferLike, ringAddress: number): boolean {
+  const words = new Int32Array(memory);
+  const ring = ringAddress >>> 2;
+  // The slot after those for reads is for writes.
+  for (let n = 0; n <= (words[ring + Ring.slots] ?? 0); n++) {
+    if (Atomics.load(words, ring + HEADER_WORDS + n * SLOT_WORDS + Slot.state) === State.requested) return true;
+  }
+  return false;
+}
+
 /**
  * Serve requests until `signal` aborts, then settle once no read is under way.
  * The slot after those for reads is for writes, one at a time.

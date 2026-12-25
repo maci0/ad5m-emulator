@@ -1278,6 +1278,10 @@ button.way:active {
   .ended:not(.stopped, [hidden]) ~ .start {
     max-height: calc(100% - 210px);
   }
+  /* Its words are more. */
+  .standing:not([hidden]) ~ .start {
+    max-height: calc(100% - 260px);
+  }
 }
 @container view (min-width: 1240px) and (min-height: 420px) {
   .ended:not(.stopped):has(~ .start:not([hidden])) {
@@ -1287,7 +1291,8 @@ button.way:active {
     left: auto;
     transform: none;
   }
-  .ended:not(.stopped, [hidden]) ~ .start {
+  .ended:not(.stopped, [hidden]) ~ .start,
+  .standing:not([hidden]) ~ .start {
     max-height: calc(100% - 44px);
   }
 }
