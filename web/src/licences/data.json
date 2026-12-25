@@ -1527,7 +1527,7 @@
     },
     {
      "name": "Notices in the source files",
-     "file": "d6a4c7c5ad68a5f2.txt"
+     "file": "be7b87e5aa184595.txt"
     }
    ],
    "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). The files under other licences, with their notices, are in the list below; the source archive has all files."
@@ -1681,7 +1681,7 @@
      "file": "620a78084fc7ca97.txt"
     }
    ],
-   "note": "Runtime library and the JavaScript file that starts QEMU. With the repair of pull request 26582, see wasm/toolchain.patch."
+   "note": "Runtime library and the JavaScript file that starts QEMU. With the repairs of pull requests 26582 and 27501, see wasm/toolchain.patch."
   },
   {
    "group": "qemu",
