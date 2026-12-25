@@ -18,7 +18,7 @@ export default defineConfig({
   outputDir: RESULTS_DIR,
   globalTeardown: './teardown.ts',
   timeout: 30_000,
-  // The job in CI ends after 10 minutes. A busy computer needs more than 4.
+  // A job in CI runs a third of the tests and ends after 20 minutes. All of them need more than 8 there.
   globalTimeout: process.env.CI ? 480_000 : 1_800_000,
   fullyParallel: true,
   // A CI runner has four CPUs, and software rendering takes them all.
