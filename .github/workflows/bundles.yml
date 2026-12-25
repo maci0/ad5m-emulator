@@ -18,7 +18,7 @@ env:
   DRAFT: '496714615'
 
 concurrency:
-  group: trial-bundles
+  group: trial-bundles-2
   cancel-in-progress: true
 
 jobs:
@@ -94,8 +94,12 @@ jobs:
           path: build/intel-next/ad5m-emulator
           if-no-files-found: error
           retention-days: 1
-      - name: Install, start, update, end
-        run: bun tools/verify/try-program.ts "build/ad5m-emulator${{ matrix.exe }}" "build/next/ad5m-emulator${{ matrix.exe }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: next-${{ matrix.system }}
+          path: build/next/ad5m-emulator${{ matrix.exe }}
+          if-no-files-found: error
+          retention-days: 1
 
   program-macos:
     strategy:
@@ -122,8 +126,10 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, system: linux-x64, exe: '', bun: bun-linux-x64, sum: a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e, sha: sha256sum }
+          - { os: ubuntu-24.04, system: linux-x64, exe: '', bun: bun-linux-x64, sum: a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e, sha: sha256sum, move: old }
+          - { os: ubuntu-24.04, system: linux-x64, exe: '', bun: bun-linux-x64, sum: a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e, sha: sha256sum, move: new }
           - { os: windows-2025, system: windows-x64, exe: .exe, bun: bun-windows-x64, sum: a0d14cdac6a3b97cb232fa0786fd371f2634241067e3e6b7f0ed73dcb3054511, sha: sha256sum }
-    name: files of the draft, ${{ matrix.system }}
+    name: files of the draft, ${{ matrix.system }}${{ matrix.move && format(', exchange {0} first', matrix.move) || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:
@@ -145,28 +151,27 @@ jobs:
           name: ad5m-emulator-${{ matrix.system }}
           path: program
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        if: matrix.system == 'macos-x64'
         with:
-          name: next-macos-x64
+          name: next-${{ matrix.system }}
           path: next
-      - name: Install, start, update, end on Intel
-        if: matrix.system == 'macos-x64'
-        run: |
-          chmod +x program/ad5m-emulator next/ad5m-emulator
-          bun tree/tools/verify/try-program.ts program/ad5m-emulator next/ad5m-emulator
       - name: The files of the draft
-        if: ${{ !cancelled() }}
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tree/.github/draft.sh "$DRAFT" tree/.github/draft.sums release
+      - name: Install, start, update, end
+        run: |
+          chmod +x program/ad5m-emulator* next/ad5m-emulator*
+          bun tree/tools/verify/try-program.ts "program/ad5m-emulator${{ matrix.exe }}" "next/ad5m-emulator${{ matrix.exe }}" release
       - name: The program under its name in the release
+        if: ${{ !cancelled() }}
         run: |
           mv "program/ad5m-emulator${{ matrix.exe }}" "release/ad5m-emulator-${{ matrix.system }}${{ matrix.exe }}"
           # An artifact does not keep the mark of a program.
           chmod +x release/ad5m-emulator-*
           (cd release && ${{ matrix.sha }} -- * >../SHA256SUMS) && mv SHA256SUMS release/
       - name: A new printer to the home screen, then twice the kept one
+        if: ${{ !cancelled() && !matrix.move }}
         timeout-minutes: 45
         env:
           TMPDIR: ${{ runner.temp }}
@@ -174,10 +179,10 @@ jobs:
           TMP: ${{ runner.temp }}
         run: bun tree/tools/verify/try-native.ts "release/ad5m-emulator-${{ matrix.system }}${{ matrix.exe }}" release
       - name: A printer of v1.0.0 in both versions
-        if: ${{ !cancelled() && matrix.system == 'linux-x64' }}
+        if: ${{ !cancelled() && matrix.move == 'old' }}
         run: bun tree/tools/verify/try-move.ts release/ad5m-emulator-linux-x64 "$RUNNER_TEMP/old"
       - name: A printer of v1.1.0 in both versions
-        if: ${{ !cancelled() && matrix.system == 'linux-x64' }}
+        if: ${{ !cancelled() && matrix.move == 'new' }}
         run: bun tree/tools/verify/try-move.ts release/ad5m-emulator-linux-x64 "$RUNNER_TEMP/new" --new-first
       - name: Delete the firmware
         if: always()
@@ -194,7 +199,7 @@ jobs:
         include:
           - { os: macos-15, system: macos-arm64, exe: '', bun: bun-darwin-aarch64, sum: f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67, sha: shasum -a 256 }
           - { os: macos-15-intel, system: macos-x64, exe: '', bun: bun-darwin-x64-baseline, sum: 4a680c67c2534ead464546ef32f541a74de6559790ff9876e029e937d0dfc4ec, sha: shasum -a 256 }
-    name: files of the draft, ${{ matrix.system }}
+    name: files of the draft, ${{ matrix.system }}${{ matrix.move && format(', exchange {0} first', matrix.move) || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:

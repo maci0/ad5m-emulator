@@ -14,5 +14,5 @@ while read -r _ name; do
 done <"$2"
 sums=$(<"$2")
 cd "$3"
-# A macOS without GNU tools may have only shasum.
-if command -v sha256sum >/dev/null; then sha256sum -c <<<"$sums"; else shasum -a 256 -c <<<"$sums"; fi
+# The sha256sum of macOS does not check a list from stdin.
+if [[ $(sha256sum --version 2>/dev/null) == *GNU* ]]; then sha256sum -c <<<"$sums"; else shasum -a 256 -c <<<"$sums"; fi

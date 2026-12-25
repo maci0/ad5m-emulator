@@ -4,9 +4,10 @@
 // runs, its end, and that nothing of it is left. All in a new directory whose
 // name has a space and an umlaut. Used by .github/workflows/bundles.yml.
 //
-// Usage: bun tools/verify/try-program.ts PROGRAM NEXT
+// Usage: bun tools/verify/try-program.ts PROGRAM NEXT [FILES]
 //
-//   NEXT  the same program with a higher version
+//   NEXT   the same program with a higher version
+//   FILES  directory with the files of PROGRAM's release, if that is not public
 //
 // The native machine is not tried: that needs a QEMU for this system.
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -59,8 +60,8 @@ function installer(url: string): string[][] {
   return ['powershell', 'pwsh'].filter((shell) => Bun.which(shell)).map((shell) => [shell, '-NoProfile', '-Command', `Get-Content -Raw -LiteralPath '${script}' | Invoke-Expression`]);
 }
 
-async function main([first, second]: string[]): Promise<void> {
-  if (!first || !second) throw new Error('usage: try-program.ts PROGRAM NEXT');
+async function main([first, second, files]: string[]): Promise<void> {
+  if (!first || !second) throw new Error('usage: try-program.ts PROGRAM NEXT [FILES]');
   const [now, next] = [await release(resolve(first)), await release(resolve(second))];
   ok('two versions', now.version !== next.version, now.version);
   for (const command of installer(now.url)) {
@@ -74,7 +75,8 @@ async function main([first, second]: string[]): Promise<void> {
   const help = await say([program, '--help']);
   ok('its files are in the directory of the user', help.code === 0 && help.text.includes(home), help.text);
 
-  const running = Bun.spawn([program, '--browser', '--port', '0'], { env, stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' });
+  const draft = files === undefined ? undefined : serveRelease(resolve(files), now.version, 0, () => {});
+  const running = Bun.spawn([program, '--browser', '--port', '0'], { env: { ...env, AD5M_RELEASES: draft ? `http://127.0.0.1:${draft.port}` : '' }, stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' });
   const late = setTimeout(() => running.kill('SIGKILL'), 3 * RUN_MS);
   let text = '';
   for await (const part of running.stdout) if (/Open http:\S+/.test(text += new TextDecoder().decode(part))) break;
@@ -98,7 +100,7 @@ async function main([first, second]: string[]): Promise<void> {
   const left = readdirSync(bin).sort();
   console.log(left.join('\n'));
   ok('only the program and the one before are left', left.length === 2, left.join(' '));
-  await Promise.all([now.stop(), next.stop()]);
+  await Promise.all([now.stop(), next.stop(), draft?.stop(true)]);
 }
 
 try {
