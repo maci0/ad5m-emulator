@@ -11,7 +11,8 @@ import { encodeFrame, FrameType } from './protocol.ts';
 const SCRATCH = resolve(import.meta.dir, '../../.scratch');
 
 function state(ns: bigint): Uint8Array<ArrayBuffer> {
-  const bytes = new Uint8Array(AD5M_TWIN_STATE_SIZE);
+  // The time ratio follows the state.
+  const bytes = new Uint8Array(AD5M_TWIN_STATE_SIZE + 4);
   new DataView(bytes.buffer).setBigUint64(8, ns, true);
   return new Uint8Array(encodeFrame(FrameType.SNAPSHOT, bytes));
 }

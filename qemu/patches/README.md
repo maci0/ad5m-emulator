@@ -2,7 +2,7 @@
 
 Each `.patch` starts with what it changes and why. `scripts/qemu-prepare.sh` applies them in the order of their names.
 
-Beside eight of them stands a `.md` file: the fault as a report for QEMU's tracker, ready to paste. None is posted yet.
+Beside eight of them stands a `.md` file: the fault as a report for QEMU's tracker, ready to paste. None is posted yet. Reports on faults of our own patches are listed at the end.
 
 1. Open <https://gitlab.com/qemu-project/qemu/-/issues/new>. It needs a GitLab login.
 2. Search the tracker for the fault first: somebody may have reported it since 24 December 2026.
@@ -24,3 +24,11 @@ Post them in this order. Number 6 names the first: replace `#NUMBER` in it by th
 With the first three a guest can make QEMU abort. Read QEMU's [security process](https://www.qemu.org/contribute/security-process/) first and decide whether to report those privately.
 
 To copy a description in a terminal: `wl-copy < FILE.md`, or `xclip -sel c < FILE.md` with X11.
+
+## Reports on our own patches
+
+Not for QEMU's tracker.
+
+| Patch | Fault | Report |
+|---|---|---|
+| 0188 | The idle loop of a controller was charged by its old code when only the function it calls was rewritten | [0188-target-arm-idle-loop-same.md](0188-target-arm-idle-loop-same.md) |

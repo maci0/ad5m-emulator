@@ -11,6 +11,18 @@ export type BackendStatus =
   | { phase: 'paused' }
   | { phase: 'error'; message: string };
 
+/** What the registers of the processor and the eMMC select, not what a menu says. */
+export interface TwinHardware {
+  /** Clock of the two Cortex-A7. */
+  readonly cpuKhz: number;
+  /** Clock on the bus of the eMMC, 0 while it is off. */
+  readonly emmcKhz: number;
+  /** Ad5mEmmcMode from twin_state.h. */
+  readonly emmcMode: number;
+  /** What the thermal sensor of the processor measures. */
+  readonly socC: number;
+}
+
 export interface TwinSnapshot {
   readonly bootStage: number;
   readonly vtimeNs: bigint;
@@ -47,6 +59,8 @@ export interface TwinSnapshot {
   readonly faults: number;
   readonly fbSeq: number;
   readonly depDropped: number;
+  /** Null: the source does not say it, as earlier emulators and their recordings. */
+  readonly hardware: TwinHardware | null;
 }
 
 /** Struct-of-arrays view; valid only during the callback. */

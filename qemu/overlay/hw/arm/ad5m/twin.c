@@ -151,11 +151,14 @@ static void twin_store(void)
     /* One block from boot_stage to fb_seq; the ring heads follow it. */
     const size_t first = offsetof(Ad5mTwinState, boot_stage);
     const size_t end = offsetof(Ad5mTwinState, dep_head);
+    const size_t hardware = offsetof(Ad5mTwinState, cpu_khz);
     Ad5mTwinState *s = shared_state();
 
     qatomic_set(&s->seq, ++work.seq);
     smp_wmb();
     memcpy((uint8_t *)s + first, (uint8_t *)&work + first, end - first);
+    memcpy((uint8_t *)s + hardware, (uint8_t *)&work + hardware,
+           sizeof(work) - hardware);
     s->dep_dropped = work.dep_dropped;
     qatomic_store_release(&s->seq, ++work.seq);
 }
@@ -163,7 +166,7 @@ static void twin_store(void)
 static void twin_publish(void)
 {
     work.vtime_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    work.insns_total = icount_enabled() ? icount_get_raw() : 0;
+    work.insns_total = icount_enabled() ? icount_get_insns() : 0;
     notifier_list_notify(&refresh_notifiers, &work);
     twin_store();
 }
@@ -655,7 +658,7 @@ static void ad5m_twin_realize(DeviceState *dev, Error **errp)
     h->off_cmd_ring = OFF_CMD;
     h->off_fb = OFF_FB;
     ((Ad5mTwinState *)(twin_base + OFF_STATE))->features =
-        AD5M_FEATURE_RESTART | AD5M_FEATURE_POWER;
+        AD5M_FEATURE_RESTART | AD5M_FEATURE_POWER | AD5M_FEATURE_HARDWARE;
     qatomic_store_release(&h->magic, AD5M_TWIN_MAGIC);
 
     qemu_register_reset(twin_reset, t);

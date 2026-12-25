@@ -8,6 +8,7 @@ import type {
   TwinSnapshot,
   UartEvent,
 } from './backend';
+import { readHardware } from './hardware';
 import {
   AD5M_DEP_RECORD_SIZE,
   AD5M_MMIO_RECORD_SIZE,
@@ -43,7 +44,7 @@ export interface DecodedChunk {
   consoleBytes: Uint8Array[];
 }
 
-function readSnapshotAt(v: DataView, s: number): TwinSnapshot {
+function readSnapshotAt(v: DataView, s: number, size: number): TwinSnapshot {
   return {
     bootStage: v.getUint32(s + StL.boot_stage, true),
     vtimeNs: v.getBigUint64(s + StL.vtime_ns, true),
@@ -108,6 +109,7 @@ function readSnapshotAt(v: DataView, s: number): TwinSnapshot {
     faults: v.getUint32(s + StL.faults, true),
     fbSeq: v.getUint32(s + StL.fb_seq, true),
     depDropped: v.getUint32(s + StL.dep_dropped, true),
+    hardware: readHardware(v, s, size),
   };
 }
 
@@ -161,7 +163,7 @@ export function decodeTraceChunk(buf: ArrayBuffer): DecodedChunk {
     switch (tag) {
       case TRACE_TAG.SNAPSHOT: {
         mark();
-        out.snapshots.push(readSnapshotAt(v, p));
+        out.snapshots.push(readSnapshotAt(v, p, payload.byteLength));
         break;
       }
       case TRACE_TAG.DEPOSITION: {

@@ -9,6 +9,7 @@ import type {
   TwinSnapshot,
   UartEvent,
 } from './backend.ts';
+import { readHardware } from './hardware';
 import {
   AD5M_DEP_RECORD_SIZE,
   AD5M_DEP_RING_LEN,
@@ -180,6 +181,7 @@ export class TwinReader {
       const faults = v.getUint32(s + StL.faults, true);
       const fbSeq = v.getUint32(s + StL.fb_seq, true);
       const depDropped = v.getUint32(s + StL.dep_dropped, true);
+      const hardware = readHardware(v, s, this.header.offMmioCount - s);
 
       const seq2 = v.getUint32(s + StL.seq, true);
       if (seq1 !== seq2) continue;
@@ -221,6 +223,7 @@ export class TwinReader {
         faults,
         fbSeq,
         depDropped,
+        hardware,
       };
     }
 

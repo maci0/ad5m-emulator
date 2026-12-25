@@ -723,6 +723,7 @@ export class SyntheticBackend implements TwinBackend {
       faults: this.faults,
       fbSeq: this.fbSeq,
       depDropped: 0,
+      hardware: null,
     };
   }
 

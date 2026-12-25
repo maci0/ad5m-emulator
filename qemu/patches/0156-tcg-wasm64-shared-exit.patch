@@ -1,0 +1,151 @@
+Subject: tcg/wasm64: one exit to other TBs per TB
+
+Every goto_tb and goto_ptr had its own copy of the way to the next TB: load the
+function, call it, else hand the TB to the dispatcher. Now they leave the
+header of that TB in a local and branch to one copy behind the last label.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -705,12 +705,21 @@
+ static __thread int labels_placed;
+ static __thread bool tb_unsupported;
+ 
++/*
++ * All exits to another TB end in one place behind the last label, with the
++ * header of that TB in TMP32_LOCAL_0. The block around it all is open only if
++ * tb_has_goto.
++ */
++#define GOTO_LABEL -1
++static __thread bool tb_has_goto;
++
+ static void init_labels(void)
+ {
+     QSIMPLEQ_INIT(&label_info);
+     QSIMPLEQ_INIT(&branch_fixups);
+     labels_placed = 0;
+     tb_unsupported = false;
++    tb_has_goto = false;
+ }
+ 
+ static int get_label_order(int label)
+@@ -734,16 +743,13 @@
+     tcg_wasm_out_op(s, OPC_END);
+ }
+ 
+-static void tcg_wasm_out_br_to_label(TCGContext *s, TCGLabel *l, WasmInsn opc)
++static void tcg_wasm_out_br_to_id(TCGContext *s, int label, WasmInsn opc)
+ {
+     BranchFixup *e;
+ 
+     tcg_wasm_out_op(s, opc);
+-    if (get_label_order(l->id) >= 0) {
+-        tb_unsupported = true;
+-    }
+     e = tcg_malloc(sizeof(BranchFixup));
+-    e->label = l->id;
++    e->label = label;
+     e->from = labels_placed;
+     e->pos = sub_buf_len();
+     QSIMPLEQ_INSERT_TAIL(&branch_fixups, e, entry);
+@@ -751,6 +757,21 @@
+     tcg_wasm_out8(s, 0x00);
+ }
+ 
++static void tcg_wasm_out_br_to_label(TCGContext *s, TCGLabel *l, WasmInsn opc)
++{
++    if (get_label_order(l->id) >= 0) {
++        tb_unsupported = true;
++    }
++    tcg_wasm_out_br_to_id(s, l->id, opc);
++}
++
++/* Leave for the TB whose header is in TMP32_LOCAL_0. */
++static void tcg_wasm_out_br_to_goto(TCGContext *s, WasmInsn opc)
++{
++    tb_has_goto = true;
++    tcg_wasm_out_br_to_id(s, GOTO_LABEL, opc);
++}
++
+ static void tcg_wasm_out_br(TCGContext *s, TCGLabel *l)
+ {
+     tcg_wasm_out_br_to_label(s, l, OPC_BR);
+@@ -812,9 +833,7 @@
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(arg));
+     tcg_wasm_out_op(s, OPC_I32_WRAP_I64);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_TEE, target);
+-    tcg_wasm_out_op_block(s, OPC_IF, BLOCK_NORET);
+-    tcg_wasm_out_goto(s, target);
+-    tcg_wasm_out_op(s, OPC_END);
++    tcg_wasm_out_br_to_goto(s, OPC_BR_IF);
+     tcg_wasm_out_op_const(s, OPC_I64_CONST, 0);
+     tcg_wasm_out_op(s, OPC_RETURN);
+ }
+@@ -831,9 +850,7 @@
+     /* Goto the target TB if it's registered. */
+     tcg_wasm_out_host_addr(s, (void *)cur_reset_ptr);
+     tcg_wasm_out_op(s, OPC_I32_NE);
+-    tcg_wasm_out_op_block(s, OPC_IF, BLOCK_NORET);
+-    tcg_wasm_out_goto(s, target);
+-    tcg_wasm_out_op(s, OPC_END);
++    tcg_wasm_out_br_to_goto(s, OPC_BR_IF);
+ }
+ 
+ static void push_arg_i64(TCGContext *s, int *stack_offset)
+@@ -2216,7 +2233,7 @@
+ {
+     static const uint8_t locals[] = WASM_TB_LOCALS;
+     struct WasmTBHeader *h = (struct WasmTBHeader *)s->code_buf;
+-    int code_size = sub_buf_len();
++    int code_size;
+     uint8_t *p = (uint8_t *)s->code_ptr;
+     uint8_t *code;
+     BranchFixup *e;
+@@ -2224,7 +2241,14 @@
+     if (tb_unsupported) {
+         return 0;
+     }
+-    if (unlikely((void *)p + sizeof(locals) + labels_placed * 2 + code_size + 2
++    if (tb_has_goto) {
++        /* The code before never falls through to here. */
++        tcg_wasm_out_op(s, OPC_UNREACHABLE);
++        tcg_wasm_out_op(s, OPC_END);
++        tcg_wasm_out_goto(s, TMP32_LOCAL_0_IDX);
++    }
++    code_size = sub_buf_len();
++    if (unlikely((void *)p + sizeof(locals) + labels_placed * 2 + code_size + 4
+                  > s->code_gen_highwater)) {
+         return -1;
+     }
+@@ -2232,24 +2256,26 @@
+     h->wasm_ptr = p;
+     memcpy(p, locals, sizeof(locals));
+     p += sizeof(locals);
+-    for (int i = 0; i < labels_placed; i++) {
++    for (int i = 0; i < labels_placed + tb_has_goto; i++) {
+         *p++ = OPC_BLOCK;
+         *p++ = BLOCK_NORET;
+     }
+     code = p;
+     for (int i = 0; i < ARRAY_SIZE(h->jmp); i++) {
+         h->jmp[i].pos += code - (uint8_t *)h->wasm_ptr;
+-        h->jmp[i].depth = labels_placed - h->jmp[i].depth;
++        h->jmp[i].depth = labels_placed + tb_has_goto - h->jmp[i].depth;
+     }
+     h->ptr.pos += code - (uint8_t *)h->wasm_ptr;
+-    h->ptr.depth = labels_placed - h->ptr.depth;
++    h->ptr.depth = labels_placed + tb_has_goto - h->ptr.depth;
+     linked_buf_write(&sub_buf, p);
+     p += code_size;
+     *p++ = OPC_UNREACHABLE;
+     *p++ = OPC_END;
+ 
+     QSIMPLEQ_FOREACH(e, &branch_fixups, entry) {
+-        int depth = get_label_order(e->label) - e->from;
++        int order = e->label == GOTO_LABEL ? labels_placed
++                    : get_label_order(e->label);
++        int depth = order - e->from;
+ 
+         tcg_debug_assert(depth >= 0 && depth < 0x4000);
+         code[e->pos] = 0x80 | (depth & 0x7f);

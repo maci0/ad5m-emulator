@@ -1,0 +1,56 @@
+Subject: hw/sd/sd: an eMMC that refuses HS200, and the mode a board can read
+
+With "hs200-fails" the card offers HS200, by "card-type" of patch 0143, and
+answers the switch with SWITCH_ERROR, so that a driver stays in the mode it
+had. The read-only properties "hs-timing" and "bus-width" are bytes 185 and 183
+of the extended CSD, what the driver switched to.
+
+The default is as before.
+
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -167,6 +167,7 @@
+     BlockBackend *blk;
+     uint8_t boot_config;
+     uint8_t card_type;      /* EXT_CSD_CARD_TYPE */
++    bool hs200_fails;
+ 
+     const SDProto *proto;
+ 
+@@ -1502,6 +1503,13 @@
+         }
+     }
+ 
++    /* TIMING_INTERFACE 2 is HS200 (JESD84-B51, HS_TIMING) */
++    if (index == EXT_CSD_HS_TIMING && (b & 0xf) == 2 && sd->hs200_fails) {
++        qemu_log_mask(LOG_GUEST_ERROR, "MMC switching to HS200 fails\n");
++        sd->card_status |= R_CSR_SWITCH_ERROR_MASK;
++        return;
++    }
++
+     trace_sdcard_ext_csd_update(index, sd->ext_csd[index], b);
+     sd->ext_csd[index] = b;
+ }
+@@ -3295,6 +3303,14 @@
+ {
+     SDState *sd = SDMMC_COMMON(dev);
+ 
++    /* What the guest has selected, for the board */
++    object_property_add_uint8_ptr(OBJECT(dev), "hs-timing",
++                                  &sd->ext_csd[EXT_CSD_HS_TIMING],
++                                  OBJ_PROP_FLAG_READ);
++    object_property_add_uint8_ptr(OBJECT(dev), "bus-width",
++                                  &sd->ext_csd[EXT_CSD_BUS_WIDTH],
++                                  OBJ_PROP_FLAG_READ);
++
+     sd->spec_version = SD_PHY_SPECv3_01_VERS; /* Actually v4.5 */
+ 
+     sd_realize(dev, errp);
+@@ -3313,6 +3329,7 @@
+     DEFINE_PROP_UINT64("boot-partition-size", SDState, boot_part_size, 0),
+     DEFINE_PROP_UINT8("boot-config", SDState, boot_config, 0x0),
+     DEFINE_PROP_UINT8("card-type", SDState, card_type, 0b11),
++    DEFINE_PROP_BOOL("hs200-fails", SDState, hs200_fails, false),
+     DEFINE_PROP_UINT64("rpmb-partition-size", SDState, rpmb_part_size, 0),
+     DEFINE_PROP_STRING("auth-key", SDState, preset_auth_key),
+ };

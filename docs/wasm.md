@@ -10,9 +10,15 @@ The page starts it through `WasmBackend` (`web/src/twin/wasm-backend.ts`).
 
 Needs docker. `JOBS=N` caps the compiler jobs. `wasm/image.sh` makes the
 toolchain image from QEMU's own dockerfile, with the base image pinned by digest
-and the zlib and glib archives by SHA-256. The source is that of the native
-build (`scripts/qemu-prepare.sh`). The `.js` and `.wasm` of one build belong
-together.
+and the zlib and glib archives by SHA-256, and takes two repairs of Emscripten
+over. Without the first (pull request 26582, in 5.0.5) a file call of QEMU could
+wait for ever. The second (pull request 27501, commit `443f97046197`, in 6.0.7)
+ends the wait that a finished thread leaves on its freed memory, which could
+take the wake-up of a coroutine placed there. That hang was never seen unforced:
+with the coroutine put on such memory and its creator held for 100 ms before the
+first wake-up, 6 of 6 loads hung without the repair and 0 of 48 with it.
+The source is that of the native build (`scripts/qemu-prepare.sh`). The `.js`
+and `.wasm` of one build belong together.
 
 The build is repeatable: with the same toolchain image, the same commit gives
 the same bytes, whatever the directory and `JOBS`. To check:
@@ -58,8 +64,19 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0141 | With `catchup=on` a save, a load and a pause leave no trace, see below |
 | 0142 | A flush of the translated code gives its functions back to the browser, see "Browser requirements" |
 | 0143 | The eMMC can offer HS200 (`card-type`) and then answers CMD21, for `-M emmc=hs200`. Without the property it is as before |
+| 0144 | With `-icount` each CPU can have a rate of its own, a fraction of the counts per instruction. The CCU sets that of the two Cortex-A7 cores from the clock the guest selects; at 1008 MHz nothing is different |
+| 0145 | The eMMC can refuse the switch to HS200 that it offers (`hs200-fails`), for `-M emmc=legacy`. `hs-timing` and `bus-width` say what it was switched to |
+| 0150 | Up to eight linked blocks are one function, not only the loops of 0119 |
+| 0151 | Such a group also follows an indirect jump to the block it mostly goes to |
+| 0152 | After a flush Chromium is told to collect as well, see "Browser requirements" |
+| 0155 | Compiled code imports the helpers and calls them directly, not through the function table |
+| 0156 | A block or group has one exit to other blocks, not one per jump |
+| 0157 | Loads and stores at constant distances from one address, within 64 bytes, share one TLB lookup |
+| 0158 | Blocks that seldom miss the TLB are compiled without the calls for a miss. A miss leaves the function, and the interpreter goes on with that access |
 | 0164 | Of the 20 ticks in a burst of TIM4 (`burst-us=200`) 18 are charged, not executed, on both controllers: `n32g455-tick.c` writes what the handler would leave and takes its instructions off the budget. Before each charge the vector and all code of the handler are compared with what was recognised. A charge never moves the place where instructions are booked. `-global n32g455-soc.tick-skip=off` switches it off |
 | 0169 | Only macOS compiles it: a late main loop does not empty the slices, see [native-qemu.md](native-qemu.md) |
+| 0189 | The lead that a CPU gets at its idle loop does not depend on where instructions are booked, so not on the size or filling of the buffer of translated code. A recording of an older build does not match |
+| 0190 | The jump cache has 2^14 entries instead of 2^12, 256 KiB per CPU, in this build only |
 
 ## Browser requirements
 
@@ -109,13 +126,25 @@ storage. Safari was not tested, nor was a phone or a tablet.
   function table for good, and a flush left the entries of the table as they
   were. Firefox also has to be told to collect, since it does not see how large
   the functions are: after a flush QEMU makes 8 buffers of 1 GB that nobody uses.
-  They take address space only, and 15 to 21 ms. Switched off and on several
+  They take address space only, and 15 to 21 ms. Chromium did not always collect
+  by itself, so patch 0152 does the same there; it took 98 ms (one run) at the only
+  flush of a start. Whether a phone has that address space was not tried; a refused
+  buffer is ignored. Switched off and on several
   times, `machine-4` against a build with the patch: process 1987 against
   1406 MiB in Chromium, 3011 against 1101 MiB in Firefox.
 - Firefox warns on its console that the `try` instruction is deprecated in favour
   of `try_table`, and that it reordered microtasks. Neither has an effect today.
   If a browser drops `try`, QEMU has to be linked with
   `-sWASM_LEGACY_EXCEPTIONS=0`; not tried.
+
+Resident memory of the page from power on, one machine (4 processors, rented),
+Chromium, 12 runs each (24 of `f0380c0`), MiB, median:
+
+| Build | 25 virtual s | 60 | 120 | Highest | Range of the highest |
+|---|---|---|---|---|---|
+| `f0380c0`, without 0150 to 0152 | 971 | 1000 | 1019 | 1074 | 1037 to 1086 |
+| 0150 and 0151 | 1099 | 1167 | 1184 | 1192 | 1180 to 1199 |
+| 0150 to 0152 | 919 | 985 | 1013 | 1013 | 1012 to 1016 |
 
 Speed of Firefox against Chromium: `cost.ts` from the same saved machines at
 `shift=0`, 20 virtual seconds, virtual s per wall s:
@@ -296,12 +325,12 @@ ready but takes longer.
 A saved machine belongs to its `shift`.
 
 A run can be repeated: with the same disk, `-seed`, `-rtc base=` and the same
-inputs at the same virtual times, memory, registers and devices are the same,
-whatever the host does. Inputs are taken on a tick of 5 ms and their times are
-noted, see `web/src/twin/command-ring.ts`. The pictures of the chamber camera
-are not noted. The page switches them on at every start, which changes nothing
-while the guest does not read the camera. A run cannot be repeated from the
-first picture on.
+inputs at the same virtual times, memory, registers and devices are the same.
+What the host decides, and why no case is known in which it changes the run, is in
+a table below. Inputs are taken on a tick of 5 ms and their times are noted, see
+`web/src/twin/command-ring.ts`. The pictures of the chamber camera are not noted.
+The page switches them on at every start, which changes nothing while the guest
+does not read the camera. A run cannot be repeated from the first picture on.
 
 A saved machine that is loaded goes on like one that was not saved. Its inputs
 since power on are kept with it. A save does not hold the TLBs, and a guest can
@@ -325,43 +354,13 @@ seen to notice them:
   up to 20 us early. The driver sets the controller up at the start of the
   kernel, and no transfer was seen after that.
 
-### Known limit: the buffer of translated code
-
-A printer that goes on from a save, or is started again from a link, can in rare
-cases go on differently from the original. The moment at which QEMU's buffer of
-translated code fills up is not the same in both, and it can change which
-processor runs next. We have not seen it with the page's buffer size. From a test
-with a much smaller buffer we estimate about 1 print in 100, at most 3, for a
-printer that goes on from a save. For a link to a printer that ran from power on
-it should be rarer; that was not measured. For a link, the page compares the
-state and says whether it is the same.
-
-Counted with the default size of the buffer, one run each:
-
-| Run | Virtual time | Buffer full while a processor ran | Lead changed |
-|---|---|---|---|
-| Page's build, Chromium, 256 MiB, 5.2.0, power on into a print | 991 s | 4 | 0 |
-| Page's build, Chromium, 256 MiB, 5.1.9, home screen from power on | 3661 s | 2, one of them in the start | 0 |
-| Native build, 1 GiB, the same print to its end | 845 s | 0 | 0 |
-| Native build, 1 GiB, home screen from power on | 3660 s | 0 | 0 |
-
-The page's print was not watched to its last line; the native run of the same file
-was done at 845 s.
-
-The estimate: with a buffer of 8 MiB, 6 of about 3,700 full buffers changed the
-lead of a processor, which decides who runs next. That is one in 617 (95 % range:
-one in 283 to one in 1,680). A print fills the buffer 4 times, and both machines
-count, because the original and the one that goes on fill it at different times:
-8 of 617, or 1.3 % (0.5 to 2.8 %). This assumes the same share for each full buffer
-with 256 MiB as with 8 MiB. A changed lead need not change the order.
-
 What the host decides, and why it does not change the run:
 
 | Event | Effect |
 |---|---|
-| Buffer of translated code full (256 MiB) | It is emptied, and the CPU goes on with the rest of its slice. In rare cases another processor runs next, see [the known limit](#known-limit-the-buffer-of-translated-code) |
+| Buffer of translated code full (256 MiB) | It is emptied, and the CPU goes on with the rest of its slice. Up to v1.1.0 that could in rare cases change which CPU runs next, also in a machine saved there, which goes on in its own build. Since patch 0189 it cannot |
 | Buffer emptied for a loaded machine | Before the first instruction |
-| Place of that buffer in the heap | Differs between equal runs. Blocks hold pointers of variable length, so the buffer is full a few blocks earlier or later. Forced offsets of 1, 3 and 6 MiB: same state. Not excluded in general, see [the known limit](#known-limit-the-buffer-of-translated-code) |
+| Place of that buffer in the heap | Differs between equal runs. Blocks hold pointers of variable length, so the buffer is full a few blocks earlier or later. Forced offsets of 1, 3 and 6 MiB: same state. Since patch 0189 the place where the buffer is full has no effect on which CPU runs next |
 | Size of the TLB | It gets smaller after 100 ms with little use, on virtual time since patch 0139. Before, on the time of the host: a guest can notice which entries are left, and one shared state of six was not reached again |
 | Several timers due at the same moment | They run in the order in which they were made. Before patch 0141 it was the order in which they were armed, which a load changes |
 | Pause between two rounds | The virtual clock stops after the CPUs have. Before patch 0141 it could shorten a slice, and a timer ran one instruction late |
@@ -410,9 +409,8 @@ the filament (`web/src/twin/share-link.ts`). It holds no memory. The page that
 opens it starts the printer from the factory state, sends the same inputs at the
 same virtual times, and compares the SHA-256. It says whether the states are the
 same, or that the emulator ended before the run did, and never leaves the
-visitor's own printers changed. In rare cases they are not the same, see
-[the known limit](#known-limit-the-buffer-of-translated-code). Up to a
-minute after power on without a touch, a link has about 115 characters.
+visitor's own printers changed. Up to a minute after power on without a touch, a
+link has about 115 characters.
 
 There is no link, and the page says why, for an own image, a disk that an
 earlier run has written to, after a USB stick was plugged in, after the camera
@@ -431,7 +429,7 @@ number, and earlier links are refused.
 
 ## How a printer was started
 
-Three facts beside the files, the clock and the inputs decide a run
+Four facts beside the files, the clock and the inputs decide a run
 (`web/src/vm/power-on.ts`). A link and the note of a saved printer say what that
 printer had, not what its release gives by default, and the page starts it so or
 refuses it.
@@ -441,6 +439,7 @@ refuses it.
 | Started by `boot0` and U-Boot | Bit 0 | `"direct": false` | Direct start |
 | Random seed | Bit 1, 32 bytes after the head | `"seed"`, 64 hex digits | No seed |
 | eMMC offers HS200 | Bit 2 | `"emmc": "hs200"` | High speed |
+| Transfers of the eMMC take time, and the sensor in the processor follows its heat | Bit 3 | `"timed": true` | No time, 45 °C |
 
 Format 1 is the link of v1.0.0 and has none of them. A printer without any is
 still written like that. In format 2 a byte of flags follows the format number.
@@ -506,6 +505,20 @@ writes it. The page builds the argument itself (`web/src/vm/power-on.ts`,
 On a page at 127.0.0.1 the link leads to the public page, if that has the
 machine and the disk. Else the page says that the link works only on this
 computer.
+
+## Transfer times of the eMMC
+
+A QEMU with the properties `t113-smhc.timing` and `t113-ths.heat` (`docs/running.md`,
+"Clock settings") can give a transfer its time and let the sensor in the
+processor follow its heat. The two go together. The `qemu` part of a release says
+that new starts get them: `"timed": true`, written by `packs.ts stage --timed`.
+Missing means off.
+
+They belong to the emulator, not to the chip, so a disk that the page keeps has
+them from its next start on. The native program notes them beside the disk
+instead (`live.ts --timed`): a printer that it made without stays without. A
+saved printer and a link have what they were started with, and are refused if
+their QEMU does not have it.
 
 `n32g455-tim.burst-us=200` is set for the controllers. It bundles their 100 kHz
 ticks.
@@ -590,6 +603,12 @@ Two runs with the same inputs are compared by a digest of the machine:
 
 `TB=8` limits the buffer of translated code to 8 MiB, so it is emptied about 30
 times per virtual second. A CPU goes on with its slice after that.
+
+Loads and stores that leave a compiled function (patch 0158) are compared
+between builds by a small guest: page faults, a device, a watchpoint and pages
+with code in them.
+
+    bun wasm/test/leave.ts BUILD CANDIDATE
 
 `tests/icount/test_repeat.py` runs a small guest while the clock of the host
 stands still and while it jumps, with and without a save, and with and without

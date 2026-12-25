@@ -856,7 +856,7 @@ async function main(argv: string[], place: Place): Promise<number> {
     needSpace(dirname(kept), (existsSync(kept) ? 0 : dataBytes(files.recipe)) + SPARE_KEPT_BYTES);
     keep.push('--keep', kept, '--seed');
   }
-  const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), '--emmc', HS200, ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p]), '--qemu', qemu, ...(place.site === undefined ? [] : ['--site', place.site])],
+  const code = live([disk, '--mcus', mcus, '--iap', iap!, '--flash-boot', '--port', String(port), ...(recipe?.add_ons === true ? [] : ['--no-add-ons']), ...(recipe?.forge_x_usb === true ? [] : ['--no-forge-x-usb']), '--emmc', HS200, '--timed', ...keep, ...(v.net ? ['--net'] : []), ...(v.usb ?? []).flatMap((p) => ['--usb', p]), '--qemu', qemu, ...(place.site === undefined ? [] : ['--site', place.site])],
   { scratch, bridge: place.bridge, more: place.site === undefined ? undefined : new Map<string, SiteFile>([['local.js', localJs({ list: source.list, installers: {}, updates: newer !== null })], ...(newer ? [[UPDATE_JSON, updateJson(newer)] as const] : [])]) });
   return code.catch(async (e: unknown) => {
     if (port !== 0) await needPort(port, false);

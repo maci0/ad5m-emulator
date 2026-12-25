@@ -85,7 +85,9 @@ Promise<{ run: SharedRun; firmware: FirmwareRef } | { refused: string }> {
   const recipeUrl = `${packDirOf(m.version, m.recipe)}recipe.json`;
   if (!mine && !await there(`${run.dir}qemu-system-arm.js`)) return { refused: 'This link belongs to a version of the emulator that is no longer here. Only that one reaches the same state.' };
   // Its QEMU would refuse to start, or this page would start it in another way than the link says.
-  if (m.emmc !== undefined && (await pinsOf(run.dir))?.emmc !== m.emmc) return { refused: 'This link asks for an eMMC chip that its emulator does not have. The link is damaged.' };
+  const pins = await pinsOf(run.dir);
+  if (m.timed && !pins?.timed) return { refused: 'This link asks for transfer times of the eMMC that its emulator does not have. The link is damaged.' };
+  if (m.emmc !== undefined && pins?.emmc !== m.emmc) return { refused: 'This link asks for an eMMC chip that its emulator does not have. The link is damaged.' };
   if (!await there(recipeUrl)) return { refused: `This link belongs to a printer disk with firmware ${m.version} that is no longer here.` };
   return { run, firmware: { version: m.version, recipeUrl } };
 }

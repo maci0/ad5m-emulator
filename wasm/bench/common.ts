@@ -38,6 +38,21 @@ function family(root: number): number[] {
   });
 }
 
+/** CPU seconds of a process and its descendants, and the resident memory of the largest of them in bytes. */
+export function wholeCost(root: number): { cpu: number; rss: number } {
+  let cpu = 0;
+  let rss = 0;
+  for (const pid of family(root)) {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      cpu += (Number(f[11]) + Number(f[12])) / 100;
+      rss = Math.max(rss, Number(f[21]) * 4096);
+    } catch { /* gone */ }
+  }
+  return { cpu, rss };
+}
+
 /** Web workers in the browser with this process ID. */
 export function workers(root: number): number {
   let n = 0;
@@ -54,18 +69,30 @@ export function workers(root: number): number {
   return n;
 }
 
-/** CPU seconds of the busiest thread among the descendants of a process. */
-export function busiestThread(root: number): { tid: string; cpu: number } {
-  const best = { tid: '', cpu: 0 };
+/** CPU seconds of each thread among the descendants of a process, by thread ID. */
+export function threadTimes(root: number): Map<string, number> {
+  const times = new Map<string, number>();
   for (const pid of family(root)) {
     try {
       for (const t of readdirSync(`/proc/${pid}/task`)) {
         const stat = readFileSync(`/proc/${pid}/task/${t}/stat`, 'utf8');
         const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-        const cpu = (Number(f[11]) + Number(f[12])) / 100;
-        if (cpu > best.cpu) Object.assign(best, { tid: t, cpu });
+        times.set(t, (Number(f[11]) + Number(f[12])) / 100);
       }
     } catch { /* gone */ }
   }
+  return times;
+}
+
+/** The thread that ran most between two results of threadTimes, and for how long. */
+export function busiest(from: ReadonlyMap<string, number>, to: ReadonlyMap<string, number>): { tid: string; cpu: number } {
+  const best = { tid: '', cpu: 0 };
+  for (const [tid, at] of to) {
+    const cpu = at - (from.get(tid) ?? 0);
+    if (cpu > best.cpu) Object.assign(best, { tid, cpu });
+  }
   return best;
 }
+
+/** CPU seconds of the busiest thread among the descendants of a process, since they began. */
+export const busiestThread = (root: number): { tid: string; cpu: number } => busiest(new Map(), threadTimes(root));

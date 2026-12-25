@@ -70,7 +70,7 @@ static const struct {
     [STR_MAIN_FW] = { "mainboard-fw", "mainboard application image" },
     [STR_EBOARD_FW] = { "eboard-fw", "eboard application image" },
     [STR_EBOARD_BOOT] = { "eboard-boot", "eboard bootloader image" },
-    [STR_EMMC] = { "emmc", "eMMC chip: hs200, else one without HS200" },
+    [STR_EMMC] = { "emmc", "eMMC chip: hs200 or legacy" },
 };
 
 struct Ad5mMachineState {
@@ -79,6 +79,10 @@ struct Ad5mMachineState {
     struct arm_boot_info bootinfo;
     T113SocState *soc;
     char *str[STR_COUNT];
+    DeviceState *emmc;          /* NULL without a drive */
+#if HAVE_PLANT
+    Notifier refresh;
+#endif
     bool idle_skip;
 };
 
@@ -115,21 +119,25 @@ static Chardev *ad5m_chardev(const char *id)
 }
 
 /*
- * The soldered eMMC on SMHC0: -drive if=sd,index=0. With emmc=hs200 it offers
- * what the 1.8 V kind of the two in these printers does, and the stock kernel
- * runs it in HS200 at 25 MHz and 4 bits (ad5m-decomp, docs/board-notes/
- * forge-x-overclock-and-ram-mods.md). Without, it stays in high speed.
+ * The soldered eMMC on SMHC0: -drive if=sd,index=0. Without the option emmc it
+ * offers high speed only. These printers have one of two kinds:
+ *   hs200   The stock kernel runs it in HS200 at 1.8 V, 25 MHz and 4 bits
+ *           (ad5m-decomp, docs/board-notes/forge-x-overclock-and-ram-mods.md).
+ *   legacy  The stock kernel, whose device tree allows HS200, runs it in the
+ *           slowest mode at 3.3 V, and one without HS200 in high speed. By BSP
+ *           drivers/mmc/core/mmc.c this is a chip that offers HS200 and refuses
+ *           the switch. Inferred, not seen on a printer.
  */
 static void ad5m_create_emmc(Ad5mMachineState *m)
 {
     /* 26 and 52 MHz, DDR52 at 1.8 or 3 V, HS200 at 1.8 V (EXT_CSD byte 196) */
-    const uint8_t hs200_type = 0x17;
-    const char *chip = m->str[STR_EMMC];
+    const uint8_t card_type = 0x17;
     DriveInfo *di = drive_get(IF_SD, 0, 0);
+    const char *chip = m->str[STR_EMMC];
     DeviceState *card;
 
-    if (chip && strcmp(chip, "hs200")) {
-        error_report("ad5m: emmc can only be hs200");
+    if (chip && strcmp(chip, "hs200") && strcmp(chip, "legacy")) {
+        error_report("ad5m: emmc can only be hs200 or legacy");
         exit(1);
     }
     if (!di) {
@@ -137,8 +145,10 @@ static void ad5m_create_emmc(Ad5mMachineState *m)
     }
     card = qdev_new(TYPE_EMMC);
     if (chip) {
-        qdev_prop_set_uint8(card, "card-type", hs200_type);
+        qdev_prop_set_uint8(card, "card-type", card_type);
+        qdev_prop_set_bit(card, "hs200-fails", !strcmp(chip, "legacy"));
     }
+    m->emmc = card;
     qdev_prop_set_drive_err(card, "drive", blk_by_legacy_dinfo(di),
                             &error_fatal);
     qdev_realize_and_unref(card, qdev_get_child_bus(m->soc->smhc[0], "sd-bus"),
@@ -192,6 +202,29 @@ static void ad5m_wire_mainboard_isp(Ad5mMachineState *m)
                                 qdev_get_gpio_in_named(mcu, "nrst", 0));
     qdev_connect_gpio_out_named(m->soc->pio, "pin-out", T113_PIN('G', 14),
                                 qdev_get_gpio_in_named(mcu, "boot0", 0));
+}
+#endif
+
+#if HAVE_PLANT
+/* What the page shows of the hardware, read where it takes effect. */
+static void ad5m_refresh(Notifier *n, void *data)
+{
+    Ad5mMachineState *m = container_of(n, Ad5mMachineState, refresh);
+    Ad5mTwinState *t = data;
+
+    t->cpu_khz = t113_ccu_cpu_khz(T113_REGS(m->soc->ccu));
+    if (m->emmc) {
+        uint64_t mode = object_property_get_uint(OBJECT(m->emmc), "hs-timing",
+                                                 &error_abort) & 0xf;
+        uint64_t width = object_property_get_uint(OBJECT(m->emmc), "bus-width",
+                                                  &error_abort) & 0xf;
+
+        t->emmc_khz = t113_smhc_card_khz(m->soc->smhc[0]);
+        /* EXT_CSD bytes 185 and 183 */
+        t->emmc_mode = width == 5 || width == 6 ? AD5M_EMMC_DDR52 :
+                       mode == 2 ? AD5M_EMMC_HS200 :
+                       mode == 1 ? AD5M_EMMC_HS52 : AD5M_EMMC_LEGACY;
+    }
 }
 #endif
 
@@ -257,6 +290,10 @@ static void ad5m_init(MachineState *machine)
     qdev_realize_and_unref(DEVICE(m->soc), NULL, &error_fatal);
 
     ad5m_create_emmc(m);
+#if HAVE_PLANT
+    m->refresh.notify = ad5m_refresh;
+    ad5m_twin_add_refresh_notifier(&m->refresh);
+#endif
     if (m->soc->secure) {
         t113_secure_boot_create(m->soc, blk_by_legacy_dinfo(emmc));
     }

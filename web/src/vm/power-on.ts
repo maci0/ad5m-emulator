@@ -16,12 +16,15 @@ export interface PowerOn {
   /** Lies on the disk at power on. As secret as the keys that the printer makes. Never with a direct start. */
   seed?: Seed | undefined;
   emmc?: EmmcMode | undefined;
+  /** Transfers of the eMMC take time and the sensor in the processor follows its heat: the machine of v1.2.0. */
+  timed?: true | undefined;
 }
 /** In the note of a saved machine: as noted by v1.0.0, nothing. */
 export type NotedPowerOn = Partial<PowerOn>;
 
 /** Only these facts of something that has more. */
-export const powerOnOf = ({ direct = true, seed, emmc }: NotedPowerOn): PowerOn => ({ direct, ...(seed !== undefined && { seed }), ...(emmc !== undefined && { emmc }) });
+export const powerOnOf = ({ direct = true, seed, emmc, timed }: NotedPowerOn): PowerOn =>
+  ({ direct, ...(seed !== undefined && { seed }), ...(emmc !== undefined && { emmc }), ...(timed !== undefined && { timed }) });
 
 export function noteOf(p: PowerOn): NotedPowerOn {
   const { direct, ...more } = powerOnOf(p);
@@ -29,10 +32,10 @@ export function noteOf(p: PowerOn): NotedPowerOn {
 }
 
 /** Of a parsed note; null if a fact is not one. */
-export function readPowerOn({ direct, seed, emmc }: { direct?: unknown; seed?: unknown; emmc?: unknown }): NotedPowerOn | null {
+export function readPowerOn({ direct, seed, emmc, timed }: { direct?: unknown; seed?: unknown; emmc?: unknown; timed?: unknown }): NotedPowerOn | null {
   if ((direct !== undefined && typeof direct !== 'boolean') || (seed !== undefined && !isSeed(seed)) || (emmc !== undefined && !isEmmcMode(emmc))) return null;
-  if (seed !== undefined && direct !== false) return null;
-  return { ...(direct !== undefined && { direct }), ...(seed !== undefined && { seed }), ...(emmc !== undefined && { emmc }) };
+  if ((timed !== undefined && timed !== true) || (seed !== undefined && direct !== false)) return null;
+  return { ...(direct !== undefined && { direct }), ...(seed !== undefined && { seed }), ...(emmc !== undefined && { emmc }), ...(timed !== undefined && { timed }) };
 }
 
 /** The mode in the entry of a release. Missing: its QEMU does not know the property and would refuse to start. Any other value is refused. */
@@ -40,6 +43,12 @@ export function emmcOf(qemu: { emmc?: unknown } | null | undefined): EmmcMode | 
   if (qemu?.emmc === undefined) return undefined;
   if (!isEmmcMode(qemu.emmc)) throw new Error('The entry of the emulator names an unknown mode of the eMMC');
   return qemu.emmc;
+}
+
+/** The same of PowerOn.timed. */
+export function timedOf(qemu: { timed?: unknown } | null | undefined): true | undefined {
+  if (qemu?.timed !== undefined && qemu.timed !== true) throw new Error('The entry of the emulator has an unknown value for its transfer times');
+  return qemu?.timed;
 }
 
 export interface Start {
@@ -57,17 +66,20 @@ export interface Start {
   kept: { emmc?: EmmcMode | undefined } | null;
   /** What the emulator has, for a new printer: emmcOf(). */
   emmc?: EmmcMode | undefined;
+  /** What the emulator has, for every new start: timedOf(). */
+  timed?: true | undefined;
 }
 
 /** A link and a saved machine start as they did, or not at all. */
-export function startFor({ repeat, saved, earlier = false, boot0, takes, kept, emmc }: Start, make = newSeed): PowerOn {
+export function startFor({ repeat, saved, earlier = false, boot0, takes, kept, emmc, timed }: Start, make = newSeed): PowerOn {
   const known = repeat ?? saved;
   if (!known && earlier) return powerOnOf({});
-  if (!known) return powerOnOf({ direct: !boot0, seed: boot0 && takes && !kept ? make() : undefined, emmc: kept && !kept.emmc ? undefined : emmc });
+  if (!known) return powerOnOf({ direct: !boot0, seed: boot0 && takes && !kept ? make() : undefined, emmc: kept && !kept.emmc ? undefined : emmc, timed });
   const p = powerOnOf(known);
   // Without the seed: the message can reach a log.
   if (p.seed !== undefined && !takes) throw new Error('The random seed does not belong to this disk. The link or the saved printer is damaged.');
   if (p.emmc !== undefined && p.emmc !== emmc) throw new Error('This emulator does not have the eMMC mode that the link or the saved printer names.');
+  if (p.timed && !timed) throw new Error('This emulator does not have the transfer times that the link or the saved printer names.');
   if (repeat && !p.direct && !boot0) throw new Error('This disk has no boot loader to start from. The link is damaged.');
   return p;
 }
