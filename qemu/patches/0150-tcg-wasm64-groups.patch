@@ -1,0 +1,253 @@
+Subject: tcg/wasm64: one function for a group of linked TBs
+
+A TB has 4 to 5 guest instructions, and one function for each means tens of
+thousands of small ones: the code of the first tier is about 2 KB for a TB, and
+the way from one to the next is a call through the function table. Patch 0119
+joins a loop of two TBs. Now a TB that is compiled takes the TBs with it that
+are linked to it by goto_tb and run as often, and a jump between them is a Wasm
+branch.
+
+What 0119 says about the look at the jump slot holds for each jump, and every
+TB keeps its own check of icount and exit requests: instruction counts and the
+order of events do not change.
+
+
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -1019,13 +1019,17 @@
+ }
+ 
+ /*
+- * Loops of TBs linked by goto_tb. The bodies go into one function, entered at
+- * the first TB, and a jump inside is a Wasm branch. It is taken only if the
+- * jump slot of the TB holds the expected neighbour. Unlinking and invalidating
+- * reset the slot, so a stale TB is not entered. Every TB keeps its own check
+- * of icount and exit requests.
++ * TBs linked by goto_tb are compiled as one function, entered at the first of
++ * them, and a jump inside is a Wasm branch. It is taken only if the jump slot
++ * of the TB holds the expected neighbour. Unlinking and invalidating reset the
++ * slot, so a stale TB is not entered. Every TB keeps its own check of icount
++ * and exit requests. The others of a group have no function: if they are also
++ * entered from elsewhere, their count starts again.
+  */
+-#define MAX_LOOP 2
++#define MAX_GROUP 8
++#define MAX_GROUP_BYTES 8192
++/* Runs before a neighbour is worth its place */
++#define GROUP_MIN_RUNS (COMPILE_THRESHOLD / 2)
+ 
+ static struct WasmTBHeader *linked_tb(const struct WasmTBHeader *h, int n)
+ {
+@@ -1042,43 +1046,87 @@
+     return next->wasm_ptr ? next : NULL;
+ }
+ 
+-static bool links_to(const struct WasmTBHeader *h,
+-                     const struct WasmTBHeader *next)
+-{
+-    return linked_tb(h, 0) == next || linked_tb(h, 1) == next;
++/* The group while it is chosen: @tb[0..n), in the order of the code later. */
++struct TBGroup {
++    struct WasmTBHeader *tb[MAX_GROUP];
++    int n;
++};
++
++static int group_index(const struct TBGroup *g, const struct WasmTBHeader *h)
++{
++    for (int i = 0; i < g->n; i++) {
++        if (g->tb[i] == h) {
++            return i;
++        }
++    }
++    return -1;
+ }
+ 
+-/* Find a loop from @h back to @h. Returns the number of TBs, 0 if none. */
+-static int find_loop(struct WasmTBHeader *h, struct WasmTBHeader **tb)
++/* Append what is reached from @i in postorder. */
++static void group_postorder(const struct TBGroup *g, int i, uint32_t *seen,
++                            struct TBGroup *out)
+ {
+-    tb[0] = h;
+-    if (links_to(h, h)) {
+-        return 1;
++    *seen |= 1u << i;
++    for (int k = 0; k < ARRAY_SIZE(g->tb[i]->jmp); k++) {
++        struct WasmTBHeader *next = linked_tb(g->tb[i], k);
++        int to = next ? group_index(g, next) : -1;
++
++        if (to >= 0 && !(*seen & (1u << to))) {
++            group_postorder(g, to, seen, out);
++        }
+     }
+-    for (int i = 0; i < ARRAY_SIZE(h->jmp); i++) {
+-        tb[1] = linked_tb(h, i);
+-        if (tb[1] && links_to(tb[1], h)) {
+-            return 2;
++    out->tb[out->n++] = g->tb[i];
++}
++
++/*
++ * Choose the TBs to compile with @h, nearest first. In reverse postorder all
++ * jumps go forward but those of loops.
++ */
++static void find_group(struct WasmTBHeader *h, struct TBGroup *g)
++{
++    struct TBGroup found = { .tb = { h }, .n = 1 };
++    struct TBGroup post = { .n = 0 };
++    uint32_t bytes = h->wasm_size;
++    uint32_t seen = 0;
++
++    for (int i = 0; i < found.n; i++) {
++        for (int k = 0; k < ARRAY_SIZE(h->jmp); k++) {
++            struct WasmTBHeader *next = linked_tb(found.tb[i], k);
++
++            if (next && found.n < MAX_GROUP && !next->func &&
++                next->counter >= GROUP_MIN_RUNS &&
++                bytes + next->wasm_size <= MAX_GROUP_BYTES &&
++                group_index(&found, next) < 0) {
++                found.tb[found.n++] = next;
++                bytes += next->wasm_size;
++            }
+         }
+     }
+-    return 0;
++    group_postorder(&found, 0, &seen, &post);
++    g->n = post.n;
++    for (int i = 0; i < post.n; i++) {
++        g->tb[i] = post.tb[post.n - 1 - i];
++    }
+ }
+ 
+ /*
+- * Append the code of @tb[i] with a branch at each exit that stays in the loop.
+- * See put_loop() for the blocks around it.
++ * Append the code of TB @i with a branch at each exit that stays in the group.
++ * See put_group() for the blocks around it. A jump back to a TB that is
++ * neither @i nor the first one leaves the function.
+  */
+-static void put_loop_tb(WasmBuf *b, struct WasmTBHeader **tb, int n, int i)
++static void put_group_tb(WasmBuf *b, const struct TBGroup *g, int i)
+ {
+     static const uint8_t locals[] = WASM_TB_LOCALS;
+-    const struct WasmTBHeader *h = tb[i];
++    const struct WasmTBHeader *h = g->tb[i];
+     const uint8_t *body = h->wasm_ptr;
+     uint32_t pos = sizeof(locals);
+ 
+     for (;;) {
++        struct WasmTBHeader *to;
+         int next = -1;
++        int k;
+ 
+-        for (int k = 0; k < ARRAY_SIZE(h->jmp); k++) {
++        for (k = 0; k < ARRAY_SIZE(h->jmp); k++) {
+             if (h->jmp[k].slot && h->jmp[k].pos >= pos &&
+                 (next < 0 || h->jmp[k].pos < h->jmp[next].pos)) {
+                 next = k;
+@@ -1089,17 +1137,18 @@
+         }
+         buf_put(b, body + pos, h->jmp[next].pos - pos);
+         pos = h->jmp[next].pos;
+-        for (int k = 0; k < n; k++) {
+-            if (linked_tb(h, next) != tb[k]) {
+-                continue;
+-            }
++        to = linked_tb(h, next);
++        k = to ? group_index(g, to) : -1;
++        if (k == 0 || k >= i) {
++            uint32_t depth = h->jmp[next].depth;
++
+             buf_u8(b, 0x41);                              /* i32.const */
+             buf_sleb(b, (int32_t)(uintptr_t)h->jmp[next].slot);
+             buf_put(b, (uint8_t[]) { 0x28, 0, 0, 0x41 }, 4); /* i32.load */
+-            buf_sleb(b, (int32_t)(uintptr_t)tb[k]);
++            buf_sleb(b, (int32_t)(uintptr_t)to);
+             buf_put(b, (uint8_t[]) { 0x46, 0x0d }, 2);    /* i32.eq, br_if */
+-            buf_leb(b, h->jmp[next].depth +
+-                    (i == 0 && k == 1 ? 0 : n - 1 - k));
++            /* the loop of @i, the ends in front of i + 1 to k, or the start */
++            buf_leb(b, depth + (k == i ? 0 : k > i ? k - i : g->n - i));
+         }
+         /* Copy up to the next exit from here. */
+         buf_put(b, body + pos, 1);
+@@ -1110,10 +1159,15 @@
+ }
+ 
+ /*
+- * One TB:  loop { tb0 }
+- * Two TBs: loop { block { tb0 } loop { tb1 } }
++ * loop
++ *   block ... block      one for each TB but the first
++ *     loop { tb0 }
++ *   end loop { tb1 }
++ *   ...
++ *   end loop { tbn }
++ * end
+  */
+-static void put_loop(WasmBuf *code, struct WasmTBHeader **tb, int n)
++static void put_group(WasmBuf *code, const struct TBGroup *g)
+ {
+     static const uint8_t locals[] = WASM_TB_LOCALS;
+     static WasmBuf b;
+@@ -1121,13 +1175,15 @@
+     b.len = 0;
+     buf_put(&b, locals, sizeof(locals));
+     buf_put(&b, (uint8_t[]) { 0x03, 0x40 }, 2);           /* loop */
+-    if (n == 2) {
++    for (int i = 1; i < g->n; i++) {
+         buf_put(&b, (uint8_t[]) { 0x02, 0x40 }, 2);       /* block */
+     }
+-    put_loop_tb(&b, tb, n, 0);
+-    if (n == 2) {
+-        buf_put(&b, (uint8_t[]) { 0x0b, 0x03, 0x40 }, 3); /* end, loop */
+-        put_loop_tb(&b, tb, n, 1);
++    for (int i = 0; i < g->n; i++) {
++        if (i) {
++            buf_u8(&b, 0x0b);
++        }
++        buf_put(&b, (uint8_t[]) { 0x03, 0x40 }, 2);
++        put_group_tb(&b, g, i);
+         buf_u8(&b, 0x0b);
+     }
+     buf_put(&b, (uint8_t[]) { 0x0b, 0x00, 0x0b }, 3);     /* end, unreachable */
+@@ -1141,22 +1197,32 @@
+ static void compile_queue(void)
+ {
+     static WasmBuf code;
+-    uint32_t base = table_alloc(queue_len);
++    int n = 0;
++    uint32_t base;
+ 
+     code.len = 0;
+     for (int i = 0; i < queue_len; i++) {
+-        struct WasmTBHeader *tb[MAX_LOOP];
+-        int n = find_loop(queue[i], tb);
++        struct TBGroup g;
+ 
+-        if (n) {
+-            put_loop(&code, tb, n);
++        if (queue[i]->counter < COMPILE_THRESHOLD) {
++            continue;                       /* part of a group before */
++        }
++        find_group(queue[i], &g);
++        if (g.n > 1 || linked_tb(queue[i], 0) == queue[i] ||
++            linked_tb(queue[i], 1) == queue[i]) {
++            put_group(&code, &g);
+         } else {
+             buf_leb(&code, queue[i]->wasm_size);
+             buf_put(&code, queue[i]->wasm_ptr, queue[i]->wasm_size);
+         }
++        for (int k = 1; k < g.n; k++) {
++            g.tb[k]->counter = 0;
++        }
++        queue[n++] = queue[i];
+     }
+-    instantiate(WASM_TYPE_TB, base, queue_len, &code);
+-    for (int i = 0; i < queue_len; i++) {
++    base = table_alloc(n);
++    instantiate(WASM_TYPE_TB, base, n, &code);
++    for (int i = 0; i < n; i++) {
+         queue[i]->func = base + i;
+     }
+     queue_len = 0;

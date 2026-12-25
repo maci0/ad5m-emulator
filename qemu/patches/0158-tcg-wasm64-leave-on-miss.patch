@@ -1,0 +1,611 @@
+Subject: tcg/wasm64: leave the TB for an access that misses the TLB
+
+The calls of the helpers for loads and stores are a fifth of the machine code of
+the first tier of V8 and more than a quarter of the second, and most TBs hardly
+ever need them: in a print 4 % of the entries, in TBs that
+miss every second time, have four of five misses. So the interpreter counts the
+misses of a TB. If there were few, the calls are cut out before it is compiled,
+and a miss leaves the function: it stores the registers, and the interpreter
+goes on with the access itself, in the TCI code of the same TB. There a fault,
+a device, a watchpoint or a page with code is handled as in any other run of
+the interpreter. wasm/test/leave.ts compares these cases between builds.
+
+With 0155 to 0157 the first 8 virtual seconds of a start make 53.9 instead of
+86.9 MB of machine code in the first tier of Chromium, 5.8 instead of 13.1 MB
+in the second.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -369,8 +369,14 @@
+ {
+     tcg_wasm_out8(s, opc);
+ }
++/* The locals that the TB has set so far */
++static __thread uint32_t locals_set;
++
+ static void tcg_wasm_out_op_idx(TCGContext *s, WasmInsn opc, uint32_t idx)
+ {
++    if (opc == OPC_LOCAL_SET || opc == OPC_LOCAL_TEE) {
++        locals_set |= 1u << idx;
++    }
+     tcg_wasm_out8(s, opc);
+     tcg_wasm_out_leb128(s, idx);
+ }
+@@ -1021,6 +1027,13 @@
+ 
+ static __thread MemAccess *mem_access;
+ 
++/*
++ * What tcg_wasm_leave_on_miss() has to cut, see struct WasmTBCut. The depth
++ * is the number of labels placed until tcg_out_tb_end().
++ */
++static __thread struct WasmTBCut *cuts;
++static __thread int n_cuts;
++
+ static void mem_run_end(MemRun *r, int n)
+ {
+     if (r->first >= 0 && r->last > r->first) {
+@@ -1095,6 +1108,8 @@
+     QTAILQ_FOREACH(op, &s->ops, link) {
+         n += op->opc == INDEX_op_qemu_ld || op->opc == INDEX_op_qemu_st;
+     }
++    cuts = tcg_malloc(sizeof(*cuts) * (2 * n + 1));
++    n_cuts = 0;
+     mem_access = tcg_malloc(sizeof(*mem_access) * (n + 1));
+     memset(mem_access, 0, sizeof(*mem_access) * (n + 1));
+     if (n < 2) {
+@@ -1265,6 +1280,21 @@
+     tcg_wasm_out_op(s, OPC_I32_ADD);
+ }
+ 
++static void cut_begin(const void *resume)
++{
++    cuts[n_cuts] = (struct WasmTBCut) {
++        .pos = sub_buf_len(),
++        .resume = (uintptr_t)resume,
++        .depth = labels_placed,
++    };
++}
++
++static void cut_end(void)
++{
++    cuts[n_cuts].len = sub_buf_len() - cuts[n_cuts].pos;
++    n_cuts++;
++}
++
+ /* Begin the access: a Wasm if, with the host address on its stack. */
+ static void tcg_wasm_out_mem_hit(TCGContext *s, TCGReg addr_reg, MemOpIdx oi,
+                                  bool is_ld, const MemAccess *ma)
+@@ -1272,8 +1302,11 @@
+     uint8_t type = is_ld ? BLOCK_I64 : BLOCK_NORET;
+ 
+     if (ma->run >= 0 && !ma->first) {
++        /* Not needed if the first access of the run leaves on a miss. */
++        cut_begin(NULL);
+         tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, RUN_LOCAL_IDX + ma->run);
+         tcg_wasm_out_op_block(s, OPC_IF, type);
++        cut_end();
+         tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, RUN_LOCAL_IDX + ma->run);
+         tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(addr_reg));
+         tcg_wasm_out_op(s, OPC_I32_WRAP_I64);
+@@ -1285,12 +1318,23 @@
+     }
+ }
+ 
+-/* The other branch: the helper may change the TLB. */
+-static void tcg_wasm_out_mem_miss(TCGContext *s, const MemAccess *ma)
++/*
++ * The other branch: the helper may change the TLB. @resume is the operation
++ * for the interpreter.
++ */
++static void tcg_wasm_out_mem_miss(TCGContext *s, const MemAccess *ma,
++                                  const void *resume)
+ {
+     unsigned clear = ma->clear | (ma->first ? 1 << ma->run : 0);
++    bool follows = ma->run >= 0 && !ma->first;
+ 
++    if (follows) {
++        cut_begin(NULL);
++    }
+     tcg_wasm_out_op(s, OPC_ELSE);
++    if (!follows) {
++        cut_begin(resume);
++    }
+     for (int i = 0; i < MAX_RUNS; i++) {
+         if (clear & (1 << i)) {
+             tcg_wasm_out_op_const(s, OPC_I32_CONST, 0);
+@@ -1299,6 +1343,19 @@
+     }
+ }
+ 
++static void tcg_wasm_out_mem_end(TCGContext *s, const MemAccess *ma)
++{
++    bool follows = ma->run >= 0 && !ma->first;
++
++    if (!follows) {
++        cut_end();
++    }
++    tcg_wasm_out_op(s, OPC_END);
++    if (follows) {
++        cut_end();
++    }
++}
++
+ /* Defined further down in tcg.c */
+ static TCGHelperInfo info_helper_ld32_mmu;
+ static TCGHelperInfo info_helper_ld64_mmu;
+@@ -1306,7 +1363,8 @@
+ static TCGHelperInfo info_helper_st64_mmu;
+ 
+ static void tcg_wasm_out_qemu_ld(TCGContext *s, TCGReg data_reg,
+-                                 TCGReg addr_reg, MemOpIdx oi)
++                                 TCGReg addr_reg, MemOpIdx oi,
++                                 const void *resume)
+ {
+     static const WasmInsn ld_insn[] = {
+         [MO_UB] = OPC_I64_LOAD8_U, [MO_SB] = OPC_I64_LOAD8_S,
+@@ -1319,7 +1377,7 @@
+ 
+     tcg_wasm_out_mem_hit(s, addr_reg, oi, true, ma);
+     tcg_wasm_out_op_ldst(s, ld_insn[mop & MO_SSIZE], 0, 0);
+-    tcg_wasm_out_mem_miss(s, ma);
++    tcg_wasm_out_mem_miss(s, ma, resume);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(TCG_AREG0));
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(addr_reg));
+     tcg_wasm_out_op_const(s, OPC_I32_CONST, oi);
+@@ -1328,12 +1386,13 @@
+                            (mop & MO_SIZE) == MO_64
+                            ? info_helper_ld64_mmu.typemask
+                            : info_helper_ld32_mmu.typemask);
+-    tcg_wasm_out_op(s, OPC_END);
++    tcg_wasm_out_mem_end(s, ma);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_SET, REG_IDX(data_reg));
+ }
+ 
+ static void tcg_wasm_out_qemu_st(TCGContext *s, TCGReg data_reg,
+-                                 TCGReg addr_reg, MemOpIdx oi)
++                                 TCGReg addr_reg, MemOpIdx oi,
++                                 const void *resume)
+ {
+     static const WasmInsn st_insn[] = {
+         [MO_8] = OPC_I64_STORE8, [MO_16] = OPC_I64_STORE16,
+@@ -1345,7 +1404,7 @@
+     tcg_wasm_out_mem_hit(s, addr_reg, oi, false, ma);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(data_reg));
+     tcg_wasm_out_op_ldst(s, st_insn[size], 0, 0);
+-    tcg_wasm_out_mem_miss(s, ma);
++    tcg_wasm_out_mem_miss(s, ma, resume);
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(TCG_AREG0));
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(addr_reg));
+     tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(data_reg));
+@@ -1358,7 +1417,7 @@
+                            size == MO_64
+                            ? info_helper_st64_mmu.typemask
+                            : info_helper_st32_mmu.typemask);
+-    tcg_wasm_out_op(s, OPC_END);
++    tcg_wasm_out_mem_end(s, ma);
+ }
+ 
+ static void tcg_out_op_l(TCGContext *s, TCGOpcode op, TCGLabel *l0)
+@@ -2200,13 +2259,15 @@
+ static void tgen_qemu_ld(TCGContext *s, TCGType type, TCGReg data,
+                          TCGReg addr, MemOpIdx oi)
+ {
++    const void *resume = s->code_ptr;
++
+     if (oi & ~0xffff) {
+         tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_TMP, oi);
+         tcg_out_op_rrr(s, INDEX_op_tci_qemu_ld_rrr, data, addr, TCG_REG_TMP);
+     } else {
+         tcg_out_op_rrm(s, INDEX_op_qemu_ld, data, addr, oi);
+     }
+-    tcg_wasm_out_qemu_ld(s, data, addr, oi);
++    tcg_wasm_out_qemu_ld(s, data, addr, oi, resume);
+ }
+ 
+ static const TCGOutOpQemuLdSt outop_qemu_ld = {
+@@ -2217,13 +2278,15 @@
+ static void tgen_qemu_st(TCGContext *s, TCGType type, TCGReg data,
+                          TCGReg addr, MemOpIdx oi)
+ {
++    const void *resume = s->code_ptr;
++
+     if (oi & ~0xffff) {
+         tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_TMP, oi);
+         tcg_out_op_rrr(s, INDEX_op_tci_qemu_st_rrr, data, addr, TCG_REG_TMP);
+     } else {
+         tcg_out_op_rrm(s, INDEX_op_qemu_st, data, addr, oi);
+     }
+-    tcg_wasm_out_qemu_st(s, data, addr, oi);
++    tcg_wasm_out_qemu_st(s, data, addr, oi, resume);
+ }
+ 
+ static const TCGOutOpQemuLdSt outop_qemu_st = {
+@@ -2459,6 +2522,7 @@
+     init_sub_buf();
+     init_labels();
+     init_mem_access(s);
++    locals_set = 0;
+ 
+     /* TB starts from a header, followed by TCI code */
+     s->code_ptr += sizeof(struct WasmTBHeader);
+@@ -2467,6 +2531,28 @@
+ }
+ 
+ /*
++ * What stands behind the block that all misses leave, with the operation in
++ * TMP32_LOCAL_1: hand the registers to the interpreter.
++ */
++static void tcg_wasm_out_leave(TCGContext *s)
++{
++    for (int r = 0; r < TCG_TARGET_NB_REGS; r++) {
++        if (REG_IDX(r) >= 2 && (locals_set & (1u << REG_IDX(r)))) {
++            tcg_wasm_out_host_addr(s, &tcg_wasm_ctx.regs[r]);
++            tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, REG_IDX(r));
++            tcg_wasm_out_op_ldst(s, OPC_I64_STORE, 0, 0);
++        }
++    }
++    tcg_wasm_out_host_addr(s, &tcg_wasm_ctx.resume);
++    tcg_wasm_out_op_idx(s, OPC_LOCAL_GET, TMP32_LOCAL_1_IDX);
++    tcg_wasm_out_op_ldst(s, OPC_I32_STORE, 0, 0);
++    tcg_wasm_out_host_addr(s, &tcg_wasm_ctx.tb_ptr);
++    tcg_wasm_out_op_const(s, OPC_I64_CONST, (uintptr_t)s->code_buf);
++    tcg_wasm_out_op_ldst(s, OPC_I64_STORE, 0, 0);
++    tcg_wasm_out_op_const(s, OPC_I64_CONST, 0);
++}
++
++/*
+  * Append the Wasm function body. It has no references into a module, only
+  * indices into the shared type list, so tcg/wasm64.c can put any set of TBs
+  * into one module.
+@@ -2478,6 +2564,7 @@
+     int code_size;
+     uint8_t *p = (uint8_t *)s->code_ptr;
+     uint8_t *code;
++    int outer;
+     BranchFixup *e;
+ 
+     if (tb_unsupported) {
+@@ -2489,8 +2576,15 @@
+         tcg_wasm_out_op(s, OPC_END);
+         tcg_wasm_out_goto(s, TMP32_LOCAL_0_IDX);
+     }
++    if (n_cuts) {
++        tcg_wasm_out_op(s, OPC_UNREACHABLE);
++        tcg_wasm_out_op(s, OPC_END);
++        tcg_wasm_out_leave(s);
++        tcg_wasm_out_op(s, OPC_RETURN);
++    }
+     code_size = sub_buf_len();
+-    if (unlikely((void *)p + sizeof(locals) + labels_placed * 2 + code_size + 4
++    if (unlikely((void *)p + sizeof(locals) + labels_placed * 2 + code_size + 6 +
++                 (n_cuts + 1) * sizeof(*cuts)
+                  > s->code_gen_highwater)) {
+         return -1;
+     }
+@@ -2498,17 +2592,18 @@
+     h->wasm_ptr = p;
+     memcpy(p, locals, sizeof(locals));
+     p += sizeof(locals);
+-    for (int i = 0; i < labels_placed + tb_has_goto; i++) {
++    outer = labels_placed + tb_has_goto + (n_cuts > 0);
++    for (int i = 0; i < outer; i++) {
+         *p++ = OPC_BLOCK;
+         *p++ = BLOCK_NORET;
+     }
+     code = p;
+     for (int i = 0; i < ARRAY_SIZE(h->jmp); i++) {
+         h->jmp[i].pos += code - (uint8_t *)h->wasm_ptr;
+-        h->jmp[i].depth = labels_placed + tb_has_goto - h->jmp[i].depth;
++        h->jmp[i].depth = outer - h->jmp[i].depth;
+     }
+     h->ptr.pos += code - (uint8_t *)h->wasm_ptr;
+-    h->ptr.depth = labels_placed + tb_has_goto - h->ptr.depth;
++    h->ptr.depth = outer - h->ptr.depth;
+     linked_buf_write(&sub_buf, p);
+     p += code_size;
+     *p++ = OPC_UNREACHABLE;
+@@ -2525,6 +2620,17 @@
+     }
+ 
+     h->wasm_size = p - (uint8_t *)h->wasm_ptr;
++
++    p = (uint8_t *)ROUND_UP((uintptr_t)p, __alignof__(*cuts));
++    h->cuts = (struct WasmTBCut *)p;
++    h->n_cuts = n_cuts;
++    for (int i = 0; i < n_cuts; i++) {
++        h->cuts[i] = cuts[i];
++        h->cuts[i].pos += code - (uint8_t *)h->wasm_ptr;
++        /* from inside the Wasm if */
++        h->cuts[i].depth = outer - cuts[i].depth;
++    }
++    p += n_cuts * sizeof(*cuts);
+     s->code_ptr = (void *)p;
+     return 0;
+ }
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -254,7 +254,8 @@
+ }
+ 
+ static uint64_t tci_qemu_ld(CPUArchState *env, uint64_t taddr,
+-                            MemOpIdx oi, const void *tb_ptr)
++                            MemOpIdx oi, const void *tb_ptr,
++                            struct WasmTBHeader *h)
+ {
+     MemOp mop = get_memop(oi);
+     uintptr_t ra = (uintptr_t)tb_ptr;
+@@ -281,6 +282,7 @@
+         }
+     }
+ 
++    h->misses++;
+     switch (mop & MO_SSIZE) {
+     case MO_UB:
+         return helper_ldub_mmu(env, taddr, oi, ra);
+@@ -302,7 +304,8 @@
+ }
+ 
+ static void tci_qemu_st(CPUArchState *env, uint64_t taddr, uint64_t val,
+-                        MemOpIdx oi, const void *tb_ptr)
++                        MemOpIdx oi, const void *tb_ptr,
++                        struct WasmTBHeader *h)
+ {
+     MemOp mop = get_memop(oi);
+     uintptr_t ra = (uintptr_t)tb_ptr;
+@@ -327,6 +330,7 @@
+         }
+     }
+ 
++    h->misses++;
+     switch (mop & MO_SIZE) {
+     case MO_UB:
+         helper_stb_mmu(env, taddr, val, oi, ra);
+@@ -375,15 +379,22 @@
+     }
+ }
+ 
+-/* Interpret from @h until the next exit or compiled TB. */
++/*
++ * Interpret from @tb_ptr in @h until the next exit or compiled TB. @saved are
++ * the registers at @tb_ptr if it is not the start of @h.
++ */
+ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env,
+                                       struct WasmTBHeader *h,
++                                      uint32_t *tb_ptr,
++                                      const uint64_t *saved,
+                                       uint64_t *stack)
+ {
+-    uint32_t *tb_ptr = h->tci_ptr;
+-    struct WasmTBHeader *cur = h;
+     tcg_target_ulong regs[TCG_TARGET_NB_REGS];
+ 
++    if (saved) {
++        QEMU_BUILD_BUG_ON(sizeof(regs) != sizeof(tcg_wasm_ctx.regs));
++        memcpy(regs, saved, sizeof(regs));
++    }
+     regs[TCG_AREG0] = (tcg_target_ulong)env;
+     regs[TCG_REG_CALL_STACK] = (uintptr_t)stack;
+ 
+@@ -660,8 +671,8 @@
+                     tcg_wasm_ctx.tb_ptr = ptr;
+                     return 0;
+                 }
+-                cur = ptr;
+-                tb_ptr = cur->tci_ptr;
++                h = ptr;
++                tb_ptr = h->tci_ptr;
+             }
+             break;
+         case INDEX_op_goto_ptr:
+@@ -670,13 +681,13 @@
+             if (!ptr) {
+                 return 0;
+             }
+-            note_target(cur, ptr);
++            note_target(h, ptr);
+             if (tb_wants_dispatch(ptr)) {
+                 tcg_wasm_ctx.tb_ptr = ptr;
+                 return 0;
+             }
+-            cur = ptr;
+-            tb_ptr = cur->tci_ptr;
++            h = ptr;
++            tb_ptr = h->tci_ptr;
+             break;
+         case INDEX_op_deposit:
+             tci_args_rrrbb(insn, &r0, &r1, &r2, &pos, &len);
+@@ -685,24 +696,24 @@
+         case INDEX_op_qemu_ld:
+             tci_args_rrm(insn, &r0, &r1, &oi);
+             taddr = regs[r1];
+-            regs[r0] = tci_qemu_ld(env, taddr, oi, tb_ptr);
++            regs[r0] = tci_qemu_ld(env, taddr, oi, tb_ptr, h);
+             break;
+         case INDEX_op_tci_qemu_ld_rrr:
+             tci_args_rrr(insn, &r0, &r1, &r2);
+             taddr = regs[r1];
+             oi = regs[r2];
+-            regs[r0] = tci_qemu_ld(env, taddr, oi, tb_ptr);
++            regs[r0] = tci_qemu_ld(env, taddr, oi, tb_ptr, h);
+             break;
+         case INDEX_op_qemu_st:
+             tci_args_rrm(insn, &r0, &r1, &oi);
+             taddr = regs[r1];
+-            tci_qemu_st(env, taddr, regs[r0], oi, tb_ptr);
++            tci_qemu_st(env, taddr, regs[r0], oi, tb_ptr, h);
+             break;
+         case INDEX_op_tci_qemu_st_rrr:
+             tci_args_rrr(insn, &r0, &r1, &r2);
+             taddr = regs[r1];
+             oi = regs[r2];
+-            tci_qemu_st(env, taddr, regs[r0], oi, tb_ptr);
++            tci_qemu_st(env, taddr, regs[r0], oi, tb_ptr, h);
+             break;
+         default:
+             g_assert_not_reached();
+@@ -1142,6 +1153,62 @@
+ }
+ 
+ /*
++ * A TB with more misses in its COMPILE_THRESHOLD runs calls the helpers. In a
++ * print these are 4 % of the TBs, with nine tenths of all misses.
++ */
++#define MAX_MISSES 5
++
++/*
++ * Let @h leave at a miss instead of calling the helper, unless it missed often.
++ * Before anything looks at its size or its exits.
++ */
++static void tcg_wasm_leave_on_miss(struct WasmTBHeader *h)
++{
++    const uint8_t *from = h->wasm_ptr;
++    const uint8_t *end = from + h->wasm_size;
++    uint8_t *to = h->wasm_ptr;
++    uint32_t *exits[] = { &h->jmp[0].pos, &h->jmp[1].pos, &h->ptr.pos };
++    uint32_t cut[ARRAY_SIZE(exits)] = { 0 };
++
++    if (!h->n_cuts || h->misses >= MAX_MISSES) {
++        return;
++    }
++    for (int i = 0; i < h->n_cuts; i++) {
++        const struct WasmTBCut *c = &h->cuts[i];
++        const uint8_t *at = (uint8_t *)h->wasm_ptr + c->pos;
++        static WasmBuf b;
++
++        memmove(to, from, at - from);
++        to += at - from;
++        from = at + c->len;
++
++        b.len = 0;
++        if (c->resume) {
++            buf_u8(&b, 0x41);                             /* i32.const */
++            buf_sleb(&b, (int32_t)c->resume);
++            buf_put(&b, (uint8_t[]) { 0x21, 17, 0x0c }, 3); /* set, br */
++            buf_leb(&b, c->depth);
++        }
++        g_assert(b.len <= c->len);
++        if (b.len) {
++            memcpy(to, b.data, b.len);
++        }
++        to += b.len;
++        for (int k = 0; k < ARRAY_SIZE(exits); k++) {
++            if (*exits[k] > c->pos) {
++                cut[k] += c->len - b.len;
++            }
++        }
++    }
++    for (int k = 0; k < ARRAY_SIZE(exits); k++) {
++        *exits[k] -= cut[k];
++    }
++    memmove(to, from, end - from);
++    h->wasm_size = to + (end - from) - (uint8_t *)h->wasm_ptr;
++    h->n_cuts = 0;
++}
++
++/*
+  * Choose the TBs to compile with @h, nearest first. In reverse postorder all
+  * jumps go forward but those of loops.
+  */
+@@ -1149,17 +1216,22 @@
+ {
+     struct TBGroup found = { .tb = { h }, .n = 1 };
+     struct TBGroup post = { .n = 0 };
+-    uint32_t bytes = h->wasm_size;
++    uint32_t bytes;
+     uint32_t seen = 0;
+ 
++    tcg_wasm_leave_on_miss(h);
++    bytes = h->wasm_size;
+     for (int i = 0; i < found.n; i++) {
+         for (int k = 0; k < N_EXITS; k++) {
+             struct WasmTBHeader *next = exit_target(found.tb[i], k);
+ 
+-            if (next && found.n < MAX_GROUP && !next->func &&
+-                next->counter >= GROUP_MIN_RUNS &&
+-                bytes + next->wasm_size <= MAX_GROUP_BYTES &&
+-                group_index(&found, next) < 0) {
++            if (!next || found.n == MAX_GROUP || next->func ||
++                next->counter < GROUP_MIN_RUNS ||
++                group_index(&found, next) >= 0) {
++                continue;
++            }
++            tcg_wasm_leave_on_miss(next);
++            if (bytes + next->wasm_size <= MAX_GROUP_BYTES) {
+                 found.tb[found.n++] = next;
+                 bytes += next->wasm_size;
+             }
+@@ -1338,8 +1410,18 @@
+         tcg_wasm_ctx.tb_ptr = NULL;
+         if (tb_wants_dispatch(h)) {
+             ret = ((tb_func *)(uintptr_t)h->func)(env, stack);
++            if (tcg_wasm_ctx.resume) {
++                uint32_t *tb_ptr = tcg_wasm_ctx.resume;
++
++                /* Not the TB that was entered, jumps lead on from there. */
++                h = tcg_wasm_ctx.tb_ptr;
++                tcg_wasm_ctx.tb_ptr = NULL;
++                tcg_wasm_ctx.resume = NULL;
++                ret = tcg_qemu_tb_exec_tci(env, h, tb_ptr, tcg_wasm_ctx.regs,
++                                           stack);
++            }
+         } else {
+-            ret = tcg_qemu_tb_exec_tci(env, h, stack);
++            ret = tcg_qemu_tb_exec_tci(env, h, h->tci_ptr, NULL, stack);
+         }
+         h = tcg_wasm_ctx.tb_ptr;
+         if (!h) {
+--- a/tcg/wasm64.h
++++ b/tcg/wasm64.h
+@@ -18,6 +18,14 @@
+      */
+     void *tb_ptr;
+ 
++    /*
++     * Set by a TB that leaves in front of an access that misses the TLB: the
++     * TCI instruction to go on with, and the registers at that point. @tb_ptr
++     * is that TB then.
++     */
++    uint32_t *resume;
++    uint64_t regs[16];
++
+     /* Return value of helpers returning Int128. */
+     uint64_t buf128[2];
+ };
+@@ -59,6 +67,20 @@
+ void tcg_wasm_flush(void);
+ 
+ /*
++ * A TB is generated with a call of the helper for each access that misses the
++ * TLB. Most TBs hardly ever miss, and these calls are a fifth of the machine
++ * code of the browser. So before it is compiled, such a TB is changed to leave
++ * instead: @len bytes at @pos of the function body are replaced by a branch
++ * over @depth blocks with @resume, or by nothing if that is 0.
++ */
++struct WasmTBCut {
++    uint32_t pos;
++    uint32_t len;
++    uint32_t resume;
++    uint32_t depth;
++};
++
++/*
+  * A TB of the Wasm backend starts from a header which contains pointers for
+  * each data stored in the following region in the TB.
+  */
+@@ -73,6 +95,13 @@
+     /* Executions in the interpreter */
+     int32_t counter;
+ 
++    /* Accesses that missed the TLB in them */
++    int32_t misses;
++
++    /* In order of the position. None after they are done. */
++    struct WasmTBCut *cuts;
++    int n_cuts;
++
+     /* Function table index once compiled, else 0 */
+     uint32_t func;
+ 

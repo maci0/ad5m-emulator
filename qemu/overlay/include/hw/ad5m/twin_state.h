@@ -127,7 +127,20 @@ typedef struct Ad5mTwinState {
     uint32_t cmd_head;         /* written by the consumer side */
     uint32_t cmd_tail;         /* written by QEMU */
     uint32_t features;         /* Ad5mFeature bitmask, constant; 0 before */
+
+    /* Valid with AD5M_FEATURE_HARDWARE. From the registers, not the settings. */
+    uint32_t cpu_khz;          /* clock of the two Cortex-A7 */
+    uint32_t emmc_khz;         /* clock on the bus of the eMMC, 0 = off */
+    uint32_t emmc_mode;        /* Ad5mEmmcMode, what the chip was switched to */
+    float    temp_soc;         /* Celsius, what the thermal sensor measures */
 } Ad5mTwinState;
+
+typedef enum Ad5mEmmcMode {
+    AD5M_EMMC_LEGACY = 0,
+    AD5M_EMMC_HS52 = 1,
+    AD5M_EMMC_DDR52 = 2,       /* two transfers per clock */
+    AD5M_EMMC_HS200 = 3,
+} Ad5mEmmcMode;
 
 /* What a page cannot see otherwise. The first release has none of them. */
 typedef enum Ad5mFeature {
@@ -141,6 +154,8 @@ typedef enum Ad5mFeature {
      * AD5M_IN_POWER_BTN switches it on again. Before, the emulator ended.
      */
     AD5M_FEATURE_POWER = 1 << 1,
+    /* The state goes on after features: cpu_khz to temp_soc. */
+    AD5M_FEATURE_HARDWARE = 1 << 2,
 } Ad5mFeature;
 
 typedef enum Ad5mBootStage {

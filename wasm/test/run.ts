@@ -1,7 +1,7 @@
 // Runs one VM behind WasmBackend in headless Chromium. The page's sources are
 // served as they are, with types stripped per file.
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 
 /** An input as JSON: time in ns, op, words. */
 export type WireInput = [string, number, ...number[]];
@@ -118,7 +118,8 @@ export interface RunOptions {
 }
 
 const root = new URL('../..', import.meta.url).pathname;
-const isolation = {
+/** Headers for shared memory. */
+export const isolation = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',
   'Cache-Control': 'no-store',
@@ -191,11 +192,7 @@ export async function runVm(o: RunOptions): Promise<boolean> {
       return source(pathname === '/' ? 'wasm/test/page.html' : pathname.slice(1));
     },
   });
-  mkdirSync(`${root}.scratch`, { recursive: true });
-  const other = process.env.BROWSER;
-  const end = other
-    ? await otherBrowser(other, `http://127.0.0.1:${server.port}/`, (pid) => o.onBrowser?.(pid))
-    : chromium(`http://127.0.0.1:${server.port}/`, (pid) => o.onBrowser?.(pid));
+  const end = await openBrowser(`http://127.0.0.1:${server.port}/`, (pid) => o.onBrowser?.(pid));
   const timer = setTimeout(() => finish(false), o.limitMs);
   try {
     return await finished;
@@ -206,12 +203,23 @@ export async function runVm(o: RunOptions): Promise<boolean> {
   }
 }
 
+/** Opens `url` in headless Chromium, or in BROWSER=firefox or webkit. Returns how to end it. */
+export async function openBrowser(url: string, onPid: (pid: number) => void): Promise<() => Promise<void>> {
+  mkdirSync(`${root}.scratch`, { recursive: true });
+  const other = process.env.BROWSER;
+  return other ? otherBrowser(other, url, onPid) : chromium(url, onPid);
+}
+
+/** CHROME, else that of the system, else Playwright's from tests/e2e. */
+const chromePath = (): string => process.env.CHROME ?? Bun.which('chromium')
+  ?? globSync(`${root}tests/e2e/node_modules/playwright-core/.local-browsers/chromium-*/chrome-linux64/chrome`)[0] ?? 'chromium';
+
 function chromium(url: string, onPid: (pid: number) => void): () => Promise<void> {
   const profile = mkdtempSync(`${root}.scratch/chrome-`);
   const chrome = Bun.spawn([
-    process.env.CHROME ?? 'chromium', '--headless=new', '--disable-gpu', '--no-first-run',
+    chromePath(), '--headless=new', '--disable-gpu', '--no-first-run',
     '--disable-extensions', '--disable-background-networking', `--user-data-dir=${profile}`,
-    ...(process.env.CHROME_ARGS?.split(' ') ?? []),
+    ...(process.env.CHROME_ARGS?.split(' ').filter(Boolean) ?? []),
     url,
   ], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
   onPid(chrome.pid);

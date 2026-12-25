@@ -1,0 +1,90 @@
+Subject: icount: the lead of a CPU does not depend on where insns are booked
+
+A CPU gets its lead at the head of its idle loop. What it had run since the last
+booking was taken from that lead at the next one. QEMU books at each look at the
+clock, but also where the 16 bit counter runs out and where the buffer of
+translated code is full. The second is up to the borders of the blocks, which
+are others for a while after a load, the third to the size of the buffer and to
+what is in it. So the same guest with the same inputs could end up with another
+order of the CPUs.
+
+The insns that are not booked yet are now added to the lead. A lead that is used
+up stops at 0: how far below it went also came from the bookings, and it is part
+of a saved machine and of its digest.
+
+Changes the run: a recording of an older build does not match.
+
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -113,7 +113,7 @@
+     cpu->icount_budget -= executed;
+     cpu->icount_total += executed;
+     if (cpu->icount_lead > 0) {
+-        cpu->icount_lead -= executed;
++        cpu->icount_lead = MAX(0, cpu->icount_lead - executed);
+     }
+ 
+     if (icount_has_rate(cpu)) {
+@@ -142,6 +142,11 @@
+                          &timers_state.vm_clock_lock);
+ }
+ 
++void icount_set_lead(CPUState *cpu, int64_t insns)
++{
++    cpu->icount_lead = insns + icount_get_executed(cpu) - 1;
++}
++
+ static int64_t icount_get_raw_locked(void)
+ {
+     CPUState *cpu = current_cpu;
+@@ -234,7 +239,7 @@
+     }
+     executed = icount_get_executed(cpu);
+     limit = cpu->neg.icount_decr.u16.low;
+-    /* What a lead gets to at its end depends on where the clock was read. */
++    /* Not past the end of a lead: that is left to the guest. */
+     if (cpu->icount_lead > 0) {
+         limit = MIN(limit, cpu->icount_lead - executed - 1);
+     }
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -43,6 +43,14 @@
+  */
+ void icount_update(CPUState *cpu);
+ 
++/*
++ * @cpu may run @insns before the others from now on; the insn that calls this
++ * is not one of them. What has run and is not booked yet does not count: where
++ * the bookings are depends on the size of the code buffer and on what a loaded
++ * machine has translated so far, and the guest must not see that.
++ */
++void icount_set_lead(CPUState *cpu, int64_t insns);
++
+ /* get raw icount value */
+ int64_t icount_get_raw(void);
+ 
+@@ -83,10 +91,8 @@
+  * The rule: a charge takes insns from icount_decr.u16.low, never more than are
+  * there, and does not touch icount_extra. An insn that is executed does no
+  * more either. Where the counter runs out, QEMU books what has run and refills
+- * it, and the place of a booking is not neutral: a CPU gets its icount_lead at
+- * its idle loop without one, so the next booking takes the insns before the
+- * idle loop from the lead too, and the lead decides which CPU runs first. What
+- * does not fit is left to the guest, which then gets to the refill itself.
++ * it, so a charge does not move a booking. What does not fit is left to the
++ * guest, which then gets to the refill itself.
+  *
+  * The limit is the number of insns that can be charged so and end before the
+  * virtual time @end_ns. The caller is the thread of @cpu; the block that runs
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -453,7 +453,8 @@
+         return 0;
+     }
+     if (icount_enabled()) {
+-        cs->icount_lead = IDLE_LOOP_LEAD;
++        /* The insn here, a branch, ends its TB: the count is exact. */
++        icount_set_lead(cs, IDLE_LOOP_LEAD);
+         if (!other_cpu_can_run(cs)) {
+             left = cs->icount_extra + cs->neg.icount_decr.u16.low;
+             rest = left % cpu->idle_loop_insns;

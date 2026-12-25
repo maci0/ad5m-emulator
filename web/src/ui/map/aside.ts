@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { DRAM_BUCKET_SIZE, DRAM_BASE, EMMC_PARTITIONS } from '../../panels/memory-data';
+import type { TwinHardware } from '../../twin/backend';
+import { emmcCalculated, emmcText } from '../../twin/hardware';
 import type { BlockId } from '../link';
 import { address } from './scale';
 import { fmtRate, UNKNOWN } from './traffic';
@@ -92,6 +94,7 @@ const ZOOM_END = EMMC_PARTITIONS.find((p) => p.name === 'rootfs')!.startLba;
 export class Emmc {
   readonly root: HTMLElement;
   private readonly rate = h('p', 'mm-note');
+  private readonly bus = h('p', 'mm-note');
 
   constructor(onSelect: () => void) {
     const strip = (end: number) => {
@@ -121,11 +124,12 @@ export class Emmc {
     const go = h('button', 'mm-go', 'Controller SMHC0');
     go.type = 'button';
     go.addEventListener('click', onSelect);
-    this.root = h('section', 'mm-emmc', h('h4', '', `eMMC, ${((SECTORS * 512) / 2 ** 30).toFixed(1)} GiB`), strip(SECTORS), svg, strip(ZOOM_END), list, this.rate, h('p', 'mm-note', 'The emulator does not report which sectors it moves.'), go);
+    this.root = h('section', 'mm-emmc', h('h4', '', `eMMC, ${((SECTORS * 512) / 2 ** 30).toFixed(1)} GiB`), strip(SECTORS), svg, strip(ZOOM_END), list, this.bus, this.rate, h('p', 'mm-note', 'The emulator does not report which sectors it moves.'), go);
   }
 
   /** `rate` is null while it is not known. */
-  update(rate: { read: number; write: number } | null): void {
+  update(rate: { read: number; write: number } | null, hw: TwinHardware | null): void {
+    this.bus.textContent = `Bus: ${emmcText(hw)}.${emmcCalculated(hw) ? ' Transfer times above 25 MHz are calculated.' : ''}`;
     // Short enough for one line at every width, so nothing below moves with the numbers.
     this.rate.textContent = `Register accesses per second: ${rate ? `${fmtRate(rate.read)} read, ${fmtRate(rate.write)} written` : 'counting'}.`;
   }

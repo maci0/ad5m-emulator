@@ -9,7 +9,7 @@ export const CLOSE_ENDED = 4000;
 
 export const FrameType = {
   // Server -> Client
-  SNAPSHOT: 1,      // raw Ad5mTwinState (256 B) + timeRatio f32 LE (4 B)
+  SNAPSHOT: 1,      // raw Ad5mTwinState (272 B, 256 B from older bridges) + timeRatio f32 LE (4 B)
   DEP_RECORDS: 2,   // dropped: u32 LE, count: u32 LE, count * Ad5mDepRecord (32 B)
   UART_RECORDS: 3,  // dropped: u32 LE, count: u32 LE, count * Ad5mUartRecord (8 B)
   MMIO_RECORDS: 4,  // dropped: u32 LE, count: u32 LE, count * Ad5mMmioRecord (16 B)

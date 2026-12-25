@@ -118,7 +118,7 @@ bits that count.
   * @opts: Options to parse
 --- a/accel/tcg/icount-common.c
 +++ b/accel/tcg/icount-common.c
-@@ -163,6 +163,34 @@
+@@ -225,6 +225,36 @@
      return icount << qatomic_read(&timers_state.icount_time_shift);
  }
  
@@ -146,6 +146,8 @@ bits that count.
 +
 +void icount_charge(CPUState *cpu, int64_t insns)
 +{
++    /* An insn is a count here: not for a CPU with icount_set_cpu_rate(). */
++    assert(cpu->icount_num == cpu->icount_den);
 +    assert(insns >= 0 && insns <= cpu->neg.icount_decr.u16.low);
 +    cpu->neg.icount_decr.u16.low -= insns;
 +}

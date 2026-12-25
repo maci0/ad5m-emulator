@@ -1,0 +1,246 @@
+Subject: tcg/wasm64: groups follow indirect jumps to their usual target
+
+Many of the jumps that still leave a group are goto_ptr: returns, calls through
+a register and jumps to another page. More than 8 in 10 of them go to one and
+the same TB. The interpreter notes for each TB which one it went to most often,
+by a majority vote over its runs. If that TB is hot too, it joins the group.
+
+The lookup stays as it is. The branch is taken only if the TB that was just
+found is the expected one, else the jump goes on as before. So nothing depends
+on the vote but the speed.
+
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -1890,7 +1890,13 @@
+ 
+ static void tcg_out_goto_ptr(TCGContext *s, TCGReg a0)
+ {
++    struct WasmTBHeader *h = (struct WasmTBHeader *)s->code_buf;
++
+     tcg_out_op_r(s, INDEX_op_goto_ptr, a0);
++    h->ptr.pos = sub_buf_len();
++    h->ptr.depth = labels_placed;
++    h->ptr.local = REG_IDX(a0);
++    h->ptr.count++;
+     tcg_wasm_out_goto_ptr(s, a0);
+ }
+ 
+@@ -2238,6 +2244,8 @@
+         h->jmp[i].pos += code - (uint8_t *)h->wasm_ptr;
+         h->jmp[i].depth = labels_placed - h->jmp[i].depth;
+     }
++    h->ptr.pos += code - (uint8_t *)h->wasm_ptr;
++    h->ptr.depth = labels_placed - h->ptr.depth;
+     linked_buf_write(&sub_buf, p);
+     p += code_size;
+     *p++ = OPC_UNREACHABLE;
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -362,12 +362,25 @@
+     return false;
+ }
+ 
++/* Majority vote (Boyer and Moore) over the TBs that follow @h. */
++static inline void note_target(struct WasmTBHeader *h,
++                               struct WasmTBHeader *next)
++{
++    if (h->ptr.next == next) {
++        h->ptr.hits++;
++    } else if (--h->ptr.hits < 0) {
++        h->ptr.next = next;
++        h->ptr.hits = 1;
++    }
++}
++
+ /* Interpret from @h until the next exit or compiled TB. */
+ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env,
+                                       struct WasmTBHeader *h,
+                                       uint64_t *stack)
+ {
+     uint32_t *tb_ptr = h->tci_ptr;
++    struct WasmTBHeader *cur = h;
+     tcg_target_ulong regs[TCG_TARGET_NB_REGS];
+ 
+     regs[TCG_AREG0] = (tcg_target_ulong)env;
+@@ -646,7 +659,8 @@
+                     tcg_wasm_ctx.tb_ptr = ptr;
+                     return 0;
+                 }
+-                tb_ptr = ((struct WasmTBHeader *)ptr)->tci_ptr;
++                cur = ptr;
++                tb_ptr = cur->tci_ptr;
+             }
+             break;
+         case INDEX_op_goto_ptr:
+@@ -655,11 +669,13 @@
+             if (!ptr) {
+                 return 0;
+             }
++            note_target(cur, ptr);
+             if (tb_wants_dispatch(ptr)) {
+                 tcg_wasm_ctx.tb_ptr = ptr;
+                 return 0;
+             }
+-            tb_ptr = ((struct WasmTBHeader *)ptr)->tci_ptr;
++            cur = ptr;
++            tb_ptr = cur->tci_ptr;
+             break;
+         case INDEX_op_deposit:
+             tci_args_rrrbb(insn, &r0, &r1, &r2, &pos, &len);
+@@ -1019,17 +1035,20 @@
+ }
+ 
+ /*
+- * TBs linked by goto_tb are compiled as one function, entered at the first of
+- * them, and a jump inside is a Wasm branch. It is taken only if the jump slot
+- * of the TB holds the expected neighbour. Unlinking and invalidating reset the
+- * slot, so a stale TB is not entered. Every TB keeps its own check of icount
+- * and exit requests. The others of a group have no function: if they are also
+- * entered from elsewhere, their count starts again.
++ * TBs that follow each other are compiled as one function, entered at the
++ * first of them, and a jump inside is a Wasm branch. For goto_tb it is taken
++ * only if the jump slot of the TB holds the expected neighbour. Unlinking and
++ * invalidating reset the slot, so a stale TB is not entered. For goto_ptr it is
++ * taken only if the TB just looked up is the expected one. Every TB keeps its
++ * own check of icount and exit requests. The others of a group have no
++ * function: if they are also entered from elsewhere, their count starts again.
+  */
+ #define MAX_GROUP 8
+ #define MAX_GROUP_BYTES 8192
+ /* Runs before a neighbour is worth its place */
+ #define GROUP_MIN_RUNS (COMPILE_THRESHOLD / 2)
++/* Votes for the target of a goto_ptr to be expected */
++#define PTR_MIN_HITS (COMPILE_THRESHOLD / 4)
+ 
+ static struct WasmTBHeader *linked_tb(const struct WasmTBHeader *h, int n)
+ {
+@@ -1046,6 +1065,30 @@
+     return next->wasm_ptr ? next : NULL;
+ }
+ 
++/* The exits of a TB: two goto_tb, then goto_ptr. */
++#define EXIT_PTR ARRAY_SIZE(((struct WasmTBHeader *)0)->jmp)
++#define N_EXITS (EXIT_PTR + 1)
++
++static bool has_exit(const struct WasmTBHeader *h, int k)
++{
++    return k == EXIT_PTR ? h->ptr.count == 1 : h->jmp[k].slot != NULL;
++}
++
++static uint32_t exit_pos(const struct WasmTBHeader *h, int k)
++{
++    return k == EXIT_PTR ? h->ptr.pos : h->jmp[k].pos;
++}
++
++/* The TB that exit @k is expected to lead to, or NULL */
++static struct WasmTBHeader *exit_target(const struct WasmTBHeader *h, int k)
++{
++    if (k != EXIT_PTR) {
++        return linked_tb(h, k);
++    }
++    return has_exit(h, k) && h->ptr.hits >= PTR_MIN_HITS &&
++           h->ptr.next->wasm_ptr ? h->ptr.next : NULL;
++}
++
+ /* The group while it is chosen: @tb[0..n), in the order of the code later. */
+ struct TBGroup {
+     struct WasmTBHeader *tb[MAX_GROUP];
+@@ -1067,8 +1110,8 @@
+                             struct TBGroup *out)
+ {
+     *seen |= 1u << i;
+-    for (int k = 0; k < ARRAY_SIZE(g->tb[i]->jmp); k++) {
+-        struct WasmTBHeader *next = linked_tb(g->tb[i], k);
++    for (int k = 0; k < N_EXITS; k++) {
++        struct WasmTBHeader *next = exit_target(g->tb[i], k);
+         int to = next ? group_index(g, next) : -1;
+ 
+         if (to >= 0 && !(*seen & (1u << to))) {
+@@ -1090,8 +1133,8 @@
+     uint32_t seen = 0;
+ 
+     for (int i = 0; i < found.n; i++) {
+-        for (int k = 0; k < ARRAY_SIZE(h->jmp); k++) {
+-            struct WasmTBHeader *next = linked_tb(found.tb[i], k);
++        for (int k = 0; k < N_EXITS; k++) {
++            struct WasmTBHeader *next = exit_target(found.tb[i], k);
+ 
+             if (next && found.n < MAX_GROUP && !next->func &&
+                 next->counter >= GROUP_MIN_RUNS &&
+@@ -1126,25 +1169,33 @@
+         int next = -1;
+         int k;
+ 
+-        for (k = 0; k < ARRAY_SIZE(h->jmp); k++) {
+-            if (h->jmp[k].slot && h->jmp[k].pos >= pos &&
+-                (next < 0 || h->jmp[k].pos < h->jmp[next].pos)) {
++        for (k = 0; k < N_EXITS; k++) {
++            if (has_exit(h, k) && exit_pos(h, k) >= pos &&
++                (next < 0 || exit_pos(h, k) < exit_pos(h, next))) {
+                 next = k;
+             }
+         }
+         if (next < 0) {
+             break;
+         }
+-        buf_put(b, body + pos, h->jmp[next].pos - pos);
+-        pos = h->jmp[next].pos;
+-        to = linked_tb(h, next);
++        buf_put(b, body + pos, exit_pos(h, next) - pos);
++        pos = exit_pos(h, next);
++        to = exit_target(h, next);
+         k = to ? group_index(g, to) : -1;
+         if (k == 0 || k >= i) {
+-            uint32_t depth = h->jmp[next].depth;
++            uint32_t depth = next == EXIT_PTR ? h->ptr.depth
++                             : h->jmp[next].depth;
+ 
+-            buf_u8(b, 0x41);                              /* i32.const */
+-            buf_sleb(b, (int32_t)(uintptr_t)h->jmp[next].slot);
+-            buf_put(b, (uint8_t[]) { 0x28, 0, 0, 0x41 }, 4); /* i32.load */
++            if (next == EXIT_PTR) {
++                buf_u8(b, 0x20);                          /* local.get */
++                buf_leb(b, h->ptr.local);
++                buf_u8(b, 0xa7);                          /* i32.wrap_i64 */
++            } else {
++                buf_u8(b, 0x41);                          /* i32.const */
++                buf_sleb(b, (int32_t)(uintptr_t)h->jmp[next].slot);
++                buf_put(b, (uint8_t[]) { 0x28, 0, 0 }, 3); /* i32.load */
++            }
++            buf_u8(b, 0x41);
+             buf_sleb(b, (int32_t)(uintptr_t)to);
+             buf_put(b, (uint8_t[]) { 0x46, 0x0d }, 2);    /* i32.eq, br_if */
+             /* the loop of @i, the ends in front of i + 1 to k, or the start */
+@@ -1209,7 +1260,8 @@
+         }
+         find_group(queue[i], &g);
+         if (g.n > 1 || linked_tb(queue[i], 0) == queue[i] ||
+-            linked_tb(queue[i], 1) == queue[i]) {
++            linked_tb(queue[i], 1) == queue[i] ||
++            exit_target(queue[i], EXIT_PTR) == queue[i]) {
+             put_group(&code, &g);
+         } else {
+             buf_leb(&code, queue[i]->wasm_size);
+--- a/tcg/wasm64.h
++++ b/tcg/wasm64.h
+@@ -79,6 +79,20 @@
+         uint32_t pos;
+         uint32_t depth;
+     } jmp[2];
++
++    /*
++     * The goto_ptr exit, for the same purpose. @next is the TB that most of
++     * the runs in the interpreter went to, as far as @hits can tell. @local
++     * holds the header of the TB to run. No exit if @count is not 1.
++     */
++    struct {
++        struct WasmTBHeader *next;
++        int32_t hits;
++        uint32_t pos;
++        uint32_t depth;
++        uint16_t local;
++        uint16_t count;
++    } ptr;
+ };
+ 
+ #endif

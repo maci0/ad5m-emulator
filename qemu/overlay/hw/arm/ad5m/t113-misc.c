@@ -11,11 +11,14 @@
 #include "qemu/module.h"
 #include "qemu/timer.h"
 #include "chardev/char-fe.h"
+#include "hw/ad5m/twin.h"
+#include "hw/core/cpu.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "migration/vmstate.h"
 #include "system/watchdog.h"
+#include "target/arm/cpu.h"
 #include "t113.h"
 
 /* Latching register block */
@@ -122,6 +125,9 @@ static void regs_realize(DeviceState *dev, Error **errp)
                           s->size);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
     sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq);
+    if (c->realized) {
+        c->realized(s);
+    }
 }
 
 static void regs_finalize(Object *obj)
@@ -202,27 +208,127 @@ static void spi_stub_class_init(ObjectClass *oc, const void *data)
 /*
  * Thermal sensor. BSP drivers/thermal/sunxi_thermal-ng.c computes
  * T[mC] = (data - 2800) * -67 when the fuses hold no calibration.
+ *
+ * The sensor says 45 degrees, a guess at an idle SoC in the printer's case.
+ * With "heat" the chip is warmer than the room by an idle part and by a part
+ * that follows the clock and the share of time in which the two Cortex-A7
+ * cores are not halted, sampled at each publication of the twin. The four
+ * numbers are guesses at a chip without a heat sink: 45 degrees at the menu in
+ * a room of 25, 60 with both cores busy at 1008 MHz. Leakage, the supply
+ * voltage and the heat of the chamber are left out. Forge-X's tuned device
+ * tree throttles at 70 degrees and switches off at 90; the stock one has no
+ * thermal zone.
  */
 #define THS_DATA        0x0c0
+
+#define THS_FIXED_MC    45000
+#define THS_IDLE_UK     19000000
+#define THS_BUSY_UK     16000000    /* both cores at THS_BUSY_KHZ */
+#define THS_BUSY_KHZ    1008000
+#define THS_TAU_NS      25000000000LL
 
 OBJECT_DECLARE_SIMPLE_TYPE(T113ThsState, T113_THS)
 
 struct T113ThsState {
     T113RegsState parent_obj;
 
-    uint32_t millicelsius;
+    T113RegsState *ccu;
+    Notifier refresh;
+    bool heat;
+    int32_t ambient_mc;
+    int32_t rise_uk;    /* above ambient */
 };
+
+static int32_t ths_millicelsius(T113ThsState *s)
+{
+    return s->heat ? s->ambient_mc + s->rise_uk / 1000 : THS_FIXED_MC;
+}
+
+static void ths_refresh(Notifier *n, void *data)
+{
+    T113ThsState *s = container_of(n, T113ThsState, refresh);
+    Ad5mTwinState *t = data;
+    int busy = 0;
+    int64_t target;
+    CPUState *cs;
+
+    if (s->heat) {
+        CPU_FOREACH(cs) {
+            busy += !cs->halted && !arm_feature(cpu_env(cs), ARM_FEATURE_M);
+        }
+        target = THS_IDLE_UK + (int64_t)THS_BUSY_UK * busy / T113_NUM_CPUS *
+                 t113_ccu_cpu_khz(s->ccu) / THS_BUSY_KHZ;
+        s->rise_uk += (target - s->rise_uk) /
+                      (THS_TAU_NS / AD5M_TWIN_PERIOD_NS);
+        s->ambient_mc = t->temp_ambient * 1000;
+    }
+    t->temp_soc = ths_millicelsius(s) / 1000.0f;
+}
 
 static void ths_pre_read(T113RegsState *s, hwaddr offset)
 {
     if (offset == THS_DATA) {
-        T113_REG(s, offset) = 2800 - (int)T113_THS(s)->millicelsius / 67;
+        T113_REG(s, offset) = 2800 - ths_millicelsius(T113_THS(s)) / 67;
     }
 }
 
+static void ths_realized(T113RegsState *s)
+{
+    T113ThsState *t = T113_THS(s);
+
+    t->refresh.notify = ths_refresh;
+    ad5m_twin_add_refresh_notifier(&t->refresh);
+}
+
+/* A machine saved without "heat" was at THS_FIXED_MC. */
+static int ths_pre_load(void *opaque)
+{
+    T113ThsState *s = opaque;
+
+    s->ambient_mc = 25000;
+    s->rise_uk = THS_FIXED_MC * 1000 - s->ambient_mc * 1000;
+    return 0;
+}
+
+static bool ths_heat_needed(void *opaque)
+{
+    return T113_THS(opaque)->heat;
+}
+
+static const VMStateDescription vmstate_ths_heat = {
+    .name = "t113-regs/ths-heat",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = ths_heat_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_INT32(ambient_mc, T113ThsState),
+        VMSTATE_INT32(rise_uk, T113ThsState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+/* Name and fields of vmstate_t113_regs, which this device had at first. */
+static const VMStateDescription vmstate_ths = {
+    .name = TYPE_T113_REGS,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .pre_load = ths_pre_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_VARRAY_UINT32(parent_obj.regs, T113ThsState,
+                              parent_obj.num_regs, 0, vmstate_info_uint32,
+                              uint32_t),
+        VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_ths_heat,
+        NULL
+    }
+};
+
 static const Property ths_properties[] = {
-    /* A guess at an idle SoC in the printer's case. */
-    DEFINE_PROP_UINT32("millicelsius", T113ThsState, millicelsius, 45000),
+    DEFINE_PROP_LINK("ccu", T113ThsState, ccu, TYPE_T113_REGS,
+                     T113RegsState *),
+    DEFINE_PROP_BOOL("heat", T113ThsState, heat, false),
 };
 
 static void ths_class_init(ObjectClass *oc, const void *data)
@@ -231,6 +337,8 @@ static void ths_class_init(ObjectClass *oc, const void *data)
 
     c->size = 0x400;
     c->pre_read = ths_pre_read;
+    c->realized = ths_realized;
+    DEVICE_CLASS(oc)->vmsd = &vmstate_ths;
     device_class_set_props(DEVICE_CLASS(oc), ths_properties);
 }
 

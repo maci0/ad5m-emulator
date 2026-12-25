@@ -324,6 +324,28 @@ test('the page follows a printer that switches itself off and is started again',
   await expect(page.locator('#source')).toContainText(/times the real speed/, { timeout: 20_000 });
 });
 
+for (const [says, features, clock, emmc] of [
+  // The stand-in goes to and fro between two settings. 5 has AD5M_FEATURE_HARDWARE.
+  ['shows the clocks that the machine reports', 5, /^(1008|1392) MHz$/, /^(25 MHz, high speed|100 MHz, HS200)$/],
+  ['calls the clocks of an earlier emulator not known', 1, /^not known$/, /^not known$/],
+] as const) {
+  test.describe(() => {
+    test.use({ features });
+    test(says, async ({ page, machine }) => {
+      await openLive(page, machine);
+      await page.getByRole('button', { name: 'Instruments', exact: true }).click();
+      const vitals = page.getByRole('region', { name: 'Emulator vitals and boot timeline' });
+      const value = (name: string) => vitals.locator('dl > div').filter({ has: page.getByText(name, { exact: true }) }).locator('dd');
+      await expect(value('Processor clock')).toHaveText(clock);
+      await expect(value('Processor temperature')).toHaveText(features === 5 ? /^\d\d\.\d °C$/ : clock);
+      await expect(value('eMMC')).toHaveText(emmc);
+      expect(await vitals.evaluate((e) => [...e.querySelectorAll('dd')].filter((d) => d.scrollWidth > d.clientWidth).length)).toBe(0);
+      await page.getByRole('tab', { name: 'Memory map' }).click();
+      await expect(page.locator('.mm-emmc')).toContainText(features === 5 ? /Bus: (25|100) MHz, / : 'Bus: not known.');
+    });
+  });
+}
+
 test('single accesses are listed where they are asked for, and no longer than that', async ({ page, machine }) => {
   await openLive(page, machine);
   await page.getByRole('button', { name: 'Instruments', exact: true }).click();

@@ -39,7 +39,7 @@ int main(int argc, char **argv)
     const char *path = NULL;
     int hz = 60;
     double duration_s = 0.0;
-    uint32_t features = AD5M_FEATURE_RESTART;
+    uint32_t features = AD5M_FEATURE_RESTART | AD5M_FEATURE_HARDWARE;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--twin") == 0 && i + 1 < argc) {
@@ -53,7 +53,7 @@ int main(int argc, char **argv)
         }
     }
     if (!path) {
-        fprintf(stderr, "usage: fake-twin --twin PATH [--hz 60] [--duration-s 0] [--features 1]\n");
+        fprintf(stderr, "usage: fake-twin --twin PATH [--hz 60] [--duration-s 0] [--features 5]\n");
         return 2;
     }
     if (hz < 1) {
@@ -289,6 +289,11 @@ int main(int argc, char **argv)
         st->mmio_head = mmio_head;
         st->cmd_tail = cmd_tail;
         st->features = features;
+        /* Half a second at each speed, so that the values change. */
+        st->cpu_khz = tick / 30 % 2 ? 1392000u : 1008000u;
+        st->emmc_khz = tick / 30 % 2 ? 100000u : 25000u;
+        st->emmc_mode = tick / 30 % 2 ? AD5M_EMMC_HS200 : AD5M_EMMC_HS52;
+        st->temp_soc = 45.0f + (float)(tick % 200) * 0.1f;
         __atomic_store_n(&st->seq, seq + 1u, __ATOMIC_RELEASE);
 
         tick++;

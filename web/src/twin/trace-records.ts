@@ -13,6 +13,7 @@ import {
   AD5M_TWIN_STATE_SIZE,
   AD5M_UART_RECORD_SIZE,
 } from './layout.gen';
+import { OLD_STATE_SIZE } from './hardware';
 
 export const TRACE_TAG = {
   SNAPSHOT: 1,
@@ -77,7 +78,7 @@ const RING_SIZE: Partial<Record<TraceTag, number>> = {
 };
 
 function wellFormed(tag: number, p: Uint8Array): tag is TraceTag {
-  if (tag === TRACE_TAG.SNAPSHOT) return p.length === AD5M_TWIN_STATE_SIZE;
+  if (tag === TRACE_TAG.SNAPSHOT) return p.length === AD5M_TWIN_STATE_SIZE || p.length === OLD_STATE_SIZE;
   if (tag === TRACE_TAG.DRAM_HEAT) return p.length === AD5M_DRAM_PAGES;
   if (tag === TRACE_TAG.CONSOLE) return true;
   if (tag === TRACE_TAG.FB_RECT) {

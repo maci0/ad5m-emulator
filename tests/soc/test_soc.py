@@ -358,8 +358,9 @@ class Registers(unittest.TestCase):
                 self.assertEqual(q.r(at), 0x53425355)
                 self.assertEqual(q.r(at + 4), 2)
 
-    def saved_and_loaded(self, start: Callable[..., Qtest], use: Callable[[Qtest], None]) -> Qtest:
-        """A machine that `use` has worked with, after a save and a load."""
+    def saved_and_loaded(self, start: Callable[..., Qtest], use: Callable[[Qtest], None],
+                         change: Callable[[bytes], bytes] = bytes) -> Qtest:
+        """A machine that `use` has worked with, after a save, which `change` may edit, and a load."""
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         a, b, state = (f"{tmp.name}/{n}" for n in ("a", "b", "state"))
@@ -367,6 +368,7 @@ class Registers(unittest.TestCase):
         use(q)
         qmp(a, "migrate", uri=f"file:{state}")
         until(lambda: qmp(a, "query-migrate")["status"] == "completed")
+        Path(state).write_bytes(change(Path(state).read_bytes()))
         r = start("-qmp", f"unix:{b},server=on,wait=off", "-incoming", f"file:{state}")
         until(lambda: qmp(b, "query-migrate").get("status") == "completed")
         return r
@@ -702,6 +704,86 @@ class Registers(unittest.TestCase):
         self.assertEqual(q.r(desc) >> 31, 0)
         # The descriptor is used up: the next read must fail, not hang.
         self.assertTrue(self.sd(q, 17, 1, self.DATA) & 1 << 9)
+
+    def test_smhc_takes_the_time_of_the_bus(self) -> None:
+        """128 KiB in each mode of Forge-X's tuning table, to the ns."""
+        q, twin, _ = self.card("-M", "emmc=hs200", "-global", "t113-smhc.timing=on")
+        desc, size = DRAM + 0x1000, 128 << 10
+        q.w(SMHC0 + 0x84, desc >> 2)
+        q.w(SMHC0 + 0x14, size)
+        q.w(SMHC0 + 0x80, 0x82)
+        q.w(SMHC0 + 0x5C, 1 << 31)
+        self.sd(q, 6, 3 << 24 | 183 << 16 | 1 << 8, self.RESP)
+        gate, periph0_2x = 1 << 31, 2 << 24
+        # Module clock of the CCU, HS_TIMING, DDR, clock of the card, mode.
+        for reg, timing, ddr, khz, mode in (
+            (gate | periph0_2x | 1 << 8 | 11, 2, 0, 25_000, 3),
+            (gate | periph0_2x | 11, 1, 0, 50_000, 1),
+            (gate | periph0_2x | 5, 2, 0, 100_000, 3),
+            (gate | periph0_2x | 3, 2, 0, 150_000, 3),
+            (gate | periph0_2x | 5, 1, 1, 50_000, 2),
+        ):
+            q.w(CCU + 0x830, reg)
+            for index, value in (185, timing), (183, 5 if ddr else 1):
+                self.sd(q, 6, 3 << 24 | index << 16 | value << 8, self.RESP)
+            q.w(SMHC0 + 0x00, 0x30 | ddr << 10)
+            q.w(SMHC0 + 0x04, ddr)
+            q.w(SMHC0 + 0x0C, 1)
+            clocks = 256 * (18 + (512 if ddr else 1024))
+            for write in 0, 1:
+                for i in range(size // 4096):
+                    last = 1 << 2 if i == size // 4096 - 1 else 0
+                    for n, word in enumerate((1 << 31 | last, 4096,
+                                              (DRAM + (1 << 20)) >> 2,
+                                              (desc + 16 * i + 16) >> 2)):
+                        q.w(desc + 16 * i + 4 * n, word)
+                command = 25 | 1 << 10 if write else 18
+                ns = clocks * 10**6 // khz + 100_000 + write * 128 * 32_000
+                got = self.sd(q, command, 0, self.DATA | 1 << 12)
+                with self.subTest(khz=khz, ddr=ddr, write=write):
+                    self.assertEqual(got, 4)
+                    q.step(ns - 1)
+                    self.assertEqual(q.r(SMHC0 + 0x38), 4)
+                    q.step(1)
+                    self.assertEqual(q.r(SMHC0 + 0x38), 1 << 14 | 0xC)
+            q.step(5_000_000)
+            state = twin.state()
+            self.assertEqual((state["emmc_khz"], state["emmc_mode"]),
+                             (khz, mode))
+
+    def test_a_chip_that_refuses_hs200(self) -> None:
+        for chip, error in ("hs200", 0), ("legacy", 1 << 7):
+            q, _, _ = self.card("-M", f"emmc={chip}")
+            self.sd(q, 6, 3 << 24 | 185 << 16 | 2 << 8, self.RESP)
+            self.sd(q, 13, 1 << 16, self.RESP)
+            self.assertEqual(q.r(SMHC0 + 0x20) & 1 << 7, error, chip)
+
+    HEAT = "-global", "t113-ths.heat=on"
+
+    def soc_celsius(self, q: Qtest) -> float:
+        return (q.r(0x02009400 + 0xC0) - 2800) * -67 / 1000
+
+    def test_the_chip_warms_with_clock_and_load(self) -> None:
+        """Without boards nothing sets the room, 0 degrees. Under qtest core 0
+        never halts, and core 1 is off until the guest starts it."""
+        for args, *warm in ((), 45, 45), (self.HEAT, 19 + 8, 19 + 8 * 1392 / 1008):
+            q = self.start(*args)
+            for n, celsius in zip((42, 58), warm, strict=True):
+                q.w(CCU, 0xF8000000 | (n - 1) << 8)
+                q.step(200_000_000_000)
+                self.assertAlmostEqual(self.soc_celsius(q), celsius, delta=0.2)
+
+    def test_a_save_from_before_the_heat_model(self) -> None:
+        """Without "heat", as up to v1.1.0, the save has no part for it."""
+        for saved, loaded, celsius in (self.HEAT, self.HEAT, 27), ((), self.HEAT, 45), ((), (), 45):
+            def seen(state: bytes, there: bool = bool(saved)) -> bytes:
+                self.assertEqual(b"t113-regs/ths-heat" in state, there)
+                return state
+
+            sides = [saved, loaded]
+            r = self.saved_and_loaded(lambda *a, sides=sides: self.start(*sides.pop(0), *a),
+                                      lambda q: q.step(200_000_000_000), seen)
+            self.assertAlmostEqual(self.soc_celsius(r), celsius, delta=0.2)
 
     def test_the_emmc_offers_hs200(self) -> None:
         """What the stock kernel reads, selects and tunes with. Without the

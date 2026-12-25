@@ -1,8 +1,12 @@
 /*
  * Allwinner T113-S3 clock control unit (CCU).
  *
- * Registers latch and PLLs report lock. No QEMU clock is derived from them:
- * the devices run at the rates the stock firmware selects.
+ * Registers latch and PLLs report lock. Two clocks act:
+ *   CPUX    how fast the Cortex-A7 cores run, with -icount. At 1008 MHz, the
+ *           clock that U-Boot sets, an instruction takes what the shift option
+ *           says; at another clock it takes 1008 MHz / clock of that.
+ *   SMHC0-2 the module clock of the eMMC and SD controllers, which ask for it
+ * The other devices run at the rates the stock firmware selects.
  *
  * Register layout: BSP kernel drivers/clk/sunxi-ng/ccu-sun8iw20.c.
  *
@@ -10,8 +14,31 @@
  */
 #include "qemu/osdep.h"
 #include "qemu/module.h"
+#include "exec/icount.h"
+#include "hw/core/cpu.h"
+#include "hw/core/registerfields.h"
+#include "target/arm/cpu.h"
 #include "t113.h"
 
+REG32(PLL_CPUX, 0x000)
+    FIELD(PLL_CPUX, N, 8, 8)
+REG32(PLL_PERIPH0, 0x020)
+    FIELD(PLL_PERIPH0, M1, 1, 1)
+    FIELD(PLL_PERIPH0, N, 8, 8)
+    FIELD(PLL_PERIPH0, P0, 16, 3)
+    FIELD(PLL_PERIPH0, P1, 20, 3)
+REG32(CPU_AXI, 0x500)
+    FIELD(CPU_AXI, P, 16, 2)
+    FIELD(CPU_AXI, MUX, 24, 3)
+REG32(SMHC0, 0x830)
+    FIELD(SMHC0, M, 0, 4)
+    FIELD(SMHC0, N, 8, 2)
+    FIELD(SMHC0, MUX, 24, 3)
+    FIELD(SMHC0, GATE, 31, 1)
+
+#define HOSC_KHZ        (T113_HOSC_HZ / 1000)
+#define IOSC_KHZ        16000
+#define STOCK_CPU_KHZ   1008000
 #define PLL_ENABLE      (1u << 31)
 #define PLL_LOCK_ENABLE (1u << 29)
 #define PLL_LOCK        (1u << 28)
@@ -53,6 +80,114 @@ static void ccu_pre_read(T113RegsState *s, hwaddr offset)
     T113_REG(s, offset) = pll;
 }
 
+/* pll-periph0-2x, and with p1 pll-periph0-800m */
+static uint32_t ccu_periph0_khz(T113RegsState *s, bool p1)
+{
+    uint32_t pll = T113_REG(s, A_PLL_PERIPH0);
+    uint32_t p = p1 ? FIELD_EX32(pll, PLL_PERIPH0, P1) :
+                      FIELD_EX32(pll, PLL_PERIPH0, P0);
+
+    return HOSC_KHZ * (FIELD_EX32(pll, PLL_PERIPH0, N) + 1) /
+           (FIELD_EX32(pll, PLL_PERIPH0, M1) + 1) / (p + 1);
+}
+
+/* cpux_parents and pll_cpux_div_table */
+uint32_t t113_ccu_cpu_khz(T113RegsState *s)
+{
+    uint32_t axi = T113_REG(s, A_CPU_AXI);
+
+    switch (FIELD_EX32(axi, CPU_AXI, MUX)) {
+    case 0:
+        return HOSC_KHZ;
+    case 1:
+        return 32;
+    case 2:
+        return IOSC_KHZ;
+    case 4:
+        return ccu_periph0_khz(s, false) / 2;
+    case 5:
+        return ccu_periph0_khz(s, false);
+    case 6:
+        return ccu_periph0_khz(s, true);
+    default:
+        return (HOSC_KHZ *
+                (FIELD_EX32(T113_REG(s, A_PLL_CPUX), PLL_CPUX, N) + 1)) >>
+               MIN(FIELD_EX32(axi, CPU_AXI, P), 2);
+    }
+}
+
+/* mmc0_mmc1_parents and mmc2_parents; the audio PLL is not used for it. */
+uint32_t t113_ccu_smhc_khz(T113RegsState *s, unsigned n)
+{
+    uint32_t reg = T113_REG(s, A_SMHC0 + 4 * n);
+    uint32_t khz;
+
+    if (!FIELD_EX32(reg, SMHC0, GATE)) {
+        return 0;
+    }
+    switch (FIELD_EX32(reg, SMHC0, MUX)) {
+    case 0:
+        khz = HOSC_KHZ;
+        break;
+    case 1:
+        khz = ccu_periph0_khz(s, false) / 2;
+        break;
+    case 2:
+        khz = ccu_periph0_khz(s, false);
+        break;
+    default:
+        khz = ccu_periph0_khz(s, true);
+        break;
+    }
+    return (khz >> FIELD_EX32(reg, SMHC0, N)) /
+           (FIELD_EX32(reg, SMHC0, M) + 1);
+}
+
+static void ccu_apply_cpu_clock(T113RegsState *s)
+{
+    uint32_t khz = t113_ccu_cpu_khz(s);
+    CPUState *cs;
+
+    CPU_FOREACH(cs) {
+        if (!arm_feature(cpu_env(cs), ARM_FEATURE_M)) {
+            icount_set_cpu_rate(cs, STOCK_CPU_KHZ, khz);
+        }
+    }
+}
+
+static void ccu_post_write(T113RegsState *s, hwaddr offset, uint32_t old,
+                           uint32_t written)
+{
+    if (offset == A_PLL_CPUX || offset == A_CPU_AXI ||
+        offset == A_PLL_PERIPH0) {
+        ccu_apply_cpu_clock(s);
+    }
+}
+
+static void ccu_reset_hold(Object *obj, ResetType type)
+{
+    ccu_apply_cpu_clock(T113_REGS(obj));
+}
+
+static int ccu_post_load(void *opaque, int version_id)
+{
+    ccu_apply_cpu_clock(opaque);
+    return 0;
+}
+
+/* The fields of vmstate_t113_regs */
+static const VMStateDescription vmstate_ccu = {
+    .name = TYPE_T113_REGS,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = ccu_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_VARRAY_UINT32(regs, T113RegsState, num_regs, 0,
+                              vmstate_info_uint32, uint32_t),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static void ccu_class_init(ObjectClass *oc, const void *data)
 {
     T113RegsClass *c = T113_REGS_CLASS(oc);
@@ -61,6 +196,9 @@ static void ccu_class_init(ObjectClass *oc, const void *data)
     c->rules = ccu_rules;
     c->num_rules = ARRAY_SIZE(ccu_rules);
     c->pre_read = ccu_pre_read;
+    c->post_write = ccu_post_write;
+    DEVICE_CLASS(oc)->vmsd = &vmstate_ccu;
+    RESETTABLE_CLASS(oc)->phases.hold = ccu_reset_hold;
 }
 
 static const TypeInfo t113_ccu_types[] = {
