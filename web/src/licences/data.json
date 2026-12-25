@@ -1527,7 +1527,7 @@
     },
     {
      "name": "Notices in the source files",
-     "file": "7f1ec60bb1a4ec76.txt"
+     "file": "7cf0b178398e6502.txt"
     }
    ],
    "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). The files under other licences, with their notices, are in the list below; the source archive has all files."

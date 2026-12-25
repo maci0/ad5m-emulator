@@ -154,7 +154,7 @@ public site is not included.
 
 | Part | From | Size |
 |---|---|---|
-| recipe and base pack | release named in `web/src/disk/published-packs.json` | 45 MB |
+| recipe and base pack | release named in `web/src/disk/published-packs.json` | 46 MB |
 | eboard bootloader; with `--browser` also QEMU | same release | 66 kB; 6 MB |
 | official package | FlashForge's server, else the public archive, or `--ota FILE` | 69 MB |
 | disk, only for the native QEMU | written from the above | 209 MB |

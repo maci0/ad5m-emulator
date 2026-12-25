@@ -1,8 +1,9 @@
 # The published base pack
 
-Published as [v0.4.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-4)
-(tag `machine-4`) on 2026-12-24, from the public commit that this tag names. Before that, on the same
-day, as [v0.3.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-3),
+Published as [v1.1.0](https://github.com/maci0/ad5m-emulator/releases/tag/v1.1.0), from the
+public commit that this tag names. Before that as
+[v0.4.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-4) (tag `machine-4`) on 2026-12-24, on the same
+day as [v0.3.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-3),
 and on 2026-12-23 as [v0.2.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-2)
 from `c95551a` and [v0.1.0](https://github.com/maci0/ad5m-emulator/releases/tag/machine-1)
 from `11c7017`. The owner agreed on 2026-12-23 to base packs, the browser build of
@@ -81,14 +82,15 @@ replaced by a fixed one.
    base comes onto it with the release and not before: iproute2 and sqlite with the
    third one. The group `native` is the exception: it describes the native QEMU.
 5. Commit the snapshot of the repository in a clone of the public one, with the old
-   list, and push it as a tag only. `main` follows in step 11: a site built in
+   list, and push neither `main` nor a tag. `main` follows in step 11: a site built in
    between would have the new page with the machine of the previous release, and
-   a link made there could name a build that leaves the site. CI does not run for
-   a tag, so go through the steps of `.github/workflows/ci.yml` in a fresh clone first.
+   a link made there could name a build that leaves the site. The tag follows in step 9:
+   if a trial fails, a public tag would have to move. CI does not run for
+   it, so go through the steps of `.github/workflows/ci.yml` in a fresh clone first.
+   `stage` looks for the tag among those fetched from the public repository, so tell the clone where it will be:
 
        COMMIT=$(git -C CLONE rev-parse HEAD)
-       git -C CLONE push origin $COMMIT:refs/tags/TAG
-       git -C CLONE fetch origin refs/tags/TAG:refs/remotes/origin/tags/TAG
+       git -C CLONE update-ref refs/remotes/origin/tags/TAG $COMMIT
 
 6. Collect and check the release. This uploads nothing:
 
@@ -103,27 +105,47 @@ replaced by a fixed one.
    steps 2 to 5. Its files go into the same release.
 8. Check that `tools/native-parts.json` still names a release that has the native
    QEMU. A new one is made by `scripts/build-bundle-qemu.sh`.
-9. Upload as a draft, look at it, then publish it. The workflow cannot read a
+9. Upload as a draft and look at it. The Pages workflow cannot read a
    draft:
 
-       gh release create TAG OUT/* --repo maci0/ad5m-emulator --verify-tag --draft --title TAG --notes-file NOTES
+       gh release create TAG OUT/* --repo maci0/ad5m-emulator --draft --title TAG --notes-file NOTES
        gh release view TAG --repo maci0/ad5m-emulator --json assets --jq '.assets[] | "\(.size) \(.name)"'
+
+   When the site of step 10 and the programs are tried, push the tag, and only then
+   publish. Without the tag GitHub makes one from the public `main`:
+
+       git -C CLONE push origin $COMMIT:refs/tags/TAG
+       git ls-remote https://github.com/maci0/ad5m-emulator refs/tags/TAG   # has to be $COMMIT
        gh release edit TAG --repo maci0/ad5m-emulator --draft=false
 
-10. Try the site with the published release:
+10. Try the site before the release is published. `staged.ts` answers for the release from `OUT`:
 
-       cp OUT/published-packs.json web/src/disk/
-       bun tools/verify/packs.ts machine     # VITE_MACHINE=machine-.../
-       bun tools/verify/packs.ts forge-x KEEP  # VITE_FORGE_X=forge-x-.../
-       env $(bun tools/verify/packs.ts machine) $(bun tools/verify/packs.ts forge-x KEEP) VITE_OPENING=opening/ bun run --cwd web build
-       # opening.tar: address and SHA-256 are in .github/workflows/pages.yml
-       mkdir dist/opening && tar -xf opening.tar -C dist/opening
-       bun tools/verify/packs.ts fetch dist --forge-x KEEP
-       bun tools/verify/site-files.ts write dist
-       bun tools/verify/scan-artifact.ts dist
+        cat >staged.ts <<'END'
+        const real = fetch;
+        globalThis.fetch = (async (url: string, options?: RequestInit) => {
+          const name = String(url).split(`/releases/download/${process.env.TAG}/`)[1];
+          if (name === undefined) return real(url, options);
+          const file = Bun.file(`${process.env.OUT}/${name}`);
+          if (!(await file.exists())) return new Response(null, { status: 404 });
+          return new Response(options?.method === 'HEAD' ? null : file, { headers: { 'content-length': String(file.size) } });
+        }) as typeof fetch;
+        END
 
-11. Commit `web/src/disk/published-packs.json`, and nothing but texts with it, on
-    top of `COMMIT`, and push both to the public `main`. The Pages workflow does
+        cp OUT/published-packs.json web/src/disk/
+        bun tools/verify/packs.ts machine     # VITE_MACHINE=machine-.../
+        bun tools/verify/packs.ts forge-x KEEP  # VITE_FORGE_X=forge-x-.../
+        env $(bun tools/verify/packs.ts machine) $(bun tools/verify/packs.ts forge-x KEEP) VITE_OPENING=opening/ bun run --cwd web build
+        # opening.tar: address and SHA-256 are in .github/workflows/pages.yml
+        mkdir dist/opening && tar -xf opening.tar -C dist/opening
+        TAG=TAG OUT=OUT bun --preload ./staged.ts tools/verify/packs.ts fetch dist --forge-x KEEP
+        bun tools/verify/site-files.ts write dist
+        bun tools/verify/scan-artifact.ts dist
+
+    Start the real firmware from this site in a browser. After the release is published, the same
+    `fetch` without `TAG`, `OUT` and `--preload` tries the real addresses.
+
+11. Commit `web/src/disk/published-packs.json` on top of `COMMIT`, with a new browser QEMU
+    also its `tools/image/qemu-notices/browser.txt` and `web/src/licences`, else only texts, and push both to the public `main`. The Pages workflow does
     the rest.
 12. Check the live page:
 
@@ -299,14 +321,16 @@ above, with the version as `TAG`. A release that
 brings only the program begins with step 1 here.
 
 1. Put the version into `tools/package.json` and commit the snapshot in a clone of
-   the public repository. Push it as the tag only, as in step 5 of the packs. README,
+   the public repository. Push neither `main` nor the tag, as in step 5 of the packs. README,
    `scripts/install.sh` and the link "Run locally" lead to the latest release: the
    public `main` gets them in step 7 and not before.
 2. Make the programs of all systems from that commit. `bun compile` builds only for its
-   own system, so `.github/workflows/bundles.yml` does it. With packs, the
-   `published-packs.json` of `packs.ts stage` goes on top of `COMMIT` as a commit
-   that holds nothing else, because the programs contain it. Push that to
-   `trial/bundles`, and go on only if every job is green, the one on Intel too. All jobs have to print the same line
+   own system, so `.github/workflows/bundles.yml` does it. With packs, a commit on top
+   of `COMMIT`, here `LIST`, holds the `published-packs.json` of `packs.ts stage` and, with a new browser
+   QEMU, its `browser.txt` and the licence data. The programs contain all of that.
+   Before the release is published, the trials of the workflow stop with 404 for its
+   packs, since they have only the native files; the jobs then need the packs of the draft. Push `LIST` to
+   `trial/bundles`, which also makes its parent `COMMIT` public, and go on only if every job is green, the one on Intel too. All jobs have to print the same line
    `content SHA256`. Load the artifacts, not `next-macos-x64`:
 
        for s in linux-x64 macos-arm64 macos-x64 windows-x64; do gh run download RUN --repo maci0/ad5m-emulator -n ad5m-emulator-$s -D RUNS/$s; done
@@ -315,7 +339,8 @@ brings only the program begins with step 1 here.
        cp RUNS/windows-x64/ad5m-emulator.exe PROGRAMS/ad5m-emulator-windows-x64.exe
        bun tools/verify/scan-artifact.ts PROGRAMS    # two notices for openssl per file, see tools/verify/README.md
 
-3. Collect the files, from a clone at `COMMIT`. `OUT` gets the programs under their
+3. Collect the files, from a clone at `COMMIT`, with packs at `LIST`: `LICENCES.txt` names the
+   release of the list that is there. `OUT` gets the programs under their
    names, the source of the commit and `SHA256SUMS`. If `native-parts.json` pins
    files for this version, it also gets them (`NATIVE` is what `pin-native.ts`
    wrote), their licences and their sources (`SRC` of step 4 of the packs).
@@ -340,11 +365,12 @@ brings only the program begins with step 1 here.
        bun tools/verify/try-move.ts OUT/ad5m-emulator-linux-x64 NEW_DIR   # delete NEW_DIR afterwards
        bun tools/verify/try-move.ts OUT/ad5m-emulator-linux-x64 NEW_DIR --new-first
 
-6. Upload all of `OUT` as a draft, compare names and sizes, and publish it as the
-   latest release:
+6. Upload all of `OUT` as a draft, compare names and sizes, try the site with packs (step 10 there), push the tag, and
+   publish it as the latest release:
 
-       gh release create vX.Y.Z OUT/* --repo maci0/ad5m-emulator --verify-tag --draft --title vX.Y.Z --notes-file NOTES
+       gh release create vX.Y.Z OUT/* --repo maci0/ad5m-emulator --draft --title vX.Y.Z --notes-file NOTES
        gh release view vX.Y.Z --repo maci0/ad5m-emulator --json assets --jq '.assets[] | "\(.size) \(.name)"'
+       git -C CLONE push origin $COMMIT:refs/tags/vX.Y.Z
        gh release edit vX.Y.Z --repo maci0/ad5m-emulator --draft=false --latest
 
    The notes begin with the line that installs it, one download per system and how
@@ -395,7 +421,7 @@ else is published. If v1.0.1 is needed in that time, it is made from the public
    - Saved machines and links of the earlier releases still open.
 
    After it: steps 1 to 4 of the packs, for 5.2.0 and 5.1.9. `packs.ts stage` needs the
-   pushed tag, so the list `published-packs.json` is made after 10 and not here.
+   final commit, so the list `published-packs.json` is made after 11 and not here.
 4. **feat/emmc-program**, which contains feat/move-printers, after 2 and 3, because its
    guide describes v1.1.0. Before it:
    - `native-parts.json` of 2 names the new QEMU: that of v1.0.0 refuses to start a new
@@ -416,7 +442,7 @@ else is published. If v1.0.1 is needed in that time, it is made from the public
 11. **docs/tick-booking-hold**: only documents, the proofs and the speed of patch 0164.
 
 Then set the version to 1.1.0, let README and guide name both lines of the
-installer, push the tag, and run `packs.ts stage v1.1.0`. Its list is final; note its
+installer, and run `packs.ts stage v1.1.0`. The tag is pushed last, see step 9 of the packs. Its list is final; note its
 SHA-256. It goes to `main` only after the release is published, in one commit with the new
 `tools/image/qemu-notices/browser.txt` and its licence data: a test compares the hashes of
 the two. The rest are the steps above, from 2 on.
@@ -561,12 +587,12 @@ Read on 2026-12-23.
 
 | Limit | Here | Source |
 |---|---|---|
-| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | v0.4.0: largest file 242 MB; 62 files, 1052 MB with the executable and the native archive | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
+| "Each file included in a release must be under 2 GiB", up to 1000 files, no limit on total size or bandwidth | v1.1.0: largest file 242 MB; 83 files, about 1.27 GB with the programs and the native QEMU of four systems | [About releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) |
 | "GitHub blocks files larger than 100 MiB" in git, warning from 50 MiB | 44 MiB per pack would pass, but stay in the history for good | [Large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) |
-| "Published GitHub Pages sites may be no larger than 1 GB" | 308 MB, 147 files: v0.4.0, v0.3.0 and v0.2.0 as earlier releases and the opening recording | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
+| "Published GitHub Pages sites may be no larger than 1 GB" | 484 MB, 162 files: v1.1.0, v0.4.0, v0.3.0 and v0.2.0 as earlier releases, the opening recording and Forge-X | [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) |
 | Soft limit of 100 GB per month | about 2,800 starts of the machine: 34 MB of the pack until 20 s after Klipper is ready, and 2 MB for QEMU | same page |
 | Deployment stops after 10 minutes | 14 s with 112 MB | same page |
-| The artifact has to be "under 10GB", 1 GB recommended, without links | about 310 MB, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
+| The artifact has to be "under 10GB", 1 GB recommended, without links | about 484 MB, no links | [upload-pages-artifact](https://github.com/actions/upload-pages-artifact#artifact-validation) |
 
 ### How Pages delivers the files
 
