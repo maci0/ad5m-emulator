@@ -8,6 +8,11 @@
 # 2026-12-25 menu.state was the settings page.
 # Usage: wasm/bench/prepare.sh      about 20 minutes, mostly the way to the print
 # Output: .scratch/speed/{test.img,menu.state,settings.state,print.state}
+# The printer starts with the options of a visitor's new one, or with START, see
+# wasm/test/start-options.ts. They are noted in NAME.state.start; an old state
+# with other options is an error.
+# test.img.recipe names the recipe of the disk. A test.img of another recipe or without
+# that note is an error: its boot area can be older than that of a visitor.
 # Needs bun, node, sfdisk and debugfs. The files stay local.
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
@@ -27,6 +32,13 @@ if ! command -v chromium >/dev/null; then
 fi
 [[ -f build/iap/eboard_iap_64k.bin ]] || scripts/build-iap.sh
 
+recipe=$(VERSION=$version bun -e '
+    const { packs } = await Bun.file("web/src/disk/published-packs.json").json();
+    console.log(packs.find((p) => p.version === process.env.VERSION).recipe.sha256);')
+if [[ -f $out/test.img && $(cat "$out/test.img.recipe" 2>/dev/null) != "$recipe" ]]; then
+    echo "$out/test.img is not from recipe ${recipe:0:8} of this tree. Move it and the *.state files away." >&2
+    exit 1
+fi
 if [[ ! -f $out/test.img ]]; then
     cat >"$out/disk.ts" <<'TS'
 const [root, dir, version] = process.argv.slice(2) as [string, string, string];
@@ -36,6 +48,7 @@ console.log(await l.getDisk(files, dir));
 TS
     bun "$out/disk.ts" "$root" "$root/$out" "$version"
     bun wasm/bench/no-password.ts "$out/disk-$version.img" "$out/test.img"
+    echo "$recipe" >"$out/test.img.recipe"
 fi
 
 # NAME, EXTRA of printer.ts, page that the state has to show

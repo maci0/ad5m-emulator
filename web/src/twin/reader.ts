@@ -54,6 +54,12 @@ export interface DrainResult<T> {
 }
 
 const textDecoder = new TextDecoder('ascii');
+const IS_LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+const EMPTY_F32 = new Float32Array(0);
+const EMPTY_U32 = new Uint32Array(0);
+const EMPTY_DEP: DepositionBatch = { count: 0, f32: EMPTY_F32, meta: EMPTY_U32 };
+const EMPTY_UART: UartEvent[] = [];
+const EMPTY_MMIO: MmioEvent[] = [];
 
 export class TwinReader {
   readonly view: DataView;
@@ -70,6 +76,7 @@ export class TwinReader {
   private smoothedRatio = 0;
 
   private readonly fbRgba = new Uint8ClampedArray(AD5M_FB_WIDTH * AD5M_FB_HEIGHT * 4);
+  private readonly fbRgba32 = new Uint32Array(this.fbRgba.buffer);
   private readonly countsBuf = new Uint32Array(AD5M_MMIO_REGIONS * 2);
   private readonly dramBuf = new Uint8Array(AD5M_DRAM_PAGES);
   private regionsCache: MmioRegion[] | null = null;
@@ -240,6 +247,7 @@ export class TwinReader {
       this.depTail = (head - AD5M_DEP_RING_LEN) >>> 0;
       avail = AD5M_DEP_RING_LEN;
     }
+    if (avail === 0) return { items: EMPTY_DEP, dropped };
     const f32 = new Float32Array(avail * 6);
     const meta = new Uint32Array(avail);
     const mask = AD5M_DEP_RING_LEN - 1;
@@ -275,6 +283,7 @@ export class TwinReader {
       this.uartTail = (head - AD5M_UART_RING_LEN) >>> 0;
       avail = AD5M_UART_RING_LEN;
     }
+    if (avail === 0) return { items: EMPTY_UART, dropped };
     const items: UartEvent[] = new Array(avail);
     const mask = AD5M_UART_RING_LEN - 1;
     const ringOff = this.header.offUartRing;
@@ -306,6 +315,7 @@ export class TwinReader {
       this.mmioTail = (head - AD5M_MMIO_RING_LEN) >>> 0;
       avail = AD5M_MMIO_RING_LEN;
     }
+    if (avail === 0) return { items: EMPTY_MMIO, dropped };
     const items: MmioEvent[] = new Array(avail);
     const mask = AD5M_MMIO_RING_LEN - 1;
     const ringOff = this.header.offMmioRing;
@@ -383,9 +393,23 @@ export class TwinReader {
     this.lastFbSeq = fbSeq;
 
     const fbOff = this.header.offFb;
+    const pixels = AD5M_FB_WIDTH * AD5M_FB_HEIGHT;
+    const absOff = this.base + fbOff;
+
+    if (IS_LE && (absOff & 3) === 0) {
+      const src32 = new Uint32Array(this.bytes.buffer, absOff, pixels);
+      const dst32 = this.fbRgba32;
+      for (let i = 0; i < pixels; i++) {
+        // Little-endian xRGB (0xXXRRGGBB) -> RGBA (0xFFBBGGRR)
+        const p = src32[i] ?? 0;
+        dst32[i] = ((p & 0x0000ff00) | 0xff000000
+          | ((p & 0x000000ff) << 16) | ((p >>> 16) & 0x000000ff)) >>> 0;
+      }
+      return this.fbRgba;
+    }
+
     const src = this.bytes;
     const dst = this.fbRgba;
-    const pixels = AD5M_FB_WIDTH * AD5M_FB_HEIGHT;
 
     for (let i = 0; i < pixels; i++) {
       const s = fbOff + i * 4;

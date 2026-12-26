@@ -353,6 +353,31 @@ The gain stands from the same place. The place is worth about 2 % of the process
 with opposite signs on the two machines, so the first table is neither too good nor too
 bad as a whole. perf-20 was not repeated.
 
+## v1.2.0 against v1.3.0 in the browser
+
+CPU time per virtual second of the whole browser in the print, 20 virtual s after 4
+for warming up, random order, one run at a time, v1.2.0 (`4c72cd20`) twice in each
+round, against the final v1.3.0 PGO+LTO build (`231de6a6`) with and without
+`cpu-speed=on`, medians over rounds. All sides start at the same filament mark on
+each computer (`105` to `110` mm):
+
+| Page | Browser, machine | Rounds | v1.2.0, v1.3.0 | Change | Change without `cpu-speed` | v1.2.0 against itself | Guest thread: change | Wall time: change |
+|---|---|---:|---|---|---|---|---|---|
+| Print | Chromium, perf-19 | 12 | 1.078, 0.955 s | -12.1 % (-12.5 to -10.9) | -16.0 % (-16.4 to -15.4) | +0.3 % (-0.2 to +0.9) | -13.2 % (-13.7 to -11.9) | +0.3 % (+0.2 to +0.9) |
+| Print | Chromium, perf-30 | 12 | 1.128, 0.980 s | -12.5 % (-13.1 to -11.7) | -15.1 % (-16.1 to -14.3) | -0.2 % (-0.6 to +0.4) | -13.5 % (-14.2 to -12.9) | -1.8 % (-2.3 to -1.6) |
+| Print | Firefox, perf-29 | 10 | 1.416, 1.224 s | -14.5 % | -17.6 % | +0.0 % | -15.2 % | -9.4 % |
+| Print | Firefox, perf-3 | 10 | 1.375, 1.182 s | -14.2 % | -18.2 % | +0.9 % | -14.8 % | -6.7 % |
+
+The Firefox series stopped after 10 of 12 rounds when the rented machines were
+returned. The home screen and the start were not measured on the final build
+`231de6a6`. On the pre-`cpu-speed` PGO+LTO build (`72471fe8`, 4 machines, 24 rounds
+home, 12 rounds start), whole-browser CPU fell by 15.2 and 14.9 % on the home screen
+in Chromium and 15.7 and 14.8 % in Firefox, and wall time of the start fell by 14.4
+and 14.7 % in Chromium and 15.8 and 14.5 % in Firefox. Separately, stopping redraws
+of the 3D scene while the printer stands still cut whole-browser CPU on the idle home
+screen by 26.2 % in Chromium and 32.1 % in Firefox (6 paired rounds on one machine).
+Phones, WebKit, 5.1.9 and native speed were not measured.
+
 ## Misses of the per-CPU block cache
 
 Lookups per virtual second and the share that misses, one run:

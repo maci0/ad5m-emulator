@@ -1,0 +1,55 @@
+Subject: icount: reuse deadline read in icount_notify_aio_contexts()
+
+When a virtual timer fires under catchup=on, icount_notify_aio_contexts()
+read qemu_clock_deadline_ns_all() after running timers and discarded the
+result, causing icount_begin_round() to lock active_timers_lock and read
+it again immediately. Return the deadline read there directly.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/accel/tcg/tcg-accel-ops-icount.c
++++ b/accel/tcg/tcg-accel-ops-icount.c
+@@ -70,22 +70,26 @@
+         qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL, QEMU_TIMER_ATTR_ALL));
+ }
+ 
+-static void icount_notify_aio_contexts(void)
++static int64_t icount_notify_aio_contexts(void)
+ {
+     if (icount_catchup_enabled()) {
++        int64_t deadline;
++
+         /*
+          * Deadlines are frequent and nearly all of them belong to devices,
+          * whose timers run here. Leave the main loop asleep for those.
+          */
+         qemu_clock_run_timers(QEMU_CLOCK_VIRTUAL);
+-        if (qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
+-                                       QEMU_TIMER_ATTR_ALL) != 0) {
+-            return;
++        deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
++                                              QEMU_TIMER_ATTR_ALL);
++        if (deadline != 0) {
++            return deadline;
+         }
+     }
+     /* Wake up other AioContexts.  */
+     qemu_clock_notify(QEMU_CLOCK_VIRTUAL);
+     qemu_clock_run_timers(QEMU_CLOCK_VIRTUAL);
++    return 0;
+ }
+ 
+ void icount_handle_deadline(void)
+@@ -118,8 +122,11 @@
+         if (deadline != 0) {
+             return icount_get_limit_from(deadline);
+         }
+-        icount_notify_aio_contexts();
++        deadline = icount_notify_aio_contexts();
+         round_armed = qatomic_load_acquire(&icount_armed_outside);
++        if (deadline != 0) {
++            return icount_get_limit_from(deadline);
++        }
+     } else {
+         icount_handle_deadline();
+     }

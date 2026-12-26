@@ -251,3 +251,17 @@ test('erased space reads as zeros, needs no room and gives its slots back', asyn
   disk = open();
   expect((await disk.read(8 * 2 ** 20, 2 ** 20, ones)).every((b) => b === 7)).toBe(true);
 });
+
+test('clean reads return the base buffer without copying', async () => {
+  const files = new Files();
+  const disk = files.open();
+  const fresh = new Uint8Array(4096).fill(42);
+  const got = await disk.read(0, 4096, async () => fresh);
+  expect(got).toBe(fresh);
+  expect((await disk.read(0, 0, async () => fresh)).length).toBe(0);
+  disk.write(512, new Uint8Array(512).fill(9));
+  const mixed = await disk.read(0, 4096, async () => fresh);
+  expect(mixed).not.toBe(fresh);
+  expect([mixed[0], mixed[512], mixed[1024]]).toEqual([42, 9, 42]);
+  expect(fresh[512]).toBe(42);
+});

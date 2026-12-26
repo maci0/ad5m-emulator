@@ -1,0 +1,540 @@
+Subject: target/arm: speed up guest_loop_delay and guest_fill32 helpers
+
+Wave 1 profiling showed guest_loop_delay plus its helpers taking 14.38% of
+native start (5.63% __udivti3, 4.55% helper, 2.41% tlb_peek_host, 1.01%
+icount_to_ns, 0.78% memcmp) and guest_fill32 taking 1.9% of Chromium print
+and 1.30% of native print.
+
+In target/arm/tcg/guest-loops.c:
+- Keep the 5 cheap guards, single arm_current_el(env) check,
+  cntpct_readable_el(env, el), and icount_charge_limit() in the outer
+  helper; isolate the body and stack page caches in a noinline
+  QEMU_FLATTEN guest_loop_delay_run() so -ftrivial-auto-var-init=zero
+  never zeroes stack caches on the ~97% early-return path.
+- Add delay_ns_to_ticks() using exact 64-bit 3/125 arithmetic at 24 MHz.
+- Replace the delay binary search with an O(1) closed-form estimate and
+  bounded COUNT() verification, falling back to binary search otherwise.
+- Cache up to 4 pages per helper call separately for MMU_INST_FETCH and
+  MMU_DATA_LOAD without conflating the two access types.
+- Replace memcmp() in walk_offsets(), delay_head(), and code_is() with an
+  inline ldl_le_p() word comparison loop.
+- Preserve cntpct_readable(env) and gen_pc_plus_diff semantics.
+
+In target/arm/tcg/guest-fill32.c:
+- Match the 21 Thumb instructions with five masked ldq_le_p() loads and
+  one lduw_le_p() built from the existing T16_* opcode macros.
+- Use memset() for uniform-byte fills and 4x unrolled stq_le_p() per
+  32-byte round otherwise.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/target/arm/tcg/guest-fill32.c
++++ b/target/arm/tcg/guest-fill32.c
+@@ -35,10 +35,11 @@
+ #define T16_B(off)                \
+     (0xe000u | ((((uint32_t)(int32_t)(off)) >> 1) & 0x7ffu))
+ 
+-static uint16_t code16(const uint8_t *p, unsigned idx)
+-{
+-    return lduw_le_p(p + idx * 2);
+-}
++#define T16_PACK4(a, b, c, d)                                       \
++    ((uint64_t)(uint16_t)(a) | ((uint64_t)(uint16_t)(b) << 16) |    \
++     ((uint64_t)(uint16_t)(c) << 32) | ((uint64_t)(uint16_t)(d) << 48))
++
++#define FILL32_BLE_MASK 0xff80ffffffffffffULL
+ 
+ /*
+  * Match the 21-instruction Thumb-2 8-word fill loop (r0=dst, r1=val, r2=tmp,
+@@ -48,35 +49,37 @@
+  */
+ bool guest_fill32_match(const void *host, uint32_t pc)
+ {
++    static const uint64_t w0 = T16_PACK4(T16_ADDS_RI3(2, 0, 4),
++                                         T16_STR_RI(1, 0, 0),
++                                         T16_ADDS_RI3(0, 2, 4),
++                                         T16_STR_RI(1, 2, 0));
++    static const uint64_t w1 = T16_PACK4(T16_ADDS_RI3(2, 0, 4),
++                                         T16_STR_RI(1, 0, 0),
++                                         T16_ADDS_RI3(0, 2, 4),
++                                         T16_STR_RI(1, 2, 0));
++    static const uint64_t w2 = T16_PACK4(T16_STR_RI(1, 0, 0),
++                                         T16_ADDS_I8(0, 4),
++                                         T16_SUBS_I8(3, 1),
++                                         T16_STR_RI(1, 0, 0));
++    static const uint64_t w3 = T16_PACK4(T16_CMP_I8(3, 0),
++                                         T16_IT(12),          /* GT */
++                                         T16_ADDS_I8(0, 4),
++                                         0xdd00u);            /* forward ble */
++    static const uint64_t w4 = T16_PACK4(T16_STR_RI(1, 0, 0),
++                                         T16_ADDS_I8(0, 4),
++                                         T16_STR_RI(1, 0, 0),
++                                         T16_ADDS_I8(0, 4));
+     const uint8_t *p = host;
+-    uint16_t ble;
++    uint64_t q3;
+ 
+     if (!p || (pc & 1) || (pc & 0xfffu) > 0x1000u - FILL32_BYTES) {
+         return false;
+     }
+-    ble = code16(p, 15);
+-    return code16(p, 0) == T16_ADDS_RI3(2, 0, 4) &&
+-           code16(p, 1) == T16_STR_RI(1, 0, 0) &&
+-           code16(p, 2) == T16_ADDS_RI3(0, 2, 4) &&
+-           code16(p, 3) == T16_STR_RI(1, 2, 0) &&
+-           code16(p, 4) == T16_ADDS_RI3(2, 0, 4) &&
+-           code16(p, 5) == T16_STR_RI(1, 0, 0) &&
+-           code16(p, 6) == T16_ADDS_RI3(0, 2, 4) &&
+-           code16(p, 7) == T16_STR_RI(1, 2, 0) &&
+-           code16(p, 8) == T16_STR_RI(1, 0, 0) &&
+-           code16(p, 9) == T16_ADDS_I8(0, 4) &&
+-           code16(p, 10) == T16_SUBS_I8(3, 1) &&
+-           code16(p, 11) == T16_STR_RI(1, 0, 0) &&
+-           code16(p, 12) == T16_CMP_I8(3, 0) &&
+-           code16(p, 13) == T16_IT(12) &&               /* GT */
+-           code16(p, 14) == T16_ADDS_I8(0, 4) &&
+-           (ble & 0xff00u) == 0xdd00u && (ble & 0x80u) == 0 &&
+-           (ble & 0x7fu) != 0 &&                        /* forward ble */
+-           code16(p, 16) == T16_STR_RI(1, 0, 0) &&
+-           code16(p, 17) == T16_ADDS_I8(0, 4) &&
+-           code16(p, 18) == T16_STR_RI(1, 0, 0) &&
+-           code16(p, 19) == T16_ADDS_I8(0, 4) &&
+-           code16(p, 20) == T16_B(-44);
++    q3 = ldq_le_p(p + 24);
++    return ldq_le_p(p) == w0 && ldq_le_p(p + 8) == w1 &&
++           ldq_le_p(p + 16) == w2 && (q3 & FILL32_BLE_MASK) == w3 &&
++           (q3 & (0x7full << 48)) != 0 && ldq_le_p(p + 32) == w4 &&
++           lduw_le_p(p + 40) == T16_B(-44);
+ }
+ 
+ void HELPER(guest_fill32)(CPUARMState *env, uint32_t pc, uint32_t mmu_idx)
+@@ -85,6 +88,7 @@
+     uint32_t *r = env->regs;
+     uint32_t p = r[0], val = r[1], code_page = pc & ~0xfffu;
+     int64_t limit, max_icount, max_count, left, n = 0;
++    bool uniform;
+     uint64_t val64;
+     uint8_t *host;
+ 
+@@ -105,6 +109,7 @@
+         return;
+     }
+     val64 = (uint64_t)val | ((uint64_t)val << 32);
++    uniform = val == (val & 0xffu) * 0x01010101u;
+     while (left > 0) {
+         uint32_t page = p & ~0xfffu;
+         uint32_t room = (0x1000u - (p & 0xfffu)) / 32u;
+@@ -119,8 +124,17 @@
+         if (!dst) {
+             break;
+         }
+-        for (uint32_t i = 0; i < chunk * 4u; i++) {
+-            stq_le_p(dst + i * 8u, val64);
++        if (uniform) {
++            memset(dst, (int)(val & 0xffu), (size_t)chunk * 32u);
++        } else {
++            for (uint32_t i = 0; i < chunk; i++) {
++                uint8_t *d = dst + i * 32u;
++
++                stq_le_p(d, val64);
++                stq_le_p(d + 8u, val64);
++                stq_le_p(d + 16u, val64);
++                stq_le_p(d + 24u, val64);
++            }
+         }
+         p += chunk * 32u;
+         n += chunk;
+--- a/target/arm/tcg/guest-loops.c
++++ b/target/arm/tcg/guest-loops.c
+@@ -28,6 +28,18 @@
+     return ldl_le_p(p);
+ }
+ 
++static inline bool code_eq(const void *p, const uint32_t *code, unsigned n)
++{
++    const uint8_t *b = p;
++
++    for (unsigned i = 0; i < n; i++) {
++        if (ldl_le_p(b + i * 4u) != code[i]) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ static uint32_t branch_to(uint32_t insn, uint32_t pc)
+ {
+     return pc + 8 + (uint32_t)((int32_t)(insn << 8) >> 6);
+@@ -52,7 +64,7 @@
+     const uint8_t *base = host - (pc & 0xfff);
+ 
+     if ((pc & 3) || (pc & 0xfff) > 0x1000 - 48 ||
+-        memcmp(host, head, sizeof(head))) {
++        !code_eq(host, head, ARRAY_SIZE(head))) {
+         return false;
+     }
+     if ((code32(host + 44) >> 24) != 0xba) {              /* blt */
+@@ -78,7 +90,7 @@
+     }
+     f = branch_to(code32(host + 8), a + 8);
+     return (f & ~0xfffu) == page && (f & 0xfff) <= 0x1000 - 36 &&
+-           !memcmp(base + (f & 0xfff), next, sizeof(next));
++           code_eq(base + (f & 0xfff), next, ARRAY_SIZE(next));
+ }
+ 
+ /* Counter delay loop reading CNTPCT through two indirect function pointers. */
+@@ -90,7 +102,7 @@
+ 
+     return !(pc & 3) && (pc & 0xfff) <= 0x1000 - 36 &&
+            code32(host) == 0xe1a0000d && (code32(host + 4) >> 24) == 0xeb &&
+-           !memcmp(host + 8, body, sizeof(body)) &&
++           code_eq(host + 8, body, ARRAY_SIZE(body)) &&
+            (code32(host + 28) >> 24) == 0x2a &&           /* bcs: out */
+            branch_to(code32(host + 28), pc + 28) != pc &&
+            (code32(host + 32) >> 24) == 0xea &&           /* b head */
+@@ -191,10 +203,52 @@
+ /* Instructions after head block entry through the CNTPCT read. */
+ #define DELAY_READ 14
+ 
+-static bool peek32(CPUState *cs, uint32_t mmu_idx, uint32_t addr, uint32_t *v)
++#define DELAY_PAGE_CACHE_SZ 4
++
++struct delay_page_cache {
++    uint32_t page[DELAY_PAGE_CACHE_SZ];
++    uint8_t *host[DELAY_PAGE_CACHE_SZ];
++    unsigned n;
++};
++
++static inline uint8_t *delay_peek_page(struct delay_page_cache *c,
++                                       CPUState *cs, uint32_t addr,
++                                       MMUAccessType type, uint32_t mmu_idx)
++{
++    uint32_t pg = addr & ~0xfffu;
++    uint8_t *h;
++
++    for (unsigned i = 0; i < c->n; i++) {
++        if (c->page[i] == pg) {
++            return c->host[i] + (addr & 0xfffu);
++        }
++    }
++    h = tlb_peek_host(cs, pg, type, mmu_idx);
++    if (!h) {
++        return NULL;
++    }
++    if (c->n < DELAY_PAGE_CACHE_SZ) {
++        c->page[c->n] = pg;
++        c->host[c->n] = h;
++        c->n++;
++    }
++    return h + (addr & 0xfffu);
++}
++
++static inline uint64_t delay_ns_to_ticks(uint64_t hz, uint64_t ns)
++{
++    /* 24 MHz / 1 GHz = 3 / 125; exact without 128-bit div up to 194 years. */
++    if (likely(hz == 24000000 && ns <= UINT64_MAX / 3)) {
++        return (ns * 3) / 125;
++    }
++    return muldiv64(ns, hz, NANOSECONDS_PER_SECOND);
++}
++
++static inline bool peek32(struct delay_page_cache *dcache, CPUState *cs,
++                          uint32_t mmu_idx, uint32_t addr, uint32_t *v)
+ {
+     void *p = (addr & 3) ? NULL :
+-              tlb_peek_host(cs, addr, MMU_DATA_LOAD, mmu_idx);
++              delay_peek_page(dcache, cs, addr, MMU_DATA_LOAD, mmu_idx);
+ 
+     if (p) {
+         *v = code32(p);
+@@ -203,10 +257,11 @@
+ }
+ 
+ /* As a fetch: the page may be readable and not executable. */
+-static bool insn32(CPUState *cs, uint32_t mmu_idx, uint32_t pc, uint32_t *v)
++static inline bool insn32(struct delay_page_cache *icache, CPUState *cs,
++                          uint32_t mmu_idx, uint32_t pc, uint32_t *v)
+ {
+     void *p = (pc & 3) ? NULL :
+-              tlb_peek_host(cs, pc, MMU_INST_FETCH, mmu_idx);
++              delay_peek_page(icache, cs, pc, MMU_INST_FETCH, mmu_idx);
+ 
+     if (p) {
+         *v = code32(p);
+@@ -214,23 +269,27 @@
+     return p != NULL;
+ }
+ 
+-static bool code_is(CPUState *cs, uint32_t mmu_idx, uint32_t pc,
+-                    const uint32_t *code, int n)
++static inline bool code_is(struct delay_page_cache *icache, CPUState *cs,
++                           uint32_t mmu_idx, uint32_t pc,
++                           const uint32_t *code, unsigned n)
+ {
+     void *p = ((pc & 3) || (pc & 0xfff) > 0x1000 - 4 * n) ? NULL :
+-              tlb_peek_host(cs, pc, MMU_INST_FETCH, mmu_idx);
++              delay_peek_page(icache, cs, pc, MMU_INST_FETCH, mmu_idx);
+ 
+-    return p && !memcmp(p, code, 4 * n);
++    return p && code_eq(p, code, n);
+ }
+ 
+ /* As gt_counter_access() for a read of CNTPCT, not from EL0. */
+-static bool cntpct_readable(CPUARMState *env)
++static bool cntpct_readable_el(CPUARMState *env, unsigned el)
+ {
+-    return arm_current_el(env) != 1 || !arm_is_el2_enabled(env) ||
++    return el != 1 || !arm_is_el2_enabled(env) ||
+            (env->cp15.cnthctl_el2 & 1);
+ }
+ 
+-void HELPER(guest_loop_delay)(CPUARMState *env, uint32_t pc, uint32_t mmu_idx)
++static QEMU_FLATTEN __attribute__((noinline)) void
++guest_loop_delay_run(CPUARMState *env, CPUState *cs, uint32_t pc,
++                     uint32_t mmu_idx, uint32_t sp, uint32_t max,
++                     uint64_t scale)
+ {
+     static const uint32_t get[] = { 0xe5933000, 0xe3530000 };
+     static const uint32_t call1[] = {
+@@ -241,63 +300,42 @@
+         0xe92d4010, 0xe5933000, 0xe12fff33, 0xe8bd8010,
+     };
+     static const uint32_t read[] = { 0xf57ff06f, 0xec510f0e, 0xe12fff1e };
+-    CPUState *cs = env_cpu(env);
+-    uint32_t *r = env->regs, sp = r[13];
+-    uint32_t f, g, h, w, v, p1, p2, p3, p4, p5, n, max, lo, hi;
+-    int64_t limit, now;
+-    uint64_t cnt, scale;
++    uint32_t *r = env->regs;
++    uint32_t f, g, h, w, v, p1, p2, p3, p4, p5, n, lo, hi;
++    struct delay_page_cache icache = { .n = 0 };
++    struct delay_page_cache dcache = { .n = 0 };
++    int64_t now;
++    uint64_t hz, cnt, cnt0, cnt_max;
++    uint32_t elapsed;
+     uint8_t *host, *stack;
+ 
+-    if (cs->icount_den) {
+-        if (cs->icount_num % cs->icount_den) {
+-            return;
+-        }
+-        scale = cs->icount_num / cs->icount_den;
+-        if (!scale) {
+-            return;
+-        }
+-    } else if (cs->icount_num) {
+-        return;
+-    } else {
+-        scale = 1;
+-    }
+-    if (unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
+-        cs->neg.icount_decr.u16.high || (sp & 7) ||
+-        (sp & 0xfff) < 16 || (sp & 0xfff) > 0xffc ||
+-        arm_current_el(env) == 0 || arm_current_el(env) == 2 ||
+-        !cntpct_readable(env)) {
+-        return;
+-    }
+-    limit = icount_charge_limit(cs, INT64_MAX);
+-    if (limit < DELAY_INSNS) {
+-        return;
+-    }
+-    max = limit / DELAY_INSNS;
+-    host = tlb_peek_host(cs, pc, MMU_INST_FETCH, mmu_idx);
++    host = delay_peek_page(&icache, cs, pc, MMU_INST_FETCH, mmu_idx);
+     if (!host || !delay_head(host, pc)) {
+         return;
+     }
+     f = branch_to(code32(host + 4), pc + 4);
+-    if (!insn32(cs, mmu_idx, f, &w) || (w & 0xfffff000) != 0xe59f3000 ||
+-        !code_is(cs, mmu_idx, f + 4, get, 2) ||
+-        !insn32(cs, mmu_idx, f + 12, &v) || (v >> 24) != 0x0a ||
+-        !code_is(cs, mmu_idx, f + 16, call1, 7)) {
++    if (!insn32(&icache, cs, mmu_idx, f, &w) ||
++        (w & 0xfffff000) != 0xe59f3000 ||
++        !code_is(&icache, cs, mmu_idx, f + 4, get, 2) ||
++        !insn32(&icache, cs, mmu_idx, f + 12, &v) || (v >> 24) != 0x0a ||
++        !code_is(&icache, cs, mmu_idx, f + 16, call1, 7)) {
+         return;
+     }
+     p1 = f + 8 + (w & 0xfff);
+-    if (!peek32(cs, mmu_idx, p1, &p2) ||
+-        !peek32(cs, mmu_idx, p2, &p3) || !p3 ||
+-        !peek32(cs, mmu_idx, p3, &g)) {
++    if (!peek32(&dcache, cs, mmu_idx, p1, &p2) ||
++        !peek32(&dcache, cs, mmu_idx, p2, &p3) || !p3 ||
++        !peek32(&dcache, cs, mmu_idx, p3, &g)) {
+         return;
+     }
+-    if (!insn32(cs, mmu_idx, g, &w) || (w & 0xfffff000) != 0xe59f3000 ||
+-        !code_is(cs, mmu_idx, g + 4, call2, 4)) {
++    if (!insn32(&icache, cs, mmu_idx, g, &w) ||
++        (w & 0xfffff000) != 0xe59f3000 ||
++        !code_is(&icache, cs, mmu_idx, g + 4, call2, 4)) {
+         return;
+     }
+     p4 = g + 8 + (w & 0xfff);
+-    if (!peek32(cs, mmu_idx, p4, &p5) ||
+-        !peek32(cs, mmu_idx, p5, &h) ||
+-        !code_is(cs, mmu_idx, h, read, 3)) {
++    if (!peek32(&dcache, cs, mmu_idx, p4, &p5) ||
++        !peek32(&dcache, cs, mmu_idx, p5, &h) ||
++        !code_is(&icache, cs, mmu_idx, h, read, 3)) {
+         return;
+     }
+     /* Ensure stack writes [sp-16, sp+3] cannot alias verified code or ptrs. */
+@@ -312,34 +350,93 @@
+         }
+     }
+     stack = tlb_peek_host(cs, sp - 16, MMU_DATA_STORE, mmu_idx);
+-    if (!stack || !tlb_peek_host(cs, sp - 16, MMU_DATA_LOAD, mmu_idx)) {
++    if (!stack || !delay_peek_page(&dcache, cs, sp - 16, MMU_DATA_LOAD,
++                                   mmu_idx)) {
+         return;
+     }
+     now = icount_catchup_now(cs);
++    hz = env_archcpu(env)->gt_cntfrq_hz;
+ 
+-#define COUNT(i) muldiv64(now + icount_to_ns((DELAY_READ +                    \
+-                                              (uint64_t)DELAY_INSNS * (i)) *  \
+-                                             scale),                          \
+-                          env_archcpu(env)->gt_cntfrq_hz,                     \
+-                          NANOSECONDS_PER_SECOND)
+-    if ((uint32_t)COUNT(0) - r[5] >= r[6] ||
+-        COUNT(max) - COUNT(0) > UINT32_MAX / 2) {
+-        return;
+-    }
+-    lo = 0;
+-    hi = max;
+-    while (hi - lo > 1) {
+-        uint32_t mid = lo + (hi - lo) / 2;
+-
+-        if ((uint64_t)((uint32_t)COUNT(0) - r[5]) + COUNT(mid) - COUNT(0) <
+-            r[6]) {
+-            lo = mid;
+-        } else {
+-            hi = mid;
++#define COUNT(i) delay_ns_to_ticks(hz, now + icount_to_ns((DELAY_READ +       \
++                                           (uint64_t)DELAY_INSNS * (i)) *     \
++                                           scale))
++    {
++        int64_t ns0 = icount_to_ns(DELAY_READ * scale);
++        int64_t ns_max = icount_to_ns((DELAY_READ +
++                                       (uint64_t)DELAY_INSNS * max) * scale);
++
++        cnt0 = delay_ns_to_ticks(hz, now + ns0);
++        elapsed = (uint32_t)cnt0 - r[5];
++        cnt_max = delay_ns_to_ticks(hz, now + ns_max);
++        if (elapsed >= r[6] || cnt_max - cnt0 > UINT32_MAX / 2) {
++            return;
++        }
++        lo = 0;
++        hi = max;
++        cnt = cnt0;
++        if (likely(hz == 24000000 && now >= 0 && max > 1 && cnt_max >= cnt0)) {
++            int64_t ns1 = icount_to_ns((DELAY_READ + DELAY_INSNS) * scale);
++            uint64_t rem = (uint64_t)(r[6] - elapsed);
++
++            if (likely(ns0 >= 0 && ns1 > ns0 &&
++                       (uint64_t)now <= UINT64_MAX / 3 - (uint64_t)ns0 &&
++                       cnt0 <= UINT64_MAX / 125 &&
++                       rem <= UINT64_MAX / 125 - cnt0)) {
++                uint64_t step_ns = (uint64_t)(ns1 - ns0);
++
++                if (likely(ns_max >= ns0 &&
++                           max <= (UINT64_MAX - (uint64_t)ns0) / step_ns &&
++                           (uint64_t)ns_max == (uint64_t)ns0 +
++                                               (uint64_t)max * step_ns)) {
++                    uint64_t base_t = (uint64_t)now + (uint64_t)ns0;
++                    uint64_t target_ticks = cnt0 + rem;
++                    uint64_t max_t = (target_ticks * 125 - 1) / 3;
++                    uint32_t est = (uint32_t)MIN((max_t - base_t) / step_ns,
++                                                 (uint64_t)(max - 1));
++                    uint64_t c_lo = est ? COUNT(est) : cnt0;
++                    uint64_t c_hi = (est < max - 1) ? COUNT(est + 1) : 0;
++                    int steps = 0;
++
++                    lo = est;
++                    while (lo < max - 1 && steps < 4 &&
++                           (uint64_t)elapsed + (c_hi - cnt0) < r[6]) {
++                        lo++;
++                        c_lo = c_hi;
++                        c_hi = (lo < max - 1) ? COUNT(lo + 1) : 0;
++                        steps++;
++                    }
++                    while (lo > 0 && steps < 4 &&
++                           (uint64_t)elapsed + (c_lo - cnt0) >= r[6]) {
++                        lo--;
++                        c_hi = c_lo;
++                        c_lo = lo ? COUNT(lo) : cnt0;
++                        steps++;
++                    }
++                    if (likely(((uint64_t)elapsed + (c_lo - cnt0) < r[6]) &&
++                               (lo == max - 1 ||
++                                (uint64_t)elapsed + (c_hi - cnt0) >= r[6]))) {
++                        hi = lo + 1;
++                        cnt = c_lo;
++                    } else {
++                        lo = 0;
++                    }
++                }
++            }
++        }
++    }
++    if (hi - lo > 1) {
++        while (hi - lo > 1) {
++            uint32_t mid = lo + (hi - lo) / 2;
++
++            if ((uint64_t)elapsed + (COUNT(mid) - cnt0) < r[6]) {
++                lo = mid;
++            } else {
++                hi = mid;
++            }
+         }
++        cnt = lo ? COUNT(lo) : cnt0;
+     }
+     n = lo + 1;
+-    cnt = COUNT(lo);
+ #undef COUNT
+ 
+     stl_le_p(stack, sp);                        /* inner push: r4, lr */
+@@ -360,3 +457,40 @@
+     guest_loop_rounds[1] += n;
+     guest_loop_calls[1]++;
+ }
++
++void HELPER(guest_loop_delay)(CPUARMState *env, uint32_t pc, uint32_t mmu_idx)
++{
++    CPUState *cs = env_cpu(env);
++    uint32_t sp = env->regs[13];
++    uint64_t scale;
++    unsigned el;
++    int64_t limit;
++
++    if (cs->icount_den) {
++        if (cs->icount_num % cs->icount_den) {
++            return;
++        }
++        scale = cs->icount_num / cs->icount_den;
++        if (!scale) {
++            return;
++        }
++    } else if (cs->icount_num) {
++        return;
++    } else {
++        scale = 1;
++    }
++    if (unlikely(!QTAILQ_EMPTY(&cs->breakpoints)) ||
++        cs->neg.icount_decr.u16.high || (sp & 7) ||
++        (sp & 0xfff) < 16 || (sp & 0xfff) > 0xffc) {
++        return;
++    }
++    el = arm_current_el(env);
++    if (el == 0 || el == 2 || !cntpct_readable_el(env, el)) {
++        return;
++    }
++    limit = icount_charge_limit(cs, INT64_MAX);
++    if (limit < DELAY_INSNS) {
++        return;
++    }
++    guest_loop_delay_run(env, cs, pc, mmu_idx, sp, limit / DELAY_INSNS, scale);
++}

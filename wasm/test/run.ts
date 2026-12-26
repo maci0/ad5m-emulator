@@ -2,6 +2,7 @@
 // served as they are, with types stripped per file.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { globSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { checkState, type StartOptions, startOf } from './start-options';
 
 /** An input as JSON: time in ns, op, words. */
 export type WireInput = [string, number, ...number[]];
@@ -21,9 +22,11 @@ export interface TestConfig {
   disk: number;
   turbo: boolean;
   /** Boot the printer from the disk alone, with these options. `args` are added. */
-  printer: { icount: string } | null;
+  printer: ({ icount: string } & StartOptions) | null;
   /** Keep the changes of the disk in the browser under this name. */
   stored: string | null;
+  /** With `replay`: the name of the file on the stick that RunOptions.stick plugs in during the replay. */
+  plugged: string | null;
   /** Keep the raw deposition records for the command `deposits`. */
   deposits: boolean;
   /** Start from the state at /state. */
@@ -31,6 +34,8 @@ export interface TestConfig {
 }
 export interface Report {
   t: number;
+  /** The arguments of QEMU at power on. They are in the first `log` too. */
+  args: readonly string[];
   console: string;
   log: string;
   phase: string;
@@ -56,6 +61,8 @@ export interface Report {
   digests: string[];
   digestMs: number;
   inputs: WireInput[];
+  /** Version of Forge-X on the kept disk at the last start, null without it or if it is not known. */
+  forgeX: string | null;
   /** Outcome of the last plug or unplug, empty before it. */
   usb: string;
 }
@@ -99,7 +106,10 @@ export interface RunOptions {
   replay?: WireReplay;
   /** See TestConfig. The only file is the eboard bootloader, if any. */
   printer?: { icount: string };
+  /** Of the printer. Default: startOf(build), those of a visitor's new printer. */
+  start?: StartOptions;
   stored?: string;
+  plugged?: string;
   deposits?: boolean;
   /** Host path of a file for the USB stick. */
   stick?: string;
@@ -112,7 +122,7 @@ export interface RunOptions {
   /** Compressed state from an earlier run. */
   state?: string;
   /** Gets the state of a 'save' with `keep`. */
-  onState?: (gz: Uint8Array) => void;
+  onState?: (gz: Uint8Array, start: StartOptions) => void;
   /** Gets each JPEG the page made for the guest. */
   onPicture?: (jpeg: Uint8Array) => void;
   /** Process ID of the browser. */
@@ -146,15 +156,19 @@ export async function runVm(o: RunOptions): Promise<boolean> {
   let exported = false;
   const finished = new Promise<boolean>((r) => { finish = r; });
   const disk = o.disk ? Bun.file(o.disk) : null;
+  const start = o.printer ? o.start ?? startOf(o.build) : {};
+  if (o.printer && o.state !== undefined) checkState(o.state, start);
   const config: TestConfig = {
     moduleUrl: `/${o.build}/qemu-system-arm.js`, args: o.args,
     files: Object.keys(o.files), disk: disk?.size ?? 0, turbo: o.turbo ?? false,
     startTime: o.startTime ?? null, parts: Boolean(process.env.PARTS), replay: o.replay ?? null,
-    printer: o.printer ?? null, resume: o.state !== undefined, stored: o.stored ?? null, deposits: o.deposits ?? false,
+    printer: o.printer ? { ...o.printer, ...start } : null, resume: o.state !== undefined, stored: o.stored ?? null,
+    plugged: o.plugged ?? null, deposits: o.deposits ?? false,
   };
   const server = Bun.serve({
     port: 0,
-    maxRequestBodySize: 2 ** 30,
+    // A disk with Forge-X has about 1 GB of changes.
+    maxRequestBodySize: 2 ** 31,
     hostname: '127.0.0.1',
     async fetch(req) {
       const { pathname } = new URL(req.url);
@@ -170,7 +184,7 @@ export async function runVm(o: RunOptions): Promise<boolean> {
       }
       if (pathname === '/state') {
         if (req.method === 'GET') return new Response(o.state ? Bun.file(o.state) : '');
-        o.onState?.(new Uint8Array(await req.arrayBuffer()));
+        o.onState?.(new Uint8Array(await req.arrayBuffer()), start);
         return new Response('');
       }
       if (pathname === '/stick' && o.stick) return new Response(Bun.file(o.stick));

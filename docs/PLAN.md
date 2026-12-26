@@ -174,7 +174,7 @@ Plant:
 
 The leak scanner (`tools/verify/scan-artifact*`, `gen-vendor-hashes.ts`, the hash list) belongs to W6.
 
-The 3D printer must look like the real Adventurer 5M Pro: same parts, lights, materials and wear, driven by twin state. Acceptance is a side-by-side of reference photos and renders from matched cameras. Reference photos and third-party CAD stay out of the repo.
+The 3D printer must look like the real Adventurer 5M Pro: same parts, lights, materials and wear, driven by twin state. Acceptance is a side-by-side of reference photos and renders from matched cameras. Reference photos and third-party CAD stay out of the repo. How it sounds: [docs/sound.md](sound.md).
 
 ## Gates
 

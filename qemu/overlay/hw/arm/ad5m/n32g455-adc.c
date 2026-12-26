@@ -68,8 +68,8 @@ static int64_t n32_adc_conversion_ns(N32AdcState *s)
     } else {
         sel = extract32(s->regs[R_SAMPT2], 3 * s->chan, 3);
     }
-    return muldiv64(sample[sel] + 25, NANOSECONDS_PER_SECOND,
-                    MAX(2 * n32_rcc_adc_hz(s->rcc), 1));
+    return n32_ticks_to_ns(sample[sel] + 25,
+                           MAX(2 * n32_rcc_adc_hz(s->rcc), 1));
 }
 
 static void n32_adc_start(N32AdcState *s)

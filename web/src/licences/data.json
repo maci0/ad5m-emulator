@@ -1527,7 +1527,7 @@
     },
     {
      "name": "Notices in the source files",
-     "file": "be7b87e5aa184595.txt"
+     "file": "d20d07a7717cec38.txt"
     }
    ],
    "note": "Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. The WebAssembly backend is by Kohei Tokunaga (github.com/ktock/qemu-wasm). The files under other licences, with their notices, are in the list below; the source archive has all files."
@@ -1803,7 +1803,7 @@
     },
     {
      "name": "Notices in the source files",
-     "file": "a7776f4104ed47ef.txt"
+     "file": "ecc09140f8040170.txt"
     }
    ],
    "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. The files under other licences, with their notices, are in the list below."
@@ -2151,15 +2151,15 @@
     },
     {
      "name": "Notices in the source files, Windows",
-     "file": "70bbd4edbb95233a.txt"
+     "file": "d88193f28194b3dc.txt"
     },
     {
      "name": "Notices in the source files, macOS on Apple silicon",
-     "file": "5e6dd26d567a1871.txt"
+     "file": "ecea75f689c54f6e.txt"
     },
     {
      "name": "Notices in the source files, macOS on Intel",
-     "file": "5a6097ed744cfc1a.txt"
+     "file": "434c0373d1fb5058.txt"
     }
    ],
    "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-port-qemu.sh builds them. The files under other licences, with their notices, are in one list per system below.",

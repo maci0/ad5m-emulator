@@ -182,13 +182,22 @@ describe('TwinReader', () => {
     expect(uart.dropped).toBe(5);
     expect(uart.items.length).toBe(AD5M_UART_RING_LEN);
 
-    // Framebuffer xRGB -> RGBA
-    v.setUint32(reader.header.offFb, 0x00112233, true); // B=0x33, G=0x22, R=0x11
+    // Framebuffer xRGB -> RGBA (aligned fast path and unaligned fallback)
+    v.setUint32(reader.header.offFb, 0xaa112233, true); // B=0x33, G=0x22, R=0x11
+    v.setUint32(reader.header.offFb + 4, 0x55aabbcc, true);
     v.setUint32(s + Ad5mTwinStateLayout.fb_seq, 1, true);
     const fb = reader.framebuffer();
-    expect(fb[0]).toBe(0x11);
-    expect(fb[1]).toBe(0x22);
-    expect(fb[2]).toBe(0x33);
-    expect(fb[3]).toBe(255);
+    expect([fb[0], fb[1], fb[2], fb[3]]).toEqual([0x11, 0x22, 0x33, 255]);
+    expect([fb[4], fb[5], fb[6], fb[7]]).toEqual([0xaa, 0xbb, 0xcc, 255]);
+    expect(reader.drainDeposition().items.count).toBe(0);
+    expect(reader.drainUart().items.length).toBe(0);
+    expect(reader.drainMmio().items.length).toBe(0);
+
+    const padded = new ArrayBuffer(buf.byteLength + 1);
+    new Uint8Array(padded, 1).set(new Uint8Array(buf));
+    const unaligned = new TwinReader(padded, 1);
+    const ufb = unaligned.framebuffer();
+    expect([ufb[0], ufb[1], ufb[2], ufb[3]]).toEqual([0x11, 0x22, 0x33, 255]);
+    expect([ufb[4], ufb[5], ufb[6], ufb[7]]).toEqual([0xaa, 0xbb, 0xcc, 255]);
   });
 });

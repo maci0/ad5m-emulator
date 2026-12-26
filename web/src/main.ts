@@ -195,13 +195,18 @@ async function run(): Promise<void> {
   const recorded = typeof RECORDING === 'string' && RECORDING !== '';
   const twin = new OpeningView(recorded ? RECORDING : NO_RECORDING, { fallback: () => (demo = new Demo()).twin });
   const line = new Timeline(twin);
-  line.onRecords = (r) => growth.add(r);
+  const sound = new Sound((part, out) => stage.part(part).getWorldPosition(out), () => loud.setAttribute('aria-pressed', 'false'));
+  line.onRecords = (r) => {
+    growth.add(r);
+    sound.records(r, r.tEnd[r.count - 1]!);
+  };
   /** Index into growth.layers while an earlier layer is shown, else null. */
   let look: number | null = null;
   /** When the machine on this page last asked for a picture of its camera, s of its time. */
   let pictureAsked = -Infinity;
   line.onReset = () => {
     growth.clear();
+    sound.forget();
     pictureAsked = -Infinity;
     // By the clock of another run.
     touchedNs = null;
@@ -427,7 +432,6 @@ async function run(): Promise<void> {
   const back = document.createElement('label');
   back.className = 'tool';
   back.append(word('Layer'), layer, layerText);
-  const sound = new Sound((part, out) => stage.part(part).getWorldPosition(out));
   const loud = button('Sound', () => {
     sound.toggle(!sound.on);
     loud.setAttribute('aria-pressed', String(sound.on));
@@ -673,7 +677,7 @@ async function run(): Promise<void> {
     stage.uploadScreen(px);
     panelScreen.draw(px);
   };
-  let heard = NaN;
+  let heard = -1n;
   let quiet = 0;
   /** Bring the scene's state up to the machine's, `dt` seconds after the last call. */
   const catchUp = (dt: number): TwinSnapshot | null => {
@@ -731,9 +735,10 @@ async function run(): Promise<void> {
         if (px) newPicture(px);
         fbSeq = s.fbSeq;
       }
-      if (line.now !== heard) quiet = now + 300;
-      heard = line.now;
-      sound.update(s, now < quiet, stage.camera);
+      // The clock of the picture glides to a halt; that of the machine stands at once.
+      if (s.vtimeNs !== heard) quiet = now + 300;
+      heard = s.vtimeNs;
+      sound.update(s, line.now, now < quiet, look === null, stage.camera);
       if (now >= readDue) {
         readDue = now + 250;
         const top = growth.layers.length - 1;

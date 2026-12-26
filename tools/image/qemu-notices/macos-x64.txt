@@ -2,13 +2,13 @@ Notices in the source files of qemu-system-arm and qemu-img for macOS on Intel
 ==============================================================================
 
 QEMU as a whole is under the GNU General Public License, version 2. 265 of the
-1620 files that are compiled into this program have a licence that asks for its
+1624 files that are compiled into this program have a licence that asks for its
 notice to go with the program. Each text stands here once, as in the source,
 with the copyright lines and files under it. The source archive has all files.
 
 The program files, with their SHA-256:
-    qemu-system-arm 6b5f960d0092df02315a629f4c1bed90b0e7caa351178973337ee9f76632466e
-    qemu-img 20fef423b0f44a687e6d3b8948c8e7657d3e9f9ea396ae6c2c5adc7c83dbac20
+    qemu-system-arm 1da9f2999cedaf61bdf447203d4e85cd63e4492dbbea765f9f87052c62497cef
+    qemu-img 63c131cb1b7e5fc073dce6fc8a68130ea9af3c05ed8ce55f79d9f288556f2de6
 
 
 1. MIT, 235 files

@@ -216,15 +216,30 @@ export function spoolLabel(): THREE.Mesh {
 }
 
 export function supplyLabel(): THREE.Mesh {
-  return decal(84, 15, 12, (c, w, h) => {
-    c.fillStyle = '#e6e5df';
+  return decal(86, 18, 12, (c, w, h) => {
+    c.fillStyle = '#e7e6e0';
     c.fillRect(0, 0, w, h);
+    c.fillStyle = '#b92026';
+    c.fillRect(14, 14, h * 0.42, h * 0.42);
+    c.fillStyle = '#e7e6e0';
+    c.font = `700 ${h * 0.28}px B612, sans-serif`;
+    c.fillText('P', 26, h * 0.39);
     c.fillStyle = '#17181a';
-    c.font = `700 ${h * 0.24}px B612, sans-serif`;
-    c.fillText('SWITCHING POWER SUPPLY', 16, h * 0.32);
-    c.font = `400 ${h * 0.17}px "B612 Mono", monospace`;
-    c.fillText('INPUT 100-240 V~ 50/60 Hz', 16, h * 0.6);
-    c.fillText('OUTPUT 24 V DC 14.6 A', 16, h * 0.84);
+    c.font = `700 ${h * 0.21}px B612, sans-serif`;
+    c.fillText('SWITCHING POWER SUPPLY', h * 0.62, h * 0.28);
+    c.font = `400 ${h * 0.14}px "B612 Mono", monospace`;
+    c.fillText('INPUT:  100-240V~  50/60Hz  4.5A', h * 0.62, h * 0.48);
+    c.fillText('OUTPUT: +24V === 14.6A   350W', h * 0.62, h * 0.66);
+    c.strokeStyle = '#333';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(14, h * 0.75);
+    c.lineTo(w - 14, h * 0.75);
+    c.stroke();
+    c.font = `700 ${h * 0.14}px "B612 Mono", monospace`;
+    c.textAlign = 'center';
+    const pins = ['L', 'N', 'FG', '-V', '-V', '-V', '+V', '+V', '+V'];
+    pins.forEach((p, i) => c.fillText(p, ((i + 0.5) / pins.length) * (w - 28) + 14, h * 0.92));
   }, 0.4);
 }
 
@@ -248,18 +263,30 @@ export function chipTexture(part: string): THREE.Texture {
   const lines = CHIP_TEXT[part] ?? [];
   const metal = part === 'wifi';
   const t = canvasTexture(256, 256, (c, w, h) => {
-    c.fillStyle = metal ? '#a9adb0' : '#1b1b1d';
+    c.fillStyle = metal ? '#aeb3b7' : '#1b1c1f';
     c.fillRect(0, 0, w, h);
-    c.fillStyle = metal ? '#3b3e42' : '#b9bbb8';
+    if (metal) {
+      // Stamped RF shield border seam.
+      c.strokeStyle = '#7e8388';
+      c.lineWidth = 6;
+      c.strokeRect(10, 10, w - 20, h - 20);
+    } else {
+      c.strokeStyle = '#26282c';
+      c.lineWidth = 4;
+      c.strokeRect(6, 6, w - 12, h - 12);
+    }
+    // Pin-1 laser dimple.
+    c.fillStyle = metal ? '#484c52' : '#585b60';
     c.beginPath();
-    c.arc(26, 26, 9, 0, 7);
+    c.arc(28, 28, 9, 0, 7);
     c.fill();
+    c.fillStyle = metal ? '#2e3237' : '#9c9f9d';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    lines.forEach((t, i) => {
-      const s = i === 0 ? 46 : 27;
+    lines.forEach((line, i) => {
+      const s = i === 0 ? 44 : 26;
       c.font = `${i === 0 ? 700 : 400} ${s}px "B612 Mono", monospace`;
-      c.fillText(t, w / 2, h / 2 + (i - (lines.length - 1) / 2) * 46, w - 28);
+      c.fillText(line, w / 2, h / 2 + (i - (lines.length - 1) / 2) * 44, w - 32);
     });
   });
   // The chip faces carry glTF texture coordinates, which count from the top.
@@ -267,28 +294,80 @@ export function chipTexture(part: string): THREE.Texture {
   return t;
 }
 
-/** Copper pours, tracks and silkscreen for the bare board areas. */
+/** Copper pours, structured buses, via stitching, solder pads and silkscreen for PCB surfaces. */
 export function boardTexture(wMm: number, hMm: number, base: string, trace: string, silk: string, seed: number): THREE.Texture {
-  const k = 8;
+  const main = wMm === 124 && hMm === 134;
+  const k = main ? 12 : 8;
   return canvasTexture(wMm * k, hMm * k, (c, w, h) => {
     let s = seed;
     const r = () => {
       s = (s * 16807) % 2147483647;
       return s / 2147483647;
     };
+    const sx = (u: number) => (u + wMm / 2) * k;
+    const sy = (v: number) => (hMm / 2 - v) * k;
     c.fillStyle = base;
     c.fillRect(0, 0, w, h);
+
+    if (main) {
+      // Subtle copper ground and 24V power pours under the solder mask (slightly lighter black).
+      c.fillStyle = '#17191c';
+      for (const [u0, v0, uw, vh] of [
+        [-58, -63, 46, 26], [8, -63, 48, 36], [20, 6, 34, 54], [-22, 22, 44, 28],
+      ] as const) {
+        c.fillRect(sx(u0), sy(v0 + vh), uw * k, vh * k);
+      }
+      // Structured parallel Manhattan + 45-degree copper buses matching real 4-layer routing.
+      const bus = (u0: number, v0: number, u1: number, v1: number, lanes: number, pitch: number, lw = 2.1) => {
+        c.strokeStyle = '#25292e';
+        c.lineWidth = lw;
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+        for (let i = 0; i < lanes; i++) {
+          const o = (i - (lanes - 1) / 2) * pitch;
+          const horiz = Math.abs(u1 - u0) >= Math.abs(v1 - v0);
+          const midU = (u0 + u1) / 2;
+          const midV = (v0 + v1) / 2;
+          c.beginPath();
+          if (horiz) {
+            c.moveTo(sx(u0), sy(v0 + o));
+            c.lineTo(sx(midU - 3), sy(v0 + o));
+            c.lineTo(sx(midU + 3), sy(v1 + o));
+            c.lineTo(sx(u1), sy(v1 + o));
+          } else {
+            c.moveTo(sx(u0 + o), sy(v0));
+            c.lineTo(sx(u0 + o), sy(midV + 3));
+            c.lineTo(sx(u1 + o), sy(midV - 3));
+            c.lineTo(sx(u1 + o), sy(v1));
+          }
+          c.stroke();
+        }
+      };
+      // T113 -> LCD 24-bit RGB bus, T113 -> eMMC 8-bit bus, T113 -> Ethernet, T113 -> N32G455, N32 -> TMC2209s.
+      bus(-18, 39, -52, 46, 14, 1.35, 2.0);
+      bus(-4, 36, 6, 35, 10, 1.05, 1.8);
+      bus(-11, 43, -11, 56, 8, 1.3, 1.8);
+      bus(-13, 28, -16, -4, 10, 1.2, 1.8);
+      bus(-8, -10, 26, 20, 8, 1.6, 1.8);
+      bus(36, 50, 52, 52, 4, 2.4, 3.4);
+      bus(36, 33, 52, 36, 4, 2.4, 3.4);
+      bus(36, 16, 52, 20, 4, 2.4, 3.4);
+      bus(34, -15, 34, -52, 5, 3.0, 4.2);
+      bus(-36, -46, -36, -58, 4, 2.5, 3.2);
+    }
+
+    // Secondary copper traces across open board areas.
     c.strokeStyle = trace;
     c.lineCap = 'round';
-    for (let i = 0; i < 240; i++) {
-      c.globalAlpha = 0.35 + r() * 0.5;
-      c.lineWidth = r() < 0.15 ? 9 : 1.6 + r() * 1.4;
-      let x = Math.round((r() * w) / 10) * 10;
-      let y = Math.round((r() * h) / 10) * 10;
+    for (let i = 0; i < (main ? 320 : 220); i++) {
+      c.globalAlpha = 0.38 + r() * 0.45;
+      c.lineWidth = r() < 0.14 ? (main ? 10 : 8) : (main ? 2.2 : 1.6) + r() * 1.4;
+      let x = Math.round((r() * w) / 12) * 12;
+      let y = Math.round((r() * h) / 12) * 12;
       c.beginPath();
       c.moveTo(x, y);
       for (let q = 0; q < 4; q++) {
-        const l = 20 + r() * 90;
+        const l = 24 + r() * 96;
         const a = (Math.floor(r() * 8) * Math.PI) / 4;
         x += Math.cos(a) * l;
         y += Math.sin(a) * l;
@@ -296,23 +375,87 @@ export function boardTexture(wMm: number, hMm: number, base: string, trace: stri
       }
       c.stroke();
     }
-    c.globalAlpha = 0.9;
-    for (let i = 0; i < 420; i++) {
-      c.fillStyle = r() < 0.6 ? '#8c8a7c' : trace;
+
+    // Metallic silver/gold via stitching and test pads with dark drill centres.
+    c.globalAlpha = 0.92;
+    const drawVia = (vx: number, vy: number, rad: number, gold = false) => {
+      c.fillStyle = gold ? '#b89a52' : '#969894';
       c.beginPath();
-      c.arc(r() * w, r() * h, 1.4 + r() * 1.2, 0, 7);
+      c.arc(vx, vy, rad, 0, 7);
       c.fill();
+      c.fillStyle = '#0a0b0c';
+      c.beginPath();
+      c.arc(vx, vy, rad * 0.42, 0, 7);
+      c.fill();
+    };
+    for (let i = 0; i < (main ? 680 : 380); i++) {
+      drawVia(r() * w, r() * h, (main ? 2.2 : 1.5) + r() * 1.4, r() < 0.25);
     }
+    if (main) {
+      // Thermal via arrays under TMC drivers & MOSFETs and perimeter ground stitching.
+      for (const [u, v] of [[31, 50], [31, 33], [31, 16], [14, -51], [-36, -42], [-25, -42], [-14, -42], [-3, -42]] as const) {
+        for (let dx = -3; dx <= 3; dx += 2) for (let dy = -3; dy <= 3; dy += 2) drawVia(sx(u + dx), sy(v + dy), 2.3, true);
+      }
+      for (let u = -54; u <= 54; u += 6) {
+        drawVia(sx(u), sy(64.5), 2.1, true);
+        drawVia(sx(u), sy(-64.5), 2.1, true);
+      }
+      // Gold-plated mounting hole annuli with via rings at all 4 corners.
+      for (const [u, v] of [[-52, 61], [56, 61], [-52, -61], [56, -61]] as const) {
+        c.fillStyle = '#c5a24a';
+        c.beginPath();
+        c.arc(sx(u), sy(v), 3.9 * k, 0, 7);
+        c.fill();
+        c.fillStyle = '#0c0d0f';
+        c.beginPath();
+        c.arc(sx(u), sy(v), 2.0 * k, 0, 7);
+        c.fill();
+      }
+    }
+
+    // Silkscreen reference designators, component courtyards, and functional labels.
     c.fillStyle = c.strokeStyle = silk;
-    c.lineWidth = 1.4;
-    c.font = '400 13px "B612 Mono", monospace';
+    c.lineWidth = main ? 1.8 : 1.4;
+    c.font = `400 ${main ? 15 : 13}px "B612 Mono", monospace`;
     const pre = ['R', 'C', 'C', 'R', 'U', 'Q', 'L', 'D', 'J'];
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < (main ? 180 : 130); i++) {
       const x = r() * w;
       const y = r() * h;
-      c.globalAlpha = 0.8;
-      c.fillText(`${pre[Math.floor(r() * pre.length)]}${Math.floor(r() * 190)}`, x, y);
-      if (r() < 0.4) c.strokeRect(x - 4, y + 4, 16 + r() * 26, 10 + r() * 20);
+      c.globalAlpha = 0.78;
+      c.fillText(`${pre[Math.floor(r() * pre.length)]}${Math.floor(r() * 240)}`, x, y);
+      if (r() < 0.35) c.strokeRect(x - 4, y + 4, 18 + r() * 28, 12 + r() * 22);
+    }
+    if (main) {
+      c.globalAlpha = 0.95;
+      c.fillStyle = silk;
+      c.font = '700 22px "B612 Mono", monospace';
+      c.fillText('94V-0', sx(-32), sy(61));
+      c.fillText('Main_Board_V3.0', sx(14), sy(61));
+      c.font = '700 17px "B612 Mono", monospace';
+      const labels: readonly (readonly [string, number, number])[] = [
+        ['LCD', -48, 46],
+        ['ETHERNET', -22, 53],
+        ['USB', -48, 22],
+        ['WIFI', -56, 10],
+        ['Debug', -2, 24],
+        ['USB0', 8, 14],
+        ['ISP', -4, -14],
+        ['SWD', -24, -30],
+        ['X-MOT', 42, 52],
+        ['Y-MOT', 42, 36],
+        ['Z-MOT', 42, 20],
+        ['Extruder CON', 32, -8],
+        ['DC24V', 43, -27],
+        ['BED-CON', 2, -55],
+      ];
+      for (const [text, u, v] of labels) c.fillText(text, sx(u), sy(v));
+      // White PN/SN box outline + printed label lines.
+      c.fillStyle = '#d8dad5';
+      c.fillRect(sx(-3), sy(17), 8 * k, 22 * k);
+      c.fillStyle = '#222';
+      c.font = '700 13px "B612 Mono", monospace';
+      c.fillText('PN', sx(-2), sy(14));
+      c.fillText('SN', sx(-2), sy(-2));
     }
     c.globalAlpha = 1;
   });

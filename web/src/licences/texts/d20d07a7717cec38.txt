@@ -1,17 +1,17 @@
-Notices in the source files of qemu-system-arm and qemu-img for macOS on Apple silicon
-======================================================================================
+Notices in the source files of the QEMU in the browser
+======================================================
 
-QEMU as a whole is under the GNU General Public License, version 2. 258 of the
-1620 files that are compiled into this program have a licence that asks for its
+QEMU as a whole is under the GNU General Public License, version 2. 262 of the
+1615 files that are compiled into this program have a licence that asks for its
 notice to go with the program. Each text stands here once, as in the source,
 with the copyright lines and files under it. The source archive has all files.
 
 The program files, with their SHA-256:
-    qemu-system-arm d51e7ee06a0f809f01603a8d1378143501f7f536dc253fe1929bb11d7cd4cbf8
-    qemu-img 2e027a7283f94fa1203f208b85679bb39e528f85f29156238ae4c213746e8904
+    qemu-system-arm.js e29dbcc4da0c710bdbf38663b42b05571c301ab8b63e0eedaec1b5e6e53a63b3
+    qemu-system-arm.wasm 231de6a638e7229d2da7b0726e4ead70fe298446709621ce3bef66cb01dab579
 
 
-1. MIT, 228 files
+1. MIT, 232 files
 -----------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -125,12 +125,10 @@ Copyright (c) 2003-2008 Fabrice Bellard
     net/clients.h
     net/dump.c
     net/net.c
-    net/slirp.c
     net/socket.c
-    net/tap-bsd.c
+    net/tap-stub.c
     net/util.c
     net/util.h
-    qemu-img.c
     system/arch_init.c
     system/cpu-timers.c
     system/cpus.c
@@ -164,11 +162,11 @@ Copyright (c) 2009-2017 QEMU contributors
 
 Copyright (c) 2003-2008 Fabrice Bellard
 Copyright (c) 2010 Jes Sorensen <Jes.Sorensen@redhat.com>
-    include/system/os-posix.h
+    include/system/os-wasm.h
 
 Copyright (c) 2003-2008 Fabrice Bellard
 Copyright (c) 2010 Red Hat, Inc.
-    os-posix.c
+    os-wasm.c
     util/oslib-posix.c
 
 Copyright (c) 2003-2008 Fabrice Bellard
@@ -316,6 +314,17 @@ Copyright (c) 2008 Gleb Natapov
 Copyright (c) 2008 Lubomir Rintel
     chardev/msmouse.c
 
+Copyright (c) 2009, 2011 Stefan Weil
+    tcg/wasm64/tcg-target-mo.h
+    tcg/wasm64/tcg-target.h
+
+Copyright (c) 2009, 2011 Stefan Weil
+Copyright (c) 2018 SiFive, Inc
+Copyright (c) 2008-2009 Arnaud Patard <arnaud.patard@rtp-net.org>
+Copyright (c) 2009 Aurelien Jarno <aurelien@aurel32.net>
+Copyright (c) 2008 Fabrice Bellard
+    tcg/wasm64/tcg-target.c.inc
+
 Copyright (C) 2009-2010 Nippon Telegraph and Telephone Corporation.
 Copyright (c) 2011, Red Hat, Inc.
     util/qemu-coroutine-io.c
@@ -435,11 +444,12 @@ Copyright (C) 2008 Bull S.A.S.
 Copyright (C) 2007 Anthony Liguori <anthony@codemonkey.ws>
     block/nbd.c
 
-Copyright (c) 2021 Crudebyte
-    fsdev/p9array.h
-
 Copyright (c) 2021 Frédéric Pétrot <frederic.petrot@univ-grenoble-alpes.fr>
     util/int128.c
+
+Copyright (c) 2021 Linaro
+    tcg/wasm64/tcg-target-con-set.h
+    tcg/wasm64/tcg-target-con-str.h
 
 Copyright (c) 2021 Virtuozzo International GmbH.
     nbd/client-connection.c
@@ -473,6 +483,8 @@ No copyright line in the file:
     include/tcg/tcg-op-def.h.inc
     include/ui/qemu-pixman-helpers.h
     target/arm/arm-qmp-cmds.c
+    tcg/wasm64/tcg-target-has.h
+    tcg/wasm64/tcg-target-opc.h.inc
     ui/vt100.h
 
 

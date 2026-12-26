@@ -76,7 +76,7 @@ static int64_t n32_usart_frame_ns(N32UsartState *s)
     if (!hz || !s->brcf) {
         return SCALE_US;
     }
-    return muldiv64(bits * s->brcf, NANOSECONDS_PER_SECOND, hz);
+    return n32_ticks_to_ns(bits * s->brcf, hz);
 }
 
 static bool n32_usart_rx_on(N32UsartState *s)

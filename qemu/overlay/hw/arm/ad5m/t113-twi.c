@@ -143,7 +143,12 @@ struct T113TwiState {
 static int64_t t113_twi_phase_ns(unsigned m, unsigned n)
 {
     /* Foscl = Fin / (2^N * (M + 1) * 10), nine clocks per byte with ACK */
-    return muldiv64(9 * 10 * (m + 1) << n, NANOSECONDS_PER_SECOND, TWI_CLK_HZ);
+    uint64_t ticks = (uint64_t)(9 * 10 * (m + 1)) << n;
+
+    if (TWI_CLK_HZ == 24000000 && ticks <= UINT64_MAX / 125) {
+        return (ticks * 125) / 3;
+    }
+    return muldiv64(ticks, NANOSECONDS_PER_SECOND, TWI_CLK_HZ);
 }
 
 static void t113_twi_update(T113TwiState *s)

@@ -2,13 +2,13 @@ Notices in the source files of qemu-system-arm and qemu-img for Windows
 =======================================================================
 
 QEMU as a whole is under the GNU General Public License, version 2. 266 of the
-1606 files that are compiled into this program have a licence that asks for its
+1610 files that are compiled into this program have a licence that asks for its
 notice to go with the program. Each text stands here once, as in the source,
 with the copyright lines and files under it. The source archive has all files.
 
 The program files, with their SHA-256:
-    qemu-system-arm.exe e85b9232a4d7f2d1c2b17da9580dc77aded86bb1adcfa704ab591fad38402947
-    qemu-img.exe 2e8308426b9f5d16af22b797f0973041185f944839d8d669f22af2ab75e88a91
+    qemu-system-arm.exe 5ad95c9a2d24b00aa19ef9b9177d5715a6aef0f0263c92ef985a6b35cd0c3cc0
+    qemu-img.exe d738e86af168b334f1f8dafd3e4bc7f4a34a95ba1cc80d5371b1357fff6d1d69
 
 
 1. MIT, 235 files

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { expect, test } from 'bun:test';
+import { PLACES } from '../audio/engine';
 import { APART, travel } from './explode';
 import { linkedParts } from '../ui/map/blocks';
 import { SURFACE_NAMES } from './materials';
@@ -26,6 +27,11 @@ test('every surface survives merging and packing', () => {
 test('every part of the exploded view exists', () => {
   const parts = new Set(gltf.nodes.filter((n) => n.extras?.n === 1).map((n) => n.name));
   expect(Object.keys(APART).filter((n) => !parts.has(n))).toEqual([]);
+});
+
+test('every part that makes a sound exists', () => {
+  const parts = new Set(gltf.nodes.filter((n) => n.extras?.n === 1).map((n) => n.name));
+  expect(PLACES.filter((n) => !parts.has(n))).toEqual([]);
 });
 
 test('every part the memory map points to can be marked', () => {

@@ -1,0 +1,42 @@
+Subject: cputlb: skip clean MMU modes in tlb_reset()
+
+0141 calls tlb_reset() on all 4 CPUs every 50 ms repeat point (20x/s),
+clearing all 22 ARM MMU modes even when unused. Only tlb_set_page_full()
+populates entries (always setting cpu->neg.tlb.c.dirty) and
+tlb_mmu_flush_locked() resets n_used_entries, large_page_{addr,mask},
+vindex, dirty_{lo,hi}, table, and vtable to their empty state. Skip
+tlb_mmu_flush_locked() when a mode is already at its initial size and
+clean.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -356,22 +356,26 @@
+ void tlb_reset(CPUState *cpu)
+ {
+     int64_t now = tlb_window_clock(cpu);
++    MMUIdxMap dirty;
+     int i;
+ 
+     assert_cpu_is_self_or_stopped(cpu);
+     qemu_spin_lock(&cpu->neg.tlb.c.lock);
++    dirty = cpu->neg.tlb.c.dirty;
+     cpu->neg.tlb.c.dirty = 0;
+     for (i = 0; i < NB_MMU_MODES; i++) {
+         CPUTLBDesc *desc = &cpu->neg.tlb.d[i];
+         CPUTLBDescFast *fast = cpu_tlb_fast(cpu, i);
+ 
+         if (tlb_n_entries(fast) != tlb_first_size(cpu, i)) {
+             g_free(fast->table);
+             g_free(desc->fulltlb);
+             tlb_mmu_init(desc, fast, now, tlb_first_size(cpu, i));
+         } else {
+             tlb_window_reset(desc, now, 0);
+-            tlb_mmu_flush_locked(desc, fast);
++            if ((dirty & BIT(i)) || desc->n_used_entries || desc->vindex) {
++                tlb_mmu_flush_locked(desc, fast);
++            }
+         }
+     }
+     qemu_spin_unlock(&cpu->neg.tlb.c.lock);

@@ -559,6 +559,21 @@ Both pass the same two checks. `rootfs.tar`, OP-TEE, boot area and packs have th
 bytes from two rented computers, the second one from a copy of the commit and
 public addresses only.
 
+Those for v1.3.0, from `rootfs.tar` `7096f3ae` and boot area `791d9d76` (`env.bin`
+`769097c2`) with OP-TEE (`7ccd7a54`), packed with Bun 1.5.0:
+
+| | 5.2.0 | 5.1.9 |
+|---|---:|---:|
+| Raw base data | 123,548,672 | 123,548,672 |
+| `base.pack` | 47,141,877 | 47,141,945 |
+| `recipe.json` | 79,260 | 79,260 |
+| `recipe.json` with gzip | 29,287 | 29,261 |
+| SHA-256 of `base.pack` | `5738a7bdbdd9` | `449ca188239d` |
+| SHA-256 of `recipe.json` | `60db4f1aa857` | `1f2eb4501a1d` |
+
+Both pass the same two checks. Boot area `791d9d76` and `env.bin` `769097c2` have the
+same bytes on this computer and on a rented one.
+
 Measured with the previous state of the pack in Chromium 161 and Firefox 162,
 with local files and a local server, three runs each, host load about 30:
 

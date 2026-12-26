@@ -44,6 +44,8 @@ export interface Cost {
   browserS: number;
   /** Resident memory of the largest process of the browser at the end, bytes. */
   rss: number;
+  /** The arguments of QEMU at power on. */
+  args: readonly string[];
   instructions: number;
   filamentFrom: number;
   filamentMm: number;
@@ -103,7 +105,7 @@ export async function measure(o: MeasureOptions): Promise<Cost> {
       }
       const filamentFrom = from.r.snapshot?.filament ?? 0;
       cost = {
-        fromS: from.v, virtualS: v - from.v, wallS, cpuS: cpu, browserS: all - from.all, rss,
+        fromS: from.v, virtualS: v - from.v, wallS, cpuS: cpu, browserS: all - from.all, rss, args: r.args,
         instructions: r.clocks.instructions - from.insns, filamentFrom, filamentMm: (r.snapshot?.filament ?? 0) - filamentFrom,
         z: r.snapshot?.z ?? 0, load, marks,
       };

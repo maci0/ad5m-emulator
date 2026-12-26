@@ -103,8 +103,18 @@ static int64_t tcon_lines_ns(T113TconState *s, uint32_t lines)
     uint32_t div = FIELD_EX32(tcon_lcd(s)[R_DCLK], DCLK, DIV);
     uint64_t hz = clock_get_hz(s->clk) / MAX(div, 1);
 
-    return muldiv64(ht * lines, NANOSECONDS_PER_SECOND,
-                    hz ? hz : DEFAULT_DCLK_HZ);
+    uint64_t ticks = ht * lines;
+
+    if (!hz) {
+        hz = DEFAULT_DCLK_HZ;
+    }
+    if (hz == 33000000 && ticks <= UINT64_MAX / 1000) {
+        return (ticks * 1000) / 33;
+    }
+    if (hz == 24000000 && ticks <= UINT64_MAX / 125) {
+        return (ticks * 125) / 3;
+    }
+    return muldiv64(ticks, NANOSECONDS_PER_SECOND, hz);
 }
 
 static uint32_t tcon_fetch_line(T113TconState *s)

@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { lead, NONSECURE, PAUSE, SAVE, TLB } from './guests.ts';
-import { available, Bench, Machine, wait, withLoader } from './machine.ts';
+import { available, Bench, library, Machine, wait, withLoader } from './machine.ts';
 
 // Two boards of lead.S: the clocks of a period less one, and the ticks
 const PERIOD = 79999;
@@ -25,14 +25,6 @@ beforeEach(() => {
 });
 afterEach(() => bench.end());
 const it = (name: string, run: () => Promise<void>): void => test.skipIf(!available)(name, run, LIMIT_MS);
-
-/** A library for LD_PRELOAD. */
-function library(source: string): string {
-  const out = join(bench.dir, `${source}.so`);
-  const { exitCode, stderr } = Bun.spawnSync([process.env.CC ?? 'cc', '-shared', '-fPIC', '-O2', '-o', out, join(import.meta.dir, source)], { timeout: 60_000 });
-  if (exitCode !== 0) throw new Error(stderr.toString());
-  return out;
-}
 
 /**
  * Both boards with lead.S, and a core that keeps them from being alone.
@@ -60,7 +52,7 @@ async function late(machine: Machine): Promise<Record<string, number[]>> {
 // runs in the non-secure state, with a TLB of at least 4096 entries: see tlb.S.
 for (const [state, guest, letter] of [['secure', TLB, 'E'], ['non-secure', Buffer.concat([NONSECURE, TLB]), 'K']] as const) {
   withLoader(`the clock of the host does not show, ${state}`, async () => {
-    const env = { LD_PRELOAD: library('hostclock.c') };
+    const env = { LD_PRELOAD: library(bench, 'hostclock.c') };
     const load = bench.loader('tlb', guest);
     const runs = [await bench.start('step0', load, { ...env, HOST_STEP: '0' }), await bench.start('step1', load, { ...env, HOST_STEP: '1' })];
     await wait('both answers', () => runs.every((run) => run.text() !== ''));
@@ -85,7 +77,7 @@ withLoader('a save', async () => {
 it('pauses that come when the vCPU thread has just given up the lock', async () => {
   const guest = ['-kernel', bench.file('pause', PAUSE)];
   const whole = await bench.start('whole', guest);
-  const paused = await bench.start('paused', guest, { LD_PRELOAD: library('slowunlock.c'), UNLOCK_US: '60' });
+  const paused = await bench.start('paused', guest, { LD_PRELOAD: library(bench, 'slowunlock.c'), UNLOCK_US: '60' });
   let count = 0;
   for (; paused.text().length < 9 && count < 1500; count++) {
     await paused.qmp.call('stop');

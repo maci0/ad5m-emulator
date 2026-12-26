@@ -12,13 +12,136 @@
 #define HW_ARM_AD5M_N32G455_H
 
 #include "qemu/fifo8.h"
+#include "qemu/host-utils.h"
 #include "qemu/timer.h"
+#include "qemu/units.h"
 #include "hw/core/clock.h"
 #include "hw/core/sysbus.h"
 #include "hw/arm/armv7m.h"
 #include "hw/ssi/ssi.h"
 #include "chardev/char-fe.h"
 #include "hw/ad5m/n32_pins.h"
+
+static inline uint64_t n32_ns_to_ticks(uint64_t ns, uint32_t hz)
+{
+    switch (hz) {
+    case 144000000:
+        if (ns <= UINT64_MAX / 18) {
+            return (ns * 18) / 125;
+        }
+        break;
+    case 72000000:
+        if (ns <= UINT64_MAX / 9) {
+            return (ns * 9) / 125;
+        }
+        break;
+    case 36000000:
+        if (ns <= UINT64_MAX / 9) {
+            return (ns * 9) / 250;
+        }
+        break;
+    case 24000000:
+        if (ns <= UINT64_MAX / 3) {
+            return (ns * 3) / 125;
+        }
+        break;
+    default:
+        break;
+    }
+    return muldiv64(ns, hz, NANOSECONDS_PER_SECOND);
+}
+
+static inline uint64_t n32_ticks_to_ns(uint64_t ticks, uint32_t hz)
+{
+    switch (hz) {
+    case 144000000:
+        if (ticks <= UINT64_MAX / 125) {
+            return (ticks * 125) / 18;
+        }
+        break;
+    case 72000000:
+        if (ticks <= UINT64_MAX / 125) {
+            return (ticks * 125) / 9;
+        }
+        break;
+    case 36000000:
+        if (ticks <= UINT64_MAX / 250) {
+            return (ticks * 250) / 9;
+        }
+        break;
+    case 24000000:
+        if (ticks <= UINT64_MAX / 125) {
+            return (ticks * 125) / 3;
+        }
+        break;
+    case 40000:
+        if (ticks <= UINT64_MAX / 25000) {
+            return ticks * 25000;
+        }
+        break;
+    default:
+        break;
+    }
+    return muldiv64(ticks, NANOSECONDS_PER_SECOND, hz);
+}
+
+static inline uint64_t n32_ticks_to_ns_up(uint64_t ticks, uint32_t hz)
+{
+    switch (hz) {
+    case 144000000:
+        if (ticks <= (UINT64_MAX - 17) / 125) {
+            return (ticks * 125 + 17) / 18;
+        }
+        break;
+    case 72000000:
+        if (ticks <= (UINT64_MAX - 8) / 125) {
+            return (ticks * 125 + 8) / 9;
+        }
+        break;
+    case 36000000:
+        if (ticks <= (UINT64_MAX - 8) / 250) {
+            return (ticks * 250 + 8) / 9;
+        }
+        break;
+    case 24000000:
+        if (ticks <= (UINT64_MAX - 2) / 125) {
+            return (ticks * 125 + 2) / 3;
+        }
+        break;
+    default:
+        break;
+    }
+    return muldiv64_round_up(ticks, NANOSECONDS_PER_SECOND, hz);
+}
+
+static inline uint64_t n32_us_to_ticks(uint64_t us, uint32_t hz)
+{
+    switch (hz) {
+    case 144000000:
+        if (us <= UINT64_MAX / 144) {
+            return us * 144;
+        }
+        break;
+    case 72000000:
+        if (us <= UINT64_MAX / 72) {
+            return us * 72;
+        }
+        break;
+    case 36000000:
+        if (us <= UINT64_MAX / 36) {
+            return us * 36;
+        }
+        break;
+    case 24000000:
+        if (us <= UINT64_MAX / 24) {
+            return us * 24;
+        }
+        break;
+    default:
+        break;
+    }
+    return muldiv64(us, hz, 1000000);
+}
 
 #define N32_FLASH_BASE      0x08000000
 #define N32_FLASH_SIZE      (512 * KiB)
@@ -312,7 +435,12 @@ struct N32FlashState {
     uint32_t ctrl;
     uint32_t add;
     uint32_t key_step;
-    bool changed;               /* array written since the last relock */
+    /*
+     * The array was written since the last relock. Not saved: a load does the
+     * search of relocked() itself, and the end of a write drops no translated
+     * code.
+     */
+    bool changed;
     void (*relocked)(void *opaque);
     void *relocked_opaque;
 };

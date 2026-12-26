@@ -130,6 +130,7 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0186 | The TLBs of the A7 cores for a user and for the kernel of Linux have at least 4096 entries, see [Size of the TLB](#size-of-the-tlb) |
 | 0189 | The lead that a CPU gets at its idle loop does not depend on where instructions are booked, so not on the size or filling of the buffer of translated code. A recording of an older build does not match |
 | 0190 | The jump cache has 2^14 entries instead of 2^12, 256 KiB per CPU, in this build only |
+| 0191 | The buffer of translated code is not cleared at the start. Only what was used once takes memory, and that stays after a flush |
 | 0192 | An SEV of an A7 core no longer wakes the controllers from WFE. No known controller firmware uses WFE. Which CPU runs next does not change |
 | 0193 | With `catchup=on` a request to the USB stick ends on the virtual clock, see [The USB stick](#the-usb-stick) |
 | 0194 | Lookups of code go to a table of their own, not to the TLB. A recording of an older build does not match, see [The TLB after a load](#the-tlb-after-a-load) |
@@ -149,6 +150,7 @@ saved machine: without it floating point is dead afterwards, native too.
 | 0229 | The three dirty bits of a page are tested directly, and only until one is clear |
 | 0232 | The loops of 0210 and 0211 look for their code in the table of 0194 |
 | 0234 | Untimed loop charges (`guest_fill32`, `guest_loop_walk`, and integer-scaled `guest_loop_delay`) stay active under `cpu-speed=on` (patch 0233) |
+| 0240 | That buffer holds no Wasm code. It is written from the code for the interpreter when a block is compiled. At the same buffer address the bytes match as before; keeping addresses below the 0x08000000 (128 MiB) signed LEB128 boundary longer shortens address immediates by 1 byte each and can shift group splits later, with all state digests equal |
 
 ## Browser requirements
 

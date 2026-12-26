@@ -256,6 +256,9 @@ static uint32_t premultiply(uint32_t p)
     if (a == 0xff) {
         return p;
     }
+    if (a == 0) {
+        return 0;
+    }
     return a << 24 | mul255(p >> 16 & 0xff, a) << 16 |
            mul255(p >> 8 & 0xff, a) << 8 | mul255(p & 0xff, a);
 }
@@ -427,19 +430,20 @@ static void de_layer_row(DeLayer *l, int row, uint32_t *out)
     const uint8_t *src;
     uint32_t start, len, first, last, p;
     bool contiguous = l->all_contig;
+    int w = l->w;
     int x;
 
     if (l->attr & R_LAY_ATTR_FCOLOR_EN_MASK) {
         uint32_t pm = premultiply(l->fcolor);
 
-        for (x = 0; x < l->w; x++) {
+        for (x = 0; x < w; x++) {
             out[x] = pm;
         }
         return;
     }
     f = &de_formats[FIELD_EX32(l->attr, LAY_ATTR, FMT)];
     start = (l->base & (DE_PAGE_SIZE - 1)) + l->pitch * row;
-    len = l->w * l->bpp;
+    len = w * l->bpp;
     first = start >> DE_PAGE_BITS;
     last = (start + len - 1) >> DE_PAGE_BITS;
     if (!contiguous) {
@@ -475,10 +479,36 @@ static void de_layer_row(DeLayer *l, int row, uint32_t *out)
 
     if (f == &de_formats[FMT_ARGB8888] && alpmod == 0) {
         if (premul && !HOST_BIG_ENDIAN) {
-            memcpy(out, src, (size_t)l->w * 4);
+            memcpy(out, src, (size_t)w * 4);
             return;
         }
-        for (x = 0; x < l->w; x++) {
+        if (!premul && !HOST_BIG_ENDIAN) {
+            for (x = 0; x + 1 < w; x += 2) {
+                uint64_t q;
+                uint64_t amask = 0xff000000ff000000ULL;
+
+                memcpy(&q, src + (size_t)x * 4, 8);
+                if ((q & amask) == amask) {
+                    memcpy(out + x, &q, 8);
+                } else if ((q & amask) == 0) {
+                    out[x] = 0;
+                    out[x + 1] = 0;
+                } else {
+                    uint32_t v0 = (uint32_t)q;
+                    uint32_t v1 = (uint32_t)(q >> 32);
+
+                    out[x] = v0 >= 0xff000000u ? v0 : premultiply(v0);
+                    out[x + 1] = v1 >= 0xff000000u ? v1 : premultiply(v1);
+                }
+            }
+            if (x < w) {
+                uint32_t v = ldl_le_p(src + (size_t)x * 4);
+
+                out[x] = v >= 0xff000000u ? v : premultiply(v);
+            }
+            return;
+        }
+        for (x = 0; x < w; x++) {
             uint32_t v = ldl_le_p(src + x * 4);
 
             out[x] = (premul || v >= 0xff000000u) ? v : premultiply(v);
@@ -486,12 +516,12 @@ static void de_layer_row(DeLayer *l, int row, uint32_t *out)
         return;
     }
     if (f == &de_formats[FMT_XRGB8888] && alpmod == 0) {
-        for (x = 0; x < l->w; x++) {
+        for (x = 0; x < w; x++) {
             out[x] = ldl_le_p(src + x * 4) | 0xff000000u;
         }
         return;
     }
-    for (x = 0; x < l->w; x++) {
+    for (x = 0; x < w; x++) {
         uint32_t v = de_pixel(f, src + x * f->bytes);
 
         if (alpmod == 1) {
@@ -564,6 +594,60 @@ static inline uint32_t blend_srcover(uint32_t src, uint32_t dst)
     return a << 24 | r << 16 | g << 8 | b;
 }
 
+static void de_fill_u32(uint32_t *dst, uint32_t val, int n)
+{
+    int x;
+
+    for (x = 0; x < n; x++) {
+        dst[x] = val;
+    }
+}
+
+static void de_blend_srcover_row(uint32_t *dst, const uint32_t *src, int w)
+{
+    int x = 0;
+
+    while (x < w) {
+        uint32_t v = src[x];
+
+        if (v >= 0xff000000u) {
+            int s0 = x++;
+
+            while (x < w && src[x] >= 0xff000000u) {
+                x++;
+            }
+            memcpy(dst + s0, src + s0, (size_t)(x - s0) * 4);
+        } else if (v == 0) {
+            x++;
+            while (x < w && src[x] == 0) {
+                x++;
+            }
+        } else {
+            dst[x] = blend_srcover(v, dst[x]);
+            x++;
+        }
+    }
+}
+
+static void de_apply_bg(uint32_t *out, const uint32_t *src, int out_w,
+                        uint32_t bg)
+{
+    int x;
+
+    if (bg == 0xff000000u) {
+        for (x = 0; x < out_w; x++) {
+            out[x] = src[x] | 0xff000000u;
+        }
+        return;
+    }
+    for (x = 0; x < out_w; x++) {
+        uint32_t a = src[x];
+
+        out[x] = a >= 0xff000000u ? a :
+                 a == 0 ? bg : blend_srcover(a, bg) | 0xff000000u;
+    }
+}
+
 /* One channel row after scaling. Higher layers replace lower ones. */
 static void de_channel_row(DeChannel *c, int row, uint32_t *out, int width)
 {
@@ -571,10 +655,38 @@ static void de_channel_row(DeChannel *c, int row, uint32_t *out, int width)
     bool scaled = c->in_w != c->out_w;
     uint32_t *dst = scaled ? window : out;
     int dst_w = scaled ? c->in_w : width;
+    DeLayer *only = NULL;
+    int hits = 0;
     int n, x;
 
     row = (int64_t)row * c->in_h / c->out_h;
-    memset(dst, 0, dst_w * 4);
+    for (n = 0; n < DE_LAYERS; n++) {
+        DeLayer *l = &c->layer[n];
+
+        if (!l->visible || row < l->y || row >= l->y + l->h) {
+            continue;
+        }
+        if (MAX(l->x, 0) < MIN(l->x + l->w, dst_w)) {
+            only = l;
+            hits++;
+        }
+    }
+    if (hits == 0) {
+        memset(out, 0, (size_t)width * 4);
+        return;
+    }
+    if (!scaled && hits == 1 && only->x >= 0 && only->x + only->w <= dst_w) {
+        if (only->x > 0) {
+            memset(out, 0, (size_t)only->x * 4);
+        }
+        de_layer_row(only, row - only->y, out + only->x);
+        if (only->x + only->w < dst_w) {
+            memset(out + only->x + only->w, 0,
+                   (size_t)(dst_w - only->x - only->w) * 4);
+        }
+        return;
+    }
+    memset(dst, 0, (size_t)dst_w * 4);
     for (n = 0; n < DE_LAYERS; n++) {
         DeLayer *l = &c->layer[n];
         int from, to;
@@ -585,8 +697,12 @@ static void de_channel_row(DeChannel *c, int row, uint32_t *out, int width)
         from = MAX(l->x, 0);
         to = MIN(l->x + l->w, dst_w);
         if (from < to) {
-            de_layer_row(l, row - l->y, line);
-            memcpy(dst + from, line + (from - l->x), (to - from) * 4);
+            if (l->x >= 0 && l->x + l->w <= dst_w) {
+                de_layer_row(l, row - l->y, dst + l->x);
+            } else {
+                de_layer_row(l, row - l->y, line);
+                memcpy(dst + from, line + (from - l->x), (to - from) * 4);
+            }
         }
     }
     if (scaled) {
@@ -594,6 +710,32 @@ static void de_channel_row(DeChannel *c, int row, uint32_t *out, int width)
             out[x] = window[(int64_t)x * c->in_w / c->out_w];
         }
     }
+}
+
+static bool de_later_pipe_active(const T113DeState *s, int from_p, int y,
+                                 int out_w, uint32_t ctl)
+{
+    int q;
+
+    for (q = from_p; q < DE_PIPES; q++) {
+        const uint32_t *rq = &s->active[R_BLD_PIPE0 + q * 4];
+        unsigned qch = extract32(s->active[R_BLD_ROUTE], q * 4, 4);
+        int qpx = extract32(rq[2], 0, 16);
+        int qpy = y - (int)extract32(rq[2], 16, 16);
+        int qw = MIN(size_w(rq[1]), out_w - qpx);
+
+        if (qpy < 0 || qpy >= size_h(rq[1]) || qw <= 0) {
+            continue;
+        }
+        if (extract32(ctl, q, 1) && premultiply(rq[0]) != 0) {
+            return true;
+        }
+        if (extract32(ctl, 8 + q, 1) && qch < DE_CHANNELS &&
+            qpy < s->ch[qch].out_h && s->ch[qch].out_w > 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void de_compose_row(T113DeState *s, int y, uint32_t *out)
@@ -619,15 +761,26 @@ static void de_compose_row(T113DeState *s, int y, uint32_t *out)
         bool en = extract32(ctl, 8 + p, 1) && ch < DE_CHANNELS;
 
         /* The bottom fill colour is there even without a channel. */
-        if (extract32(ctl, p, 1) && py >= 0 && py < size_h(r[1])) {
+        if (extract32(ctl, p, 1) && py >= 0 && py < size_h(r[1]) && w > 0) {
             uint32_t fpm = premultiply(r[0]);
 
-            if (!acc_set) {
-                memset(acc, 0, sizeof(acc));
-                acc_set = true;
-            }
-            for (x = 0; x < w; x++) {
-                acc[px + x] = blend_srcover(fpm, acc[px + x]);
+            if (fpm != 0) {
+                if (!acc_set) {
+                    if (px > 0) {
+                        memset(acc, 0, (size_t)px * 4);
+                    }
+                    de_fill_u32(acc + px, fpm, w);
+                    if (px + w < out_w) {
+                        memset(acc + px + w, 0, (size_t)(out_w - px - w) * 4);
+                    }
+                    acc_set = true;
+                } else if (fpm >= 0xff000000u) {
+                    de_fill_u32(acc + px, fpm, w);
+                } else {
+                    for (x = 0; x < w; x++) {
+                        acc[px + x] = blend_srcover(fpm, acc[px + x]);
+                    }
+                }
             }
         }
         if (!en || py < 0 || py >= size_h(r[1]) || w <= 0) {
@@ -636,6 +789,13 @@ static void de_compose_row(T113DeState *s, int y, uint32_t *out)
         w = MIN(w, s->ch[ch].out_w);
         if (py >= s->ch[ch].out_h) {
             continue;
+        }
+        if (!acc_set && mode == BLD_SRCOVER && px == 0 && w == out_w &&
+            !de_later_pipe_active(s, p + 1, y, out_w, ctl)) {
+            de_channel_row(&s->ch[ch], py, out, w);
+            de_apply_bg(out, out, out_w, bg);
+            memset(out + out_w, 0, (AD5M_FB_WIDTH - out_w) * 4);
+            return;
         }
         de_channel_row(&s->ch[ch], py, pipe, w);
         if (!acc_set && mode == BLD_SRCOVER) {
@@ -648,9 +808,7 @@ static void de_compose_row(T113DeState *s, int y, uint32_t *out)
             }
             acc_set = true;
         } else if (mode == BLD_SRCOVER) {
-            for (x = 0; x < w; x++) {
-                acc[px + x] = blend_srcover(pipe[x], acc[px + x]);
-            }
+            de_blend_srcover_row(acc + px, pipe, w);
         } else {
             if (!acc_set) {
                 memset(acc, 0, sizeof(acc));
@@ -662,14 +820,9 @@ static void de_compose_row(T113DeState *s, int y, uint32_t *out)
         }
     }
     if (!acc_set) {
-        for (x = 0; x < out_w; x++) {
-            out[x] = bg;
-        }
+        de_fill_u32(out, bg, out_w);
     } else {
-        for (x = 0; x < out_w; x++) {
-            out[x] = acc[x] >= 0xff000000u ? acc[x] :
-                     blend_srcover(acc[x], bg) | 0xff000000u;
-        }
+        de_apply_bg(out, acc, out_w, bg);
     }
     memset(out + out_w, 0, (AD5M_FB_WIDTH - out_w) * 4);
 }
