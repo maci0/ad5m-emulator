@@ -122,6 +122,22 @@ test('hub, blades, ring and direction of each fan fit the model', async () => {
   }
 });
 
+test('rear fans sit centred behind their rear-panel grilles', async () => {
+  const { root, part: find } = await loadPacked();
+  root.updateMatrixWorld(true);
+  // Three.js axes: X = Blender X, Y = Blender Z. Rear grilles in build_printer.py: (-73, 226) and (125, 63).
+  const expected: readonly [FanName, number, number][] = [
+    ['supply', -73, 226],
+    ['external', 125, 63],
+  ];
+  for (const [name, gx, gz] of expected) {
+    const pos = new THREE.Vector3();
+    find(FANS[name].part).getWorldPosition(pos);
+    expect(Math.abs(pos.x - gx)).toBeLessThan(0.5);
+    expect(Math.abs(pos.y - gz)).toBeLessThan(0.5);
+  }
+});
+
 test('at rest a fan comes up to speed without being turned, and tells when its picture changes', () => {
   const map = parts();
   const fans = new Fans((n) => map.get(n)!);

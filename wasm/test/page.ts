@@ -6,10 +6,11 @@ import { AD5M_DEP_RECORD_SIZE, AD5M_DEP_RING_LEN, Ad5mTwinStateLayout } from '..
 import { TwinReader } from '../../web/src/twin/reader';
 import { loadState, stateKey, storeState } from '../../web/src/vm/state-store';
 import { buildUsbStick } from '../../web/src/disk/usb-stick';
+import { sha256Hex } from '../../web/src/fetch-bytes';
 import { ad5mMachine } from '../../web/src/vm/ad5m';
 import { storedMachine } from '../../web/src/vm/stored-machine';
 import { VmBridge } from '../../web/src/vm/bridge';
-import { lockStick } from '../../web/src/vm/disk-store';
+import { lockStick, resetDisk } from '../../web/src/vm/disk-store';
 import type { StoreStart } from '../../web/src/vm/disk-worker';
 import { Vm } from '../../web/src/vm/machine';
 import type { Report, TestConfig, WireInput } from './run';
@@ -55,8 +56,12 @@ if (config.deposits) {
 /** A stick whose writes are stored. In the session storage while it is in, for a page that resumes the machine. */
 interface KeptStick { name: string; size: number; bytes: number }
 const STICK = 'stick';
+/** The image holds the time it was made. */
+const STICK_MADE = new Date(2026, 0, 1);
 const stickImage = ({ name, size, bytes }: KeptStick) => buildUsbStick(
-  [{ name, data: new Blob([new Uint8Array(size).map((_, i) => (i * 31) >> 8)]) }], new Date(2026, 0, 1), { bytes });
+  [{ name, data: new Blob([new Uint8Array(size).map((_, i) => (i * 31) >> 8)]) }], STICK_MADE, { bytes });
+/** Two runs can be compared only with the same bytes on the stick. */
+const logStick = async (blob: Blob) => { log += `[stick] ${await sha256Hex(new Uint8Array(await blob.arrayBuffer()))}\n`; };
 const stickStore = (size: number): StoreStart => ({ id: STICK, size, kept: null });
 let kept: KeptStick | null = null;
 /** While the page holds this lock, an unplug leaves the writes of the stick for sendStick. */
@@ -125,16 +130,25 @@ const clock = Date.now;
 // storedMachine() starts a new printer at the time of the computer.
 if (config.startTime !== null) { const at = config.startTime; Date.now = () => at; }
 const lasting = config.stored && config.printer ? await storedMachine({
-  moduleUrl: config.moduleUrl, disk: source, id: config.stored, version: 'test', icount: config.printer.icount,
+  ...config.printer, moduleUrl: config.moduleUrl, disk: source, id: config.stored, version: 'test',
   extraArgs: config.args, restore: location.search === '?resume', ...(files[0] ? { eboardBoot: files[0].data } : {}),
 }) : null;
 Date.now = clock;
 const machine = lasting ? lasting.options : config.printer
   ? await ad5mMachine({
-    disk: source, startTime: new Date(config.startTime ?? Date.now()), icount: config.printer.icount, extraArgs: config.args,
+    ...config.printer, disk: source, startTime: new Date(config.startTime ?? Date.now()), extraArgs: config.args,
     ...(files[0] ? { eboardBoot: files[0].data } : {}),
   })
   : { args: config.args, files, ...(config.disk ? { disk: source } : {}) };
+log += `QEMU arguments: ${machine.args.join(' ')}\n`;
+if (config.replay && config.plugged !== null) {
+  // QEMU opens the image when the input of the recording plugs the stick in.
+  const stick = buildUsbStick([{ name: config.plugged, data: await (await fetch('/stick')).blob() }], STICK_MADE);
+  await logStick(stick.blob);
+  const start = Vm.start.bind(Vm);
+  await resetDisk(STICK);
+  Vm.start = async (o) => { const vm = await start(o); vm.setUsbImage(stick, stickStore(stick.size)); return vm; };
+}
 let pictures = 0;
 async function chamberPicture(): Promise<Uint8Array> {
   const canvas = new OffscreenCanvas(640, 480);
@@ -197,7 +211,7 @@ async function report(): Promise<void> {
   busy = true;
   const s = backend.snapshot();
   const body: Report = {
-    t: performance.now() - t0, console: consoleText, log, diskBytes, events,
+    t: performance.now() - t0, args: machine.args, console: consoleText, log, diskBytes, events,
     dropped: backend.dropped.deposition,
     phase: backend.status().phase, clocks: backend.clocks(),
     snapshot: s && {
@@ -205,7 +219,7 @@ async function report(): Promise<void> {
       hotend: s.temp.hotend, inputs: s.inputs, light: s.ledChamber, filament: s.filamentMm, z: s.pos[2],
     },
     regions: backend.mmioRegions().length, stored, resumed: saved !== null || lasting?.restored === true, diskStored, full,
-    echoes, stillMs, stopped, usb, digests, digestMs,
+    echoes, stillMs, stopped, usb, digests, digestMs, forgeX: lasting?.forgeX ?? null,
     inputs: backend.inputs().map((i) => [String(i.at), i.op, ...i.words] as WireInput),
   };
   stillMs = 0;
@@ -258,7 +272,9 @@ async function report(): Promise<void> {
   } else if (reply.do === 'plug') {
     const data = reply.size === undefined ? await (await fetch('/stick')).blob()
       : new Blob([new Uint8Array(reply.size).map((_, i) => (i * 31) >> 8)]);
-    const stick = buildUsbStick([{ name: reply.name ?? '', data }]);
+    const repeatable = config.stored !== null && config.startTime !== null;
+    const stick = buildUsbStick([{ name: reply.name ?? '', data }], repeatable ? STICK_MADE : undefined);
+    if (repeatable) await logStick(stick.blob);
     usb = await backend.plugUsb(stick.blob).then(() => 'plugged', String);
   }
   if (reply.do === 'unplug') {

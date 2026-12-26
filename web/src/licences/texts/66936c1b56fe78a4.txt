@@ -1,17 +1,17 @@
-Notices in the source files of qemu-system-arm and qemu-img for Linux
-=====================================================================
+Notices in the source files of qemu-system-arm and qemu-img for macOS on Apple silicon
+======================================================================================
 
-QEMU as a whole is under the GNU General Public License, version 2. 269 of the
-1656 files that are compiled into this program have a licence that asks for its
+QEMU as a whole is under the GNU General Public License, version 2. 258 of the
+1624 files that are compiled into this program have a licence that asks for its
 notice to go with the program. Each text stands here once, as in the source,
 with the copyright lines and files under it. The source archive has all files.
 
 The program files, with their SHA-256:
-    qemu-system-arm b1ae86ddca0da443da2f263fc79c5b9bad14283f48a159170b53fcfb82233499
-    qemu-img 603e1bafdb7ad1f6c7176a335e141cee1b3b823e51dbda90abd6bc3d0c8a8153
+    qemu-system-arm 773dc4f72bb006d0ccbef3af3a37ebcabaf76690efb0e235a0dc72c60d8ea80b
+    qemu-img 42619ca0166003f231a84145d69679990b42ff609718acc1578cf6fa28f9a1ae
 
 
-1. MIT, 236 files
+1. MIT, 228 files
 -----------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -127,6 +127,7 @@ Copyright (c) 2003-2008 Fabrice Bellard
     net/net.c
     net/slirp.c
     net/socket.c
+    net/tap-bsd.c
     net/util.c
     net/util.h
     qemu-img.c
@@ -150,7 +151,6 @@ Copyright (c) 2009 Red Hat, Inc.
     include/net/queue.h
     include/net/tap.h
     net/queue.c
-    net/tap-linux.c
     net/tap.c
     net/tap_int.h
 
@@ -309,10 +309,6 @@ Copyright (c) 2008 Fabrice Bellard
     tcg/tcg-op-ldst.c
     tcg/tcg-op.c
     tcg/tcg.c
-    tcg/x86_64/tcg-target-has.h
-    tcg/x86_64/tcg-target-mo.h
-    tcg/x86_64/tcg-target.c.inc
-    tcg/x86_64/tcg-target.h
 
 Copyright (c) 2008 Gleb Natapov
     hw/nvram/fw_cfg.c
@@ -414,9 +410,6 @@ Copyright (c) 2010 Kevin Wolf <kwolf@redhat.com>
 Copyright (c) 2016-2017 Red Hat. Inc
     block/dirty-bitmap.c
 
-Copyright (C) 2017 Red Hat, Inc.
-    scsi/pr-helper.h
-
 Copyright (c) 2018 Kevin Wolf <kwolf@redhat.com>
     block/create.c
 
@@ -427,9 +420,6 @@ Copyright (c) 2020 Red Hat. Inc
 Copyright (C) 2018 Red Hat, Inc.
     include/qemu/aio-wait.h
     util/aio-wait.c
-
-Copyright (c) 2019 Linaro
-    tcg/x86_64/tcg-target-opc.h.inc
 
 Copyright (c) 2019 Virtuozzo International GmbH
     include/qemu/co-shared-resource.h
@@ -450,10 +440,6 @@ Copyright (c) 2021 Crudebyte
 
 Copyright (c) 2021 Frédéric Pétrot <frederic.petrot@univ-grenoble-alpes.fr>
     util/int128.c
-
-Copyright (c) 2021 Linaro
-    tcg/x86_64/tcg-target-con-set.h
-    tcg/x86_64/tcg-target-con-str.h
 
 Copyright (c) 2021 Virtuozzo International GmbH.
     nbd/client-connection.c
@@ -490,48 +476,7 @@ No copyright line in the file:
     ui/vt100.h
 
 
-2. BSD-3-Clause, 8 files
-------------------------
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions and the following disclaimer in the
-   documentation and/or other materials provided with the distribution.
-3. Neither the name of IBM nor the names of its contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS IS'' AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL IBM OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-SUCH DAMAGE.
-
-Copyright (C) 2014 Red Hat, Inc.
-    include/standard-headers/linux/virtio_types.h
-
-Copyright Rusty Russell IBM Corporation 2007.
-    include/standard-headers/linux/virtio_ring.h
-    subprojects/libvhost-user/standard-headers/linux/virtio_ring.h
-
-No copyright line in the file:
-    include/standard-headers/linux/virtio_blk.h
-    include/standard-headers/linux/virtio_config.h
-    include/standard-headers/linux/virtio_crypto.h
-    include/standard-headers/linux/virtio_ids.h
-    include/standard-headers/linux/virtio_net.h
-
-
-3. BSD-3-Clause, 7 files
+2. BSD-3-Clause, 7 files
 ------------------------
 
 Redistribution and use in source and binary forms, with or without
@@ -574,7 +519,7 @@ No copyright line in the file:
     include/standard-headers/linux/qemu_fw_cfg.h
 
 
-4. FSFAP, 7 files
+3. FSFAP, 7 files
 -----------------
 
 Copying and distribution of this file, with or without modification,
@@ -595,6 +540,45 @@ Copyright (C) 2021 Free Software Foundation, Inc.
 
 Copyright (C) 2021 Linaro Ltd.
     gdbstub/gdb-xml/arm-vfp-sysregs.xml
+
+
+4. BSD-3-Clause, 6 files
+------------------------
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of IBM nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL IBM OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+Copyright (C) 2014 Red Hat, Inc.
+    include/standard-headers/linux/virtio_types.h
+
+Copyright Rusty Russell IBM Corporation 2007.
+    include/standard-headers/linux/virtio_ring.h
+
+No copyright line in the file:
+    include/standard-headers/linux/virtio_config.h
+    include/standard-headers/linux/virtio_crypto.h
+    include/standard-headers/linux/virtio_ids.h
+    include/standard-headers/linux/virtio_net.h
 
 
 5. SoftFloat-2a, 6 files
@@ -709,36 +693,6 @@ Copyright Red Hat
 8. BSD-2-Clause, 1 file
 -----------------------
 
-Redistribution and use in source and binary forms, with or
-     without modification, are permitted provided that the following
-     conditions are met:
-
-     - Redistributions of source code must retain the above
-       copyright notice, this list of conditions and the following
-       disclaimer.
-
-     - Redistributions in binary form must reproduce the above
-       copyright notice, this list of conditions and the following
-       disclaimer in the documentation and/or other materials
-       provided with the distribution.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
-BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
-ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Copyright (c) 2019, Mellanox Technologies. All rights reserved.
-Copyright (C) 2023 Intel Corporation.
-    util/chardev_open.c
-
-
-9. BSD-2-Clause, 1 file
------------------------
-
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
 met:
@@ -766,8 +720,8 @@ Copyright (C) 2012-2016, Yann Collet
     include/qemu/xxhash.h
 
 
-10. BSD-3-Clause, 1 file
-------------------------
+9. BSD-3-Clause, 1 file
+-----------------------
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions
@@ -797,7 +751,7 @@ Copyright (c) 1991, 1993 The Regents of the University of California. All rights
     include/qemu/queue.h
 
 
-11. MIT, 1 file
+10. MIT, 1 file
 ---------------
 
 Permission is hereby granted, free of charge, to any person obtaining a
@@ -839,7 +793,7 @@ Copyright 2009, 2010 Nokia Corporation
     include/ui/pixman-minimal.h
 
 
-12. public domain, 1 file
+11. public domain, 1 file
 -------------------------
 
 jhash.h: Jenkins hash support.
@@ -869,7 +823,7 @@ Copyright (C) 2009-2010 Jozsef Kadlecsik (kadlec@blackhole.kfki.hu)
     include/qemu/jhash.h
 
 
-13. public domain, 1 file
+12. public domain, 1 file
 -------------------------
 
 rijndael-alg-fst.c

@@ -84,8 +84,7 @@ static uint64_t n32_tim_elapsed(N32TimState *s)
 {
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    return muldiv64(now - s->start_ns, clock_get_hz(s->clk),
-                    NANOSECONDS_PER_SECOND);
+    return n32_ns_to_ticks(now - s->start_ns, clock_get_hz(s->clk));
 }
 
 static void n32_tim_update_irq(N32TimState *s)
@@ -108,14 +107,13 @@ static uint64_t n32_tim_burst(N32TimState *s)
         FIELD_EX32(s->regs[R_CTRL1], CTRL1, ONEPM)) {
         return 1;
     }
-    return MAX(muldiv64(s->burst_us, clock_get_hz(s->clk), 1000000) /
+    return MAX(n32_us_to_ticks(s->burst_us, clock_get_hz(s->clk)) /
                n32_tim_period(s), 1);
 }
 
 static int64_t n32_tim_period_ns(N32TimState *s)
 {
-    return muldiv64_round_up(n32_tim_period(s), NANOSECONDS_PER_SECOND,
-                             clock_get_hz(s->clk));
+    return n32_ticks_to_ns_up(n32_tim_period(s), clock_get_hz(s->clk));
 }
 
 /* SysTick is due within a period, pending or active. */
@@ -180,8 +178,8 @@ static void n32_tim_sync(N32TimState *s)
     }
     n = n32_tim_elapsed(s) / n32_tim_period(s);
     s->next_ns = s->start_ns +
-        muldiv64_round_up((MAX(n, s->updates) + 1) * n32_tim_period(s),
-                          NANOSECONDS_PER_SECOND, clock_get_hz(s->clk));
+        n32_ticks_to_ns_up((MAX(n, s->updates) + 1) * n32_tim_period(s),
+                           clock_get_hz(s->clk));
     if (n <= s->updates) {
         return;
     }
@@ -212,9 +210,8 @@ static void n32_tim_rearm(N32TimState *s)
         timer_del(s->timer);
         return;
     }
-    next = s->start_ns + muldiv64_round_up((s->updates + n32_tim_burst(s)) *
-                                           n32_tim_period(s),
-                                           NANOSECONDS_PER_SECOND, hz);
+    next = s->start_ns + n32_ticks_to_ns_up((s->updates + n32_tim_burst(s)) *
+                                            n32_tim_period(s), hz);
     if (s->owed && n32_tim_make_way(s)) {
         /* Singly, with gaps as on the board, but twice as often. */
         next = MIN(next, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
@@ -252,9 +249,8 @@ static void n32_tim_set_count(N32TimState *s, uint32_t cnt)
     s->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     if (hz) {
         /* Rounded up: the count that is read back is rounded down. */
-        s->start_ns -= muldiv64_round_up((uint64_t)cnt *
-                                         (s->regs[R_PSC] + 1),
-                                         NANOSECONDS_PER_SECOND, hz);
+        s->start_ns -= n32_ticks_to_ns_up((uint64_t)cnt *
+                                          (s->regs[R_PSC] + 1), hz);
     }
 }
 

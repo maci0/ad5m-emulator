@@ -1,0 +1,139 @@
+Subject: physmem: 4-slot MRU section cache and single-RCU dirty-range check
+
+address_space_lookup_region() held one mru_section pointer, causing
+1:1 flash/sram ping-pong misses on both M4 controllers (print: 1.42M
+misses of 11.98M lookups, 11.8%; menu: 9.5%; start: 3.7%). Replace it
+with a 4-slot ring that performs zero writes on hits and never stores
+PHYS_SECTION_UNASSIGNED.
+
+Also share one RCU_READ_LOCK_GUARD() across all dirty clients in
+physical_memory_range_includes_clean() (4.05M calls in print, 2.81M in
+start, 1.91M in menu) and test single-page ranges directly with
+test_bit() instead of find_next_zero_bit().
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/system/physmem.c
++++ b/system/physmem.c
+@@ -136,7 +136,8 @@
+ } PhysPageMap;
+ 
+ struct AddressSpaceDispatch {
+-    MemoryRegionSection *mru_section;
++    MemoryRegionSection *mru_section[4];
++    unsigned int mru_next;
+     /* This is a multi-level map on the physical address space.
+      * The bottom level has pointers to MemoryRegionSections.
+      */
+@@ -344,13 +345,26 @@
+                                                         hwaddr addr,
+                                                         bool resolve_subpage)
+ {
+-    MemoryRegionSection *section = qatomic_read(&d->mru_section);
++    MemoryRegionSection *unassigned = &d->map.sections[PHYS_SECTION_UNASSIGNED];
++    MemoryRegionSection *section = NULL;
+     subpage_t *subpage;
++    int i;
+ 
+-    if (!section || section == &d->map.sections[PHYS_SECTION_UNASSIGNED] ||
+-        !section_covers_addr(section, addr)) {
++    for (i = 0; i < ARRAY_SIZE(d->mru_section); i++) {
++        MemoryRegionSection *cand = qatomic_read(&d->mru_section[i]);
++        if (cand && section_covers_addr(cand, addr)) {
++            section = cand;
++            break;
++        }
++    }
++    if (!section) {
+         section = phys_page_find(d, addr);
+-        qatomic_set(&d->mru_section, section);
++        if (section != unassigned) {
++            unsigned int idx = qatomic_read(&d->mru_next);
++            qatomic_set(&d->mru_next, idx + 1);
++            qatomic_set(&d->mru_section[idx & (ARRAY_SIZE(d->mru_section) - 1)],
++                        section);
++        }
+     }
+     if (resolve_subpage && section->mr->subpage) {
+         subpage = container_of(section->mr, subpage_t, iomem);
+@@ -916,34 +930,28 @@
+     return !dirty_memory_test_page(idx, offset, DIRTY_MEMORY_MIGRATION);
+ }
+ 
+-static bool physical_memory_all_dirty(ram_addr_t start, ram_addr_t length,
+-                                      unsigned client)
++static inline bool dirty_memory_all_dirty_locked(unsigned long start_page,
++                                                 unsigned long end_page,
++                                                 unsigned client)
+ {
+     DirtyMemoryBlocks *blocks;
+-    unsigned long end, page;
+-    unsigned long idx, offset, base;
+-    bool dirty = true;
+-
+-    assert(client < DIRTY_MEMORY_NUM);
+-
+-    end = TARGET_PAGE_ALIGN(start + length) >> TARGET_PAGE_BITS;
+-    page = start >> TARGET_PAGE_BITS;
+-
+-    RCU_READ_LOCK_GUARD();
++    unsigned long page = start_page;
++    unsigned long idx = page / DIRTY_MEMORY_BLOCK_SIZE;
++    unsigned long offset = page % DIRTY_MEMORY_BLOCK_SIZE;
++    unsigned long base = page - offset;
+ 
+     blocks = qatomic_rcu_read(&ram_list.dirty_memory[client]);
++    if (end_page == page + 1) {
++        return test_bit(offset, blocks->blocks[idx]);
++    }
+ 
+-    idx = page / DIRTY_MEMORY_BLOCK_SIZE;
+-    offset = page % DIRTY_MEMORY_BLOCK_SIZE;
+-    base = page - offset;
+-    while (page < end) {
+-        unsigned long next = MIN(end, base + DIRTY_MEMORY_BLOCK_SIZE);
++    while (page < end_page) {
++        unsigned long next = MIN(end_page, base + DIRTY_MEMORY_BLOCK_SIZE);
+         unsigned long num = next - base;
+         unsigned long found = find_next_zero_bit(blocks->blocks[idx],
+                                                  num, offset);
+         if (found < num) {
+-            dirty = false;
+-            break;
++            return false;
+         }
+ 
+         page = next;
+@@ -952,18 +960,21 @@
+         base += DIRTY_MEMORY_BLOCK_SIZE;
+     }
+ 
+-    return dirty;
++    return true;
+ }
+ 
+ uint8_t physical_memory_range_includes_clean(ram_addr_t start,
+                                                  ram_addr_t length,
+                                                  uint8_t mask)
+ {
++    unsigned long end = TARGET_PAGE_ALIGN(start + length) >> TARGET_PAGE_BITS;
++    unsigned long page = start >> TARGET_PAGE_BITS;
+     uint8_t ret = 0;
+ 
++    RCU_READ_LOCK_GUARD();
+     for (int i = 0; i < DIRTY_MEMORY_NUM; i++) {
+         if ((mask & (1 << i)) &&
+-            !physical_memory_all_dirty(start, length, i)) {
++            !dirty_memory_all_dirty_locked(page, end, i)) {
+             ret |= (1 << i);
+         }
+     }
+@@ -4333,7 +4344,7 @@
+             s->mr->name ? s->mr->name : "(noname)",
+             i < ARRAY_SIZE(names) ? names[i] : "",
+             s->mr == root ? " [ROOT]" : "",
+-            s == d->mru_section ? " [MRU]" : "",
++            s == d->mru_section[0] ? " [MRU]" : "",
+             s->mr->is_iommu ? " [iommu]" : "");
+ 
+         if (s->mr->alias) {

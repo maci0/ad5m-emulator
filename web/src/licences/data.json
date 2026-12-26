@@ -1803,7 +1803,7 @@
     },
     {
      "name": "Notices in the source files",
-     "file": "ecc09140f8040170.txt"
+     "file": "61f702422d6277d5.txt"
     }
    ],
    "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-bundle-qemu.sh builds them. The files under other licences, with their notices, are in the list below."
@@ -2151,15 +2151,15 @@
     },
     {
      "name": "Notices in the source files, Windows",
-     "file": "d88193f28194b3dc.txt"
+     "file": "bff3520df3378271.txt"
     },
     {
      "name": "Notices in the source files, macOS on Apple silicon",
-     "file": "ecea75f689c54f6e.txt"
+     "file": "66936c1b56fe78a4.txt"
     },
     {
      "name": "Notices in the source files, macOS on Intel",
-     "file": "434c0373d1fb5058.txt"
+     "file": "71105980c80362cd.txt"
     }
    ],
    "note": "qemu-system-arm and qemu-img, each with the libraries below linked in. Changed by us: the patches in qemu/patches, the devices in qemu/overlay and the machine list in wasm/. scripts/build-port-qemu.sh builds them. The files under other licences, with their notices, are in one list per system below.",

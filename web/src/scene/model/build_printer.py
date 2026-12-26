@@ -494,7 +494,10 @@ for i in range(7):
 for sx in (151, 105):
     cut.append(cyl("c", (sx, R, 265), 2.6, 12, "liner", "Y", 16))
 boolean(PREAR, cut)
-rear = [PREAR] + hoods
+# Shallow moulded bezel framing the 7x5 upper exhaust vent (matching rear photo).
+vent_rim = prism("vent_rim", rrect(48, 32, 3, 4, 86.5, 241), 3.4, "shell", "XZ", R - 2.6)
+boolean(vent_rim, [prism("c", rrect(44.6, 28.6, 2, 4, 86.5, 241), 10, "liner", "XZ", R - 6)])
+rear = [PREAR, vent_rim] + hoods
 for sx, sz in ((119, 355), (-124, 336)):
     for k in (-10, 10):
         rear.append(screw_head((sx + k, R - 5, sz), 3.1, "Y", "alu"))
@@ -691,9 +694,20 @@ lin = [box("liner", (-175, -4, 185), (2, 290, 270), "liner", 0.4),
        box("l", (-2, 136, 185), (90, 2, 270), "liner", 0.4),
        box("l", (-44, 132, 185), (2.4, 9, 270), "liner", 0.5),
        box("l", (40, 132, 185), (2.4, 9, 270), "liner", 0.5),
-       box("l", (0, 154, 319), (352, 54, 2), "liner", 0.5),
-       box("l", (0, 181, 354), (352, 2, 70), "liner", 0.5),
+       box("l", (0, 138, 319), (352, 22, 2), "liner", 0.5),
        cyl("l", (0, 134.6, 181), 9, 1.2, "black", "Y", 32, 0.4)]
+# Moulded structural waffle ribs on the rear face of the chamber liner
+# (visible in the open rear bay above the PSU and around the upper air duct).
+for rx_ in (-125, -95, -65, -35, -5, 25):
+    lin.append(box("rib", (rx_, 132.5, 292), (1.8, 7, 52), "liner", 0.2))
+for rz_ in (272, 294, 312):
+    lin.append(box("rib", (-50, 132.5, rz_), (154, 7, 1.8), "liner", 0.2))
+# Upper rear CoreXY belt tensioner blocks with hex adjustment screws
+# (aligned with the two oval access windows in panel_rear).
+for tx_, tz_ in ((119, 355), (-124, 336)):
+    lin.append(box("tens", (tx_, 168, tz_), (44, 16, 15), "black", 1.0, 2))
+    for kx_ in (-10, 10):
+        lin.append(screw_head((tx_ + kx_, 176.5, tz_), 3.2, "Y", "alu"))
 # Upper mounts of the rods and lead screws, just under the X rods.
 lin.append(box("l", (0, 114, 309), (72, 28, 16), "black", 1.5, 2))
 for sx_ in (-1, 1):
@@ -767,16 +781,54 @@ def rotor(parent, r, hub, h, blades, axis, mat="black", squirrel=True, chord=Non
 
 rotor(CR, 39, 27, 10, 40, "X")
 
-for i, (gx, gz) in enumerate(((131, 102), (131, 256))):
-    E = node(("external_fan", "internal_fan")[i], ROOT, (gx, 150, gz))
-    fb = prism("fan_body", rrect(50, 50, 4, 4), 15, "black", "XZ", -7, 0.8, 2, 40)
-    boolean(fb, [cyl("c", (0, 0, 0), 23.4, 40, "black", "Y", 40)])
-    fb.parent = E
-    merge([fb, box("s", (0, 7, 0), (48, 1.6, 4), "black", 0.4, 1, E),
-           box("s", (0, 7, 0), (4, 1.6, 48), "black", 0.4, 1, E)])
-    fr_ = node(("external_rotor", "internal_rotor")[i], E)
-    # Five wide blades around a large hub: photograph with the filter taken out.
-    rotor(fr_, 22.6, 12.9, 11, 5, "Y", squirrel=False, chord=14)
+# Lower-left rear exhaust fan: centred directly behind the rear panel grille at (125, 63).
+E_EXT = node("external_fan", ROOT, (125, 176, 63))
+fb = prism("fan_body", rrect(50, 50, 4, 4), 15, "black", "XZ", -7, 0.8, 2, 40)
+boolean(fb, [cyl("c", (0, 0, 0), 23.4, 40, "black", "Y", 40)])
+fb.parent = E_EXT
+# Four diagonal stator struts and rear motor hub cap with silver centre disc (matches teardown photo).
+ext_parts = [fb,
+             cyl("hubcap", (0, 7.2, 0), 12.2, 1.4, "black", "Y", 28, 0.3, parent=E_EXT),
+             cyl("hublbl", (0, 8.0, 0), 8.2, 0.2, "label", "Y", 24, 0, parent=E_EXT)]
+for ang in (0.7, 2.27, 3.84, 5.41):
+    st = box("s", (0, 7.0, 0), (23, 1.5, 2.4), "black", 0.3, 1)
+    st.matrix_world = Matrix.Rotation(ang, 4, "Y") @ Matrix.Translation((12, 0, 0))
+    st.parent = E_EXT
+    ext_parts.append(st)
+# Short intake shroud linking the rear chamber filter opening to the exhaust fan.
+ext_shroud = prism("s", rrect(50, 50, 4, 4), 38, "black", "XZ", -45, 0.8, 2, 40)
+boolean(ext_shroud, [prism("c", rrect(45, 45, 3, 4), 44, "black", "XZ", -48)])
+ext_shroud.parent = E_EXT
+ext_parts.append(ext_shroud)
+for sx_ in (-20, 20):
+    for sz_ in (-20, 20):
+        ext_parts.append(screw_head((sx_, 8, sz_), 2.2, "Y", "fastener", E_EXT))
+merge(ext_parts, "fan_body")
+fr_ext = node("external_rotor", E_EXT)
+# Five wide blades around a large hub: photograph with the filter taken out.
+rotor(fr_ext, 22.6, 12.9, 11, 5, "Y", squirrel=False, chord=14)
+
+# Upper filtration fan and moulded L-shaped rear air duct above the mainboard
+# (FlashForge maintenance videos "Replace the back fan" and "Replace the motherboard").
+E_INT = node("internal_fan", ROOT, (38, 150, 276))
+fb_i = prism("fan_body", rrect(50, 50, 4, 4), 15, "black", "XZ", -7, 0.8, 2, 40)
+boolean(fb_i, [cyl("c", (0, 0, 0), 23.4, 40, "black", "Y", 40)])
+fb_i.parent = E_INT
+# L-shaped duct cover routing air from the upper fan across to the filter bay
+# and out the rectangular exhaust snorkel behind the 7x5 rear grille at (86.5, 241).
+duct_poly = round_poly([(-25, -24), (104, -24), (104, 12), (28, 12), (28, 38), (-25, 38)],
+                       [6, 5, 5, 14, 4, 4], 5)
+duct_box = prism("duct", duct_poly, 24, "black", "XZ", 9, 1.4, 2, 40, parent=E_INT)
+# Exhaust snorkel at world (86.5, 174..188, 241) -> local (48.5, 24..38, -35),
+# closed at the back (local y = 24) so the mainboard does not show through the 7x5 vent.
+snorkel = prism("sn", rrect(46, 30, 2.5, 4, 48.5, -35), 14, "black", "XZ", 24, 0.8, 2, 40)
+boolean(snorkel, [prism("c", rrect(41, 25, 1.5, 4, 48.5, -35), 16, "black", "XZ", 26.5)])
+snorkel.parent = E_INT
+merge([fb_i, box("s", (0, 7, 0), (48, 1.6, 4), "black", 0.4, 1, E_INT),
+       box("s", (0, 7, 0), (4, 1.6, 48), "black", 0.4, 1, E_INT),
+       duct_box, snorkel], "fan_body")
+fr_int = node("internal_rotor", E_INT)
+rotor(fr_int, 22.6, 12.9, 11, 5, "Y", squirrel=False, chord=14)
 
 # ---------------------------------------------------------------- Z drive
 
@@ -1275,6 +1327,8 @@ merge([prism("horn", round_poly([(-3.4, -3.4), (3.4, -3.4), (1.8, 17), (-1.8, 17
 
 # ---------------------------------------------------------------- electronics
 # Board coordinates: u to the right and v up as seen from the rear.
+# Component layout from photographs of FFP0286_Main_Board_V3.0.2 and
+# FlashForge's rear teardown video "Replace the motherboard".
 
 EL = node("electronics", ROOT)
 MBD = node("mainboard", EL, (72, 160, 182))
@@ -1282,113 +1336,233 @@ MBD = node("mainboard", EL, (72, 160, 182))
 MBD.rotation_euler = (math.pi / 2, 0, math.pi)
 BWX, BWY = 124, 134
 prism("mb_pcb", rrect(BWX, BWY, 3, 4), 1.6, "pcbblack", "XY", -0.8, parent=MBD)
-ic(MBD, "soc_t113", -14, 34, 14, 14, 1.2, 20)
-ic(MBD, "emmc", 8, 34, 11.5, 13, 1.0)
-ic(MBD, "mcu_main", -12, -14, 14, 14, 1.2, 18)
-ic(MBD, "wifi", -44, 6, 13, 15, 2.2)
-ic(MBD, "pmic", -36, 26, 6, 6, 0.9)
-ic(MBD, "max31856", 26, -4, 5, 4.4, 0.9)
-ic(MBD, "max31865", 26, -14, 5, 5, 0.9)
+ic(MBD, "soc_t113", -11, 36, 14, 14, 1.2, 26)
+ic(MBD, "emmc", 12, 35, 11.5, 13, 1.0)
+ic(MBD, "mcu_main", -16, -12, 14, 14, 1.2, 22)
+ic(MBD, "wifi", -51, 2, 10.5, 12.5, 1.5, z0=1.7)
+ic(MBD, "pmic", -36, 24, 6, 6, 0.9, 8)
+ic(MBD, "max31856", 24, -4, 5, 4.4, 0.9, 6)
+ic(MBD, "max31865", 24, -13, 5, 5, 0.9, 6)
 for k, nm in enumerate(("tmc_x", "tmc_y", "tmc_z")):
-    ic(MBD, nm, 30, 48 - k * 15, 5, 5, 0.9)
+    ic(MBD, nm, 31, 50 - k * 17, 5, 5, 0.9)
 mb = []
-for k in range(3):
-    y = 48 - k * 15
-    mb.append(comp(MBD, "mb_parts", 30, y, 9, 9, 1.6, "sink", 0.2, 1.8))
-    for q in range(5):
-        mb.append(comp(MBD, "f", 26.4 + q * 1.8, y, 0.8, 9, 4.4, "sink", 0.1, 3.3))
-for (x, y, w, h, z, m) in [
-        (54, 52, 9, 14, 9, "yellow"), (54, 36, 9, 14, 9, "blue"), (54, 20, 9, 14, 9, "red"),
-        (54, 2, 8, 18, 8, "white"), (54, -18, 8, 18, 8, "white"), (54, -38, 8, 14, 8, "white"),
-        (-55, 48, 5, 24, 3, "white"), (-56, 18, 6, 12, 6, "white"), (-56, -20, 6, 12, 6, "white"),
-        (-50, -58, 12, 9, 9, "red"), (-34, -59, 14, 8, 9, "yellow"), (-14, -59, 18, 8, 8, "white"),
-        (8, -59, 18, 8, 8, "white"), (30, -59, 16, 8, 8, "white"), (4, 6, 8, 13, 5, "sink"),
-        (-30, 52, 9, 4, 3, "white"), (-8, 58, 26, 5, 3, "white")]:
-    mb.append(comp(MBD, "c", x, y, w, h, z, m, 0.5))
-    if m in ("yellow", "blue", "red", "white") and z >= 8:
-        n_ = int(max(w, h) // 3)
-        for q in range(n_):
-            t = (q - (n_ - 1) / 2) * 2.5
-            p = (x + (t if w > h else 0), y + (0 if w > h else t), z + 0.4)
-            mb.append(box("p", p, (0.9, 0.9, 2), "alu", 0, 1, MBD))
-for (x, y, r, h) in [(-34, -30, 4, 8), (-24, -34, 4, 8), (-14, -36, 4, 8), (18, -30, 5, 10), (30, -34, 5, 10),
-                     (40, 8, 3, 6), (40, -6, 3, 6), (-34, 40, 2.4, 4), (-46, 30, 2.4, 4), (20, 14, 3, 6)]:
-    mb.append(lathe("cap", [(0, h), (r - 0.7, h), (r, h - 0.6), (r, 0.6), (r + 0.3, 0.5), (r + 0.3, 0), (0, 0)],
-                    "alu", 24, (x, y, 0.8), "Z", MBD))
-    mb.append(box("k", (x - r * 0.55, y, 0.82 + h), (r * 0.7, r * 1.1, 0.12), "chip", 0, 1, MBD))
-# Toroidal choke.
-tor = lathe("choke", [(5.4 + 3.4 * math.cos(2 * math.pi * k / 12) + 2, 3.4 * math.sin(2 * math.pi * k / 12)) for k in range(13)],
-            "chip", 40, (34, -48, 4.6), "Z", MBD)
+# Blue Wi-Fi daughter-PCB with castellated silver edge pads and gold U.FL coaxial jack above it.
+mb.append(comp(MBD, "mb_parts", -51, 2, 14, 16, 0.9, "blue", 0.1))
+for kp in range(-3, 4):
+    mb.append(comp(MBD, "wpad", -58.0, 2 + kp * 2.0, 0.6, 0.9, 0.5, "alu", 0, 0.8))
+    mb.append(comp(MBD, "wpad", -44.0, 2 + kp * 2.0, 0.6, 0.9, 0.5, "alu", 0, 0.8))
+mb.append(comp(MBD, "ufl_b", -56, 14, 3.2, 3.2, 0.5, "white", 0.05))
+mb.append(cyl("ufl", (-56, 14, 1.5), 1.3, 1.1, "brass", "Z", 16, 0.1, parent=MBD))
+mb.append(cyl("ufl_p", (-56, 14, 2.0), 0.45, 0.6, "alu", "Z", 12, 0, parent=MBD))
+# Three 6-fin aluminum heatsinks over the TMC2209 stepper drivers, plus the
+# fourth heatsink at bottom-centre over the bed MOSFET above BED-CON.
+for hx, hy in ((31, 50), (31, 33), (31, 16), (14, -51)):
+    mb.append(comp(MBD, "htape", hx, hy, 8.8, 8.8, 0.3, "black", 0, 1.6))
+    mb.append(comp(MBD, "hs", hx, hy, 9.2, 9.2, 1.5, "sink", 0.15, 1.9))
+    for q in range(6):
+        mb.append(comp(MBD, "f", hx - 3.75 + q * 1.5, hy, 0.65, 9.2, 4.6, "sink", 0.08, 3.3))
+# Flat white PN/SN barcode label pad in the centre of the PCB.
+mb.append(comp(MBD, "pnsn", 1, 6, 8, 22, 0.14, "white", 0))
+# Supporting ICs: Ethernet PHY QFN (top-centre-right), USB hub/ESD, SOIC-8 op-amps/buffers,
+# and 3 silver-lid SMD crystal oscillators (near T113, N32G455, Ethernet PHY).
+for (qx, qy, qw, qh) in ((8, 56, 5.5, 5.5), (-34, 48, 4.5, 4.5), (46, 12, 4.2, 8.5),
+                         (-24, 10, 4.2, 5.2), (18, -36, 4.0, 5.0)):
+    mb.append(comp(MBD, "qfn", qx, qy, qw, qh, 0.9, "chip", 0.12))
+for (cx_, cy_) in ((-22, 42), (-4, -18), (15, 54)):
+    mb.append(comp(MBD, "xtal", cx_, cy_, 3.2, 2.5, 0.7, "alu", 0.08))
+    mb.append(comp(MBD, "xtalb", cx_, cy_, 3.4, 2.7, 0.25, "chip", 0))
+# Four shielded grey SMD power inductors (470 12x12, 150 7x7, two 470 7x7) with silver solder tabs.
+for (lx, ly, lw, lh, lz) in ((34, -9, 12, 12, 6.2), (12, -32, 7.4, 7.4, 4.2),
+                             (-36, -54, 7.4, 7.4, 4.2), (-20, -54, 7.4, 7.4, 4.2)):
+    mb.append(comp(MBD, "indp", lx, ly, lw + 1.0, lh * 0.55, 0.45, "alu", 0))
+    mb.append(comp(MBD, "ind", lx, ly, lw, lh, lz, "toolgrey", 0.8))
+# Four D2PAK/TO-252 power MOSFETs in a neat row along the bottom-left.
+for mx in (-36, -25, -14, -3):
+    mb.append(comp(MBD, "mos", mx, -42, 6.5, 6.2, 2.2, "chip", 0.2))
+    mb.append(comp(MBD, "mtab", mx, -38.4, 5.4, 2.0, 0.6, "alu", 0))
+    for leg in (-2.2, 2.2):
+        mb.append(comp(MBD, "mleg", mx + leg, -46.2, 0.85, 2.4, 0.5, "alu", 0))
+# Pin headers & debug pads (USB, USB0, Debug, SWD, ISP, DC24 unpopulated through-hole rings).
+for (px, py, n_, horiz) in ((-53, 22, 5, True), (12, 20, 5, True), (56, -17, 4, False),
+                            (-4, -14, 3, False), (-28, -26, 4, False)):
+    for q in range(n_):
+        t = (q - (n_ - 1) / 2) * 2.54
+        ux, uy = px + (t if horiz else 0), py + (0 if horiz else t)
+        mb.append(cyl("th", (ux, uy, 0.86), 1.0, 0.14, "brass", "Z", 12, 0, parent=MBD))
+        mb.append(cyl("thh", (ux, uy, 0.90), 0.45, 0.18, "black", "Z", 10, 0, parent=MBD))
+
+
+def jst_connector(x, y, w, h, z, mat, horiz=False):
+    """Shrouded JST/VH header with recessed cavity walls and silver pins inside."""
+    wt = 1.0
+    # Solid base floor + 4 perimeter shroud walls so it looks hollow and realistic.
+    mb.append(comp(MBD, "cb", x, y, w, h, 1.8, mat, 0.15))
+    mb.append(comp(MBD, "cw", x, y + (h - wt) / 2, w, wt, z - 1.4, mat, 0.12, 2.2))
+    mb.append(comp(MBD, "cw", x, y - (h - wt) / 2, w, wt, z - 1.4, mat, 0.12, 2.2))
+    mb.append(comp(MBD, "cw", x + (w - wt) / 2, y, wt, h, z - 1.4, mat, 0.12, 2.2))
+    mb.append(comp(MBD, "cw", x - (w - wt) / 2, y, wt, h, z - 1.4, mat, 0.12, 2.2))
+    span = max(w, h) - 3.0
+    n_ = max(2, int(round(span / 2.5)) + 1)
+    for q in range(n_):
+        t = (q - (n_ - 1) / 2) * (span / max(1, n_ - 1))
+        px = x + (t if horiz else 0)
+        py = y + (0 if horiz else t)
+        mb.append(box("pin", (px, py, 2.4 + (z - 2.6) / 2), (0.65, 0.65, z - 2.4), "alu", 0, 1, MBD))
+
+
+# Edge connectors matching FFP0286_Main_Board_V3.0.2 (exact colours, sizes and orientations).
+for (x, y, w, h, z, m, hz) in [
+        (56, 52, 8.5, 13, 9, "yellow", False), (56, 36, 8.5, 13, 9, "blue", False), (56, 20, 8.5, 13, 9, "red", False),
+        (56, 1, 8.5, 19, 9.5, "white", False), (56, -36, 9, 15.5, 10.5, "white", False),
+        (-11, 60, 16, 7.5, 6.0, "white", True),
+        (-56, -46, 7.5, 10, 7.5, "white", False), (-56, -58, 7.5, 9, 7.5, "red", False),
+        (-45, -57, 9, 7.5, 7.5, "yellow", True), (-37, -62, 13, 7, 7.5, "white", True),
+        (-24, -62, 9, 7, 7.5, "chip", True), (12, -62, 36, 6.2, 6.4, "white", True)]:
+    jst_connector(x, y, w, h, z, m, hz)
+# Tall vertical LCD FPC ZIF connector with dark brown/black flip actuator bar.
+mb.append(comp(MBD, "lcd_zif", -55, 46, 5.2, 25, 3.0, "white", 0.2))
+mb.append(comp(MBD, "lcd_act", -53.2, 46, 1.8, 23.4, 1.4, "chip", 0.1, 3.0))
+# SMD aluminum electrolytic capacitors with black square base plates, silver tabs,
+# polarity stripe, K-vent top cross, and sculpted white silicone glue blobs.
+for (x, y, r, h, glue) in [
+        (35, -22, 5, 10.5, True), (34, -54, 5, 10.5, True),
+        (2, -26, 4, 8, True), (-1, -35, 4, 8, True), (10, -23, 4, 8, True), (20, -23, 4, 8, True),
+        (-46, 32, 4, 8, True), (-38, -2, 4, 8, True), (-8, 10, 3.4, 6.2, False), (46, 3, 3.4, 6.2, False)]:
+    mb.append(comp(MBD, "cbase", x, y, r * 2.08, r * 2.08, 0.7, "chip", 0.1))
+    mb.append(comp(MBD, "ctab", x, y, r * 2.35, r * 0.45, 0.3, "alu", 0))
+    if glue:
+        mb.append(cyl("gl", (x + r * 0.35, y - r * 0.25, 1.5), r * 0.85, 1.4, "white", "Z", 16, 0.5, parent=MBD))
+    mb.append(lathe("cap", [(0, h), (r - 0.7, h), (r, h - 0.6), (r, 0.6), (r + 0.2, 0.5), (r + 0.2, 0), (0, 0)],
+                    "alu", 24, (x, y, 1.4), "Z", MBD))
+    mb.append(box("k", (x - r * 0.55, y, 1.42 + h), (r * 0.68, r * 1.05, 0.12), "chip", 0, 1, MBD))
+# Standing copper-wound toroidal choke at bottom-right beside DC24V (amber glue bed + ferrite core + 18 copper turns).
+mb.append(comp(MBD, "chglue", 38, -38, 13, 6.5, 1.1, "tape", 0.3))
+tor = lathe("choke", [(5.6 + 2.4 * math.cos(2 * math.pi * k / 12), 2.4 * math.sin(2 * math.pi * k / 12)) for k in range(13)],
+            "chip", 36, (38, -38, 9.2), "Y", MBD)
 wnd = [tor]
-for k in range(17):
+for k in range(18):
     a = 2 * math.pi * k / 19
     pp = []
     for q in range(9):
         t = 2 * math.pi * q / 8
-        rr = 7.4 + 4.3 * math.cos(t)
-        aa = a + 0.05 * math.sin(t)
-        pp.append((34 + rr * math.cos(aa), -48 + rr * math.sin(aa), 4.7 + 4.3 * math.sin(t)))
-    wnd.append(tube("w", pp, 0.62, "copper", 6, MBD))
+        rr = 5.6 + 3.0 * math.cos(t)
+        aa = a + 0.04 * math.sin(t)
+        pp.append((38 + rr * math.cos(aa), -38 + 3.0 * math.sin(t), 9.2 + rr * math.sin(aa)))
+    wnd.append(tube("w", pp, 0.56, "copper", 6, MBD))
 mb += wnd
-bz = lathe("buzzer", [(0, 5.4), (1.2, 5.4), (1.2, 4.6), (1.3, 6), (5.6, 6), (6, 5.5), (6, 0), (0, 0)], "chip", 32, (-40, -14, 0.8), "Z", MBD)
+bz = lathe("buzzer", [(0, 5.4), (1.2, 5.4), (1.2, 4.6), (1.3, 6), (5.6, 6), (6, 5.5), (6, 0), (0, 0)], "chip", 32, (-38, -16, 0.8), "Z", MBD)
+mb.append(bz)
+# Structured banks of SMD resistors, tan ceramic capacitors, and tiny SOT-23 transistors
+# aligned to real PCB functional zones (LCD bus, motor drivers, SoC/MCU decoupling, MOSFET gates).
 import random
 rnd = random.Random(7)
-keep = [(-14, 34, 11), (8, 34, 10), (-12, -14, 11), (-44, 6, 11), (-40, -14, 8), (34, -48, 14), (30, 33, 22), (4, 6, 9),
-        (26, -9, 9), (54, 0, 9)]
+keep = [(-11, 36, 12), (12, 35, 11), (-16, -12, 12), (-51, 2, 12), (-38, -16, 8), (38, -38, 12),
+        (31, 33, 25), (14, -51, 9), (1, 6, 13), (34, -9, 10), (12, -32, 7), (24, -9, 8),
+        (56, 0, 10), (-55, 46, 14), (-11, 60, 10), (12, -62, 20), (-20, -42, 20),
+        (35, -22, 7), (34, -54, 7), (8, 56, 5), (-46, 32, 6), (-38, -2, 6)]
+# Parallel resistor arrays along LCD FPC and motor driver outputs (prominent in real photo).
+for ky in range(8):
+    mb.append(comp(MBD, "ra", -44, 58 - ky * 3.2, 3.0, 1.4, 0.5, "chip", 0))
+    mb.append(comp(MBD, "rb", -39, 58 - ky * 3.2, 1.6, 0.8, 0.5, "copper", 0))
+for driver_y in (50, 33, 16):
+    for q in range(4):
+        mb.append(comp(MBD, "mr", 44, driver_y - 5 + q * 3.2, 2.0, 1.2, 0.5, "chip", 0))
+        mb.append(comp(MBD, "mc", 47.5, driver_y - 5 + q * 3.2, 1.6, 0.9, 0.5, "copper", 0))
 cnt = 0
-while cnt < 260:
-    x, y = rnd.uniform(-58, 48), rnd.uniform(-52, 62)
+while cnt < 300:
+    x, y = rnd.uniform(-58, 49), rnd.uniform(-56, 62)
     if any(math.hypot(x - a, y - q) < r for a, q, r in keep):
         continue
     x, y = round(x / 1.6) * 1.6, round(y / 1.6) * 1.6
-    s_ = rnd.choice(((1.6, 0.8, 0.5), (1.0, 0.5, 0.4), (2, 1.25, 0.6)))
+    s_ = rnd.choice(((1.6, 0.8, 0.5), (1.0, 0.5, 0.4), (2.0, 1.25, 0.65)))
     w, h = (s_[0], s_[1]) if rnd.random() < 0.6 else (s_[1], s_[0])
-    mb.append(comp(MBD, "r", x, y, w, h, s_[2], rnd.choice(("chip", "chip", "copper", "white")), 0))
+    mb.append(comp(MBD, "r", x, y, w, h, s_[2], rnd.choice(("chip", "chip", "copper", "copper", "alu")), 0))
     cnt += 1
 merge(mb, "mb_parts")
-for q in ((-58, 63), (58, 63), (-58, -63), (58, -63)):
-    screw_head((q[0], q[1], 0.8), 2.8, "Z", "alu", MBD)
+for q in ((-52, 61), (56, 61), (-52, -61), (56, -61)):
+    cyl("pad", (q[0], q[1], 0.85), 3.6, 0.12, "brass", "Z", 20, 0, parent=MBD)
+    screw_head((q[0], q[1], 0.9), 2.6, "Z", "alu", MBD)
 
+# Power supply: 350 W 24 V unit on the right as viewed from the rear (-X).
+# Fan grille and rotor at local (15, *, 61) -> world (-73, *, 226), aligned
+# directly behind the rear cover's round PSU grille at (-73, 226).
 PSU = node("psu", EL, (-88, 162.5, 165))
 pc = box("psu_case", (0, 0, 0), (115, 48, 215), "psu", 1.2, 2)
 vc = []
-for ring, n_, w_ in ((9, 5, 5), (16, 8, 7.5), (23, 10, 9)):
+# Real stamped PSU fan grille: two concentric rings of rounded arc slots around a solid centre boss.
+for ring, n_, w_, h_ in ((12.5, 6, 8.2, 5.2), (21.5, 10, 9.6, 5.6)):
     for k in range(n_):
-        a = 2 * math.pi * k / n_
-        o = prism("c", rrect(w_, 4, 1.9, 4), 8, "psu", "XZ", 20)
-        o.matrix_world = Matrix.Translation((6, 0, 58)) @ Matrix.Rotation(-a, 4, "Y") @ Matrix.Translation((0, 0, ring))
+        a = 2 * math.pi * k / n_ + (0.26 if ring > 15 else 0)
+        o = prism("c", rrect(w_, h_, 2.4, 4), 8, "psu", "XZ", 20)
+        o.matrix_world = Matrix.Translation((15, 0, 61)) @ Matrix.Rotation(-a, 4, "Y") @ Matrix.Translation((0, 0, ring))
         vc.append(o)
+# Lower twin banks of 4 horizontal ventilation slots (punched into a dark recess so they have real depth).
 for k in range(2):
     for q in range(4):
-        vc.append(box("c", (-28 + k * 52, 24, -38 - q * 7), (34, 8, 2.6), "psu", 1.2, 2))
+        vc.append(box("c", (-28 + k * 52, 24, -38 - q * 7), (34, 8, 2.8), "psu", 1.2, 2))
 boolean(pc, vc)
-# Room for the fan behind the grille; without it the holes end in the solid.
-boolean(pc, [cyl("c", (6, 14.6, 58), 28, 14.8, "black", "Y", 40)])
+# Room for the fan behind the grille and dark interior behind the lower vents.
+boolean(pc, [cyl("c", (15, 14.6, 61), 28, 14.8, "black", "Y", 40),
+             box("c", (-2, 16, -48.5), (96, 12, 34), "black", 0)])
 soften(pc, 0.35, 1, 45)
 pc.parent = PSU
-cyl("psu_back", (6, 8, 58), 27.6, 1, "black", "Y", 40, parent=PSU)
-PF = node("psu_rotor", PSU, (6, 17, 58))
+cyl("psu_back", (15, 8, 61), 27.6, 1, "black", "Y", 40, parent=PSU)
+box("psu_vent_bg", (-2, 10, -48.5), (95, 1, 33), "black", 0, 1, PSU)
+PF = node("psu_rotor", PSU, (15, 17, 61))
 rotor(PF, 26, 11, 8, 9, "Y", squirrel=False)
-ps = [box("psu_term", (0, 14, -101), (108, 18, 12), "black", 1, 2, PSU),
-      box("t", (0, 24.2, -72), (84, 0.3, 15), "label", 0, 1, PSU)]
+# Terminal barrier strip with molded dividers, silver Phillips screws, insulated crimp fork lugs,
+# and mounting screws around the PSU grille.
+ps = [box("psu_term", (0, 14, -101), (108, 18, 13), "black", 0.8, 2, PSU),
+      box("t", (0, 24.2, -72), (86, 0.3, 18), "label", 0, 1, PSU),
+      screw_head((-7, 24.1, 83), 2.5, "Y", "alu", PSU),
+      screw_head((37, 24.1, 39), 2.5, "Y", "alu", PSU),
+      screw_head((-52, 24.1, 98), 2.3, "Y", "alu", PSU),
+      screw_head((52, 24.1, 98), 2.3, "Y", "alu", PSU)]
+for k in range(10):
+    ps.append(box("div", (-51.75 + k * 11.5, 22.5, -101), (1.8, 7.5, 13), "black", 0.2, 1, PSU))
 for k in range(9):
-    ps.append(box("t", (-46 + k * 11.5, 23, -101), (8, 3, 8), "red" if k > 3 else "alu", 0.6, 1, PSU))
+    tx = -46 + k * 11.5
+    ps.append(screw_head((tx, 23.4, -100.5), 3.1, "Y", "alu", PSU))
+    lug_mat = "red" if k >= 6 else ("black" if k >= 3 else ("yellow" if k == 2 else ("blue" if k == 1 else "red")))
+    ps.append(box("lug", (tx, 23.0, -107.5), (4.6, 3.2, 7.0), lug_mat, 0.6, 1, PSU))
 merge(ps, "psu_term")
 
-# Wiring looms between supply, board and motors.
+# Wiring looms between supply, mainboard, exhaust fan, Z motor, and upper XY motors
+# (wide ribbed BED-CON ribbon, LCD/Ethernet ribbons, U.FL Wi-Fi coax, white heat-shrink sleeves,
+# and heavy 24V power wires routed into the PSU screw terminals).
 loom = []
 rn = random.Random(3)
-for k in range(9):
-    m = ("red", "wire", "yellow", "blue", "white")[k % 5]
-    x0 = 10 + rn.uniform(-3, 3)
-    loom.append(tube("loom", [(18, 170 + rn.uniform(-2, 2), 250 - k * 15), (x0, 176, 236 - k * 14),
-                              (x0 - 3 + k * 0.7, 174, 160 - k * 7), (x0 - 8, 172, 90), (-30 - k * 7, 179, 66)],
+# Heavy red + black 24V power leads from mainboard DC24V (world x=16, z=146) to PSU terminals.
+for k, (m, pz) in enumerate((("red", -36), ("red", -48), ("wire", -60), ("wire", -72))):
+    loom.append(tube("pwr", [(16, 171, 148 - k * 2.5), (6, 178, 138 - k * 2), (2, 177, 88),
+                             (pz, 180, 66), (pz, 185, 58)], 1.35, m, 8, EL))
+# Motor & extruder harnesses from right-edge mainboard plugs with white heat-shrink tags.
+for k in range(8):
+    m = ("yellow", "blue", "red", "white", "wire", "red", "yellow", "blue")[k % 8]
+    x0 = 7 + rn.uniform(-2.5, 2.5)
+    loom.append(tube("loom", [(16, 170 + rn.uniform(-1.5, 1.5), 234 - k * 11), (x0, 177, 224 - k * 11),
+                              (x0 - 3 + k * 0.5, 175, 154 - k * 6), (x0 - 8, 173, 94), (-22 - k * 6, 178, 66)],
                      0.8, m, 6, EL))
+for wz in (220, 202, 184):
+    loom.append(cyl("slv", (9.5, 178, wz), 2.5, 13, "white", "Z", 12, 0.4, parent=EL))
+# Wide black ribbed ribbon cable exiting BED-CON at the bottom of the mainboard (world x=60, z=118).
+loom.append(box("bed_rib", (60, 170, 110), (35, 1.6, 22), "wire", 0.3, 1, EL))
+for kr in range(9):
+    loom.append(box("br", (44.5 + kr * 3.8, 171.0, 110), (1.0, 0.4, 21), "black", 0, 1, EL))
+# Flat LCD ribbon exiting top-left of mainboard (world x=127, z=228) and curving into left channel.
+loom.append(tube("lcd_c", [(127, 165, 228), (138, 168, 226), (144, 164, 210), (146, 152, 180)], 1.1, "wire", 6, EL))
+# Black Wi-Fi coaxial antenna cable from gold U.FL jack (world x=128, z=196) up left channel.
+loom.append(tube("coax", [(128, 163, 196), (138, 166, 202), (143, 168, 240), (145, 162, 290)], 0.55, "black", 6, EL))
+# Twisted red/black fan lead from lower-left exhaust fan (125, 176, 63) up to mainboard bottom-left plugs.
+for off_, m in ((0, "red"), (1.2, "wire")):
+    loom.append(tube("efan", [(125 + off_, 173, 88), (126 + off_, 173, 108), (128 + off_, 169, 124)], 0.6, m, 6, EL))
+# Upper XY motor cables routed neatly along the upper bay to the mainboard.
 for k in range(4):
     m = ("red", "blue", "yellow", "wire")[k]
-    loom.append(tube("l", [(-140, 172 + k, 300), (-120, 176 + k * 1.2, 290), (-40, 166 + k * 1.4, 283),
-                           (8, 174 + k, 268), (17, 170, 238 - k * 2)], 0.7, m, 6, EL))
-    loom.append(tube("l", [(140, 172 + k, 300), (120, 177 + k, 285), (50, 176 + k, 262), (20, 172, 222 - k * 2)], 0.7, m, 6, EL))
+    loom.append(tube("l", [(-126, 172 + k * 0.8, 298), (-95, 175 + k * 0.8, 286), (-36, 170 + k * 0.8, 280),
+                           (4, 175 + k * 0.8, 264), (16, 171, 234 - k * 2)], 0.7, m, 6, EL))
+    loom.append(tube("l", [(126, 172 + k * 0.8, 298), (96, 174 + k * 0.8, 286), (16, 175 + k * 0.8, 262),
+                           (12, 175 + k * 0.8, 244), (16, 171, 234 - k * 2)], 0.7, m, 6, EL))
 merge(loom, "loom")
 
 # ---------------------------------------------------------------- filament path

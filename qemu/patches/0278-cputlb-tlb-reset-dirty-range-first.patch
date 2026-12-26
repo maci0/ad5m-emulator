@@ -1,0 +1,27 @@
+Subject: cputlb: check host range before reading fulltlb in tlb_reset_dirty
+
+tlb_reset_dirty_range_locked() read cold full->slow_flags[MMU_DATA_STORE]
+for every writable RAM TLB slot before checking whether the slot's host
+address fell within [start, start + length). Once ent->addr_write has no
+TLB_INVALID_MASK, TLB_MMIO, TLB_DISCARD_WRITE, or TLB_NOTDIRTY bits set,
+check (host - start) < length first so disjoint entries skip fulltlb[].
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -940,11 +940,9 @@
+     if ((addr & mask) != 0) {
+         return;
+     }
+-    if ((full->slow_flags[MMU_DATA_STORE] & mask) == 0) {
+-        uintptr_t host = (addr & TARGET_PAGE_MASK) + ent->addend;
+-        if ((host - start) < length) {
+-            qatomic_set(&ent->addr_write, addr | TLB_NOTDIRTY);
+-        }
++    if (((addr & TARGET_PAGE_MASK) + ent->addend - start) < length &&
++        (full->slow_flags[MMU_DATA_STORE] & mask) == 0) {
++        qatomic_set(&ent->addr_write, addr | TLB_NOTDIRTY);
+     }
+ }
+ 

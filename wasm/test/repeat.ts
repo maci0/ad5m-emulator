@@ -13,14 +13,15 @@
 // replay continues from it and compares the later digests.
 // CHECKS=0 compares the last state only: a stop must leave no trace.
 // TB=MIB limits the buffer of translated code: how often it is emptied must not
-// change the state. BUILD, LIMIT and BROWSER are as in printer.ts.
+// change the state. BUILD, LIMIT and BROWSER are as in printer.ts, START as in
+// start-options.ts; replay takes the start options of the recording.
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { DEFAULT_ICOUNT } from '../../web/src/vm/ad5m';
 import { type Command, type Report, type WireInput, type WireReplay, runVm } from './run';
+import { parseStart, startOf, textOf, writeState } from './start-options';
 
-interface Recording { startTime: number; replay: WireReplay; digests: string[] }
+interface Recording { startTime: number; /** As textOf() in start-options.ts. Missing: made before 25 December 2026, without any. */ start?: string; replay: WireReplay; digests: string[] }
 
 const [mode, disk, file, goal = 'home'] = process.argv.slice(2);
 if (!disk || !file || (mode !== 'record' && mode !== 'replay')) throw new Error('usage: see the head of wasm/test/repeat.ts');
@@ -91,9 +92,10 @@ if (mode === 'record') {
   steps.splice(steps.findIndex((s) => s.send?.do === 'digest') + 1, 0, ...save);
   let at = 0;
   let sent = false;
+  const start = startOf(common.build);
   const ok = await runVm({
-    ...common, startTime: START, turbo: env.TURBO !== '0',
-    onState(gz) { if (stateFile !== undefined) writeFileSync(stateFile, gz); },
+    ...common, start, startTime: START, turbo: env.TURBO !== '0',
+    onState(gz) { if (stateFile !== undefined) writeState(stateFile, gz, start); },
     onReport(r) {
       parts(r);
       if (r.phase === 'error') { console.log(r.log); return 'stop'; }
@@ -111,7 +113,7 @@ if (mode === 'record') {
   });
   const times = digests.map((d) => d.split(' ')[0] ?? '');
   await Bun.write(file, JSON.stringify({
-    startTime: START, digests, replay: { inputs, checks: times.slice(0, -1), until: times.at(-1) ?? '0' },
+    startTime: START, start: textOf(start), digests, replay: { inputs, checks: times.slice(0, -1), until: times.at(-1) ?? '0' },
   } satisfies Recording));
   console.log(`${inputs.length} inputs, ${digests.length} digests, load ${loadavg()[0]?.toFixed(0)}${ok ? '' : ', time limit'}`);
   process.exit(ok && at === steps.length ? 0 : 1);
@@ -129,7 +131,7 @@ if (stateFile !== undefined) {
 }
 let bad = false;
 const ok = await runVm({
-  ...common, startTime: want.startTime, replay: want.replay, turbo: true, ...(stateFile === undefined ? {} : { state: stateFile }),
+  ...common, start: parseStart(want.start ?? 'none'), startTime: want.startTime, replay: want.replay, turbo: true, ...(stateFile === undefined ? {} : { state: stateFile }),
   onReport(r) {
     parts(r);
     if (r.phase === 'error' || r.log.includes('[page]')) { console.log(r.log); bad = true; return 'stop'; }

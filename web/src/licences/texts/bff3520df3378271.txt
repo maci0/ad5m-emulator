@@ -7,8 +7,8 @@ notice to go with the program. Each text stands here once, as in the source,
 with the copyright lines and files under it. The source archive has all files.
 
 The program files, with their SHA-256:
-    qemu-system-arm.exe 5ad95c9a2d24b00aa19ef9b9177d5715a6aef0f0263c92ef985a6b35cd0c3cc0
-    qemu-img.exe d738e86af168b334f1f8dafd3e4bc7f4a34a95ba1cc80d5371b1357fff6d1d69
+    qemu-system-arm.exe 70aea118d236a8c8c6350dd7c28457b9ce161e5623d08335e83c60dfb3bd7a30
+    qemu-img.exe ffb63f0d90570ec87d79629219bfba56ce94978e09f793b128cef4c146968c02
 
 
 1. MIT, 235 files

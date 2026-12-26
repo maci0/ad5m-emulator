@@ -378,6 +378,31 @@ of the 3D scene while the printer stands still cut whole-browser CPU on the idle
 screen by 26.2 % in Chromium and 32.1 % in Firefox (6 paired rounds on one machine).
 Phones, WebKit, 5.1.9 and native speed were not measured.
 
+## v1.3.0 against v1.4.0 in the browser
+
+CPU time per virtual second of the whole browser, 12 rounds in random order, one
+run at a time, v1.3.0 (`231de6a6`) twice in each round, against the v1.4.0 PGO+LTO
+build (`0a809df4`) with `emmc=hs200,timed,cpu-speed` on the neutral 5.1.9 disk
+and saved states from `wasm/bench/prepare.sh` (`menu.state` `71901fc0`, `print.state`
+`6a1115b6`), 20 virtual s after 4 for warming up on the home screen and print, and
+35 virtual s from power on for the start, medians with the 95 % interval on one
+rented computer per series:
+
+| Page | Browser | v1.3.0, v1.4.0 (whole browser) | Change | v1.3.0 against itself | Guest thread: change | Wall time: change | Resident memory |
+|---|---|---|---|---|---|---|---|
+| Start | Chromium | 2.152, 1.938 s | -10.9 % (-13.2 to -6.5) | -3.0 % (-4.8 to +3.7) | -10.8 % (-12.4 to -6.9) | -10.6 % (-12.3 to -6.7) | 915 to 914 MB (-0.1 %) |
+| Print | Chromium | 1.356, 1.335 s | -5.7 % (-8.4 to -1.9) | +5.1 % (+1.5 to +7.0) | -6.5 % (-8.9 to -2.5) | -5.0 % (-6.2 to -1.6) | 1094 to 904 MB (-17.4 %) |
+| Home screen | Chromium | 0.509, 0.498 s | -2.6 % (-6.9 to -0.2) | +3.4 % (-5.9 to +5.5) | -3.9 % (-8.5 to -1.5) | -0.4 % (-0.8 to -0.1) | 1017 to 792 MB (-22.0 %) |
+| Print | Firefox 162 | 3.986, 3.866 s | -1.7 % (-7.3 to -0.1) | +0.5 % (-4.1 to +4.3) | -2.0 % (-7.7 to -0.5) | -3.2 % (-7.4 to +1.8) | 1204 to 1010 MB (-16.1 %) |
+| Home screen | Firefox 162 | 0.577, 0.540 s | -5.9 % (-8.6 to -3.6) | -3.2 % (-7.6 to +10.7) | -7.5 % (-9.9 to -4.9) | -1.2 % (-1.3 to -0.7) | 1061 to 834 MB (-21.4 %) |
+
+Patch 0240 (with 0191) defers Wasm code generation until a block becomes hot,
+cutting resident memory by 190 to 227 MB on the home screen and during a print in
+both browsers. Patches 0260, 0270 to 0274, 0277 and 0278, together with the
+per-device fast paths in `qemu/overlay/hw/arm/ad5m/`, account for the remaining CPU
+and start-time gains. Not measured: a second computer per series, Firefox start,
+5.2.0, phones, WebKit and native speed.
+
 ## Misses of the per-CPU block cache
 
 Lookups per virtual second and the share that misses, one run:

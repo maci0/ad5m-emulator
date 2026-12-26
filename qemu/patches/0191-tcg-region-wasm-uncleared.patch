@@ -1,0 +1,34 @@
+Subject: tcg/region: the browser build does not clear the code buffer
+
+mmap() of Emscripten takes memory from the heap and writes zeros over all of
+it (system/lib/libc/emscripten_mmap.c). The buffer of translated code, 256 MiB
+by default, was resident before the first block was in it.
+
+It need not be zero: tb_flush() begins again at its start and clears nothing,
+and tcg_out_tb_start() clears the header of each block. The size stays, so a
+flush comes where it came before.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/tcg/region.c
++++ b/tcg/region.c
+@@ -571,7 +571,19 @@
+ {
+     void *buf;
+ 
++#ifdef EMSCRIPTEN
++    /*
++     * Its mmap() writes zeros over the whole buffer, which makes all of it
++     * resident. Nothing here is read before it is written: after a flush the
++     * buffer holds old blocks too.
++     */
++    buf = qemu_try_memalign(qemu_real_host_page_size(), size);
++    if (buf == NULL) {
++        buf = MAP_FAILED;
++    }
++#else
+     buf = mmap(NULL, size, prot, flags, -1, 0);
++#endif
+     if (buf == MAP_FAILED) {
+         error_setg_errno(errp, errno,
+                          "allocate %zu bytes for jit buffer", size);

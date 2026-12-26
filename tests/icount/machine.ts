@@ -88,3 +88,11 @@ export class Bench {
     discard(this.dir);
   }
 }
+
+/** A library for LD_PRELOAD. */
+export function library(bench: Bench, source: string): string {
+  const out = join(bench.dir, `${source}.so`);
+  const { exitCode, stderr } = Bun.spawnSync([process.env.CC ?? 'cc', '-shared', '-fPIC', '-O2', '-o', out, join(import.meta.dir, source)], { timeout: 60_000 });
+  if (exitCode !== 0) throw new Error(stderr.toString());
+  return out;
+}

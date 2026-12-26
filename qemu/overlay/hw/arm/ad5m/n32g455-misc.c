@@ -49,8 +49,7 @@ static uint32_t coretim_cyccnt(N32CoreTimState *s)
     if (!FIELD_EX32(s->dwt_ctrl, DWT_CTRL, CYCCNTENA)) {
         return s->cyc_base;
     }
-    return s->cyc_base + muldiv64(now_ns() - s->cyc_ns, s->hz,
-                                  NANOSECONDS_PER_SECOND);
+    return s->cyc_base + n32_ns_to_ticks(now_ns() - s->cyc_ns, s->hz);
 }
 
 static void coretim_set_cyccnt(N32CoreTimState *s, uint32_t val)
@@ -69,7 +68,7 @@ static uint32_t coretim_remaining(N32CoreTimState *s)
     if (left <= 0) {
         return 0;
     }
-    return muldiv64(left, s->hz, NANOSECONDS_PER_SECOND) & 0xffffff;
+    return n32_ns_to_ticks(left, s->hz) & 0xffffff;
 }
 
 /* Reach zero after the given number of clocks from a point in time. */
@@ -82,8 +81,7 @@ static void coretim_run(N32CoreTimState *s, int64_t from, uint32_t ticks)
         return;
     }
     s->counting = true;
-    s->expire_ns = from + muldiv64_round_up(ticks, NANOSECONDS_PER_SECOND,
-                                            s->hz);
+    s->expire_ns = from + n32_ticks_to_ns_up(ticks, s->hz);
     timer_mod(s->timer, s->expire_ns);
 }
 
@@ -99,7 +97,7 @@ static void coretim_expire(void *opaque)
     int64_t period;
 
     s->csr |= R_SYST_CSR_COUNTFLAG_MASK;
-    period = s->hz ? muldiv64(s->rvr + 1, NANOSECONDS_PER_SECOND, s->hz) : 0;
+    period = s->hz ? n32_ticks_to_ns(s->rvr + 1, s->hz) : 0;
     /* Drop whole periods the host slept through. */
     coretim_reload(s, now - s->expire_ns > period ? now : s->expire_ns);
     if (FIELD_EX32(s->csr, SYST_CSR, TICKINT)) {
@@ -612,7 +610,7 @@ static void n32_iwdg_feed(N32IwdgState *s)
 {
     uint64_t ticks = (uint64_t)(s->relv + 1) << (2 + MIN(s->prediv, 6));
 
-    s->deadline = now_ns() + muldiv64(ticks, NANOSECONDS_PER_SECOND, LSI_HZ);
+    s->deadline = now_ns() + n32_ticks_to_ns(ticks, LSI_HZ);
     if (s->running && !timer_pending(s->timer)) {
         timer_mod(s->timer, s->deadline);
     }

@@ -1,0 +1,84 @@
+Subject: target/arm: leave TBs without longjmp on SVC (EXCP_SWI)
+
+In print, EXCP_SWI accounts for 24,841 of 34,750 siglongjmp exits (71.5%);
+in menu 8,624 of 14,529 (59.4%); in start 67,870 of 107,725 (63.0%).
+Following 0118, add set_exception_with_syndrome() to record the exception
+index, syndrome, target EL (including HCR.TGE redirection), and can_do_io,
+then exit the TB normally instead of throwing a Wasm longjmp exception.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -48,6 +48,7 @@
+ DEF_HELPER_2(exception_internal, noreturn, env, i32)
+ DEF_HELPER_2(set_exception_internal, void, env, i32)
+ DEF_HELPER_3(exception_with_syndrome, noreturn, env, i32, i32)
++DEF_HELPER_3(set_exception_with_syndrome, void, env, i32, i32)
+ DEF_HELPER_4(exception_with_syndrome_el, noreturn, env, i32, i32, i32)
+ DEF_HELPER_2(exception_bkpt_insn, noreturn, env, i32)
+ DEF_HELPER_2(exception_swstep, noreturn, env, i32)
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -25,6 +25,7 @@
+ #include "internals.h"
+ #include "cpu-features.h"
+ #include "accel/tcg/cpu-loop.h"
++#include "qemu/plugin.h"
+ #include "accel/tcg/probe.h"
+ #include "system/memory.h"
+ #include "cpregs.h"
+@@ -910,6 +911,27 @@
+     raise_exception(env, excp, syndrome, exception_target_el(env));
+ }
+ 
++/* Same as exception_with_syndrome() for TBs that exit without longjmp. */
++void HELPER(set_exception_with_syndrome)(CPUARMState *env, uint32_t excp,
++                                         uint32_t syndrome)
++{
++    CPUState *cs = env_cpu(env);
++    uint32_t target_el = exception_target_el(env);
++
++    if (target_el == 1 && (arm_hcr_el2_eff(env) & HCR_TGE)) {
++        target_el = 2;
++        if (syn_get_ec(syndrome) == EC_ADVSIMDFPACCESSTRAP) {
++            syndrome = syn_uncategorized();
++        }
++    }
++    assert(!excp_is_internal(excp));
++    cs->exception_index = excp;
++    env->exception.syndrome = syndrome;
++    env->exception.target_el = target_el;
++    cs->neg.can_do_io = true;
++    qemu_plugin_disable_mem_helpers(cs);
++}
++
+ uint32_t HELPER(cpsr_read)(CPUARMState *env)
+ {
+     return cpsr_read(env) & ~CPSR_EXEC;
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -6939,7 +6939,10 @@
+         switch (dc->base.is_jmp) {
+         case DISAS_SWI:
+             gen_ss_advance(dc);
+-            gen_exception(EXCP_SWI, syn_aa32_svc(dc->svc_imm, dc->thumb));
++            gen_helper_set_exception_with_syndrome(
++                tcg_env, tcg_constant_i32(EXCP_SWI),
++                tcg_constant_i32(syn_aa32_svc(dc->svc_imm, dc->thumb)));
++            tcg_gen_exit_tb(NULL, 0);
+             break;
+         case DISAS_HVC:
+             gen_ss_advance(dc);
+@@ -7012,7 +7015,10 @@
+             gen_helper_yield(tcg_env);
+             break;
+         case DISAS_SWI:
+-            gen_exception(EXCP_SWI, syn_aa32_svc(dc->svc_imm, dc->thumb));
++            gen_helper_set_exception_with_syndrome(
++                tcg_env, tcg_constant_i32(EXCP_SWI),
++                tcg_constant_i32(syn_aa32_svc(dc->svc_imm, dc->thumb)));
++            tcg_gen_exit_tb(NULL, 0);
+             break;
+         case DISAS_HVC:
+             gen_exception_el(EXCP_HVC, syn_aa32_hvc(dc->svc_imm), 2);

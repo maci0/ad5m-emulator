@@ -1,0 +1,136 @@
+Subject: physmem: dispatch subpage MMIO directly without re-entering flatview
+
+subpage_accepts(), subpage_read(), and subpage_write() called
+flatview_access_valid(), flatview_read(), and flatview_write(), re-walking
+the FlatView dispatch tree and subpage lookup table on every subpage MMIO
+access (8.3M calls in 25s of start, 2.8M in 16s of print). Resolve single
+non-alias, non-IOMMU MMIO sections directly from subpage->sub_section[] and
+fall back to flatview_* for RAM, aliases, cross-section, or split accesses.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/system/physmem.c
++++ b/system/physmem.c
+@@ -2894,14 +2894,78 @@
+ static bool flatview_access_valid(FlatView *fv, hwaddr addr, hwaddr len,
+                                   bool is_write, MemTxAttrs attrs);
+ 
++static bool flatview_access_allowed(MemoryRegion *mr, MemTxAttrs attrs,
++                                    hwaddr addr, hwaddr len);
++
++static inline MemoryRegion *subpage_lookup_direct(subpage_t *subpage,
++                                                  hwaddr addr, unsigned len,
++                                                  bool is_write,
++                                                  MemTxAttrs attrs,
++                                                  hwaddr *xlat)
++{
++    AddressSpaceDispatch *d = flatview_to_dispatch(subpage->fv);
++    hwaddr full_addr = addr + subpage->base;
++    uint16_t idx, sec_idx;
++    MemoryRegionSection *section;
++    MemoryRegion *mr;
++    hwaddr off;
++    unsigned k;
++
++    if (unlikely(len == 0 || len > 8 || (len & (len - 1)) != 0 ||
++                 addr + len > TARGET_PAGE_SIZE)) {
++        return NULL;
++    }
++    idx = SUBPAGE_IDX(addr);
++    sec_idx = subpage->sub_section[idx];
++    for (k = 1; k < len; k++) {
++        if (unlikely(subpage->sub_section[idx + k] != sec_idx)) {
++            return NULL;
++        }
++    }
++    section = &d->map.sections[sec_idx];
++    mr = section->mr;
++    if (unlikely(!mr || mr->subpage || mr->is_iommu || mr->alias || !mr->ops ||
++                 memory_access_is_direct(mr, is_write, attrs))) {
++        return NULL;
++    }
++    off = full_addr - section->offset_within_address_space;
++    if (unlikely(!section_covers_addr(section, full_addr) ||
++                 int128_lt(section->size, int128_make64(off + len)))) {
++        return NULL;
++    }
++    *xlat = off + section->offset_within_region;
++    if (unlikely(memory_access_size(mr, len, *xlat) != len ||
++                 memory_access_size(mr, len, full_addr) != len)) {
++        return NULL;
++    }
++    return mr;
++}
++
+ static MemTxResult subpage_read(void *opaque, hwaddr addr, uint64_t *data,
+                                 unsigned len, MemTxAttrs attrs)
+ {
+     subpage_t *subpage = opaque;
++    hwaddr xlat;
++    MemoryRegion *mr;
+     uint8_t buf[8];
+     MemTxResult res;
+ 
+     trace_subpage_read(subpage, len, addr);
++    mr = subpage_lookup_direct(subpage, addr, len, false, attrs, &xlat);
++    if (likely(mr)) {
++        bool release_lock;
++
++        if (unlikely(!flatview_access_allowed(mr, attrs, xlat, len))) {
++            return MEMTX_ACCESS_ERROR;
++        }
++        release_lock = prepare_mmio_access(mr);
++        res = memory_region_dispatch_read(mr, xlat, data, size_memop(len),
++                                          attrs);
++        if (release_lock) {
++            bql_unlock();
++        }
++        return res;
++    }
+     res = flatview_read(subpage->fv, addr + subpage->base, attrs, buf, len);
+     if (res) {
+         return res;
+@@ -2914,9 +2975,27 @@
+                                  uint64_t value, unsigned len, MemTxAttrs attrs)
+ {
+     subpage_t *subpage = opaque;
++    hwaddr xlat;
++    MemoryRegion *mr;
+     uint8_t buf[8];
+ 
+     trace_subpage_write(subpage, len, addr, value);
++    mr = subpage_lookup_direct(subpage, addr, len, true, attrs, &xlat);
++    if (likely(mr)) {
++        bool release_lock;
++        MemTxResult res;
++
++        if (unlikely(!flatview_access_allowed(mr, attrs, xlat, len))) {
++            return MEMTX_ACCESS_ERROR;
++        }
++        release_lock = prepare_mmio_access(mr);
++        res = memory_region_dispatch_write(mr, xlat, value, size_memop(len),
++                                           attrs);
++        if (release_lock) {
++            bql_unlock();
++        }
++        return res;
++    }
+     stn_p(buf, len, value);
+     return flatview_write(subpage->fv, addr + subpage->base, attrs, buf, len);
+ }
+@@ -2926,9 +3005,15 @@
+                             MemTxAttrs attrs)
+ {
+     subpage_t *subpage = opaque;
++    hwaddr xlat;
++    MemoryRegion *mr;
+ 
+     trace_subpage_accepts(subpage, is_write ? 'w' : 'r', len, addr);
+ 
++    mr = subpage_lookup_direct(subpage, addr, len, is_write, attrs, &xlat);
++    if (likely(mr)) {
++        return memory_region_access_valid(mr, xlat, len, is_write, attrs);
++    }
+     return flatview_access_valid(subpage->fv, addr + subpage->base,
+                                  len, is_write, attrs);
+ }

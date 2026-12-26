@@ -229,9 +229,10 @@ export class DiskChanges {
 
   async read(offset: number, length: number, base: BaseRead): Promise<Uint8Array> {
     if (offset % SECTOR || length % SECTOR || offset < 0 || offset + length > this.size) throw new Error('A read outside of the disk');
+    if (length === 0) return new Uint8Array(0);
     // What is changed is read now: a write can come while the base is fetched.
-    const ours = new Uint8Array(length);
-    const from: boolean[] = [];
+    let ours: Uint8Array | null = null;
+    let from: boolean[] | null = null;
     let missing = false;
     for (let at = 0; at < length;) {
       const block = Math.floor((offset + at) / BLOCK);
@@ -239,23 +240,33 @@ export class DiskChanges {
       const value = this.map.get(block);
       // Blocks in slots that follow each other are read at once.
       let run = Math.min(BLOCK - within, length - at);
-      if ((value & 15) === FULL) {
+      if (value === 0) {
+        missing = true;
+      } else if ((value & 15) === FULL) {
         const step = value === ERASED ? 0 : 1;
         while (at + run < length && this.map.get(block + (within + run) / BLOCK) === value + step * (((within + run) / BLOCK) << 4)) {
           run += Math.min(BLOCK, length - at - run);
         }
+        ours ??= new Uint8Array(length);
+        from ??= new Array<boolean>(length / SECTOR).fill(false);
         if (value !== ERASED) this.fetch(ours.subarray(at, at + run), (value >>> 4) * BLOCK + within);
         for (let i = 0; i < run; i += SECTOR) from[(at + i) / SECTOR] = true;
       } else {
         for (let i = 0; i < run; i += SECTOR) {
           const valid = (value >> ((within + i) / SECTOR) & 1) === 1;
-          if (valid) this.fetch(ours.subarray(at + i, at + i + SECTOR), (value >>> 4) * BLOCK + within + i);
-          else missing = true;
-          from[(at + i) / SECTOR] = valid;
+          if (valid) {
+            ours ??= new Uint8Array(length);
+            from ??= new Array<boolean>(length / SECTOR).fill(false);
+            this.fetch(ours.subarray(at + i, at + i + SECTOR), (value >>> 4) * BLOCK + within + i);
+            from[(at + i) / SECTOR] = true;
+          } else {
+            missing = true;
+          }
         }
       }
       at += run;
     }
+    if (!ours || !from) return base(offset, length);
     if (!missing) return ours;
     const out = (await base(offset, length)).slice();
     for (let s = 0; s < from.length; s++) {

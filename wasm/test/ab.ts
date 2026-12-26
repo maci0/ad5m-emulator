@@ -16,6 +16,7 @@
 //   --log FILE   gets every run as soon as it ended, default .scratch/ab/BUILDS.jsonl. If it is there, the
 //                series goes on where it stopped (with its seed); more --rounds make it longer.
 //   --join       results of several logs together, also of several machines
+//   START        start options for all builds, see start-options.ts. The arguments of QEMU are in the log.
 //   --out        adds results for tools/bench/charts.ts; REV_A names the base, REV_B the builds
 //                (with commas), MACHINE the computer
 // CHROME, CHROME_ARGS=--no-sandbox and BROWSER=firefox as for the other tests.
@@ -37,6 +38,7 @@ import { parseArgs } from 'node:util';
 import { BASES, type Change, type Run, LEAST, compare, holds, median, order, parseRuns } from '../../tools/bench/rounds';
 import { type Cost, measure } from './measure';
 import { shownBy } from './screen';
+import { checkState, startOf, textOf } from './start-options';
 
 const root = new URL('../..', import.meta.url).pathname;
 const split = process.argv.indexOf('--');
@@ -114,6 +116,13 @@ const idOf = (name: string): string => {
 };
 const ids = new Map(names.map((n) => [n, idOf(n)]));
 const machine = process.env.MACHINE ?? hostname();
+/** Every build starts as a visitor's new printer of it, the base too. From a saved machine all have to start as that did. */
+const starts = new Map(names.map((n) => [n, startOf(dirOf.get(n)!)]));
+for (const p of points) {
+  const state = stateOf(p);
+  if (state !== null) for (const start of starts.values()) checkState(state, start);
+}
+const startText = [...new Set([...starts.values()].map(textOf))].join(' and ');
 /** The page that a point has to show. It is in the settings of a run. */
 const PAGE: Readonly<Record<string, string>> = { menu: 'home', settings: 'settings', print: 'print' };
 const pages = new Map<string, string>();
@@ -121,7 +130,7 @@ for (const p of points) {
   const state = stateOf(p);
   if (state !== null) pages.set(p, (await shownBy(base, state, v.disk, PAGE[p])).page);
 }
-const settingsOf = (p: string) => `${process.env.BROWSER ?? 'chromium'}, warm ${Number(v.warm ?? (p === 'boot' ? 0 : 4))}, span ${Number(v.span ?? (p === 'boot' ? 30 : 20))}${v.alone ? '' : ', in pairs'}${pages.has(p) ? `, page ${pages.get(p)}` : ''}`;
+const settingsOf = (p: string) => `${process.env.BROWSER ?? 'chromium'}, warm ${Number(v.warm ?? (p === 'boot' ? 0 : 4))}, span ${Number(v.span ?? (p === 'boot' ? 30 : 20))}${v.alone ? '' : ', in pairs'}, start ${startText}${pages.has(p) ? `, page ${pages.get(p)}` : ''}`;
 const pointName = (p: string) => basename(p, '.state');
 const sums = new Map(points.map((p) => {
   const file = stateOf(p);
@@ -146,7 +155,7 @@ if (!v.alone && availableParallelism() < 4) throw new Error('pairs need 4 proces
 console.error(`seed ${seed}, ${v.alone ? names.length : 2 * (names.length - 1)} runs a round, log ${log}${runs.length ? `, goes on after ${runs.length} runs` : ''}`);
 
 /** One run; `pair` names the build beside the base. CHROME_ARGS is read when the browser starts, before the first await. */
-async function runOne(point: string, round: number, name: string, pair?: string): Promise<Run & { load: number; time: string }> {
+async function runOne(point: string, round: number, name: string, pair?: string): Promise<Run & { load: number; time: string; args: readonly string[] }> {
   const isBase = BASES.some((b) => b === name);
   const boot = point === 'boot';
   const state = sums.get(point);
@@ -158,7 +167,7 @@ async function runOne(point: string, round: number, name: string, pair?: string)
   return {
     series, machine, settings: settingsOf(point), point: pointName(point), round, name, ...(pair !== undefined && { pair }), build: ids.get(name)!, ...(state !== undefined && { state }),
     values: Object.fromEntries(Object.entries(METRICS).map(([k, m]) => [k, Number(m.of(c).toPrecision(6))])),
-    load: c.load, time: new Date().toISOString(),
+    load: c.load, time: new Date().toISOString(), args: c.args,
   };
 }
 

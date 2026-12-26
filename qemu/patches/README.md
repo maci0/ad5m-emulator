@@ -68,3 +68,19 @@ One commit each, so one can be taken out by itself unless another needs it. What
 | 0233 | `icount_set_cpu_rates()` gives a CPU two numerators over one denominator; the loop picks between them before each slice by awake peers, keeping patch 0224's lockless shortcut when unchanged. Off by default (`-M ad5m,cpu-speed=on`) | 0144, 0224 |
 | 0234 | Untimed `icount_charge_limit(cpu, INT64_MAX)` and `icount_charge()` work under scaled CPU rates (`num != den`). `guest_fill32` (0210), `guest_loop_walk` (0211) and `guest_loop_delay` (0211, integer scale) stay active with `cpu-speed=on`; timed `icount_charge_limit()` still asserts `num == den` | 0164, 0210, 0211, 0233 |
 | no patch (0231) | `t113-de.c`, `t113-iommu.c`, `t113-tcon.c`: the display keeps translated pages and its line times, and clears dirty pages in fewer, longer runs | |
+
+## Patches of v1.4.0
+
+| Patch | What it does | Needs |
+|---|---|---|
+| 0191 | The browser build does not clear the code buffer, so only what was used once takes memory | |
+| 0240 | Blocks have no Wasm code in the code buffer. It is written from their TCI code when they are compiled | 0158, 0191, 0212, 0215, 0216 |
+| 0260 | Speeds up `guest_loop_delay` (out-of-line run helper, 4-slot instruction/data page caches, exact 24 MHz 3/125 tick math, O(1) estimate, word comparisons) and `guest_fill32` (64-bit opcode matching, `memset`/4x unrolled fills) while keeping `0234` integer scale support | 0210, 0211, 0232, 0234 |
+| 0270 | `set_exception_with_syndrome()` leaves TBs normally on ARM SVC (`EXCP_SWI`) instead of throwing a Wasm `siglongjmp` | 0118 |
+| 0271 | `icount_notify_aio_contexts()` returns the virtual deadline it already read so `icount_begin_round()` reuses it without re-locking | 0224 |
+| 0272 | 4-slot MRU section cache in `address_space_lookup_region()` and single-RCU dirty-range check in `physical_memory_range_includes_clean()` | 0229 |
+| 0273 | Exact signed-zero fast path for `float32_mul` and `float64_mul` after ruling out NaN, Inf and subnormals | |
+| 0274 | `tlb_reset()` skips clean, initial-size MMU modes | 0141 |
+| 0277 | Subpage MMIO resolves plain non-alias, non-IOMMU sections directly from `subpage->sub_section[]` without re-walking `FlatView` | |
+| 0278 | `tlb_reset_dirty_range_locked()` checks host range bounds before reading cold `fulltlb` flags | 0221 |
+| no patch | `n32g455-tick.c`: writes burst counter updates directly through TLB host pointer; `n32g455.h`/`n32g455-*.c`: exact rational clock scaling for common frequencies; `t113-de.c`/`t113-tcon.c`/`t113-twi.c`: direct dirty-bitmap word scanning and fast-path register updates | |

@@ -7,7 +7,7 @@
 //   screen. Needs scripts/build-iap.sh. Screens go to .scratch/printer.
 //   BUILD=build/wasm, LIMIT=wall seconds, HOLD=virtual seconds klippy must stay
 //   ready, EXTRA=usb,save to go on with a USB stick and a save, reload and
-//   resume of the machine, ICOUNT=options, TURBO=0. Idle time is skipped until klippy is ready.
+//   resume of the machine, ICOUNT=options, START as in start-options.ts, TURBO=0. Idle time is skipped until klippy is ready.
 //   EXTRA=cost measures host seconds per virtual second on the home screen;
 //   EXTRA=cost,print also starts the first file of the printer and measures
 //   while it prints. EXTRA=camera reads three pictures of the chamber camera.
@@ -16,11 +16,12 @@
 //   runs our own page without the sandbox.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { DEFAULT_ICOUNT } from '../../web/src/vm/ad5m';
 import { busiestThread } from '../bench/common';
 import { type Command, type Report, ppm, runVm } from './run';
+import { writeState } from './start-options';
 
 const split = process.argv.indexOf('--');
 const [disk, point] = process.argv.slice(2, split < 0 ? undefined : split);
@@ -224,7 +225,7 @@ await runVm({
   files: { '/eboard-boot.bin': `${root}build/iap/eboard_iap_64k.bin` },
   disk,
   onPicture: (jpeg) => { made.push(createHash('md5').update(jpeg).digest('hex')); },
-  onState: (gz) => { if (env.KEEP) writeFileSync(env.KEEP, gz); },
+  onState: (gz, start) => { if (env.KEEP) writeState(env.KEEP, gz, start); },
   onBrowser: (pid) => { browser = pid; },
   turbo: env.TURBO !== '0',
   limitMs: Number(env.LIMIT ?? 240) * 1000,

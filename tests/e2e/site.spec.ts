@@ -674,6 +674,16 @@ test('the controls of the memory map take two rows on a small phone', async ({ p
 test('an earlier layer can be looked at, and sound starts and stops', async ({ page, baseURL }) => {
   test.setTimeout(SCENE_TIMEOUT);
   const problems = watch(page, baseURL!);
+  await page.addInitScript(() => {
+    const Node = AudioWorkletNode;
+    window.AudioWorkletNode = class extends Node {
+      constructor(c: BaseAudioContext, name: string, o?: AudioWorkletNodeOptions) {
+        super(c, name, o);
+        this.addEventListener('processorerror', () => console.error(`${name} stopped`));
+        Object.assign(window, { player: name });
+      }
+    };
+  });
   await openIsolated(page, './');
   await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
   const layer = page.getByRole('slider', { name: 'Layer' });
@@ -692,8 +702,26 @@ test('an earlier layer can be looked at, and sound starts and stops', async ({ p
   const sound = page.getByRole('button', { name: 'Sound' });
   await expect(sound).toHaveAttribute('aria-pressed', 'false');
   await sound.click();
+  // The switch goes back by itself where a browser cannot play it.
+  await expect.poll(() => page.evaluate(() => (window as { player?: string }).player), { timeout: 10_000 }).toBe('printer');
   await expect(sound).toHaveAttribute('aria-pressed', 'true');
   await sound.click();
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+  expect(problems).toEqual([]);
+});
+
+test('where a browser cannot play the sound, its switch goes back', async ({ page, baseURL }) => {
+  test.setTimeout(SCENE_TIMEOUT);
+  const problems = watch(page, baseURL!);
+  await page.addInitScript(() => {
+    Object.defineProperty(BaseAudioContext.prototype, 'audioWorklet', { get: () => { Object.assign(window, { asked: true }); return undefined; } });
+  });
+  await openIsolated(page, './');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', '1', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Controls' }).click();
+  const sound = page.getByRole('button', { name: 'Sound' });
+  await sound.click();
+  await expect.poll(() => page.evaluate(() => 'asked' in window)).toBe(true);
   await expect(sound).toHaveAttribute('aria-pressed', 'false');
   expect(problems).toEqual([]);
 });

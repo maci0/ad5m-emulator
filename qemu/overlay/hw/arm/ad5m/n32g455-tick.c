@@ -39,6 +39,8 @@
 #include "qemu/bswap.h"
 #include "qemu/main-loop.h"
 #include "qemu/units.h"
+#include "accel/tcg/cpu-mmu-index.h"
+#include "accel/tcg/probe.h"
 #include "exec/icount.h"
 #include "target/arm/cpu.h"
 #include "n32g455.h"
@@ -187,9 +189,22 @@ static uint32_t sram_l(N32G455State *s, uint32_t addr)
     return ldl_le_p(sram + addr - N32_SRAM_BASE);
 }
 
+/*
+ * As a store of the CPU: at once if its TLB says that the page is plain memory.
+ * Else, with translated code in the page or after a save, the long way.
+ */
 static void set_sram_l(N32G455State *s, uint32_t addr, uint32_t val)
 {
-    address_space_stl_le(&s->as, addr, val, MEMTXATTRS_UNSPECIFIED, NULL);
+    CPUState *cs = CPU(s->armv7m.cpu);
+    void *host = (addr & 3) ? NULL :
+                 tlb_vaddr_to_host(&s->armv7m.cpu->env, addr, MMU_DATA_STORE,
+                                   cpu_mmu_index(cs, false));
+
+    if (host) {
+        stl_le_p(host, val);
+    } else {
+        address_space_stl_le(&s->as, addr, val, MEMTXATTRS_UNSPECIFIED, NULL);
+    }
 }
 
 /*
@@ -221,8 +236,10 @@ static bool n32_tick_skip(void *opaque)
     }
     /*
      * With SEVONPEND each tick that becomes pending ends the slice of the CPU.
-     * With the others the next tick may not come. Only a fault handler between
-     * the entry of this exception and its first insn could set them.
+     * With the others the next tick may not come. The stock firmware gives TIM4
+     * priority 0, so only a fault handler between the entry of this exception
+     * and its first insn could set them. Not covered: a firmware with TIM4 at a
+     * lower priority that changes this or PRIGROUP in a handler above it.
      */
     if ((env->v7m.scr[M_REG_NS] & R_V7M_SCR_SEVONPEND_MASK) ||
         env->v7m.primask[M_REG_NS] || env->v7m.faultmask[M_REG_NS] ||

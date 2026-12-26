@@ -12,9 +12,32 @@
 # output has to be scripts/port/probe/expected.txt.
 # JOBS caps the compiler (default 8, or what the computer has), CPUS the
 # container (as JOBS).
+# CHECKS: 1 keeps QOM cast checks and trace points, 0 leaves them out (default 0,
+# matching wasm/build.sh).
+# LTO: none (default), thin, or full (clang). Changing LTO needs an empty BUILD_DIR.
+# PROFILE: optional clang .profdata file. Needs an empty BUILD_DIR.
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
+checks=${CHECKS:-0}
+[[ $checks = [01] ]] || { echo "CHECKS is 0 or 1, not $checks" >&2; exit 2; }
+lto=${LTO:-none}
+case $lto in
+    none | thin | full) ;;
+    *) echo "LTO is none, thin or full, not $lto" >&2; exit 2 ;;
+esac
+profile=${PROFILE:-}
+[[ -z $profile || -f $profile ]] || { echo "PROFILE $profile is missing" >&2; exit 2; }
+[[ -z $profile ]] || profile=$(realpath "$profile")
+opt_cflags=""
+opt_ldflags=""
+if [[ $lto = thin ]]; then
+    opt_cflags="-flto=thin"
+    opt_ldflags="-flto=thin"
+elif [[ $lto = full ]]; then
+    opt_cflags="-flto"
+    opt_ldflags="-flto"
+fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 target=${1:-}
 case $target in
@@ -32,6 +55,10 @@ jobs=${JOBS:-$((cores < 8 ? cores : 8))}
 # functions in another order each time.
 export PYTHONHASHSEED=0 SOURCE_DATE_EPOCH=0 ZERO_AR_DATE=1
 obj=$out/obj
+if [[ -f $obj/build.ninja && -f $obj/config-host.h ]] &&
+    [[ $checks != "$(grep -c '^#define CONFIG_QOM_CAST_DEBUG' "$obj/config-host.h" || true)" ]]; then
+    rm -rf "${obj:?}"
+fi
 mkdir -p "$obj"
 mak=$src/configs/devices/arm-softmmu/ad5m-bundle.mak
 cmp -s "$root/wasm/devices.mak" "$mak" || cp "$root/wasm/devices.mak" "$mak"
@@ -40,6 +67,7 @@ cmp -s "$root/wasm/devices.mak" "$mak" || cp "$root/wasm/devices.mak" "$mak"
 options=(--target-list=arm-softmmu --without-default-features --without-default-devices
     --with-devices-arm=ad5m-bundle --enable-system --enable-tcg
     --enable-slirp --enable-fdt=internal --enable-tools --disable-docs --disable-werror)
+[[ $checks = 1 ]] || options+=(--disable-qom-cast-debug --enable-trace-backends=nop)
 # Equal numbers on every system: no joined multiply and add, and the functions of
 # scripts/maths, which the compiler must not replace.
 maths=$(<"$root/scripts/maths/flags")
@@ -97,10 +125,12 @@ if [[ $target == macos-* ]]; then
     # -S: no table of the object files. It has their full paths, and the UUID of
     # the program is a hash over it. The names of the functions stay.
     if [[ ! -f build.ninja ]]; then
+        mac_profile=""
+        [[ -z $profile ]] || mac_profile=" -fprofile-use=$profile -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled"
         PKG_CONFIG=$prefix/pkg-config PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig \
             "$src/configure" --cc="$cc" ${cross[@]+"${cross[@]}"} "${options[@]}" \
-            --extra-cflags="$maths $CFLAGS -ffile-prefix-map=$rel/= -ffile-prefix-map=$src/= -ffile-prefix-map=$prefix/=" \
-            --extra-ldflags="$LDFLAGS -Wl,-S -Wl,-reproducible -Wl,-map,link.map $prefix/lib/no-browser.o -Wl,-force_load,$prefix/lib/libad5mmaths.a"
+            --extra-cflags="$maths $CFLAGS -ffile-prefix-map=$rel/= -ffile-prefix-map=$src/= -ffile-prefix-map=$prefix/=${opt_cflags:+ $opt_cflags}$mac_profile" \
+            --extra-ldflags="$LDFLAGS${opt_ldflags:+ $opt_ldflags} -Wl,-S -Wl,-reproducible -Wl,-map,link.map $prefix/lib/no-browser.o -Wl,-force_load,$prefix/lib/libad5mmaths.a"
     fi
     for f in qemu-system-arm qemu-img; do
         nice -n 10 ninja -j"$jobs" "$f"
@@ -150,19 +180,26 @@ docker image inspect "$tag" >/dev/null 2>&1 ||
     docker build --build-arg "JOBS=$jobs" --cpu-period 100000 --cpu-quota "${jobs}00000" \
         -t "$tag" -f "$root/scripts/port/Dockerfile" "$root/scripts" >&2
 
+win_mounts=()
+win_flags="$maths -I/port-include -DLIBSLIRP_STATIC -ffile-prefix-map=../src/= -ffile-prefix-map=/src/=${opt_cflags:+ $opt_cflags}"
+if [[ -n $profile ]]; then
+    win_mounts=(-v "$(realpath "$profile"):/profile.profdata:ro")
+    win_flags="$win_flags -fprofile-use=/profile.profdata -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled"
+fi
 # The source tree links to the overlay by its path on the host.
 docker run --rm --init --name "ad5m-port-build-$$" --user "$(id -u):$(id -g)" \
     --cpus "$cpus" -v "$src:/src" -v "$obj:/obj" -w /obj \
     -v "$root/qemu/overlay:$root/qemu/overlay:ro" \
     -v "$root/scripts/port/windows/include:/port-include:ro" \
+    ${win_mounts[@]+"${win_mounts[@]}"} \
     -e HOME=/tmp -e JOBS="$jobs" -e PYTHONHASHSEED -e SOURCE_DATE_EPOCH \
-    -e OPTIONS="${options[*]}" -e FLAGS="$maths -I/port-include -DLIBSLIRP_STATIC -ffile-prefix-map=../src/= -ffile-prefix-map=/src/=" \
+    -e OPTIONS="${options[*]}" -e FLAGS="$win_flags" -e OPT_LDFLAGS="$opt_ldflags" \
     "$tag" nice -n 10 bash -euo pipefail -c '
         if [[ ! -f build.ninja ]]; then
             PKG_CONFIG=pkg-config PKG_CONFIG_LIBDIR=$PREFIX/lib/pkgconfig \
             ../src/configure --cross-prefix="$HOST-" --cc="$HOST-clang" --cxx="$HOST-clang++" --static $OPTIONS \
                 --extra-cflags="$FLAGS" \
-                --extra-ldflags="$PREFIX/lib/utf8.o -Wl,--no-insert-timestamp -Wl,--whole-archive $PREFIX/lib/libad5mmaths.a -Wl,--no-whole-archive"
+                --extra-ldflags="${OPT_LDFLAGS:+$OPT_LDFLAGS }$PREFIX/lib/utf8.o -Wl,--no-insert-timestamp -Wl,--whole-archive $PREFIX/lib/libad5mmaths.a -Wl,--no-whole-archive"
         fi
         ninja -j"$JOBS" qemu-system-arm.exe qemu-img.exe
         # Thread-local variables of Windows, not a function call for each access.
