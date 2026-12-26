@@ -8,7 +8,7 @@ with the copyright lines and files under it. The source archive has all files.
 
 The program files, with their SHA-256:
     qemu-system-arm.js e29dbcc4da0c710bdbf38663b42b05571c301ab8b63e0eedaec1b5e6e53a63b3
-    qemu-system-arm.wasm 231de6a638e7229d2da7b0726e4ead70fe298446709621ce3bef66cb01dab579
+    qemu-system-arm.wasm 0a809df4158856ab65b0d420697326626c3756958ea357b729abe3689a9ba6c0
 
 
 1. MIT, 232 files
